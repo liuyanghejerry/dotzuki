@@ -9,10 +9,11 @@
 [![crates.io](https://img.shields.io/crates/v/dotzuki-engine.svg)](https://crates.io/crates/dotzuki-engine)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange)](https://www.rust-lang.org/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](#license许可证)
-[![Docs](https://img.shields.io/badge/docs-liuyanghejerry.github.io%2Fdotzuki-blue)](https://liuyanghejerry.github.io/dotzuki/stable/)
+[![Docs](https://img.shields.io/badge/docs-dotzuki.com-blue)](https://dotzuki.com/stable/)
 
+[官网](https://dotzuki.com/) ·
 [快速上手](#5-分钟做出一个游戏) ·
-[文档](https://liuyanghejerry.github.io/dotzuki/stable/) ·
+[文档](https://dotzuki.com/stable/) ·
 [编辑器](workspace/tools/dotzuki-editor/) ·
 [示例](workspace/examples/)
 

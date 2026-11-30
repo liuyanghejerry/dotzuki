@@ -12,7 +12,7 @@ build-dir = "book"
 
 [output.html]
 # Base URL of the GitHub Pages deployment. CI publishes to /stable/ (main
-# branch) and /vX.Y.Z/ (version tags); the site root redirects to /stable/.
+# branch) and /vX.Y.Z/ (version tags). The developer homepage lives at the root.
 git-repository-url = "https://github.com/liuyanghejerry/dotzuki"
 edit-url-template = "https://github.com/liuyanghejerry/dotzuki/edit/master/workspace/docs/{path}"
 
