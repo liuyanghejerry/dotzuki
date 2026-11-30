@@ -1,0 +1,54 @@
+dotzuki homepage artwork
+
+The homepage uses the engine's existing app icon from workspace/resources/icon_32.png.
+The Moonvale landscape and inventory illustrations were made for this homepage
+with the built-in ImageGen tool. The landscape is concept art.
+
+Moonvale landscape
+dist/assets/moonvale.webp
+dist/assets/moonvale-small.webp
+
+Use case: stylized-concept. Asset: edge-to-edge editorial hero art for dotzuki,
+an open-source classic JRPG engine. A panoramic moonlit fantasy valley, original
+handcrafted 16-bit pixel art at the level of a gorgeous game title screen.
+Compose a wide landscape around 2.2:1. In the upper right, a large pale
+honey-apricot full moon with pixel craters low behind a distant lavender and
+indigo medieval castle on a sharp crag, spires and a few amber windows. Sweeping
+layered amethyst and periwinkle mountains, undulating violet pine forests and a
+glistening silvery serpentine river draw the eye into the valley. A little
+traveler with a vivid vermilion cape and satchel, seen from behind, stands on a
+right foreground cliff. Keep moon, castle and traveler all within the rightmost
+50% for a mobile crop. Left third intentionally quiet and spacious, mostly dark
+ink indigo sky and silhouettes, for website headline overlay. Mood: hopeful,
+contemplative adventure. A few precisely placed stars and slivers of stepped
+violet clouds, lively complementary warm and cool tones. Crisp beautifully
+art-directed, clearly visible square pixel clusters, clean stepped contours,
+selective texture and rich light, like a carefully pixelled 400x180 scene scaled
+up with nearest neighbor. Strong silhouettes and clear atmospheric depth. No
+words, watermarks, borders, UI or logo.
+
+Feature illustrations
+dist/assets/world-map.webp
+dist/assets/battle-blade.webp
+dist/assets/scene-book.webp
+
+Use case: stylized-concept. Generate one horizontal transparent PNG JRPG
+inventory sprite atlas. Wide 3:1 transparent canvas with three equally spaced
+separate independent objects, a single object centered and completely contained
+in each equal-width cell. Left: a small unfolded ivory paper overworld map with
+a folded concertina center and tan rolled-up corners; readable teal mountains,
+little evergreen trees, bright blue meandering river printed on it. Center: a
+single beautifully forged bright silver and cool blue steel sword angled from
+bottom-left hilt to upper-right tip, amber gold crossguard and wine-red leather
+grip, with one small ruby crystal accent at its side. Right: an open spell/script
+book in three-quarter perspective with a violet cover, warm ivory pages with a
+few short dark pixel marks, and a long pale lavender quill positioned diagonally
+on its right edge. High-craft nostalgic 16-bit pixel game inventory artwork,
+physically shaped iconic silhouettes, strict coherent 32–48 px sprite style
+enlarged with nearest-neighbor square pixels. Deliberate clean stair-stepped
+pixel clusters, rich flat ramp highlights, deep plum outlines, art direction
+consistent across all 3 icons. Strong silhouette shapes readable at 75px tall,
+visually comparable size, empty space separating all 3 sprites. True transparent
+background including between the objects, no ground or scenery, no drop shadow,
+no gradient glow, no text, no letters, no captions, no grid or UI, no frames,
+no additional items.
