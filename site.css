@@ -285,6 +285,19 @@ h2 { margin-top: .55rem; font-size: clamp(1.8rem, 2.65vw, 2.6rem); font-weight: 
 .language-switch button[aria-pressed="true"] { background: #c3a9fb; color: #211731; }
 .language-switch button:focus-visible { outline-offset: -2px; }
 .workbench { align-items: start; background: #171721; }
+.example-picker { grid-column: 1 / -1; padding: 1rem clamp(1rem, 2.1vw, 1.65rem); background: #211d2b; border-bottom: 1px solid #42384f; }
+.example-toolbar, .example-label, .example-options { display: flex; align-items: center; flex-wrap: wrap; }
+.example-toolbar { gap: .5rem 1.25rem; }
+.example-label { gap: .45rem; color: #ebdcff; font-size: .9rem; font-weight: 650; }
+.example-label .icon { width: 1rem; height: 1rem; color: #c3a2f4; }
+.example-options { gap: .4rem; }
+.example-options button { min-height: 2.45rem; padding: .35rem .8rem; border: 1px solid #51475d; border-radius: .35rem; background: #201d27; color: #d3cadf; font: inherit; font-size: .9rem; }
+.example-options button:hover { border-color: #b49bcf; }
+.example-options button[aria-pressed="true"] { border-color: #bd9fe6; background: #3a2f49; color: #f3e7ff; }
+.example-prompt { margin: .65rem 0 0; color: #dad2e4; font-size: .92rem; line-height: 1.65; }
+.example-prompt span { margin-right: .55rem; color: #bdacca; font-size: .875rem; }
+.example-prompt q { quotes: "「" "」"; }
+.playground-footnote { margin: .8rem 0 0; color: var(--muted); font-size: .875rem; line-height: 1.65; }
 .source-pane { background: #171721; }
 #story-form { padding: clamp(1rem, 2.1vw, 1.65rem); }
 #story-form label { display: grid; gap: .34rem; color: #cfc9db; font-size: .88rem; font-weight: 550; }
@@ -305,7 +318,7 @@ h2 { margin-top: .55rem; font-size: clamp(1.8rem, 2.65vw, 2.6rem); font-weight: 
 .story-branches fieldset:last-child legend { color: #94ccc0; }
 .story-branches label + label { margin-top: .55rem; }
 .story-run { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; margin-top: 1.15rem; }
-#run-story { min-height: 2.7rem; }
+#run-story, #download-scene { min-height: 2.7rem; }
 #run-story:disabled { opacity: .7; cursor: wait; }
 #draft-note, #game-status, #game-hint { color: var(--muted); font-size: .875rem; }
 #game-status[data-playing] { color: #a4d9bd; }
