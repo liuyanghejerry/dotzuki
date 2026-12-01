@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-c6c6d599.js";
+            window.path_to_searchindex_js = "../searchindex-fec0023f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -182,7 +182,7 @@
                     <main>
                         <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 38e455a39c8453a2c18a4283af7b343c5b586c6f）。
+<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 6d629f11fa1fa1cd91abbf324aaefddfa9db6517）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -234,6 +234,7 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 <tr><td><code>WasmRunner.fromPack(bytes, saveJson?)</code></td><td>从 <code>Uint8Array</code> 形式的 <code>.dzpk</code> 启动游戏，可同时恢复存档</td></tr>
 <tr><td><code>new WasmRunner(filesJson, saveJson?, language?)</code></td><td>从编辑器提供的 JSON 字符串启动，其中各文件的内容以 base64 编码</td></tr>
 <tr><td><code>advance(inputBitmask)</code></td><td>将游戏模拟和音频推进一帧</td></tr>
+<tr><td><code>story_prompt()</code>（v0.12.0 之后的开发版）</td><td>读取当前剧情提示的 JSON 字符串。对白包含 <code>text</code>，选择菜单包含 <code>choices</code> 和从零开始的 <code>selected</code> 索引。没有提示时返回 <code>undefined</code>。</td></tr>
 <tr><td><code>present(ctx, full)</code></td><td>将累计变化绘制到 2D 画布。画布尺寸改变或上下文恢复后传入 <code>true</code></td></tr>
 <tr><td><code>tick(inputBitmask)</code></td><td>推进一帧并返回完整的 RGBA 快照</td></tr>
 <tr><td><code>take_audio()</code></td><td>取出交错排列的 44.1 kHz 立体声 <code>f32</code> 采样</td></tr>

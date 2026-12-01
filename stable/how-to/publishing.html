@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-c6c6d599.js";
+            window.path_to_searchindex_js = "../searchindex-fec0023f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -234,6 +234,7 @@ the pack size. See the <a href="../reference/cli.html">CLI reference</a> for the
 <tr><td><code>WasmRunner.fromPack(bytes, saveJson?)</code></td><td>Boot a <code>.dzpk</code> from a <code>Uint8Array</code> and optionally restore a save</td></tr>
 <tr><td><code>new WasmRunner(filesJson, saveJson?, language?)</code></td><td>Boot from the editor’s JSON string of base64-encoded files</td></tr>
 <tr><td><code>advance(inputBitmask)</code></td><td>Advance the simulation and audio by one frame</td></tr>
+<tr><td><code>story_prompt()</code> (development builds after v0.12.0)</td><td>Read the visible dialogue as a JSON string with <code>text</code>, or a menu with <code>choices</code> and its zero-based <code>selected</code> index. Returns <code>undefined</code> when no prompt is open.</td></tr>
 <tr><td><code>present(ctx, full)</code></td><td>Paint accumulated changes to a 2D canvas. Pass <code>true</code> after a resize or context restoration</td></tr>
 <tr><td><code>tick(inputBitmask)</code></td><td>Advance one frame and return a complete RGBA snapshot</td></tr>
 <tr><td><code>take_audio()</code></td><td>Drain interleaved stereo <code>f32</code> samples at 44.1 kHz</td></tr>
