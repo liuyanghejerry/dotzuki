@@ -16,6 +16,7 @@
   <link rel="icon" type="image/png" href="./assets/dotzuki.png">
   <link rel="stylesheet" href="./site.css">
   <script defer src="./site.js"></script>
+  <script type="module" src="./play/story.js"></script>
 </head>
 <body id="top">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -47,7 +48,7 @@
       </a>
       <nav id="main-nav" class="main-nav" aria-label="主导航">
         <a href="#features">引擎特性</a>
-        <a href="#playground">脚本体验</a>
+        <a href="#playground">在线试玩</a>
         <a href="#start">快速开始</a>
         <a href="https://dotzuki.com/stable/index.zh-CN.html">开发文档</a>
       </nav>
@@ -74,7 +75,7 @@
           <h1 id="hero-title">把故事写成<br><em>像素冒险。</em></h1>
           <p class="hero-lead">用可视化编辑器绘制地图，用脚本编排剧情。<br class="wide-only">无需编写 Rust，即可打造自己的经典 JRPG。</p>
           <div class="hero-actions">
-            <a class="button primary" href="#start"><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg>开始创作</a>
+            <a class="button primary" href="#playground"><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg>在线创作试玩</a>
             <a class="button secondary" href="https://dotzuki.com/stable/index.zh-CN.html"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg>阅读文档</a>
           </div>
         </div>
@@ -126,54 +127,61 @@
     </section>
 
     <section id="playground" class="wrap section playground" aria-labelledby="playground-title">
-      <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span lang="en">SCRIPT PLAYGROUND</span></p>
-      <h2 id="playground-title">一段脚本，两条小径</h2>
-      <p class="section-intro">为旅人选一条路，看看同一份 <code>.scene</code> 脚本怎样讲出两段不同的对白。</p>
+      <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span lang="en">STORY PLAYGROUND</span></p>
+      <h2 id="playground-title">写一段可玩的剧情</h2>
+      <p class="section-intro">改写 Luna 在村口说的第一句话，再进游戏，亲自选一条路。</p>
       <div class="workbench">
         <div class="source-pane">
           <div class="pane-bar">
-            <span class="file-name"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>main.scene</span>
-            <button type="button" class="icon-button copy-button" data-copy="scene-source" aria-label="复制场景源码" hidden><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button>
+            <span class="preview-label"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>剧情编辑</span>
+            <div class="language-switch" role="group" aria-label="编辑与试玩语言">
+              <button type="button" data-lang="zh" aria-pressed="true">中文</button>
+              <button type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
+            </div>
           </div>
-          <pre class="editor-code" tabindex="0" aria-label="月见山谷的完整场景源码"><code id="scene-source"><b>game_scene</b> Main {
-  <b>@storylines</b> {
-    <b>@speaker</b>(<i>"Luna"</i>) {
-      <span data-line="intro"><b>@t</b>(<i lang="en">"Which path shall we take?"</i>, <i lang="zh-CN">"月亮升起来了，我们走哪条路？"</i>)</span>
-    }
-    <b>@choice</b> {
-      <b>@option</b>(<span data-line="tower"><b>@t</b>(<i lang="en">"Climb the tower"</i>, <i lang="zh-CN">"去望月塔"</i>)</span>) {
-        <b>@speaker</b>(<i>"Luna"</i>) {
-          <span data-line="tower-reply"><b>@t</b>(<i lang="en">"Listen! The tower bell is ringing."</i>, <i lang="zh-CN">"听！塔顶的钟声传过来了。"</i>)</span>
-        }
-      }
-      <b>@option</b>(<span data-line="river"><b>@t</b>(<i lang="en">"Follow the river"</i>, <i lang="zh-CN">"沿河出发"</i>)</span>) {
-        <b>@speaker</b>(<i>"Luna"</i>) {
-          <span data-line="river-reply"><b>@t</b>(<i lang="en">"Fireflies light our way."</i>, <i lang="zh-CN">"看，萤火虫照亮了整条河岸。"</i>)</span>
-        }
-      }
-    }
-  }
-}</code></pre>
+          <form id="story-form" autocomplete="off">
+            <label class="opening">Luna 的开场白
+              <textarea name="opening" rows="2" maxlength="160" required>天黑前，我们先去哪儿？</textarea>
+            </label>
+            <div class="story-branches">
+              <fieldset><legend>分支一</legend>
+                <label>选项<input name="firstChoice" value="去望月塔" maxlength="32" required></label>
+                <label>回应<textarea name="firstReply" rows="2" maxlength="160" required>听，塔顶的钟声传过来了。</textarea></label>
+              </fieldset>
+              <fieldset><legend>分支二</legend>
+                <label>选项<input name="secondChoice" value="沿河出发" maxlength="32" required></label>
+                <label>回应<textarea name="secondReply" rows="2" maxlength="160" required>跟紧我，河边的萤火虫快醒了。</textarea></label>
+              </fieldset>
+            </div>
+            <div class="story-run">
+              <button class="button primary" id="run-story" type="submit" disabled><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg><span>运行试玩</span></button>
+              <span id="draft-note" role="status"></span>
+            </div>
+            <p class="story-error" id="story-error" role="alert" hidden></p>
+            <noscript>请启用 JavaScript 后编辑和试玩剧情。</noscript>
+          </form>
+          <details class="scene-source">
+            <summary>查看 .scene 源码</summary>
+            <div class="code-toolbar"><span class="file-name">script.scene</span><button type="button" class="icon-button" data-copy="scene-source" aria-label="复制场景源码" hidden><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
+            <pre tabindex="0"><code id="scene-source"></code></pre>
+          </details>
         </div>
-        <div class="preview-pane">
+        <div class="preview-pane" id="game-preview">
           <div class="pane-bar">
-            <span class="preview-label"><svg class="icon" aria-hidden="true"><use href="#i-pad"/></svg>对话预览</span>
-            <div class="language-switch" role="group" aria-label="预览语言" hidden>
-              <button type="button" data-locale="zh-CN" aria-pressed="true">中文</button>
-              <button type="button" data-locale="en" aria-pressed="false" lang="en">EN</button>
-            </div>
+            <span class="preview-label"><svg class="icon" aria-hidden="true"><use href="#i-pad"/></svg>游戏画面</span>
+            <span id="game-status" role="status">待试玩</span>
           </div>
-          <div class="scene-screen">
-            <div class="dialog-box">
-              <span class="speaker">Luna</span>
-              <p id="dialogue" aria-live="polite" aria-atomic="true">月亮升起来了，我们走哪条路？</p>
-              <div class="scene-choices" hidden>
-                <button type="button" data-branch="tower">去望月塔</button>
-                <button type="button" data-branch="river">沿河出发</button>
-              </div>
-              <button type="button" class="replay" hidden><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span>重新选择</span></button>
-              <noscript><p>启用 JavaScript 后可以选择对话分支和预览语言。</p></noscript>
+          <div class="game-stage">
+            <div class="game-poster" id="game-poster">
+              <img src="./play/moonvale/village.png" width="320" height="240" alt="月见山谷的村口，两座木屋之间是 Luna 等候旅人的小路。" loading="lazy">
+              <span><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg>月见山谷 · 村口</span>
             </div>
+            <canvas id="game-screen" width="320" height="240" tabindex="0" aria-label="月见山谷。方向键移动或选择，回车确认。" hidden></canvas>
+          </div>
+          <div class="player-panel">
+            <p id="game-line" aria-live="polite" aria-atomic="true">运行试玩后，你写的对白会在这里出现。</p>
+            <div id="game-actions" aria-label="剧情操作"></div>
+            <p id="game-hint" hidden>点按钮推进剧情，或在游戏画面用方向键和回车操作。</p>
           </div>
         </div>
       </div>

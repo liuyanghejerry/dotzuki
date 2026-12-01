@@ -1,0 +1,12 @@
+Moonvale playground
+
+Map tiles and character sprites from Ninja Adventure by Pixel-boy and AAA.
+https://pixel-boy.itch.io/ninja-adventure-asset-pack
+CC0 1.0 Universal. See moonvale/CC0.txt.
+
+The WebAssembly player is built from dotzuki-runner-web in the dotzuki repository.
+https://github.com/liuyanghejerry/dotzuki
+See engine/dotzuki-MIT.txt.
+The embedded Fusion Pixel Font is copyright (c) 2022 TakWolf.
+https://github.com/TakWolf/fusion-pixel-font
+See engine/Fusion-Pixel-OFL.txt.

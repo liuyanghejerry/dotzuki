@@ -224,6 +224,17 @@ impl WasmRunner {
         SCREEN_H as u32
     }
 
+    /// Visible dialogue or choice menu as JSON for accessible player controls.
+    /// Returns `None` while the player is walking or no story prompt is open.
+    pub fn story_prompt(&self) -> Option<String> {
+        if let Some(text) = self.game.dialogue_text() {
+            return Some(serde_json::json!({ "text": text }).to_string());
+        }
+        self.game.choice_menu().map(|(options, selected)| {
+            serde_json::json!({ "choices": options, "selected": selected }).to_string()
+        })
+    }
+
     /// The current state as save JSON for the caller to persist
     /// (`localStorage`); `None` while the game is in a transient state that
     /// cannot round-trip (mid-scene, mid-warp, battle, shop).

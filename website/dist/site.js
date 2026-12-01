@@ -41,62 +41,6 @@ if ("IntersectionObserver" in window) {
   for (const link of links) sections.observe(document.querySelector(link.hash));
 }
 
-const editor = document.querySelector(".editor-code");
-const lines = new Map([...editor.querySelectorAll("[data-line]")].map((line) => [line.dataset.line, line]));
-const dialogue = document.getElementById("dialogue");
-const choices = document.querySelector(".scene-choices");
-const replay = document.querySelector(".replay");
-const languages = document.querySelector(".language-switch");
-const branchButtons = [...choices.querySelectorAll("[data-branch]")];
-let locale = "zh-CN";
-let branch = "";
-
-// The marked @t literals in the copyable DSL also supply the preview text.
-function lineText(key) {
-  return JSON.parse(lines.get(key).querySelector('[lang="' + locale + '"]').textContent);
-}
-
-function renderDialogue(revealLine = false) {
-  const key = branch ? branch + "-reply" : "intro";
-  dialogue.lang = locale;
-  dialogue.textContent = lineText(key);
-  choices.lang = locale;
-  choices.hidden = Boolean(branch);
-  replay.hidden = !branch;
-  replay.lang = locale;
-  replay.querySelector("span").textContent = locale === "en" ? "Choose again" : "重新选择";
-  for (const button of branchButtons) button.textContent = lineText(button.dataset.branch);
-  for (const button of languages.querySelectorAll("button")) {
-    button.setAttribute("aria-pressed", String(button.dataset.locale === locale));
-  }
-  for (const [name, line] of lines) line.classList.toggle("selected", name === key);
-  if (revealLine) {
-    const offset = lines.get(key).getBoundingClientRect().top - editor.getBoundingClientRect().top;
-    editor.scrollTop += offset - editor.clientHeight / 2;
-  }
-}
-
-for (const button of branchButtons) {
-  button.addEventListener("click", () => {
-    branch = button.dataset.branch;
-    renderDialogue(true);
-    replay.focus({ preventScroll: true });
-  });
-}
-replay.addEventListener("click", () => {
-  branch = "";
-  renderDialogue(true);
-  branchButtons[0].focus({ preventScroll: true });
-});
-for (const button of languages.querySelectorAll("button")) {
-  button.addEventListener("click", () => {
-    locale = button.dataset.locale;
-    renderDialogue();
-  });
-}
-languages.hidden = false;
-renderDialogue();
-
 const notice = document.getElementById("notice");
 let noticeTimer;
 

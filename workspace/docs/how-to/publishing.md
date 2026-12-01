@@ -62,6 +62,7 @@ For a custom player page, use the generated `index.html` as a working example.
 | `WasmRunner.fromPack(bytes, saveJson?)` | Boot a `.dzpk` from a `Uint8Array` and optionally restore a save |
 | `new WasmRunner(filesJson, saveJson?, language?)` | Boot from the editor's JSON string of base64-encoded files |
 | `advance(inputBitmask)` | Advance the simulation and audio by one frame |
+| `story_prompt()` (development builds after v0.12.0) | Read the visible dialogue as a JSON string with `text`, or a menu with `choices` and its zero-based `selected` index. Returns `undefined` when no prompt is open. |
 | `present(ctx, full)` | Paint accumulated changes to a 2D canvas. Pass `true` after a resize or context restoration |
 | `tick(inputBitmask)` | Advance one frame and return a complete RGBA snapshot |
 | `take_audio()` | Drain interleaved stereo `f32` samples at 44.1 kHz |

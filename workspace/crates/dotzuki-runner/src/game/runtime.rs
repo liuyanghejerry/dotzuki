@@ -1522,8 +1522,13 @@ impl RunnerGame {
 
     /// The choice options currently on screen, if a choice menu is open.
     pub fn choice_options(&self) -> Option<&[String]> {
+        self.choice_menu().map(|(options, _)| options)
+    }
+
+    /// Options and highlighted index together for accessible player controls.
+    pub fn choice_menu(&self) -> Option<(&[String], usize)> {
         match &self.mode {
-            Mode::Choice(state) => Some(&state.options),
+            Mode::Choice(state) => Some((&state.options, state.cursor)),
             _ => None,
         }
     }
