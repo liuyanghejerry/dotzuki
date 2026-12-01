@@ -1,6 +1,6 @@
 # 发布与升级游戏
 
-> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 38e455a39c8453a2c18a4283af7b343c5b586c6f）。
+> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 6d629f11fa1fa1cd91abbf324aaefddfa9db6517）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
@@ -61,6 +61,7 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 | `WasmRunner.fromPack(bytes, saveJson?)` | 从 `Uint8Array` 形式的 `.dzpk` 启动游戏，可同时恢复存档 |
 | `new WasmRunner(filesJson, saveJson?, language?)` | 从编辑器提供的 JSON 字符串启动，其中各文件的内容以 base64 编码 |
 | `advance(inputBitmask)` | 将游戏模拟和音频推进一帧 |
+| `story_prompt()`（v0.12.0 之后的开发版） | 读取当前剧情提示的 JSON 字符串。对白包含 `text`，选择菜单包含 `choices` 和从零开始的 `selected` 索引。没有提示时返回 `undefined`。 |
 | `present(ctx, full)` | 将累计变化绘制到 2D 画布。画布尺寸改变或上下文恢复后传入 `true` |
 | `tick(inputBitmask)` | 推进一帧并返回完整的 RGBA 快照 |
 | `take_audio()` | 取出交错排列的 44.1 kHz 立体声 `f32` 采样 |

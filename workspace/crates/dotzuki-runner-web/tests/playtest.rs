@@ -114,6 +114,43 @@ fn boots_fixture_ticks_and_round_trips_save() {
         .expect("boot with corrupt save should fall through");
 }
 
+#[test]
+fn story_prompt_follows_the_runners_text_and_selected_branch() {
+    let mut files = fixture_files();
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        BASE64.encode(
+            r#"game_scene Town {
+    @storyline("arrive") {
+        @trigger(map = "Town", on_enter = true)
+        @speaker("Luna") { "Ready?" }
+        @choice {
+            @option("Tower") { @speaker("Luna") { "Up the stairs." } }
+            @option("River") { @speaker("Luna") { "To the bridge." } }
+        }
+    }
+}"#,
+        ),
+    );
+    let mut runner = WasmRunner::new(&serde_json::to_string(&files).unwrap(), None, None).unwrap();
+    let prompt = |r: &WasmRunner| -> serde_json::Value {
+        serde_json::from_str(&r.story_prompt().expect("visible story prompt")).unwrap()
+    };
+    assert_eq!(prompt(&runner)["text"], "Luna: Ready?");
+    runner.advance(1);
+    assert_eq!(
+        prompt(&runner),
+        serde_json::json!({"choices": ["Tower", "River"], "selected": 0})
+    );
+    runner.advance(128);
+    assert_eq!(prompt(&runner)["selected"], 1);
+    runner.advance(1);
+    assert_eq!(prompt(&runner)["text"], "Luna: To the bridge.");
+    runner.advance(0);
+    runner.advance(1);
+    assert_eq!(runner.story_prompt(), None);
+}
+
 /// A minimal music track (dotzuki-audio `TrackDef` JSON), same as
 /// `dotzuki-runner/tests/audio.rs`.
 const THEME_JSON: &str = r#"{
