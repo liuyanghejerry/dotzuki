@@ -14,9 +14,9 @@
   <meta property="og:locale" content="zh_CN">
   <title>dotzuki · 开源 JRPG 游戏引擎</title>
   <link rel="icon" type="image/png" href="./assets/dotzuki.png">
-  <link rel="stylesheet" href="./site.css?v=2">
+  <link rel="stylesheet" href="./site.css?v=3">
   <script defer src="./site.js?v=2"></script>
-  <script type="module" src="./play/story.js"></script>
+  <script type="module" src="./play/story.js?v=3"></script>
 </head>
 <body id="top">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -129,8 +129,15 @@
     <section id="playground" class="wrap section playground" aria-labelledby="playground-title">
       <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span lang="en">STORY PLAYGROUND</span></p>
       <h2 id="playground-title">写一段可玩的剧情</h2>
-      <p class="section-intro">改写 Luna 在村口说的第一句话，再进游戏，亲自选一条路。</p>
+      <p class="section-intro">选一段 AI 预生成的剧情，改写 Luna 的台词，再到月见山谷亲自走一条分支。</p>
       <div class="workbench">
+        <div class="example-picker" id="example-picker" hidden>
+          <div class="example-toolbar">
+            <span class="example-label" id="examples-label"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>AI 剧情示例</span>
+            <div class="example-options" id="story-examples" role="group" aria-labelledby="examples-label"></div>
+          </div>
+          <p class="example-prompt"><span>创作提示</span><q id="example-prompt" aria-live="polite"></q></p>
+        </div>
         <div class="source-pane">
           <div class="pane-bar">
             <span class="preview-label"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>剧情编辑</span>
@@ -155,6 +162,7 @@
             </div>
             <div class="story-run">
               <button class="button primary" id="run-story" type="submit" disabled><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg><span>运行试玩</span></button>
+              <button class="button secondary" id="download-scene" type="button" disabled>下载 .scene</button>
               <span id="draft-note" role="status"></span>
             </div>
             <p class="story-error" id="story-error" role="alert" hidden></p>
@@ -185,6 +193,7 @@
           </div>
         </div>
       </div>
+      <p class="playground-footnote">把下载的 .scene 带回自己的项目，接着写。云端编辑器的实时 AI 续写暂未开放。</p>
     </section>
 
     <section id="start" class="wrap section start" aria-labelledby="start-title">

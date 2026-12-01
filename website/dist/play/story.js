@@ -1,9 +1,13 @@
 import { playScene, sceneSource } from "./project.js";
+import { storyExamples } from "./examples.js";
 
 const form = document.getElementById("story-form");
 const fields = [...form.querySelectorAll("input, textarea")];
 const languageButtons = document.querySelectorAll("[data-lang]");
+const exampleOptions = document.getElementById("story-examples");
+const examplePrompt = document.getElementById("example-prompt");
 const run = document.getElementById("run-story");
+const download = document.getElementById("download-scene");
 const runLabel = run.querySelector("span");
 const note = document.getElementById("draft-note");
 const error = document.getElementById("story-error");
@@ -15,17 +19,11 @@ const preview = document.getElementById("game-preview");
 const line = document.getElementById("game-line");
 const actions = document.getElementById("game-actions");
 const hint = document.getElementById("game-hint");
-const storageKey = "dotzuki:moonvale:draft:1";
-const draft = {
-  zh: Object.fromEntries(fields.map(field => [field.name, field.defaultValue])),
-  en: {
-    opening: "Where should we go before dark?",
-    firstChoice: "Climb the tower",
-    firstReply: "Listen! The bell is ringing at the top.",
-    secondChoice: "Follow the river",
-    secondReply: "Stay close. The fireflies are waking up.",
-  },
-};
+const examples = storyExamples(Object.fromEntries(fields.map(field => [field.name, field.defaultValue])));
+const drafts = Object.fromEntries(Object.entries(examples).map(([id, example]) =>
+  [id, { zh: { ...example.zh }, en: { ...example.en } }]));
+const storageKey = "dotzuki:moonvale:drafts:2";
+let selected = "crossroads";
 let language = "zh";
 let lastRun = "";
 let lastPrompt;
@@ -35,23 +33,35 @@ let frame = 0;
 let onScreen = true;
 const held = new Set();
 
+function restoreDraft(id, saved) {
+  for (const lang of ["zh", "en"]) {
+    for (const field of fields) {
+      const value = saved?.[lang]?.[field.name];
+      if (typeof value === "string") drafts[id][lang][field.name] = value.slice(0, field.maxLength);
+    }
+  }
+}
+
 try {
   const saved = JSON.parse(localStorage.getItem(storageKey));
-  if (saved) {
-    for (const lang of ["zh", "en"]) {
-      for (const field of fields) {
-        const value = saved[lang]?.[field.name];
-        if (typeof value === "string") draft[lang][field.name] = value.slice(0, field.maxLength);
-      }
-    }
+  if (saved?.drafts) {
+    for (const id of Object.keys(examples)) restoreDraft(id, saved.drafts[id]);
+    if (Object.hasOwn(examples, saved.selected)) selected = saved.selected;
     language = saved.language === "en" ? "en" : "zh";
     note.textContent = "已恢复本机草稿";
+  } else {
+    const previous = JSON.parse(localStorage.getItem("dotzuki:moonvale:draft:1"));
+    if (previous) {
+      restoreDraft(selected, previous);
+      language = previous.language === "en" ? "en" : "zh";
+      note.textContent = "已恢复本机草稿";
+    }
   }
 } catch { /* The editor also works without persistent storage. */ }
 
 function saveDraft() {
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ ...draft, language }));
+    localStorage.setItem(storageKey, JSON.stringify({ drafts, selected, language }));
     note.textContent = "草稿已存到本机";
   } catch {
     note.textContent = "草稿保留在当前页面";
@@ -60,18 +70,23 @@ function saveDraft() {
 
 function updateEditor() {
   for (const field of fields) {
-    field.value = draft[language][field.name];
+    field.value = drafts[selected][language][field.name];
     field.lang = language;
     field.setCustomValidity("");
   }
   for (const button of languageButtons) {
     button.setAttribute("aria-pressed", String(button.dataset.lang === language));
   }
+  for (const button of exampleOptions.children) {
+    button.setAttribute("aria-pressed", String(button.dataset.example === selected));
+  }
+  examplePrompt.textContent = examples[selected].prompt;
+  error.hidden = true;
   updateSource();
 }
 
 function updateSource() {
-  source.textContent = sceneSource(draft);
+  source.textContent = sceneSource(drafts[selected]);
   if (runner && !run.disabled) {
     status.textContent = lastRun === language + source.textContent ? "试玩中" : "有修改待试玩";
   }
@@ -81,11 +96,23 @@ form.addEventListener("input", (event) => {
   const field = event.target;
   if (!fields.includes(field)) return;
   field.setCustomValidity("");
-  draft[language][field.name] = field.value;
+  drafts[selected][language][field.name] = field.value;
   error.hidden = true;
   saveDraft();
   updateSource();
 });
+for (const [id, example] of Object.entries(examples)) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.example = id;
+  button.textContent = example.title;
+  button.addEventListener("click", () => {
+    selected = id;
+    updateEditor();
+    saveDraft();
+  });
+  exampleOptions.append(button);
+}
 for (const button of languageButtons) {
   button.addEventListener("click", () => {
     language = button.dataset.lang;
@@ -239,17 +266,37 @@ canvas.addEventListener("pointerup", (event) => {
     (event.clientY - rect.top) * canvas.height / rect.height);
 });
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (run.disabled) return;
-  for (const field of fields) {
-    if (!field.value.trim()) {
-      field.setCustomValidity("请写一段文字再试玩。");
+function validDraft() {
+  for (const lang of [language, language === "en" ? "zh" : "en"]) {
+    const field = fields.find(input => !drafts[selected][lang][input.name].trim());
+    if (field) {
+      language = lang;
+      updateEditor();
+      field.setCustomValidity("请补全这段文字。");
       field.reportValidity();
-      return;
+      return false;
     }
   }
-  const script = sceneSource(draft);
+  return true;
+}
+
+download.addEventListener("click", () => {
+  if (!validDraft()) return;
+  const file = new Blob([sceneSource(drafts[selected])], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "moonvale-" + selected + ".scene";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (run.disabled || !validDraft()) return;
+  const script = sceneSource(drafts[selected]);
   const lang = language;
   run.disabled = true;
   runLabel.textContent = "载入中…";
@@ -286,4 +333,6 @@ form.addEventListener("submit", async (event) => {
 });
 
 updateEditor();
+document.getElementById("example-picker").hidden = false;
 run.disabled = false;
+download.disabled = false;
