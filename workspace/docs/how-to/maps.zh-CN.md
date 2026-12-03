@@ -1,6 +1,6 @@
 # 地图
 
-> 本文是 `how-to/maps.md` 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+> 本文是 `how-to/maps.md` 的中文翻译，同步至 v0.12.0 及后续开发版（源文档 commit dc4f8ec1b39a471731120f32a1d4353476be906f）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 如何定义地图：Tiled JSON、tileset、`objects.json` 伴生文件、海拔与 encounters。
@@ -8,7 +8,7 @@
 > - **Audience**: game authors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.12.0 及开发提交 c34bf5f
 
 开始前，请先阅读[项目清单](../reference/project-manifest.md)——它定义了地图目录以及
 这些文件所接入的运行器契约。
@@ -22,6 +22,10 @@
 `signs: [{x,y,text}]`（面向告示牌 tile 并按 A，以分页对话的形式读出其文本），以及一
 个可选的 `encounters` 块（见下文）（旧版 `map.json` 作为后备读取）。走上 warp tile
 （传送点）会淡出切换到目标地图。
+
+v0.12.0 之后的开发版支持为地图 NPC 指定 PNG 精灵表。在 `sprite` 中填写相对于
+`gfxRoot` 的路径，如 `overworld/npcs/luna.png`。每帧为 24 × 32 像素，第一列是站立姿势。
+四行依次面向下、上、左、右。一直保持同一朝向的角色可以只提供一行。
 
 ### 再次进入地图与编辑地图
 
