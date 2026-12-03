@@ -1,15 +1,83 @@
-//! The same flex list is used by the pause menu, shops and battle menus.
-use super::{DIALOG_AREA, SCREEN_W};
-use dotzuki_engine::menu::MenuConfig;
+//! Layout and cursor rendering shared by story, battle, shop and pause menus.
+use super::{DIALOG_AREA, SCREEN_H, SCREEN_W};
 use dotzuki_engine::render::{DirtyRegion, FrameBuffer, Rgba, TileRect, Ui};
 use dotzuki_renderer::embedded_font;
-use dotzuki_ui::widgets::{draw_flex_menu, FlexMenuState};
-use dotzuki_ui::FrameBufferPainter;
+use dotzuki_ui::{widgets::wrap_lines, FrameBufferPainter};
+use std::borrow::Cow;
 
+#[derive(Clone, Copy)]
 pub(crate) enum Placement {
     Corner,
     CornerWithPrompt,
     AboveDialogue,
+}
+
+const TILE: u32 = 8;
+// Two tiles leave a real gutter between the pointer and the first glyph.
+const LABEL_COLUMN: u32 = 2;
+const ROW_STEP: u32 = 2;
+pub(super) const fn box_height(lines: u32) -> u32 {
+    lines * ROW_STEP + 1
+}
+
+pub(super) struct ListLayout<'a> {
+    pub area: TileRect,
+    lines: Cow<'a, [String]>,
+    first: usize,
+    visible: usize,
+    selected: usize,
+}
+
+impl<'a> ListLayout<'a> {
+    pub fn new(items: &'a [String], cursor: usize, placement: Placement) -> Self {
+        let cols = SCREEN_W as u32 / TILE;
+        let padding = 2 + LABEL_COLUMN;
+        let widest = items
+            .iter()
+            .map(|s| embedded_font::measure_text(s))
+            .max()
+            .unwrap_or(0);
+        let width = (widest.div_ceil(TILE) + padding).clamp(8, cols);
+        let budget = (width - padding) * TILE;
+        let mut lines = Cow::Borrowed(items);
+        let cursor = cursor.min(items.len().saturating_sub(1));
+        let mut selected = cursor;
+        let mut selected_len = 1;
+        if widest > budget || items.iter().any(|s| s.contains('\n')) {
+            let mut wrapped = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                let start = wrapped.len();
+                wrapped.extend(wrap_lines(item, budget as usize, usize::MAX));
+                if index == cursor {
+                    selected = start;
+                    selected_len = wrapped.len() - start;
+                }
+            }
+            lines = Cow::Owned(wrapped);
+        }
+        let available = match placement {
+            Placement::Corner => SCREEN_H as u32 / TILE - 1,
+            Placement::CornerWithPrompt => DIALOG_AREA.ty - 1,
+            Placement::AboveDialogue => DIALOG_AREA.ty,
+        };
+        let visible = lines.len().min(((available - 1) / ROW_STEP) as usize);
+        let first = (selected + selected_len)
+            .saturating_sub(visible)
+            .min(selected);
+        let height = box_height(visible as u32);
+        let top = if matches!(placement, Placement::AboveDialogue) {
+            DIALOG_AREA.ty - height
+        } else {
+            1
+        };
+        Self {
+            area: TileRect::new(cols - width, top, width, height),
+            lines,
+            first,
+            visible,
+            selected,
+        }
+    }
 }
 
 /// Pixels underneath the cursor. Restoring them preserves labels in any font.
@@ -27,7 +95,7 @@ impl ListCursor {
         if row >= self.rows || row >= fb.height as usize / 8 {
             return;
         }
-        let y = self.top + row as u32 * 8;
+        let y = self.top + row as u32 * ROW_STEP * TILE;
         // The renderer's ▶ glyph occupies eight columns, offset one pixel down.
         self.area = DirtyRegion::new(self.x as i32, y as i32, 8, 9).clipped(fb.width, fb.height);
         fb.copy_region(self.area, &mut self.under);
@@ -59,50 +127,81 @@ pub(crate) fn draw_list(
     placement: Placement,
     retain: bool,
 ) -> Option<ListCursor> {
-    let n = items.len() as u32;
-    if n == 0 {
+    if items.is_empty() {
         return None;
     }
-    let max_len = items.iter().map(|s| s.chars().count()).max().unwrap_or(1) as u32;
-    let (min_w, ty) = match placement {
-        Placement::AboveDialogue => (10, DIALOG_AREA.ty.saturating_sub(n + 2)),
-        _ => (8, 1),
-    };
-    let w = (max_len + 4).clamp(min_w, 24);
-    let tx = SCREEN_W as u32 / 8 - w;
-    let config = MenuConfig::new(
-        TileRect::new(tx, ty, w, n + 2),
-        None,
-        TileRect::new(tx + 1, ty + 1, w - 2, n),
-        Default::default(),
-    );
-    // A later textbox can cover a long shop/target list. Let the full painter
-    // preserve that layering whenever a cursor could reach the prompt.
-    let capture = retain
-        && !(matches!(placement, Placement::CornerWithPrompt)
-            && (ty + 1 + n) * 8 + 1 > DIALOG_AREA.ty * 8);
-    let state = FlexMenuState {
-        cursor: if capture { usize::MAX } else { cursor },
-        scroll_offset: 0,
-    };
+    let layout = ListLayout::new(items, cursor, placement);
+    // Scrolling or wrapping can move multiple labels when the selection changes.
+    let capture =
+        retain && layout.visible == items.len() && matches!(layout.lines, Cow::Borrowed(_));
     let mut painter = FrameBufferPainter::new(fb);
-    draw_flex_menu(
-        items,
-        &[config],
-        &state,
-        items.len(),
-        &mut Ui::new(&mut painter),
-    );
+    Ui::new(&mut painter).text_box(layout.area, Rgba::INK_BLACK, true, |frame| {
+        for (row, label) in layout
+            .lines
+            .iter()
+            .skip(layout.first)
+            .take(layout.visible)
+            .enumerate()
+        {
+            let y = row as u32 * ROW_STEP;
+            frame.label(LABEL_COLUMN, y, label, Rgba::INK_BLACK);
+            if !capture && layout.first + row == layout.selected {
+                frame.cursor_at(0, y, Rgba::INK_BLACK);
+            }
+        }
+    });
     if !capture {
         return None;
     }
     let mut image = ListCursor {
-        x: (tx + 1) * 8,
-        top: (ty + 1) * 8,
+        x: (layout.area.tx + 1) * TILE,
+        top: (layout.area.ty + 1) * TILE,
         rows: items.len(),
         under: [0; 8 * 9 * 4],
         area: DirtyRegion::empty(),
     };
     image.paint(fb, cursor);
     Some(image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dotzuki_engine::render_config::RenderConfig;
+
+    #[test]
+    fn chinese_choices_keep_the_cursor_and_both_labels_in_separate_pixels() {
+        let options = vec!["拆开信封".to_owned(), "给明天回信".to_owned()];
+        let placement = Placement::AboveDialogue;
+        let area = ListLayout::new(&options, 0, placement).area;
+        let mut frame = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+        let mut cursor = draw_list(&mut frame, &options, 0, placement, true).unwrap();
+        let x = (area.tx + 1) * TILE;
+        let y = (area.ty + 1) * TILE;
+        let label_x = x + LABEL_COLUMN * TILE;
+        let before = frame.data.clone();
+        let has_ink = |x0: u32, x1: u32, y0: u32, y1: u32| {
+            (y0..y1).any(|py| (x0..x1).any(|px| frame.get_pixel(px, py) == Some(Rgba::INK_BLACK)))
+        };
+        assert!(has_ink(x, x + 8, y, y + 10));
+        assert!(!has_ink(x + 8, label_x, y, y + 26));
+        assert!(has_ink(label_x, label_x + 50, y, y + 11));
+        assert!(!has_ink(label_x, label_x + 50, y + 12, y + 16));
+        assert!(has_ink(label_x, label_x + 50, y + 16, y + 28));
+        cursor.move_to(&mut frame, 1);
+        for row in y..y + 28 {
+            let from = ((row * frame.width + label_x) * 4) as usize;
+            let to = ((row * frame.width + 320) * 4) as usize;
+            assert_eq!(frame.data[from..to], before[from..to]);
+        }
+    }
+
+    #[test]
+    fn wrapped_choices_keep_the_selected_option_inside_the_viewport() {
+        let options = vec!["长".repeat(32); 18];
+        let layout = ListLayout::new(&options, 17, Placement::AboveDialogue);
+        assert!(layout.lines.len() > options.len());
+        assert!((layout.first..layout.first + layout.visible).contains(&layout.selected));
+        assert_eq!(layout.area.ty + layout.area.th, DIALOG_AREA.ty);
+    }
 }

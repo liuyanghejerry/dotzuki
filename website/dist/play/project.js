@@ -1,4 +1,4 @@
-const map = "data/maps/Moonvale";
+import { avatars, loadMaps, luna, paintedMap, roomObjects, tracks } from "./world.js";
 const utf8 = new TextEncoder();
 
 function base64(bytes) {
@@ -11,12 +11,12 @@ function textFile(text) {
   return base64(utf8.encode(text));
 }
 
-export function sceneSource(draft) {
+export function sceneSource(draft, { village = false, encounter = "" } = {}) {
+  const opening = village ? "" : '    @trigger(map = "Moonvale", on_enter = true)\n';
   const line = (name) => "@t(" + JSON.stringify(draft.en[name]) + ", " + JSON.stringify(draft.zh[name]) + ")";
   return `game_scene Moonvale {
   @storyline("village_paths") {
-    @trigger(map = "Moonvale", on_enter = true)
-    @speaker("Luna") {
+${opening}    @speaker("Luna") {
       ${line("opening")}
     }
     @choice {
@@ -31,7 +31,7 @@ export function sceneSource(draft) {
         }
       }
     }
-  }
+  }${encounter ? "\n" + encounter : ""}
 }`;
 }
 
@@ -42,7 +42,7 @@ async function getAsset(path) {
 }
 
 async function loadEngine() {
-  const [engine, bytes] = await Promise.all([import("./engine/dotzuki.js"), getAsset("./engine/dotzuki_bg.wasm.gz")]);
+  const [engine, bytes] = await Promise.all([import("./engine/dotzuki.js?v=4"), getAsset("./engine/dotzuki_bg.wasm.gz?v=4")]);
   // Some static hosts already decode the gzip response during transfer.
   let module = bytes;
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
@@ -53,35 +53,61 @@ async function loadEngine() {
   return engine.WasmRunner;
 }
 
+const decode = bytes => new TextDecoder().decode(bytes);
+const jsonFile = obj => textFile(JSON.stringify(obj));
 async function loadProject() {
-  const assets = [
-    [map + "/map.tmx.json", "map.tmx.json"],
-    [map + "/tileset.png", "tileset.png"],
-    ["gfx/overworld/player/sheet.png", "traveler.png"],
+  const entries = [
+    ["tileset", "./moonvale/tileset.png"],
+    ["luna", "./moonvale/luna.png"], ["mossling", "./moonvale/mossling.png"],
+    ...Object.keys(avatars).map(id => [id, "./moonvale/" + id + ".png"]),
+    ...Object.keys(tracks).map(id => ["data/audio/music/" + id + ".json", "./music/" + id + ".json"]),
   ];
-  const entries = await Promise.all(assets.map(async ([path, name]) =>
-    [path, base64(await getAsset("./moonvale/" + name))]));
-  return {
-    ...Object.fromEntries(entries),
-    ".dotzuki-editor.json": textFile(JSON.stringify({
-      name: "Moonvale", dataRoot: "data", gfxRoot: "gfx", game: { entryMap: "Moonvale" },
-      activities: [
-        { id: "maps", type: "map", config: { mapsDir: "maps" } },
-        { id: "scripts", type: "script", config: { scriptsDir: "maps" } },
-      ],
-    })),
-    [map + "/objects.json"]: textFile(JSON.stringify({
-      npcs: [{ id: 1, name: "Luna", x: 13, y: 9, facing: "down", talk: "village_paths" }],
-    })),
-  };
+  const [imagesAndMusic, maps, encounter, script] = await Promise.all([
+    Promise.all(entries.map(async ([key, path]) => [key, base64(await getAsset(path))])),
+    loadMaps(), getAsset("./battle/encounter.json"), getAsset("./battle/sparring.scene"),
+  ]);
+  return { assets: Object.fromEntries(imagesAndMusic), maps, battle: JSON.parse(decode(encounter)), encounter: decode(script) };
 }
 
 let resources;
-export async function playScene(source, language) {
-  resources ??= Promise.all([loadEngine(), loadProject()]).catch((error) => {
+export async function playScene(draft, language, world, { explore = false, startMap = "Moonvale" } = {}) {
+  resources ??= Promise.all([loadEngine(), loadProject()]).catch(error => {
     resources = undefined;
     throw error;
   });
-  const [WasmRunner, files] = await resources;
-  return new WasmRunner(JSON.stringify({ ...files, [map + "/script.scene"]: textFile(source) }), undefined, language);
+  const [WasmRunner, { assets, maps, battle, encounter }] = await resources;
+  const objects = roomObjects(world);
+  const files = {
+    ".dotzuki-editor.json": jsonFile({
+      name: "Moonvale", dataRoot: "data", gfxRoot: "gfx", game: { entryMap: startMap },
+      battle: battle.battle,
+      activities: [
+        { id: "maps", type: "map", config: { mapsDir: "maps" } },
+        { id: "scripts", type: "script", config: { scriptsDir: "maps" } },
+        { id: "data", type: "data", config: { tables: battle.tables } },
+      ],
+    }),
+    "gfx/overworld/player/sheet.png": assets[world.avatar],
+    "gfx/overworld/npcs/luna.png": assets.luna,
+    "gfx/overworld/npcs/mossling.png": assets.mossling,
+    "data/maps/Moonvale/script.scene": textFile(sceneSource(draft, { village: true, encounter })),
+  };
+  for (const [id, map] of Object.entries(maps)) {
+    const path = "data/maps/" + id + "/";
+    files[path + "tileset.png"] = assets.tileset;
+    files[path + "map.tmx.json"] = jsonFile(paintedMap(map, id, world));
+    files[path + "objects.json"] = jsonFile(objects[id]);
+  }
+  for (const [path, record] of Object.entries(battle.records)) {
+    const name = record.id === "wayfarer"
+      ? avatars[world.avatar][language === "en" ? "en" : "name"] : record.name[language];
+    files[path] = jsonFile({ ...record, name });
+  }
+  for (const id of Object.keys(tracks)) {
+    const path = "data/audio/music/" + id + ".json";
+    files[path] = assets[path];
+  }
+  const game = new WasmRunner(JSON.stringify(files), undefined, language);
+  if (!explore) game.interact_at(...luna);
+  return game;
 }

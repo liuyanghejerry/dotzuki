@@ -175,6 +175,29 @@ fn town_main_storyline_autoplays_on_boot() {
     assert!(game.dialogue_text().is_none());
 }
 
+#[test]
+fn a_map_without_an_opening_accepts_navigation_and_adjacent_talk() {
+    let (tmp, _) = boot("free-exploration");
+    let root = tmp.path().join("demo");
+    fs::remove_file(root.join("data/maps/Town/script.scene")).unwrap();
+    let mut game = RunnerGame::new(
+        LoadedProject::load(&root).unwrap(),
+        RunnerOptions::default(),
+    )
+    .unwrap();
+
+    assert!(game.dialogue_text().is_none());
+    assert!(!game.interact_at(2000, -1000));
+    assert!(!game.walk_to_tile(-1, -1));
+    assert!(game.walk_to_tile(1, 1));
+    idle(&mut game, 45);
+    assert_eq!(game.player_tile(), (1, 1));
+    assert!(game.interact_at(2, 1));
+    assert!(game.dialogue_text().unwrap().contains("Welcome to Town"));
+    assert!(!game.walk_to_tile(0, 1));
+    assert!(!game.interact_at(2, 1));
+}
+
 // ── (c) walking onto the warp tile switches maps ────────────────────────────
 
 #[test]
@@ -574,7 +597,7 @@ fn retained_frames_match_complete_frames_and_bound_every_change() {
     assert!(!check(&mut game).present);
     frame(&mut game, GbButton::Down.bit_mask());
     let cursor = check(&mut game);
-    assert!(cursor.present && cursor.width == 8 && cursor.height <= 17);
+    assert!(cursor.present && cursor.width == 8 && cursor.height <= 25);
     frame(&mut game, GbButton::B.bit_mask());
     assert_eq!(check(&mut game), opened);
     fs::write(

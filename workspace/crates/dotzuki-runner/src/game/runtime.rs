@@ -14,16 +14,7 @@ impl RunnerGame {
         } else {
             opts.lang
         };
-        let gfx_rel = project.gfx_root_rel();
-        let player_sprite = {
-            let rel = join_path(&gfx_rel, "overworld/player/sheet.png");
-            match project.files().read_bytes(&rel) {
-                Ok(bytes) => decode_walk_sheet(&bytes, &rel, 24, 32)
-                    .map_err(|e| log::warn!("player sprite {rel}: {e}"))
-                    .ok(),
-                Err(_) => None,
-            }
-        };
+        let player_sprite = load_walk_sheet(&project, "overworld/player/sheet.png");
 
         let mut camera = Camera::new(SCREEN_W as f32, SCREEN_H as f32);
         camera.smooth_factor = 0.0; // locked to the player
@@ -66,6 +57,7 @@ impl RunnerGame {
             pending_destination: None,
             navigation_failure: None,
             player_sprite,
+            npc_sprites: HashMap::new(),
             flags: Rc::default(),
             lang,
             mode: Mode::Idle,
@@ -127,8 +119,21 @@ impl RunnerGame {
         };
         game.boot_map(&map_id)
             .with_context(|| format!("failed to load entry map '{map_id}'"))?;
+        game.mode = Mode::Overworld;
         game.dispatch_opening();
         Ok(game)
+    }
+
+    fn install_map(&mut self, map: RuntimeMap) {
+        self.npc_sprites.clear();
+        for npc in &map.objects().npcs {
+            if !npc.sprite.is_empty() && !self.npc_sprites.contains_key(&npc.sprite) {
+                if let Some(sheet) = load_walk_sheet(&self.project, &npc.sprite) {
+                    self.npc_sprites.insert(npc.sprite.clone(), sheet);
+                }
+            }
+        }
+        self.map = Some(map);
     }
 
     /// Load `map_id` as the first map, spawning at its centre.
@@ -144,7 +149,7 @@ impl RunnerGame {
         ));
         self.actor = OverworldActor::new(spawn.0, spawn.1, tile);
         self.retained.invalidate();
-        self.map = Some(map);
+        self.install_map(map);
         self.center_camera();
         self.camera.update(0.0);
         log::info!("loaded map {map_id} @ ({},{})", spawn.0, spawn.1);
@@ -189,7 +194,7 @@ impl RunnerGame {
         ));
         log::info!("loaded map {} @ {spawn:?} on level {level}", map.id());
         self.retained.invalidate();
-        self.map = Some(map);
+        self.install_map(map);
         self.actor.place(spawn.0, spawn.1, facing);
         self.actor.set_elevation(level);
         self.center_camera();
@@ -868,7 +873,7 @@ impl RunnerGame {
                     new_map.pixel_height() as f32,
                 ));
                 self.retained.invalidate();
-                self.map = Some(new_map);
+                self.install_map(new_map);
                 self.center_camera();
                 self.camera.update(0.0);
                 log::info!("hot-reload: reloaded map '{map_id}'");
@@ -1396,7 +1401,9 @@ impl RunnerGame {
                 if !state.context_text.is_empty() {
                     draw_textbox(fb, &state.context_text);
                 }
-                draw_choice_menu(fb, &state.options, state.cursor);
+                list::draw_list(
+                    fb, &state.options, state.cursor, list::Placement::AboveDialogue, false,
+                );
             }
             Mode::Battle(state) => cursor = state.battle.draw_with_cursor(fb, retain),
             Mode::Menu(state) => cursor = self.draw_menu(fb, state, retain),
@@ -1436,8 +1443,7 @@ impl RunnerGame {
         cursor
     }
 
-    /// NPC placeholders: a two-tone person blob per NPC, palette derived from
-    /// the NPC id so distinct NPCs read as distinct people.
+    /// Draw an NPC's idle frame, falling back to its two-tone palette when no sheet is supplied.
     fn draw_npcs(&self, fb: &mut FrameBuffer, cam_x: i32, cam_y: i32) {
         let Some(map) = &self.map else {
             return;
@@ -1445,6 +1451,17 @@ impl RunnerGame {
         let tile = map.tile_size().0 as i32;
         for npc in &map.objects().npcs {
             let facing = parse_facing(&npc.facing);
+            if let Some(sheet) = self.npc_sprites.get(&npc.sprite) {
+                let row = match facing {
+                    Direction::Down => 0,
+                    Direction::Up => 1,
+                    Direction::Left => 2,
+                    Direction::Right => 3,
+                };
+                let row = if row < sheet.rows { row } else { 0 };
+                sheet.draw_on_tile(fb, row, 0, npc.x * tile - cam_x, npc.y * tile - cam_y, tile);
+                continue;
+            }
             let colors = npc_palette(npc.id);
             draw_person(
                 fb,
@@ -1499,6 +1516,16 @@ impl RunnerGame {
     }
 
     // ── introspection (headless driver, tests) ──────────────────────────────
+
+    /// Switch the current score, or stop it. An unknown id leaves playback intact.
+    pub fn select_music(&mut self, id: Option<&str>) -> bool {
+        match id {
+            Some(id) if self.audio.has_track(id) => self.audio.play_music(id),
+            Some(_) => return false,
+            None => self.audio.stop_music(),
+        }
+        true
+    }
 
     /// The currently loaded map id (`None` in dialogue-only mode).
     pub fn current_map_id(&self) -> Option<&str> {

@@ -10,3 +10,6 @@ See engine/dotzuki-MIT.txt.
 The embedded Fusion Pixel Font is copyright (c) 2022 TakWolf.
 https://github.com/TakWolf/fusion-pixel-font
 See engine/Fusion-Pixel-OFL.txt.
+
+Original CC0 background scores: Morning Footpath, Lamplight and Breeze on the Brook.
+See music/LICENSE.txt.
