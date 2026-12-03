@@ -3,7 +3,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.12.0 and development commit c34bf5f
 
 Distribute a zero-Rust project as an editable directory or export it with a player.
 Before you start, check the [project manifest](../reference/project-manifest.md) and
@@ -68,6 +68,17 @@ For a custom player page, use the generated `index.html` as a working example.
 | `take_audio()` | Drain interleaved stereo `f32` samples at 44.1 kHz |
 | `width()` / `height()` | Read the framebuffer dimensions (320 × 240) |
 | `export_save()` / `import_save(json)` | Export the current save when available or restore a saved game |
+
+Development builds after v0.12.0 also expose controls for custom player pages.
+
+| `WasmRunner` method | Purpose |
+|---|---|
+| `map_id()` | Read the current map ID. A dialogue-only project returns `undefined`. |
+| `walk_to_tile(x, y)` | Plan a walk to an absolute tile on the current map. A return value of `true` means the request was accepted for planning. |
+| `npc_at_pixel(x, y)` | Hit-test a pointer in framebuffer pixels. A hit returns an `Int32Array` with the NPC's tile coordinates. |
+| `interact_at(x, y)` | Face and talk to an adjacent NPC. Returns `true` when the interaction starts. |
+| `battle_prompt()` | Read the current battle as a JSON string containing `text`, `choices`, `selected`, `player` and `enemy`. Both combatants include their name, HP and maximum HP. Outside battle it returns `undefined`. |
+| `set_music(id?)` | Select a track from `data/audio/music/` by ID. Omit the ID to stop playback. An unknown ID returns `false`. |
 
 Call `advance` for each simulation tick, then call `present` once on the retained canvas.
 For a host that needs a full pixel buffer, `tick` performs the simulation step itself.
