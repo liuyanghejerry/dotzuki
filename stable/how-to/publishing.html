@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fec0023f.js";
+            window.path_to_searchindex_js = "../searchindex-5a6f5c67.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.12.0 and development commit c34bf5f</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -240,6 +240,22 @@ the pack size. See the <a href="../reference/cli.html">CLI reference</a> for the
 <tr><td><code>take_audio()</code></td><td>Drain interleaved stereo <code>f32</code> samples at 44.1 kHz</td></tr>
 <tr><td><code>width()</code> / <code>height()</code></td><td>Read the framebuffer dimensions (320 × 240)</td></tr>
 <tr><td><code>export_save()</code> / <code>import_save(json)</code></td><td>Export the current save when available or restore a saved game</td></tr>
+</tbody>
+</table>
+</div>
+<p>Development builds after v0.12.0 also expose controls for custom player pages.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>WasmRunner</code> method</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td><code>map_id()</code></td><td>Read the current map ID. A dialogue-only project returns <code>undefined</code>.</td></tr>
+<tr><td><code>walk_to_tile(x, y)</code></td><td>Plan a walk to an absolute tile on the current map. A return value of <code>true</code> means the request was accepted for planning.</td></tr>
+<tr><td><code>npc_at_pixel(x, y)</code></td><td>Hit-test a pointer in framebuffer pixels. A hit returns an <code>Int32Array</code> with the NPC’s tile coordinates.</td></tr>
+<tr><td><code>interact_at(x, y)</code></td><td>Face and talk to an adjacent NPC. Returns <code>true</code> when the interaction starts.</td></tr>
+<tr><td><code>battle_prompt()</code></td><td>Read the current battle as a JSON string containing <code>text</code>, <code>choices</code>, <code>selected</code>, <code>player</code> and <code>enemy</code>. Both combatants include their name, HP and maximum HP. Outside battle it returns <code>undefined</code>.</td></tr>
+<tr><td><code>set_music(id?)</code></td><td>Select a track from <code>data/audio/music/</code> by ID. Omit the ID to stop playback. An unknown ID returns <code>false</code>.</td></tr>
 </tbody>
 </table>
 </div>

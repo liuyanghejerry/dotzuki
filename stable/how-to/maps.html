@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fec0023f.js";
+            window.path_to_searchindex_js = "../searchindex-5a6f5c67.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -187,7 +187,7 @@
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.12.0 and development commit c34bf5f</li>
 </ul>
 </blockquote>
 <p>Before you start, read <a href="../reference/project-manifest.html">the project manifest</a>,
@@ -203,6 +203,11 @@ objects sidecar — <code>objects.json</code> (editor-written) with
 dialogue) and an optional <code>encounters</code> block (below)
 (the runner reads legacy <code>map.json</code> as a fallback). Walking onto a warp tile fades to
 the destination map.</p>
+<p>The development runner after v0.12.0 can draw a placed NPC from a PNG sheet.
+Set its <code>sprite</code> to a path relative to <code>gfxRoot</code>, such as <code>overworld/npcs/luna.png</code>.
+Each frame is 24 × 32 pixels. Column zero supplies the idle pose. Rows face down,
+up, left and right in that order. A single row works for a stationary character
+that faces the same way from every angle.</p>
 <h3 id="revisiting-and-editing-maps"><a class="header" href="#revisiting-and-editing-maps">Revisiting and editing maps</a></h3>
 <p>The runner reuses decoded maps when you warp back to them. By default each
 project retains up to 8 MiB of map data and evicts the least recently used map

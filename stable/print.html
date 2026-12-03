@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-fec0023f.js";
+            window.path_to_searchindex_js = "searchindex-5a6f5c67.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-c7c2563c.js"></script>
@@ -1276,7 +1276,7 @@ for the rule formats.</li>
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.12.0 and development commit c34bf5f</li>
 </ul>
 </blockquote>
 <p>Before you start, read <a href="#game-project-spec--zero-rust-dotzuki-engine-projects">the project manifest</a>,
@@ -1292,6 +1292,11 @@ objects sidecar — <code>objects.json</code> (editor-written) with
 dialogue) and an optional <code>encounters</code> block (below)
 (the runner reads legacy <code>map.json</code> as a fallback). Walking onto a warp tile fades to
 the destination map.</p>
+<p>The development runner after v0.12.0 can draw a placed NPC from a PNG sheet.
+Set its <code>sprite</code> to a path relative to <code>gfxRoot</code>, such as <code>overworld/npcs/luna.png</code>.
+Each frame is 24 × 32 pixels. Column zero supplies the idle pose. Rows face down,
+up, left and right in that order. A single row works for a stationary character
+that faces the same way from every angle.</p>
 <h3 id="revisiting-and-editing-maps"><a class="header" href="#revisiting-and-editing-maps">Revisiting and editing maps</a></h3>
 <p>The runner reuses decoded maps when you warp back to them. By default each
 project retains up to 8 MiB of map data and evicts the least recently used map
@@ -3079,7 +3084,7 @@ ASCII chars per line for the best display.</li>
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.12.0 and development commit c34bf5f</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -3133,6 +3138,22 @@ the pack size. See the <a href="#dotzuki-cli-reference">CLI reference</a> for th
 <tr><td><code>take_audio()</code></td><td>Drain interleaved stereo <code>f32</code> samples at 44.1 kHz</td></tr>
 <tr><td><code>width()</code> / <code>height()</code></td><td>Read the framebuffer dimensions (320 × 240)</td></tr>
 <tr><td><code>export_save()</code> / <code>import_save(json)</code></td><td>Export the current save when available or restore a saved game</td></tr>
+</tbody>
+</table>
+</div>
+<p>Development builds after v0.12.0 also expose controls for custom player pages.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>WasmRunner</code> method</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td><code>map_id()</code></td><td>Read the current map ID. A dialogue-only project returns <code>undefined</code>.</td></tr>
+<tr><td><code>walk_to_tile(x, y)</code></td><td>Plan a walk to an absolute tile on the current map. A return value of <code>true</code> means the request was accepted for planning.</td></tr>
+<tr><td><code>npc_at_pixel(x, y)</code></td><td>Hit-test a pointer in framebuffer pixels. A hit returns an <code>Int32Array</code> with the NPC’s tile coordinates.</td></tr>
+<tr><td><code>interact_at(x, y)</code></td><td>Face and talk to an adjacent NPC. Returns <code>true</code> when the interaction starts.</td></tr>
+<tr><td><code>battle_prompt()</code></td><td>Read the current battle as a JSON string containing <code>text</code>, <code>choices</code>, <code>selected</code>, <code>player</code> and <code>enemy</code>. Both combatants include their name, HP and maximum HP. Outside battle it returns <code>undefined</code>.</td></tr>
+<tr><td><code>set_music(id?)</code></td><td>Select a track from <code>data/audio/music/</code> by ID. Omit the ID to stop playback. An unknown ID returns <code>false</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -15216,7 +15237,7 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="地图"><a class="header" href="#地图">地图</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/maps.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+<p>本文是 <code>how-to/maps.md</code> 的中文翻译，同步至 v0.12.0 及后续开发版（源文档 commit dc4f8ec1b39a471731120f32a1d4353476be906f）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>如何定义地图：Tiled JSON、tileset、<code>objects.json</code> 伴生文件、海拔与 encounters。</p>
@@ -15225,7 +15246,7 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.12.0 及开发提交 c34bf5f</li>
 </ul>
 </blockquote>
 <p>开始前，请先阅读<a href="#game-project-spec--zero-rust-dotzuki-engine-projects">项目清单</a>——它定义了地图目录以及
@@ -15238,6 +15259,9 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <code>signs: [{x,y,text}]</code>（面向告示牌 tile 并按 A，以分页对话的形式读出其文本），以及一
 个可选的 <code>encounters</code> 块（见下文）（旧版 <code>map.json</code> 作为后备读取）。走上 warp tile
 （传送点）会淡出切换到目标地图。</p>
+<p>v0.12.0 之后的开发版支持为地图 NPC 指定 PNG 精灵表。在 <code>sprite</code> 中填写相对于
+<code>gfxRoot</code> 的路径，如 <code>overworld/npcs/luna.png</code>。每帧为 24 × 32 像素，第一列是站立姿势。
+四行依次面向下、上、左、右。一直保持同一朝向的角色可以只提供一行。</p>
 <h3 id="再次进入地图与编辑地图"><a class="header" href="#再次进入地图与编辑地图">再次进入地图与编辑地图</a></h3>
 <p>传送回刚去过的地图时，运行器会复用解码结果。每个项目默认最多缓存 8 MiB 的地图数据，
 空间不足时先淘汰最久未使用的地图。单张地图超过预算仍可加载。Rust 宿主可通过
@@ -16781,7 +16805,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 6d629f11fa1fa1cd91abbf324aaefddfa9db6517）。
+<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至 v0.12.0 及后续开发版（源文档 commit dc4f8ec1b39a471731120f32a1d4353476be906f）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -16789,7 +16813,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.12.0 及开发提交 c34bf5f</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -16839,6 +16863,22 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 <tr><td><code>take_audio()</code></td><td>取出交错排列的 44.1 kHz 立体声 <code>f32</code> 采样</td></tr>
 <tr><td><code>width()</code> / <code>height()</code></td><td>读取帧缓冲尺寸（320 × 240）</td></tr>
 <tr><td><code>export_save()</code> / <code>import_save(json)</code></td><td>在可存档时导出当前状态，或恢复已有存档</td></tr>
+</tbody>
+</table>
+</div>
+<p>v0.12.0 之后的开发版还为自定义播放器页面提供以下方法。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>WasmRunner</code> 方法</th><th>用途</th></tr>
+</thead>
+<tbody>
+<tr><td><code>map_id()</code></td><td>读取当前地图 ID。纯对白项目返回 <code>undefined</code>。</td></tr>
+<tr><td><code>walk_to_tile(x, y)</code></td><td>寻路到当前地图中的绝对图块坐标。返回 <code>true</code> 表示已接受寻路请求。</td></tr>
+<tr><td><code>npc_at_pixel(x, y)</code></td><td>以帧缓冲像素坐标检测指针下的 NPC。命中时返回含图块坐标的 <code>Int32Array</code>。</td></tr>
+<tr><td><code>interact_at(x, y)</code></td><td>面向并交谈指定相邻图块上的 NPC。开始交互时返回 <code>true</code>。</td></tr>
+<tr><td><code>battle_prompt()</code></td><td>读取战斗状态的 JSON 字符串，含 <code>text</code>、<code>choices</code>、<code>selected</code>、<code>player</code> 和 <code>enemy</code>。双方都有名称、当前和最大 HP。战斗以外返回 <code>undefined</code>。</td></tr>
+<tr><td><code>set_music(id?)</code></td><td>按 ID 播放 <code>data/audio/music/</code> 中的曲目。省略 ID 可停止播放，未知 ID 返回 <code>false</code>。</td></tr>
 </tbody>
 </table>
 </div>

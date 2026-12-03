@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fec0023f.js";
+            window.path_to_searchindex_js = "../searchindex-5a6f5c67.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -182,7 +182,7 @@
                     <main>
                         <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 6d629f11fa1fa1cd91abbf324aaefddfa9db6517）。
+<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至 v0.12.0 及后续开发版（源文档 commit dc4f8ec1b39a471731120f32a1d4353476be906f）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -190,7 +190,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.12.0 及开发提交 c34bf5f</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -240,6 +240,22 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 <tr><td><code>take_audio()</code></td><td>取出交错排列的 44.1 kHz 立体声 <code>f32</code> 采样</td></tr>
 <tr><td><code>width()</code> / <code>height()</code></td><td>读取帧缓冲尺寸（320 × 240）</td></tr>
 <tr><td><code>export_save()</code> / <code>import_save(json)</code></td><td>在可存档时导出当前状态，或恢复已有存档</td></tr>
+</tbody>
+</table>
+</div>
+<p>v0.12.0 之后的开发版还为自定义播放器页面提供以下方法。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>WasmRunner</code> 方法</th><th>用途</th></tr>
+</thead>
+<tbody>
+<tr><td><code>map_id()</code></td><td>读取当前地图 ID。纯对白项目返回 <code>undefined</code>。</td></tr>
+<tr><td><code>walk_to_tile(x, y)</code></td><td>寻路到当前地图中的绝对图块坐标。返回 <code>true</code> 表示已接受寻路请求。</td></tr>
+<tr><td><code>npc_at_pixel(x, y)</code></td><td>以帧缓冲像素坐标检测指针下的 NPC。命中时返回含图块坐标的 <code>Int32Array</code>。</td></tr>
+<tr><td><code>interact_at(x, y)</code></td><td>面向并交谈指定相邻图块上的 NPC。开始交互时返回 <code>true</code>。</td></tr>
+<tr><td><code>battle_prompt()</code></td><td>读取战斗状态的 JSON 字符串，含 <code>text</code>、<code>choices</code>、<code>selected</code>、<code>player</code> 和 <code>enemy</code>。双方都有名称、当前和最大 HP。战斗以外返回 <code>undefined</code>。</td></tr>
+<tr><td><code>set_music(id?)</code></td><td>按 ID 播放 <code>data/audio/music/</code> 中的曲目。省略 ID 可停止播放，未知 ID 返回 <code>false</code>。</td></tr>
 </tbody>
 </table>
 </div>
