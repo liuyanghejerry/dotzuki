@@ -30,6 +30,19 @@ export class WasmRunner {
         wasm.wasmrunner_advance(this.__wbg_ptr, input_bitmask);
     }
     /**
+     * Battle narration, commands and combatants for accessible host controls.
+     * @returns {string | undefined}
+     */
+    battle_prompt() {
+        const ret = wasm.wasmrunner_battle_prompt(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * Cancel a route on focus loss or when the host takes input ownership.
      */
     cancel_navigation() {
@@ -106,6 +119,29 @@ export class WasmRunner {
         return ret !== 0;
     }
     /**
+     * Face and talk to a neighboring NPC.
+     * @param {number} x
+     * @param {number} y
+     * @returns {boolean}
+     */
+    interact_at(x, y) {
+        const ret = wasm.wasmrunner_interact_at(this.__wbg_ptr, x, y);
+        return ret !== 0;
+    }
+    /**
+     * Current map for a host displaying location-dependent controls.
+     * @returns {string | undefined}
+     */
+    map_id() {
+        const ret = wasm.wasmrunner_map_id(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * Boot a project shipped as `files_json`: a JSON object mapping
      * project-relative POSIX paths (`"data/maps/Town/map.tmx.json"`) to
      * base64-encoded file contents. `save_json`, when given, is a save
@@ -134,6 +170,21 @@ export class WasmRunner {
         return this;
     }
     /**
+     * Tile coordinates of an NPC under a pointer in framebuffer pixels.
+     * @param {number} x
+     * @param {number} y
+     * @returns {Int32Array | undefined}
+     */
+    npc_at_pixel(x, y) {
+        const ret = wasm.wasmrunner_npc_at_pixel(this.__wbg_ptr, x, y);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayI32FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        }
+        return v1;
+    }
+    /**
      * Paint accumulated changes to a retained canvas. Request a full refresh
      * after a canvas resize or context restoration.
      * @param {CanvasRenderingContext2D} ctx
@@ -146,6 +197,17 @@ export class WasmRunner {
             throw takeFromExternrefTable0(ret[1]);
         }
         return ret[0] !== 0;
+    }
+    /**
+     * Select a loaded project track, or stop music when the id is omitted.
+     * @param {string | null} [id]
+     * @returns {boolean}
+     */
+    set_music(id) {
+        var ptr0 = isLikeNone(id) ? 0 : passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmrunner_set_music(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
     }
     /**
      * Visible dialogue or choice menu as JSON for accessible player controls.
@@ -185,6 +247,16 @@ export class WasmRunner {
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v1;
+    }
+    /**
+     * Walk to a tile on the current map using the normal pathfinder.
+     * @param {number} x
+     * @param {number} y
+     * @returns {boolean}
+     */
+    walk_to_tile(x, y) {
+        const ret = wasm.wasmrunner_walk_to_tile(this.__wbg_ptr, x, y);
+        return ret !== 0;
     }
     /**
      * Framebuffer width in pixels.
@@ -357,6 +429,11 @@ function getArrayF32FromWasm0(ptr, len) {
     return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
 }
 
+function getArrayI32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getInt32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
@@ -373,6 +450,14 @@ function getFloat32ArrayMemory0() {
         cachedFloat32ArrayMemory0 = new Float32Array(wasm.memory.buffer);
     }
     return cachedFloat32ArrayMemory0;
+}
+
+let cachedInt32ArrayMemory0 = null;
+function getInt32ArrayMemory0() {
+    if (cachedInt32ArrayMemory0 === null || cachedInt32ArrayMemory0.byteLength === 0) {
+        cachedInt32ArrayMemory0 = new Int32Array(wasm.memory.buffer);
+    }
+    return cachedInt32ArrayMemory0;
 }
 
 function getStringFromWasm0(ptr, len) {
@@ -493,6 +578,7 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     wasmModule = module;
     cachedFloat32ArrayMemory0 = null;
+    cachedInt32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     cachedUint8ClampedArrayMemory0 = null;
     wasm.__wbindgen_start();

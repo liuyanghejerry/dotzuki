@@ -80,12 +80,12 @@ use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::overworld::actor::{frame_col, OverworldActor, OverworldCollision};
 use dotzuki_engine::overworld::navigation::{NavNode, NavigationWorld, Navigator};
 use dotzuki_engine::overworld::types::Direction;
-use dotzuki_engine::render::{FrameBuffer, Rgba, TileRect, Ui};
+use dotzuki_engine::render::{FrameBuffer, Rgba, TileRect};
 use dotzuki_engine_script::command::{CommandResult, ScriptCommand};
 use dotzuki_renderer::embedded_font;
 use dotzuki_renderer::input::{GbButton, InputState};
 use dotzuki_renderer::walk_sprite::WalkSprite;
-use dotzuki_ui::widgets::{draw_dialog, draw_flex_menu, wrap_lines, FlexMenuState};
+use dotzuki_ui::widgets::{draw_dialog, wrap_lines};
 use dotzuki_ui::FrameBufferPainter;
 
 use crate::audio::RunnerAudio;
@@ -341,6 +341,8 @@ pub struct RunnerGame {
     navigation_failure: Option<(i32, i32, u8)>,
     /// `gfx/overworld/player/sheet.png` when the project ships one.
     player_sprite: Option<WalkSprite>,
+    /// Idle sheets referenced by the NPCs on the current map.
+    npc_sprites: HashMap<String, WalkSprite>,
     /// Persistent story flags (cross-scene truth).
     flags: Rc<HashMap<String, bool>>,
     lang: String,
@@ -439,6 +441,24 @@ impl dotzuki_app::GameLoop for RunnerGame {
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
+
+/// Load an optional 24×32 walk sheet named relative to the project's gfx root.
+fn load_walk_sheet(project: &LoadedProject, name: &str) -> Option<WalkSprite> {
+    use std::path::Component;
+    let path = Path::new(name);
+    if path.extension()?.to_str()? != "png"
+        || !path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        return None;
+    }
+    let rel = join_path(&project.gfx_root_rel(), name);
+    let bytes = project.files().read_bytes(&rel).ok()?;
+    decode_walk_sheet(&bytes, &rel, 24, 32)
+        .map_err(|error| log::warn!("walk sheet {rel}: {error}"))
+        .ok()
+}
 
 /// Decode a PNG walk sheet from in-memory bytes (the VFS counterpart of
 /// `WalkSprite::load`, which is disk-only).
@@ -610,34 +630,6 @@ fn draw_end_card(fb: &mut FrameBuffer, game_name: &str, lang: &str) {
         Rgba::rgb(0x90, 0x90, 0xa8),
         fb,
     );
-}
-
-/// Draw the choice menu as a flex box just above the dialogue area,
-/// right-aligned, sized to the options.
-fn draw_choice_menu(fb: &mut FrameBuffer, options: &[String], cursor: usize) {
-    let n = options.len() as u32;
-    if n == 0 {
-        return;
-    }
-    let max_len = options.iter().map(|o| o.chars().count()).max().unwrap_or(1) as u32;
-    // +4: left/right border, cursor column, one padding column.
-    let w = (max_len + 4).clamp(8, 20);
-    let h = n + 2;
-    let tx = (40 - w) as i32;
-    let ty = DIALOG_AREA.ty as i32 - h as i32;
-    let config = MenuConfig::new(
-        TileRect::new(tx.max(0) as u32, ty.max(0) as u32, w, h),
-        None,
-        TileRect::new(tx.max(0) as u32 + 1, ty.max(0) as u32 + 1, w - 2, n),
-        Default::default(),
-    );
-    let state = FlexMenuState {
-        cursor,
-        scroll_offset: 0,
-    };
-    let mut painter = FrameBufferPainter::new(fb);
-    let mut ui = Ui::new(&mut painter);
-    draw_flex_menu(options, &[config], &state, options.len(), &mut ui);
 }
 
 /// Multiply every framebuffer pixel by `factor` (1.0 = unchanged, 0.0 = black).

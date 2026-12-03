@@ -1,12 +1,12 @@
 # 发布与升级游戏
 
-> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 6d629f11fa1fa1cd91abbf324aaefddfa9db6517）。
+> 本文是 `how-to/publishing.md` 的中文翻译，同步至 v0.12.0 及后续开发版（源文档 commit dc4f8ec1b39a471731120f32a1d4353476be906f）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.12.0 及开发提交 c34bf5f
 
 零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
 开始前请核对[项目清单](../reference/project-manifest.zh-CN.md)，并在项目根目录运行下文示例。
@@ -67,6 +67,17 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 | `take_audio()` | 取出交错排列的 44.1 kHz 立体声 `f32` 采样 |
 | `width()` / `height()` | 读取帧缓冲尺寸（320 × 240） |
 | `export_save()` / `import_save(json)` | 在可存档时导出当前状态，或恢复已有存档 |
+
+v0.12.0 之后的开发版还为自定义播放器页面提供以下方法。
+
+| `WasmRunner` 方法 | 用途 |
+|---|---|
+| `map_id()` | 读取当前地图 ID。纯对白项目返回 `undefined`。 |
+| `walk_to_tile(x, y)` | 寻路到当前地图中的绝对图块坐标。返回 `true` 表示已接受寻路请求。 |
+| `npc_at_pixel(x, y)` | 以帧缓冲像素坐标检测指针下的 NPC。命中时返回含图块坐标的 `Int32Array`。 |
+| `interact_at(x, y)` | 面向并交谈指定相邻图块上的 NPC。开始交互时返回 `true`。 |
+| `battle_prompt()` | 读取战斗状态的 JSON 字符串，含 `text`、`choices`、`selected`、`player` 和 `enemy`。双方都有名称、当前和最大 HP。战斗以外返回 `undefined`。 |
+| `set_music(id?)` | 按 ID 播放 `data/audio/music/` 中的曲目。省略 ID 可停止播放，未知 ID 返回 `false`。 |
 
 每个模拟步调用一次 `advance`，之后在保留上次绘制内容的画布上调用一次 `present`。
 需要整帧像素的宿主可以使用 `tick`，该方法自身会推进模拟。

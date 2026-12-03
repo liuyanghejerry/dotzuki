@@ -1311,7 +1311,8 @@ impl Battle {
         self.draw_with_cursor(fb, false);
     }
 
-    pub(crate) fn cursor(&self) -> usize {
+    /// Highlighted option in the current battle menu.
+    pub fn cursor(&self) -> usize {
         self.cursor
     }
 

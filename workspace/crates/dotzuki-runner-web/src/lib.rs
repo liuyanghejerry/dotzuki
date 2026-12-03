@@ -139,6 +139,35 @@ impl WasmRunner {
         self.game.click_to_move(x, y)
     }
 
+    /// Tile coordinates of an NPC under a pointer in framebuffer pixels.
+    pub fn npc_at_pixel(&self, x: f32, y: f32) -> Option<Vec<i32>> {
+        self.game.npc_at_pixel(x, y).map(|(x, y)| vec![x, y])
+    }
+
+    /// Walk to a tile on the current map using the normal pathfinder.
+    pub fn walk_to_tile(&mut self, x: i32, y: i32) -> bool {
+        self.game.walk_to_tile(x, y)
+    }
+
+    /// Face and talk to a neighboring NPC.
+    pub fn interact_at(&mut self, x: i32, y: i32) -> bool {
+        self.game.interact_at(x, y)
+    }
+
+    /// Current map for a host displaying location-dependent controls.
+    pub fn map_id(&self) -> Option<String> {
+        self.game.current_map_id().map(str::to_owned)
+    }
+
+    /// Select a loaded project track, or stop music when the id is omitted.
+    pub fn set_music(&mut self, id: Option<String>) -> bool {
+        let changed = self.game.select_music(id.as_deref());
+        if changed {
+            self.audio_buf.clear();
+        }
+        changed
+    }
+
     /// Cancel a route on focus loss or when the host takes input ownership.
     pub fn cancel_navigation(&mut self) {
         self.game.cancel_navigation();
@@ -233,6 +262,20 @@ impl WasmRunner {
         self.game.choice_menu().map(|(options, selected)| {
             serde_json::json!({ "choices": options, "selected": selected }).to_string()
         })
+    }
+
+    /// Battle narration, commands and combatants for accessible host controls.
+    pub fn battle_prompt(&self) -> Option<String> {
+        let battle = self.game.battle()?;
+        let player = battle.player();
+        let enemy = battle.enemy();
+        Some(serde_json::json!({
+            "text": battle.current_line(),
+            "choices": battle.menu_items(),
+            "selected": battle.cursor(),
+            "player": { "name": player.name, "hp": player.hp, "maxHp": player.max_hp, "mp": player.mp },
+            "enemy": { "name": enemy.name, "hp": enemy.hp, "maxHp": enemy.max_hp },
+        }).to_string())
     }
 
     /// The current state as save JSON for the caller to persist

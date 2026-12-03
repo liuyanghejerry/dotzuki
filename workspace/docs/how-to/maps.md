@@ -5,7 +5,7 @@ How to define maps: Tiled JSON, tileset, `objects.json` sidecar, levels, and enc
 > - **Audience**: game authors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.12.0 and development commit c34bf5f
 
 Before you start, read [the project manifest](../reference/project-manifest.md),
 which defines the map directories and the runner contract these files plug
@@ -22,6 +22,12 @@ objects sidecar — `objects.json` (editor-written) with
 dialogue) and an optional `encounters` block (below)
 (the runner reads legacy `map.json` as a fallback). Walking onto a warp tile fades to
 the destination map.
+
+The development runner after v0.12.0 can draw a placed NPC from a PNG sheet.
+Set its `sprite` to a path relative to `gfxRoot`, such as `overworld/npcs/luna.png`.
+Each frame is 24 × 32 pixels. Column zero supplies the idle pose. Rows face down,
+up, left and right in that order. A single row works for a stationary character
+that faces the same way from every angle.
 
 ### Revisiting and editing maps
 

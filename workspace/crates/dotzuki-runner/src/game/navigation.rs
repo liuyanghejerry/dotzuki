@@ -7,30 +7,80 @@ impl RunnerGame {
     /// so subsequent camera movement cannot shift the clicked destination.
     /// `true` means accepted for planning; an unreachable tile flashes red.
     pub fn click_to_move(&mut self, x: f32, y: f32) -> bool {
-        if !matches!(self.mode, Mode::Overworld)
-            || self.transition.is_some()
-            || !x.is_finite()
-            || !y.is_finite()
-            || x < 0.0
-            || y < 0.0
-            || x >= SCREEN_W as f32
-            || y >= SCREEN_H as f32
-        {
-            return false;
-        }
-        let Some(map) = &self.map else {
+        let Some((tx, ty)) = self.pixel_tile(x, y) else {
             return false;
         };
+        self.walk_to_tile(tx, ty)
+    }
+
+    /// The NPC's tile when a framebuffer pointer targets it during exploration.
+    pub fn npc_at_pixel(&self, x: f32, y: f32) -> Option<(i32, i32)> {
+        if !matches!(self.mode, Mode::Overworld) || self.transition.is_some() {
+            return None;
+        }
+        let tile = self.pixel_tile(x, y)?;
+        self.map
+            .as_ref()?
+            .objects()
+            .npcs
+            .iter()
+            .any(|npc| (npc.x, npc.y) == tile)
+            .then_some(tile)
+    }
+
+    fn pixel_tile(&self, x: f32, y: f32) -> Option<(i32, i32)> {
+        if !(0.0..SCREEN_W as f32).contains(&x) || !(0.0..SCREEN_H as f32).contains(&y) {
+            return None;
+        }
         // Match draw(): rounded camera translation, no world zoom in the runner.
-        let (tw, th) = map.tile_size();
+        let (tw, th) = self.map.as_ref()?.tile_size();
         let tx = ((x + self.camera.position.x.round()) / tw as f32).floor() as i32;
         let ty = ((y + self.camera.position.y.round()) / th as f32).floor() as i32;
+        Some((tx, ty))
+    }
+
+    /// Request a walk to an absolute tile on the current map.
+    pub fn walk_to_tile(&mut self, tx: i32, ty: i32) -> bool {
+        if !matches!(self.mode, Mode::Overworld) || self.transition.is_some() {
+            return false;
+        }
+        let Some(map) = &self.map else { return false };
         let in_map = tx >= 0 && ty >= 0 && tx < map.width() as i32 && ty < map.height() as i32;
         if !in_map {
             return false;
         }
         self.cancel_navigation();
         self.pending_destination = Some((tx, ty));
+        true
+    }
+
+    /// Turn to an adjacent NPC and initiate the same conversation as the A button.
+    pub fn interact_at(&mut self, x: i32, y: i32) -> bool {
+        if !matches!(self.mode, Mode::Overworld)
+            || self.transition.is_some()
+            || self.actor.is_moving()
+        {
+            return false;
+        }
+        let (px, py) = self.actor.tile();
+        let facing = match (x.saturating_sub(px), y.saturating_sub(py)) {
+            (0, -1) => Direction::Up,
+            (0, 1) => Direction::Down,
+            (-1, 0) => Direction::Left,
+            (1, 0) => Direction::Right,
+            _ => return false,
+        };
+        let Some(index) = self.map.as_ref().and_then(|map| {
+            map.objects()
+                .npcs
+                .iter()
+                .position(|npc| (npc.x, npc.y) == (x, y))
+        }) else {
+            return false;
+        };
+        self.cancel_navigation();
+        self.actor.set_facing(facing);
+        self.talk_to(index);
         true
     }
 

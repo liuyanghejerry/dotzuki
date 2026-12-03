@@ -61,12 +61,14 @@ impl<'a> Overlay<'a> {
                 SCREEN_W as u32,
                 DIALOG_AREA.th * 8,
             ),
-            Self::Choice(_, choices, _) => {
-                let top = DIALOG_AREA.ty.saturating_sub(choices.len() as u32 + 2) * 8;
+            Self::Choice(_, choices, cursor) => {
+                let top = list::ListLayout::new(choices, *cursor, list::Placement::AboveDialogue)
+                    .area
+                    .ty
+                    * 8;
                 DirtyRegion::new(0, top as i32, SCREEN_W as u32, SCREEN_H as u32 - top)
             }
-            // The four fixed labels use the corner menu's maximum 24 columns.
-            Self::RootMenu(_) => DirtyRegion::new(SCREEN_W - 24 * 8, 8, 24 * 8, 6 * 8),
+            Self::RootMenu(_) => DirtyRegion::new(0, 8, SCREEN_W as u32, list::box_height(4) * 8),
         }
     }
 }

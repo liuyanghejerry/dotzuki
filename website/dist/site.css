@@ -333,7 +333,7 @@ h2 { margin-top: .55rem; font-size: clamp(1.8rem, 2.65vw, 2.6rem); font-weight: 
 .game-poster { position: relative; }
 .game-poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .game-poster::after { content: ''; position: absolute; inset: 45% 0 0; background: linear-gradient(transparent, #141020bd); }
-.game-poster span { position: absolute; left: 1rem; bottom: .85rem; z-index: 1; display: inline-flex; align-items: center; gap: .4rem; color: #fff2dd; font-size: .9rem; font-weight: 650; }
+.game-poster button { position: absolute; left: 1rem; bottom: 1rem; z-index: 1; }
 .game-poster .icon { width: 1rem; height: 1rem; }
 #game-screen { height: auto; outline-offset: -3px !important; }
 .player-panel { padding: .9rem 1.15rem 1rem; border-top: 1px solid #35313d; }
@@ -451,4 +451,60 @@ footer nav a { font-size: .875rem; color: #b8b3c6; }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: 0s !important; }
+}
+
+/* Moonvale guest workshop */
+.workshop-bar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: .65rem; padding: .5rem .85rem; background: #211e2c; border-bottom: 1px solid #494052; }
+.workshop-tabs, .picks, .map-tools, .music-heading, .play-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.workshop-tabs { gap: .2rem; }
+.workshop-tabs button, .picks button, .track-options button, .avatar-options button, .quiet-action {
+  appearance: none; font: inherit; font-size: .9rem; color: #d3cbde; background: #211f2a; border: 1px solid #4d4359; border-radius: .32rem; cursor: pointer;
+}
+.workshop-tabs button { padding: .45rem .84rem; background: transparent; border-color: transparent; font-weight: 600; }
+.workshop-tabs button[aria-selected="true"] { color: #f3e8ff; background: #3b2f48; border-color: #896f9d; }
+.workbench button:focus-visible, .world-panel select:focus-visible, #tile-editor:focus-visible { outline: 2px solid #dac1ff; outline-offset: 2px; }
+.workbench button:disabled { opacity: .55; cursor: default; }
+.example-toolbar { gap: .45rem .9rem; }
+.example-picker { padding: .75rem 1.15rem; }
+#story-form { padding: 1rem 1.15rem .8rem; }
+#story-form .story-run { margin-top: .7rem; }
+#download-scene { min-height: 2.2rem; padding: .3rem .7rem; font-size: .88rem; }
+.launch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; padding: .9rem 1.15rem; border-top: 1px solid #3c3547; }
+#world-note, .tool-hint, #east-room, .music-heading a { font-size: .875rem; color: #beb4cc; }
+.world-panel { padding: 1.1rem 1.15rem 1rem; }
+.world-panel h3 { font-size: 1.05rem; font-weight: 650; color: #f0eaf7; margin: 0 0 .6rem; }
+.picks button, .quiet-action { padding: .35rem .7rem; min-height: 2.35rem; }
+.workbench [aria-pressed="true"]:is(.picks button, .track-options button, .avatar-options button) { color: #f8edff; border-color: #cfacf5; background-color: #382d44; }
+.world-panel button:hover, .quiet-action:hover { border-color: #bea2d9; }
+.map-editor-frame { margin: .85rem 0 .7rem; border: 1px solid #544953; background: #121419; overflow: hidden; border-radius: .3rem; }
+#tile-editor { display: block; width: 100%; aspect-ratio: 2 / 1; cursor: crosshair; image-rendering: pixelated; touch-action: none; }
+.map-tools, .music-heading, .play-tools { justify-content: space-between; }
+.picks button { display: inline-flex; gap: .4rem; align-items: center; }
+.tile-chip { width: 16px; height: 16px; display: inline-block; background-image: url("./play/moonvale/tileset.png"); image-rendering: pixelated; box-shadow: 0 0 0 1px #ffffff30; }
+.tool-hint { line-height: 1.6; margin: .55rem 0 0; }
+.door-setting { border-top: 1px solid #393442; margin-top: 1rem; padding-top: .95rem; }
+.door-setting label { color: #e6deef; font-size: .95rem; }
+.door-setting select { appearance: none; margin-inline: .35rem .65rem; min-height: 2.35rem; padding: .25rem 1.9rem .25rem .65rem; background: #241e2e url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath fill='none' stroke='%23ceabd9' stroke-width='1.5' d='m1 1 5 5 5-5'/%3E%3C/svg%3E") right .55rem center / .65rem auto no-repeat; color: #f2e7fa; border: 1px solid #786486; border-radius: .3rem; font: inherit; }
+.avatar-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .65rem; }
+.avatar-options button { display: grid; justify-items: center; gap: .15rem; padding: .45rem .4rem .65rem; background: linear-gradient(160deg,#302937,#221f2b); }
+.avatar-sprite { width: 60px; height: 58px; background-size: 216px 384px; background-position: -6px -40px; image-rendering: pixelated; }
+.music-heading { border-top: 1px solid #393442; padding-top: 1.1rem; margin-top: 1.15rem; margin-bottom: .65rem; }
+.music-heading h3 { margin: 0; }
+.music-heading a { text-underline-offset: .2em; }
+.track-options { display: grid; gap: .38rem; }
+.track-options button { display: flex; align-items: center; justify-content: space-between; min-height: 2.6rem; padding: .48rem .7rem; text-align: left; }
+.track-options small { color: #c6b7cd; font: inherit; font-size: .875rem; }
+.game-viewport { position: relative; width: 100%; max-width: 32rem; }
+#battle-field { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+#game-hint { flex: 1; min-width: 13rem; }
+.play-tools { margin-top: .65rem; align-items: baseline; }
+.play-tools p { margin: 0; }
+.story-error { padding: 0 1rem .75rem; }
+@media (max-width: 560px) {
+  .workshop-bar { padding: .45rem; gap: .3rem; flex-wrap: wrap; }
+  .workshop-tabs { gap: 0; }
+  .workshop-tabs button { padding: .42rem .45rem; }
+  .workshop-bar .language-switch button { min-width: 2rem; }
+  .world-panel, .launch-bar { padding-inline: .85rem; }
+  .picks button { padding-inline: .5rem; }
 }

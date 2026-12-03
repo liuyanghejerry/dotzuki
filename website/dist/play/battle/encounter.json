@@ -1,0 +1,66 @@
+{
+  "battle": {
+    "party": { "table": "heroes" },
+    "enemies": { "table": "enemies" },
+    "skills": { "table": "skills" },
+    "resource": "mp"
+  },
+  "tables": [
+    {
+      "id": "heroes", "label": "Heroes", "dir": "heroes", "idField": "id",
+      "fields": [
+        { "id": "name", "label": "Name", "type": "string" },
+        { "id": "hp", "label": "HP", "type": "number" },
+        { "id": "atk", "label": "Attack", "type": "number" },
+        { "id": "def", "label": "Defense", "type": "number" },
+        { "id": "spd", "label": "Speed", "type": "number" },
+        { "id": "mp", "label": "MP", "type": "number" },
+        { "id": "skills", "label": "Skills", "type": "list" }
+      ]
+    },
+    {
+      "id": "enemies", "label": "Enemies", "dir": "enemies", "idField": "id",
+      "fields": [
+        { "id": "name", "label": "Name", "type": "string" },
+        { "id": "hp", "label": "HP", "type": "number" },
+        { "id": "atk", "label": "Attack", "type": "number" },
+        { "id": "def", "label": "Defense", "type": "number" },
+        { "id": "spd", "label": "Speed", "type": "number" },
+        { "id": "mp", "label": "MP", "type": "number" },
+        { "id": "skills", "label": "Skills", "type": "list" }
+      ]
+    },
+    {
+      "id": "skills", "label": "Skills", "dir": "skills", "idField": "id",
+      "fields": [
+        { "id": "name", "label": "Name", "type": "string" },
+        { "id": "type", "label": "Category", "type": "string" },
+        { "id": "power", "label": "Power", "type": "number" },
+        { "id": "accuracy", "label": "Accuracy", "type": "number" },
+        { "id": "mpCost", "label": "MP Cost", "type": "number" }
+      ]
+    }
+  ],
+  "records": {
+    "data/heroes/wayfarer.json": {
+      "id": "wayfarer", "name": { "en": "Wayfarer", "zh": "旅人" },
+      "hp": 44, "atk": 8, "def": 8, "spd": 9, "mp": 4, "skills": ["tap", "star-pulse"]
+    },
+    "data/enemies/mossling.json": {
+      "id": "mossling", "name": { "en": "Mossling", "zh": "苔球" },
+      "hp": 25, "atk": 6, "def": 8, "spd": 5, "mp": 0, "skills": ["bounce"]
+    },
+    "data/skills/tap.json": {
+      "id": "tap", "name": { "en": "Light Tap", "zh": "轻拍" },
+      "type": "attack", "power": 12, "accuracy": 100, "mpCost": 0
+    },
+    "data/skills/star-pulse.json": {
+      "id": "star-pulse", "name": { "en": "Starlight", "zh": "星光" },
+      "type": "attack", "power": 19, "accuracy": 100, "mpCost": 2
+    },
+    "data/skills/bounce.json": {
+      "id": "bounce", "name": { "en": "Bounce", "zh": "蹦跳" },
+      "type": "attack", "power": 8, "accuracy": 100, "mpCost": 0
+    }
+  }
+}
