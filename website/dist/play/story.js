@@ -37,6 +37,8 @@ let frame = 0;
 let onScreen = true;
 const held = new Set();
 const explore = document.getElementById("explore");
+const enterVillage = document.getElementById("enter-village");
+const exploreHint = hint.textContent;
 const mute = document.getElementById("mute-music");
 const worldNote = document.getElementById("world-note");
 const locationLabel = document.getElementById("game-location");
@@ -200,6 +202,7 @@ function showPrompt() {
   lastPrompt = { key, prompt, story, battle };
   const labels = prompt?.choices;
   drawBattle(battle, applied.avatar, canvas.lang);
+  hint.textContent = battle ? "点按钮或用方向键选择行动，回车确认，Esc 返回。" : exploreHint;
   locationLabel.textContent = "月见山谷 · " + (battle ? "苔球切磋" : maps[map]?.name || "村口");
   if (labels?.length && previous?.prompt?.choices?.length && !!previous.battle === !!battle &&
       JSON.stringify(labels) === JSON.stringify(previous.prompt.choices)) {
@@ -317,7 +320,10 @@ canvas.addEventListener("keydown", (event) => {
     showPrompt();
   }
   if (confirm || back) pulse(confirm ? 1 : 2);
-  else {
+  else if (lastPrompt?.battle?.choices.length && (bit === 16 || bit === 32)) {
+    // The guest battle menu also lays commands side by side.
+    pulse(bit === 16 ? 128 : 64);
+  } else {
     held.add(event.code);
     runner.advance(heldInput());
   }
@@ -382,7 +388,9 @@ download.addEventListener("click", () => {
 form.addEventListener("submit", event => { event.preventDefault(); startGame({ exploreWorld: false }); });
 explore.addEventListener("click", () => startGame({ exploreWorld: true }));
 
-async function startGame({ exploreWorld, audition = false }) {
+enterVillage.addEventListener("click", () => startGame({ exploreWorld: true, startMap: "Moonvale" }));
+
+async function startGame({ exploreWorld, audition = false, startMap = exploreWorld ? editor.startMap() : "Moonvale" }) {
   if (run.disabled || (!exploreWorld && !validDraft())) return;
   const draft = structuredClone(drafts[selected]);
   if (exploreWorld) {
@@ -395,14 +403,13 @@ async function startGame({ exploreWorld, audition = false }) {
   const lang = language;
   const settings = structuredClone(world);
   if (!world.muted) audio.unlock();
-  run.disabled = explore.disabled = true;
+  run.disabled = explore.disabled = enterVillage.disabled = true;
   runLabel.textContent = "载入中…";
   status.textContent = "正在载入村庄…";
   error.hidden = true;
   try {
     context ??= canvas.getContext("2d");
     if (!context) throw new Error("浏览器无法创建游戏画面。");
-    const startMap = exploreWorld ? editor.startMap() : "Moonvale";
     const fresh = await playScene(draft, lang, settings, { explore: exploreWorld, startMap });
     pause();
     runner?.free();
@@ -428,7 +435,7 @@ async function startGame({ exploreWorld, audition = false }) {
     error.hidden = false;
     status.textContent = runner ? "上次试玩中" : "未启动";
   } finally {
-    run.disabled = explore.disabled = false;
+    run.disabled = explore.disabled = enterVillage.disabled = false;
     runLabel.textContent = runner ? "重新运行剧情" : "运行剧情";
     if (error.hidden) updateSource();
   }
@@ -436,4 +443,4 @@ async function startGame({ exploreWorld, audition = false }) {
 
 updateEditor();
 document.getElementById("example-picker").hidden = false;
-run.disabled = explore.disabled = download.disabled = false;
+run.disabled = explore.disabled = enterVillage.disabled = download.disabled = false;
