@@ -1,0 +1,23 @@
+@storyline("moss_sparring") {
+  @speaker("") {
+    @t("The mossling bounces twice. Time to spar!", "苔球轻轻跳了两下，邀你切磋！")
+  }
+  @command("heal")
+  result = startBattle("mossling")
+  @if (result == "win") {
+    @command("setFlag", "MOONVALE_SPARRING_WON")
+    @speaker("") {
+      @t("The mossling bows. You won!", "苔球鞠了一躬。你赢了！")
+    }
+  } @else {
+    @if (result == "run") {
+      @speaker("") {
+        @t("The mossling waves. Come back anytime!", "苔球挥挥手，随时都能再来切磋。")
+      }
+    } @else {
+      @speaker("") {
+        @t("The mossling helps you up. Try again?", "苔球扶你站起来，还想再试试吗？")
+      }
+    }
+  }
+}

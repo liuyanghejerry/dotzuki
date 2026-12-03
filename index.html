@@ -14,9 +14,9 @@
   <meta property="og:locale" content="zh_CN">
   <title>dotzuki · 开源 JRPG 游戏引擎</title>
   <link rel="icon" type="image/png" href="./assets/dotzuki.png">
-  <link rel="stylesheet" href="./site.css?v=3">
+  <link rel="stylesheet" href="./site.css?v=4">
   <script defer src="./site.js?v=2"></script>
-  <script type="module" src="./play/story.js?v=3"></script>
+  <script type="module" src="./play/story.js?v=4"></script>
 </head>
 <body id="top">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -127,73 +127,106 @@
     </section>
 
     <section id="playground" class="wrap section playground" aria-labelledby="playground-title">
-      <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span lang="en">STORY PLAYGROUND</span></p>
-      <h2 id="playground-title">写一段可玩的剧情</h2>
-      <p class="section-intro">选一段 AI 预生成的剧情，改写 Luna 的台词，再到月见山谷亲自走一条分支。</p>
+      <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-pad"/></svg><span lang="en">RPG PLAYGROUND</span></p>
+      <h2 id="playground-title">做一座可玩的 RPG 村庄</h2>
+      <p class="section-intro">改一句台词，画一条小路，选好旅伴和配乐，就能走进自己的月见山谷。</p>
       <div class="workbench">
-        <div class="example-picker" id="example-picker" hidden>
-          <div class="example-toolbar">
-            <span class="example-label" id="examples-label"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>AI 剧情示例</span>
-            <div class="example-options" id="story-examples" role="group" aria-labelledby="examples-label"></div>
+        <div class="workshop-bar">
+          <div class="workshop-tabs" role="tablist" aria-label="月见山谷编辑工具">
+            <button type="button" id="tab-story" role="tab" aria-selected="true" aria-controls="panel-story">剧情</button>
+            <button type="button" id="tab-map" role="tab" aria-selected="false" aria-controls="panel-map" tabindex="-1">地图与房门</button>
+            <button type="button" id="tab-cast" role="tab" aria-selected="false" aria-controls="panel-cast" tabindex="-1">角色与音乐</button>
           </div>
-          <p class="example-prompt"><span>创作提示</span><q id="example-prompt" aria-live="polite"></q></p>
+          <div class="language-switch" role="group" aria-label="编辑与试玩语言">
+            <button type="button" data-lang="zh" aria-pressed="true">中文</button>
+            <button type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
+          </div>
         </div>
         <div class="source-pane">
-          <div class="pane-bar">
-            <span class="preview-label"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>剧情编辑</span>
-            <div class="language-switch" role="group" aria-label="编辑与试玩语言">
-              <button type="button" data-lang="zh" aria-pressed="true">中文</button>
-              <button type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
+          <div id="panel-story" role="tabpanel" aria-labelledby="tab-story">
+            <div class="example-picker" id="example-picker" hidden>
+              <div class="example-toolbar">
+                <span class="example-label" id="examples-label"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>AI 剧情示例</span>
+                <div class="example-options" id="story-examples" role="group" aria-labelledby="examples-label"></div>
+              </div>
+              <p class="example-prompt"><span>创作提示</span><q id="example-prompt" aria-live="polite"></q></p>
+            </div>
+            <form id="story-form" autocomplete="off">
+              <label class="opening">Luna 的开场白
+                <textarea name="opening" rows="2" maxlength="160" required>天黑前，我们先去哪儿？</textarea>
+              </label>
+              <div class="story-branches">
+                <fieldset><legend>分支一</legend>
+                  <label>选项<input name="firstChoice" value="去望月塔" maxlength="32" required></label>
+                  <label>回应<textarea name="firstReply" rows="2" maxlength="160" required>听，塔顶的钟声传过来了。</textarea></label>
+                </fieldset>
+                <fieldset><legend>分支二</legend>
+                  <label>选项<input name="secondChoice" value="沿河出发" maxlength="32" required></label>
+                  <label>回应<textarea name="secondReply" rows="2" maxlength="160" required>跟紧我，河边的萤火虫快醒了。</textarea></label>
+                </fieldset>
+              </div>
+              <div class="story-run">
+                <button class="button secondary" id="download-scene" type="button" disabled>下载 .scene</button>
+                <span id="draft-note" role="status"></span>
+              </div>
+            </form>
+            <details class="scene-source">
+              <summary>查看 .scene 源码</summary>
+              <div class="code-toolbar"><span class="file-name">script.scene</span><button type="button" class="icon-button" data-copy="scene-source" aria-label="复制场景源码" hidden><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
+              <pre tabindex="0"><code id="scene-source"></code></pre>
+            </details>
+          </div>
+          <div class="world-panel" id="panel-map" role="tabpanel" aria-labelledby="tab-map" hidden>
+            <h3>画地面</h3>
+            <div id="map-locations" class="picks" role="group" aria-label="编辑哪张地图"></div>
+            <div class="map-editor-frame"><canvas id="tile-editor" width="224" height="128" tabindex="0" aria-label="地面画布，方向键选格，空格绘制" aria-describedby="paint-guide"></canvas></div>
+            <div class="map-tools">
+              <div id="tile-brushes" class="picks" role="group" aria-label="选择画笔"></div>
+              <button type="button" class="quiet-action" id="undo-paint" disabled>撤销一笔</button>
+            </div>
+            <p class="tool-hint" id="paint-guide">在亮起的格子里点击或拖动画笔。也可以用方向键选格、空格绘制。</p>
+            <div class="door-setting">
+              <h3>房门通向哪里</h3>
+              <label>西门通往 <select id="west-room"><option value="Cottage">小屋</option><option value="Shop">商店</option></select></label>
+              <span id="east-room"></span>
             </div>
           </div>
-          <form id="story-form" autocomplete="off">
-            <label class="opening">Luna 的开场白
-              <textarea name="opening" rows="2" maxlength="160" required>天黑前，我们先去哪儿？</textarea>
-            </label>
-            <div class="story-branches">
-              <fieldset><legend>分支一</legend>
-                <label>选项<input name="firstChoice" value="去望月塔" maxlength="32" required></label>
-                <label>回应<textarea name="firstReply" rows="2" maxlength="160" required>听，塔顶的钟声传过来了。</textarea></label>
-              </fieldset>
-              <fieldset><legend>分支二</legend>
-                <label>选项<input name="secondChoice" value="沿河出发" maxlength="32" required></label>
-                <label>回应<textarea name="secondReply" rows="2" maxlength="160" required>跟紧我，河边的萤火虫快醒了。</textarea></label>
-              </fieldset>
-            </div>
-            <div class="story-run">
-              <button class="button primary" id="run-story" type="submit" disabled><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg><span>运行试玩</span></button>
-              <button class="button secondary" id="download-scene" type="button" disabled>下载 .scene</button>
-              <span id="draft-note" role="status"></span>
-            </div>
-            <p class="story-error" id="story-error" role="alert" hidden></p>
-            <noscript>请启用 JavaScript 后编辑和试玩剧情。</noscript>
-          </form>
-          <details class="scene-source">
-            <summary>查看 .scene 源码</summary>
-            <div class="code-toolbar"><span class="file-name">script.scene</span><button type="button" class="icon-button" data-copy="scene-source" aria-label="复制场景源码" hidden><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
-            <pre tabindex="0"><code id="scene-source"></code></pre>
-          </details>
+          <div class="world-panel" id="panel-cast" role="tabpanel" aria-labelledby="tab-cast" hidden>
+            <h3>谁来探险？</h3>
+            <div id="avatars" class="avatar-options" role="group" aria-label="玩家形象"></div>
+            <div class="music-heading"><h3>村庄配乐</h3><a href="./play/music/LICENSE.txt" target="_blank" rel="noopener">CC0 授权</a></div>
+            <div id="music-tracks" class="track-options" role="group" aria-label="选择背景音乐"></div>
+            <p class="tool-hint">点曲名开启试听，音乐会跟着你进屋和战斗。</p>
+          </div>
+          <div class="launch-bar">
+            <button class="button primary" id="run-story" type="submit" form="story-form" disabled><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg><span>运行剧情</span></button>
+            <button class="button secondary" type="button" id="explore" disabled>直接探索</button>
+            <span id="world-note" role="status"></span>
+          </div>
+          <p class="story-error" id="story-error" role="alert" hidden></p>
+          <noscript>请启用 JavaScript 后编辑和试玩村庄。</noscript>
         </div>
         <div class="preview-pane" id="game-preview">
           <div class="pane-bar">
-            <span class="preview-label"><svg class="icon" aria-hidden="true"><use href="#i-pad"/></svg>游戏画面</span>
+            <span class="preview-label"><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span id="game-location">月见山谷 · 村口</span></span>
             <span id="game-status" role="status">待试玩</span>
           </div>
-          <div class="game-stage">
+          <div class="game-stage"><div class="game-viewport">
             <div class="game-poster" id="game-poster">
               <img src="./play/moonvale/village.png" width="320" height="240" alt="月见山谷的村口，两座木屋之间是 Luna 等候旅人的小路。" loading="lazy">
-              <span><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg>月见山谷 · 村口</span>
+              <button type="button" class="button primary" id="enter-village" disabled><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg>进村探索</button>
             </div>
-            <canvas id="game-screen" width="320" height="240" tabindex="0" aria-label="月见山谷。方向键移动或选择，回车确认。" hidden></canvas>
-          </div>
+            <canvas id="game-screen" width="320" height="240" tabindex="0" aria-label="月见山谷。方向键或 WASD 移动，回车确认，Esc 返回。" hidden></canvas>
+            <canvas id="battle-field" width="320" height="240" aria-hidden="true" hidden></canvas>
+          </div></div>
           <div class="player-panel">
-            <p id="game-line" aria-live="polite" aria-atomic="true">运行试玩后，你写的对白会在这里出现。</p>
-            <div id="game-actions" aria-label="剧情操作"></div>
-            <p id="game-hint" hidden>点按钮推进剧情，或在游戏画面用方向键和回车操作。</p>
+            <p id="game-line" aria-live="polite" aria-atomic="true">运行剧情后和 Luna 对话，或直接探索村庄。</p>
+            <div id="game-actions" aria-label="试玩操作"></div>
+            <div class="play-tools"><p id="game-hint" hidden>点地面移动，点角色互动。键盘可用方向键 / WASD、回车和 Esc。</p><button class="quiet-action" id="mute-music" type="button" aria-pressed="true" hidden>开启音乐</button></div>
           </div>
         </div>
       </div>
-      <p class="playground-footnote">把下载的 .scene 带回自己的项目，接着写。云端编辑器的实时 AI 续写暂未开放。</p>
+      <p class="playground-footnote">村庄修改会保存在此浏览器。剧情可以下载为 .scene，带回自己的项目继续写。</p>
     </section>
 
     <section id="start" class="wrap section start" aria-labelledby="start-title">
