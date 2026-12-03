@@ -2,7 +2,7 @@ import { playScene, sceneSource } from "./project.js?v=4";
 import { doors, loadWorld, luna, maps, otherRoom, saveWorld, tracks, trainer } from "./world.js";
 import { worldEditor } from "./world-editor.js";
 import { gameAudio } from "./audio.js";
-import { battleLabel, battleView } from "./battle-view.js";
+import { battleLabel, battleView } from "./battle-view.js?v=5";
 import { storyExamples } from "./examples.js";
 
 const form = document.getElementById("story-form");

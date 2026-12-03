@@ -495,7 +495,50 @@ footer nav a { font-size: .875rem; color: #b8b3c6; }
 .track-options button { display: flex; align-items: center; justify-content: space-between; min-height: 2.6rem; padding: .48rem .7rem; text-align: left; }
 .track-options small { color: #c6b7cd; font: inherit; font-size: .875rem; }
 .game-viewport { position: relative; width: 100%; max-width: 32rem; }
-#battle-field { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+/* Only the arena art is sampled at game resolution. Browser text follows the display density. */
+#battle-field {
+  position: absolute; inset: 0; pointer-events: none; container-type: inline-size;
+  display: grid; grid-template-rows: minmax(0, 1fr) auto; background: #b2be48;
+  font-family: var(--sans); color: #302a33;
+}
+.battle-arena { position: relative; overflow: hidden; }
+.battle-arena canvas {
+  position: absolute; bottom: 0; left: 0; width: 100%; height: auto;
+  display: block; image-rendering: pixelated;
+}
+.battle-stats {
+  position: absolute; width: 44%; display: grid; gap: clamp(2px, .65cqi, 4px);
+  padding: clamp(4px, 1.15cqi, 7px) clamp(6px, 1.85cqi, 10px);
+  border: clamp(2px, .65cqi, 3px) solid #30312c;
+  box-shadow: 0 2px #30312c; background: #fcf4da; line-height: 1.18;
+  font-size: clamp(.875rem, 3.15cqi, 1.0625rem); font-variant-numeric: tabular-nums;
+}
+.battle-enemy { top: 4.5%; left: 2.5%; }
+.battle-player { right: 2.5%; bottom: 6%; }
+.battle-stat-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 .25em; }
+.battle-name { font-size: clamp(1rem, 3.85cqi, 1.3rem); font-weight: 700; }
+.battle-hp { white-space: nowrap; color: #334536; font-weight: 600; }
+.battle-bar { height: clamp(4px, 1.45cqi, 7px); background: #c8bfa1; }
+.battle-bar span { display: block; height: 100%; background: #51815c; }
+.battle-bar .low-hp { background: #bc654a; }
+.battle-mp { color: #48465a; font-weight: 600; }
+.battle-dialog {
+  display: grid; align-content: center; gap: clamp(2px, .9cqi, 5px);
+  min-height: max(5.3rem, 22.5cqi); padding: clamp(4px, 1.5cqi, 8px) 2.7cqi;
+  border: clamp(3px, 1.4cqi, 7px) solid #24222d; background: #f4eddc;
+  font-size: clamp(1rem, 3.85cqi, 1.3rem); line-height: 1.3;
+}
+.battle-caption { color: #665467; font-size: clamp(.875rem, 3.2cqi, 1.0625rem); font-weight: 600; }
+.battle-commands {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .14em .7em;
+  margin: 0; padding: 0; list-style: none; font-weight: 600;
+}
+.battle-commands li { position: relative; padding-inline-start: 1.05em; overflow-wrap: anywhere; }
+.battle-commands .selected::before {
+  content: ""; position: absolute; inset-inline-start: .08em; top: .36em;
+  border-block: .3em solid transparent; border-inline-start: .5em solid #684875;
+}
+.battle-message { overflow-wrap: anywhere; white-space: pre-line; line-height: 1.4; }
 #game-hint { flex: 1; min-width: 13rem; }
 .play-tools { margin-top: .65rem; align-items: baseline; }
 .play-tools p { margin: 0; }
