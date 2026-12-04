@@ -27,6 +27,8 @@
 #                  skipped rather than failed; the release itself publishes in
 #                  dependency order, so the check stays strict for everything
 #                  the registry can actually resolve.
+#                  A feature added to an internal crate and used by a sibling
+#                  is checked against the candidate release archives together.
 #   --no-verify    Skip cargo publish's package-verify build. Not recommended:
 #                  verification is what catches broken packaged manifests.
 #   --allow-dirty  Publish from a dirty git tree (not recommended).
@@ -187,6 +189,7 @@ fi
 
 if [[ $CHECK -eq 1 ]]; then
     failed=0
+    check_release_set=0
     for crate in "${PUBLISH_ORDER[@]}"; do
         echo "==> cargo package -p $crate (check only)"
         # --allow-dirty so the check works on an uncommitted tree (it exists to
@@ -206,6 +209,12 @@ if [[ $CHECK -eq 1 ]]; then
             echo "    skipped: an internal dotzuki-* dependency is not on the"
             echo "    registry at the required version yet (expected before the"
             echo "    first release or right after a version bump)"
+        elif grep -Eq 'depends on .dotzuki-[^ ]+ with feature .* does not have that feature' "$log"; then
+            # The registry can have the current version from before a sibling
+            # added a feature. Verify the feature against the actual candidate
+            # archive below. A misspelled or absent feature still fails.
+            echo "    checking $crate with the workspace release set"
+            check_release_set=1
         else
             cat "$log" >&2
             failed=1
@@ -215,6 +224,13 @@ if [[ $CHECK -eq 1 ]]; then
     if [[ $failed -eq 1 ]]; then
         echo "==> Check FAILED." >&2
         exit 1
+    fi
+    if [[ $check_release_set -eq 1 ]]; then
+        packages=()
+        for crate in "${PUBLISH_ORDER[@]}"; do
+            packages+=(-p "$crate")
+        done
+        cargo package "${packages[@]}" --no-verify --allow-dirty
     fi
     echo "==> Check passed: all crates package cleanly. Nothing was uploaded."
     exit 0
