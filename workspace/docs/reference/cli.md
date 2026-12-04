@@ -3,7 +3,7 @@
 > - **Audience**: game authors, CI
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.12.0 and the development tree based on a7d490c
 
 Every `dotzuki` subcommand, flag and exit code for scaffolding, validating,
 running and exporting zero-Rust game projects.
@@ -30,6 +30,7 @@ manifest, not the CLI, defines the project layout.
 | `dotzuki check <dir>` | Compile every DSL file in the project and report diagnostics; exit 1 on errors. Also validates the `battle` section when present |
 | `dotzuki run <dir>` | Boot the project and play it in a window (or headless for CI/screenshots) |
 | `dotzuki export --web <dir>` | Export the project as a static web site (player page + game pack + WASM runner) |
+| `dotzuki export --wechat-game <dir>` | Export a WeChat DevTools Mini Game project with a touch player |
 | `dotzuki export --native <dir>` | Export the project as a native app directory (dotzuki-player binary + game pack) |
 | `dotzuki export --android <dir>` | Export an Android Studio project (mobile runtime + game pack) |
 | `dotzuki export --harmony <dir>` | Export a HarmonyOS DevEco Studio project (mobile runtime + game pack) |
@@ -169,6 +170,29 @@ dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web   # play at http://localhost:8000
 ```
 
+## `dotzuki export --wechat-game <dir>`
+
+Available in development builds after v0.12.0. The output directory contains
+`project.config.json`. Its `minigame/` directory holds a portrait player and the
+`content/` subpackage with the Brotli-compressed runner and the game pack (`game.bin`).
+The player supports dialogue, battles, touch controls, stereo audio and local saves.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--out <dir>` | `<project>/dist/wechat-game` | Directory to import in WeChat DevTools |
+| `--appid <id>` | Existing AppID or `touristappid` | Set the Mini Game AppID in the DevTools project |
+| `--wechat-runtime <file>` | `DOTZUKI_WECHAT_RUNTIME` or source build | Uncompressed `dotzuki_runner_mobile.wasm` built for `wasm32-wasip1` |
+| `--lang en\|zh` | WeChat language | Set the starting language for a new game |
+| `--save-key <key>` | `dotzuki-save:<project name>` | WeChat local storage key for this game's progress |
+| `--force` | off | Export despite project validation diagnostics |
+
+The CLI in a source checkout builds the runtime using Cargo. Install the target with
+`rustup target add wasm32-wasip1`. A standalone CLI can use the matching runtime from
+a source build or an editor installation. The exporter checks the generated main
+package against 4 MiB and the main package plus subpackages against 30 MiB.
+See the [publishing guide](../how-to/publishing.md#export-a-wechat-mini-game) and
+[WeChat subpackage limits](https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html).
+
 ## `dotzuki export --native <dir>`
 
 Packs the project into a **native app directory**: the game-agnostic
@@ -258,6 +282,7 @@ static library, and `game.dzpk`. See the
 
 ## Exit codes
 
+- `dotzuki export --wechat-game` returns `0` after writing the project and `1` for a validation, runtime, size or output error.
 - `dotzuki check`: `0` = all DSL compiles (and battle section validates); `1` = diagnostics found.
 - `dotzuki run`: `0` = clean exit.
 - `dotzuki export --web`: `0` = site written; `1` = validation failed

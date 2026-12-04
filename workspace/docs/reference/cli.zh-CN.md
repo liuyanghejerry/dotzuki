@@ -1,13 +1,12 @@
 # dotzuki CLI 参考
 
-> 本文是 `reference/cli.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit 38e455a39c8453a2c18a4283af7b343c5b586c6f）。
+> 本文是 `reference/cli.md` 的中文翻译，已同步本次开发版变更（源文档基于 commit a7d490c）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, CI
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.12.0 及基于 a7d490c 的开发版
 
 用于生成骨架、校验和运行零 Rust 游戏项目的每个 `dotzuki` 子命令、flag 和退出
 码。
@@ -34,6 +33,7 @@ cargo build --release --bin dotzuki
 | `dotzuki check <dir>` | 编译项目中的每个 DSL 文件并报告诊断信息；出错时退出码为 1。有 `battle` 区块时还会校验它 |
 | `dotzuki run <dir>` | 启动项目并在窗口中游玩（或为 CI/截图以无头模式运行） |
 | `dotzuki export --web <dir>` | 把项目导出为静态网站 |
+| `dotzuki export --wechat-game <dir>` | 导出可在微信开发者工具中导入的小游戏工程，内置触控播放器 |
 | `dotzuki export --native <dir>` | 把项目导出为原生应用目录 |
 | `dotzuki export --android <dir>` | 导出 Android Studio 工程（移动运行时 + 游戏 pack） |
 | `dotzuki export --harmony <dir>` | 导出鸿蒙 DevEco Studio 工程（移动运行时 + 游戏 pack） |
@@ -165,6 +165,26 @@ dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web   # 在 http://localhost:8000 游玩
 ```
 
+## `dotzuki export --wechat-game <dir>`
+
+v0.12.0 之后的开发版提供此功能。输出目录包含 `project.config.json`。
+`minigame/` 下是竖屏播放器，`content/` 分包包含经 Brotli 压缩的运行时及游戏包
+`game.bin`。播放器支持对话、战斗、触控、立体声及本地存档。
+
+| 选项 | 默认值 | 用途 |
+|---|---|---|
+| `--out <dir>` | `<项目>/dist/wechat-game` | 在微信开发者工具中导入的目录 |
+| `--appid <id>` | 已有 AppID 或 `touristappid` | 设置开发者工具工程中的小游戏 AppID |
+| `--wechat-runtime <file>` | `DOTZUKI_WECHAT_RUNTIME` 或从源码构建 | 为 `wasm32-wasip1` 构建的未压缩 `dotzuki_runner_mobile.wasm` |
+| `--lang en\|zh` | 微信语言 | 指定新游戏的初始语言 |
+| `--save-key <key>` | `dotzuki-save:<项目名>` | 在微信本地存储中标识游戏进度的键 |
+| `--force` | 关闭 | 项目校验有诊断信息时继续导出 |
+
+在引擎源码仓库中运行 CLI 时，先用 `rustup target add wasm32-wasip1` 安装目标，
+CLI 会调用 Cargo 构建运行时。独立安装的 CLI 可使用配套的源码构建产物或编辑器随附的运行时。
+导出器会检查生成的主包是否超过 4 MiB、主包和分包合计是否超过 30 MiB。
+详见[发布指南](../how-to/publishing.zh-CN.md#导出微信小游戏)和[微信分包限制](https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html)。
+
 ## `dotzuki export --native <dir>`
 
 把项目打包为**原生应用目录**：通用的 `dotzuki-player` 二进制文件
@@ -248,6 +268,7 @@ Preferences 存档、C ABI header、静态库和 `game.dzpk`。参见
 
 ## 退出码
 
+- `dotzuki export --wechat-game` 成功写出工程时返回 `0`，校验、运行时、包体积或写出错误时返回 `1`。
 - `dotzuki check`：`0` = 所有 DSL 编译通过（且 `battle` 区块校验通过）；`1` =
   发现诊断信息。
 - `dotzuki run`：`0` = 正常退出。
