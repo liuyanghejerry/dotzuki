@@ -14,9 +14,9 @@
   <meta property="og:locale" content="zh_CN">
   <title>dotzuki · 开源 JRPG 游戏引擎</title>
   <link rel="icon" type="image/png" href="./assets/dotzuki.png">
-  <link rel="stylesheet" href="./site.css?v=5">
+  <link rel="stylesheet" href="./site.css?v=6">
   <script defer src="./site.js?v=2"></script>
-  <script type="module" src="./play/story.js?v=5"></script>
+  <script type="module" src="./play/story.js?v=6"></script>
 </head>
 <body id="top">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -203,7 +203,6 @@
             <button class="button secondary" type="button" id="explore" disabled>直接探索</button>
             <span id="world-note" role="status"></span>
           </div>
-          <p class="story-error" id="story-error" role="alert" hidden></p>
           <noscript>请启用 JavaScript 后编辑和试玩村庄。</noscript>
         </div>
         <div class="preview-pane" id="game-preview">
@@ -213,7 +212,7 @@
           </div>
           <div class="game-stage"><div class="game-viewport">
             <div class="game-poster" id="game-poster">
-              <img src="./play/moonvale/village.png" width="320" height="240" alt="月见山谷的村口，两座木屋之间是 Luna 等候旅人的小路。" loading="lazy">
+              <img src="./play/moonvale/village.png" width="320" height="240" alt="月见山谷的村口，两座木屋之间是 Luna 等候旅人的小路。" decoding="async">
               <button type="button" class="button primary" id="enter-village" disabled><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg>进村探索</button>
             </div>
             <canvas id="game-screen" width="320" height="240" tabindex="0" aria-label="月见山谷。方向键或 WASD 移动，回车确认，Esc 返回。" hidden></canvas>
@@ -236,8 +235,15 @@
                 <p class="battle-message"></p>
               </div>
             </div>
+            <div class="game-loading" id="game-loading" hidden>
+              <div class="loading-panel">
+                <div class="loading-heading"><strong id="loading-stage" role="status"></strong><span id="loading-amount" aria-hidden="true"></span></div>
+                <div class="loading-meter" id="loading-meter" role="progressbar" aria-labelledby="loading-stage" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+              </div>
+            </div>
           </div></div>
           <div class="player-panel">
+            <div class="story-error" id="story-error" hidden><span role="alert"></span><button class="quiet-action" type="button" id="retry-game">重试</button></div>
             <p id="game-line" aria-live="polite" aria-atomic="true">运行剧情后和 Luna 对话，或直接探索村庄。</p>
             <div id="game-actions" aria-label="试玩操作"></div>
             <div class="play-tools"><p id="game-hint" hidden>点地面移动，点角色互动。键盘可用方向键 / WASD、回车和 Esc。</p><button class="quiet-action" id="mute-music" type="button" aria-pressed="true" hidden>开启音乐</button></div>

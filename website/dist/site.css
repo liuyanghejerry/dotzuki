@@ -322,7 +322,7 @@ h2 { margin-top: .55rem; font-size: clamp(1.8rem, 2.65vw, 2.6rem); font-weight: 
 #run-story:disabled { opacity: .7; cursor: wait; }
 #draft-note, #game-status, #game-hint { color: var(--muted); font-size: .875rem; }
 #game-status[data-playing] { color: #a4d9bd; }
-.story-error { margin-top: .7rem; color: #ffb6af; overflow-wrap: anywhere; }
+.story-error { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: .7rem; color: #ffb6af; overflow-wrap: anywhere; }
 .scene-source { border-top: 1px solid #36333e; }
 .scene-source summary { padding: .65rem 1.3rem; cursor: pointer; color: #c9b9e3; font-size: .875rem; }
 .code-toolbar { display: flex; align-items: center; justify-content: space-between; padding-inline: 1.25rem .75rem; background: #13141d; }
@@ -495,6 +495,26 @@ footer nav a { font-size: .875rem; color: #b8b3c6; }
 .track-options button { display: flex; align-items: center; justify-content: space-between; min-height: 2.6rem; padding: .48rem .7rem; text-align: left; }
 .track-options small { color: #c6b7cd; font: inherit; font-size: .875rem; }
 .game-viewport { position: relative; width: 100%; max-width: 32rem; }
+.game-loading {
+  position: absolute; inset: 0; z-index: 2; display: grid; align-content: end;
+  padding: clamp(.65rem, 3%, 1.15rem);
+  background: linear-gradient(transparent 25%, #17131d70);
+}
+.loading-panel {
+  padding: .8rem 1rem .95rem; color: #fff7ec; background: #211c2bf5;
+  border: 1px solid #9a81aa; border-left: 3px solid #c9abfa; border-radius: .25rem;
+  box-shadow: 0 3px 0 #18142080;
+}
+.loading-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+#loading-stage { font-size: clamp(1rem, 2vw, 1.125rem); line-height: 1.4; }
+#loading-amount { color: #e4d3ff; font: 600 .9375rem/1.4 var(--mono); white-space: nowrap; }
+.loading-meter { height: .5rem; margin-top: .65rem; overflow: hidden; background: #51425d; border-radius: 2px; }
+.loading-meter span { display: block; width: var(--progress, 35%); height: 100%; background: #d3b6ff; }
+.loading-meter:not([aria-valuenow]) span { width: 35%; animation: village-progress 1.3s ease-in-out infinite alternate; }
+@keyframes village-progress { from { transform: translateX(0); } to { transform: translateX(185%); } }
+@media (prefers-reduced-motion: reduce) {
+  .loading-meter:not([aria-valuenow]) span { width: 100%; animation: none; background: repeating-linear-gradient(110deg, #ac92cd 0 5px, transparent 5px 10px); }
+}
 /* Only the arena art is sampled at game resolution. Browser text follows the display density. */
 #battle-field {
   position: absolute; inset: 0; pointer-events: none; container-type: inline-size;
@@ -542,7 +562,6 @@ footer nav a { font-size: .875rem; color: #b8b3c6; }
 #game-hint { flex: 1; min-width: 13rem; }
 .play-tools { margin-top: .65rem; align-items: baseline; }
 .play-tools p { margin: 0; }
-.story-error { padding: 0 1rem .75rem; }
 @media (max-width: 560px) {
   .workshop-bar { padding: .45rem; gap: .3rem; flex-wrap: wrap; }
   .workshop-tabs { gap: 0; }
