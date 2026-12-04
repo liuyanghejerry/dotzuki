@@ -1,4 +1,4 @@
-import { buildVillage, prepareVillage, sceneSource } from "./project.js?v=6";
+import { buildVillage, prepareVillage, sceneSource } from "./project.js?v=7";
 import { doors, loadWorld, luna, maps, otherRoom, saveWorld, tracks, trainer } from "./world.js";
 import { worldEditor } from "./world-editor.js";
 import { gameAudio } from "./audio.js";

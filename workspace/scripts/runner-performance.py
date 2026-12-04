@@ -16,7 +16,7 @@ SCENARIOS = ("idle_map", "scrolling", "bag", "battle", "pcm", "scene_flags")
 
 def build(toolchain):
     cmd = ["cargo", f"+{toolchain}", "test", "--locked", "--release", "--no-run",
-           "-p", "dotzuki-runner", "--no-default-features", "--test", "runner_game",
+           "-p", "dotzuki-runner", "--no-default-features", "--features", "script-boa", "--test", "runner_game",
            "--message-format=json-render-diagnostics"]
     build = subprocess.run(cmd, cwd=WORKSPACE, stdout=subprocess.PIPE, text=True, check=True)
     for line in build.stdout.splitlines():

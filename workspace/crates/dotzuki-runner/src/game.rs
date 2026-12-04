@@ -485,10 +485,12 @@ fn scene_has_fn(project: &LoadedProject, scene: &str, fn_name: &str) -> bool {
     if let Some(native) = project.native_scenes.get(scene) {
         return native.function(fn_name).is_some();
     }
-    let Some(js) = project.scene_js(scene) else {
-        return false;
-    };
-    js.contains(&format!("storyline_{fn_name}")) || js.contains(&format!("function {fn_name}"))
+    #[cfg(feature = "script-boa")]
+    if let Some(js) = project.scene_js(scene) {
+        return js.contains(&format!("storyline_{fn_name}"))
+            || js.contains(&format!("function {fn_name}"));
+    }
+    false
 }
 
 /// Directories `--watch` monitors: every DSL dir, the data root and the

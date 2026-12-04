@@ -71,48 +71,7 @@ struct PendingResolve {
     resolve_fn: JsFunction,
 }
 
-/// Scene-local flag writes over a shared snapshot of a game's persistent flags.
-#[derive(Default)]
-pub struct SceneFlags {
-    base: Option<Rc<HashMap<String, bool>>>,
-    changes: HashMap<String, bool>,
-}
-
-impl SceneFlags {
-    pub fn from_snapshot(base: Rc<HashMap<String, bool>>) -> Self {
-        Self {
-            base: Some(base),
-            changes: HashMap::new(),
-        }
-    }
-
-    pub fn get(&self, flag: &str) -> bool {
-        self.changes
-            .get(flag)
-            .or_else(|| self.base.as_ref()?.get(flag))
-            .copied()
-            .unwrap_or(false)
-    }
-
-    pub fn set(&mut self, flag: String, value: bool) {
-        if self.base.as_ref().and_then(|base| base.get(&flag)) == Some(&value) {
-            self.changes.remove(&flag);
-        } else {
-            self.changes.insert(flag, value);
-        }
-    }
-
-    /// Includes an explicitly reset flag even when it was absent at scene start.
-    pub fn into_changes(self) -> HashMap<String, bool> {
-        self.changes
-    }
-
-    fn snapshot(&self) -> HashMap<String, bool> {
-        let mut flags = self.base.as_deref().cloned().unwrap_or_default();
-        flags.extend(self.changes.clone());
-        flags
-    }
-}
+pub use crate::SceneFlags;
 
 /// Shared state between the JS runtime and the Rust game loop.
 /// Commands issued by JS `await game.showText(...)` are placed here;
@@ -610,7 +569,7 @@ impl ScriptEngine {
 impl Drop for ScriptEngine {
     fn drop(&mut self) {
         // JS closures can outlive an abandoned scene until Boa's next GC.
-        self.bridge.borrow_mut().flags.base.take();
+        self.bridge.borrow_mut().flags.release_snapshot();
     }
 }
 

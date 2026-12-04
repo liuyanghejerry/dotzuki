@@ -285,6 +285,7 @@ mod tests {
                 "@storyline(\"talk1\") {\n        @trigger(map = \"Town\", on_enter = true)",
             );
         files.insert(path.into(), with_routes.into_bytes());
+        #[cfg(feature = "script-boa")]
         files.insert(
             "assets/scenes/raw.scene".into(),
             br#"game_scene Raw {
@@ -311,6 +312,7 @@ mod tests {
         let project = LoadedProject::load_with_files(backend.clone()).unwrap();
         assert!(project.native_scenes["Test0"].function("talk1").is_some());
         assert_eq!((backend.sources.get(), backend.bodies.get()), (0, 0));
+        #[cfg(feature = "script-boa")]
         assert!(run(&project, "Raw", "main").contains("JavaScript"));
         assert_eq!(backend.bodies.get(), 0);
         for _ in 0..2 {
@@ -339,8 +341,8 @@ mod tests {
         assert_eq!(project.report().scenes, older.report().scenes);
         assert_eq!(project.report().files, older.report().files);
         assert_eq!(
-            project.scripts().get_script("Raw"),
-            older.scripts().get_script("Raw")
+            project.scripts().get_script("Test0"),
+            older.scripts().get_script("Test0")
         );
         let newer = Arc::new(CountReads {
             pack: PackFiles::from_bytes(bytes).unwrap(),
@@ -350,7 +352,34 @@ mod tests {
         });
         let fallback = LoadedProject::load_with_files(newer.clone()).unwrap();
         assert!(run(&fallback, "Test1", "talk1").contains("Visit 1, story 1."));
-        assert_eq!((newer.sources.get(), newer.bodies.get()), (3, 0));
+        assert_eq!(
+            (newer.sources.get(), newer.bodies.get()),
+            (files.len() - 1, 0)
+        );
+    }
+
+    #[cfg(not(feature = "script-boa"))]
+    #[test]
+    fn javascript_scenes_report_the_required_feature_at_load() {
+        let mut files = corpus(1, 1);
+        files.insert(
+            "assets/scenes/raw.scene".into(),
+            br#"game_scene Raw { @storylines { @run { game.setFlag("raw"); } } }"#.to_vec(),
+        );
+        for bytes in [
+            encode_pack(&files, serde_json::Value::Null),
+            encode_project_pack(&files, serde_json::Value::Null).unwrap(),
+        ] {
+            let pack = Arc::new(PackFiles::from_bytes(bytes).unwrap());
+            let err = LoadedProject::load_with_files(pack)
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(
+                err.contains("raw.scene") && err.contains("script-boa"),
+                "{err}"
+            );
+        }
     }
 
     #[test]

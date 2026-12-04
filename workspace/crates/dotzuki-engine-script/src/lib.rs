@@ -58,6 +58,10 @@ pub mod config;
 pub mod cutscene;
 mod rng;
 pub use rng::ScriptRng;
+#[cfg(not(target_os = "none"))]
+mod scene_flags;
+#[cfg(not(target_os = "none"))]
+pub use scene_flags::SceneFlags;
 
 // Boa-backed runtime (hosted JS engine) — excluded from bare-metal builds.
 #[cfg(feature = "script-boa")]

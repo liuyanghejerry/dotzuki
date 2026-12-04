@@ -27,6 +27,8 @@
 #                  skipped rather than failed; the release itself publishes in
 #                  dependency order, so the check stays strict for everything
 #                  the registry can actually resolve.
+#                  A feature added to an internal crate and used by a sibling
+#                  is checked against the workspace dependency manifests.
 #   --no-verify    Skip cargo publish's package-verify build. Not recommended:
 #                  verification is what catches broken packaged manifests.
 #   --allow-dirty  Publish from a dirty git tree (not recommended).
@@ -187,6 +189,10 @@ fi
 
 if [[ $CHECK -eq 1 ]]; then
     failed=0
+    workspace_patches=()
+    for crate in "${PUBLISH_ORDER[@]}"; do
+        workspace_patches+=(--config "patch.crates-io.$crate.path='crates/$crate'")
+    done
     for crate in "${PUBLISH_ORDER[@]}"; do
         echo "==> cargo package -p $crate (check only)"
         # --allow-dirty so the check works on an uncommitted tree (it exists to
@@ -206,6 +212,12 @@ if [[ $CHECK -eq 1 ]]; then
             echo "    skipped: an internal dotzuki-* dependency is not on the"
             echo "    registry at the required version yet (expected before the"
             echo "    first release or right after a version bump)"
+        elif grep -Eq 'depends on .dotzuki-[^ ]+ with feature .* does not have that feature' "$log"; then
+            # The registry can have the current version from before a sibling
+            # added a feature. Resolve internal features against this checkout
+            # while packaging the consumer. Absent features still fail.
+            echo "    checking $crate with workspace dependencies"
+            cargo package -p "$crate" --no-verify --allow-dirty "${workspace_patches[@]}" || failed=1
         else
             cat "$log" >&2
             failed=1
