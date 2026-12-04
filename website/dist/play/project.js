@@ -1,4 +1,4 @@
-import { avatars, loadMaps, luna, paintedMap, roomObjects, tracks } from "./world.js";
+import { avatars, loadMaps, paintedMap, roomObjects, tracks } from "./world.js";
 const utf8 = new TextEncoder();
 
 function base64(bytes) {
@@ -35,14 +35,33 @@ ${opening}    @speaker("Luna") {
 }`;
 }
 
-async function getAsset(path) {
+async function getAsset(path, onDownload) {
   const response = await fetch(new URL(path, import.meta.url));
   if (!response.ok) throw new Error("无法加载 " + path + "（HTTP " + response.status + "）");
-  return new Uint8Array(await response.arrayBuffer());
+  if (!onDownload || !response.body || typeof TransformStream === "undefined") {
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  // Fetch exposes decoded bytes. An HTTP-compressed response's Content-Length counts different bytes.
+  const total = response.headers.has("content-encoding") ? 0 : Number(response.headers.get("content-length"));
+  let loaded = 0;
+  onDownload(loaded, total);
+  const stream = response.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      loaded += chunk.byteLength;
+      onDownload(loaded, total);
+      controller.enqueue(chunk);
+    },
+  }));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-async function loadEngine() {
-  const [engine, bytes] = await Promise.all([import("./engine/dotzuki.js?v=4"), getAsset("./engine/dotzuki_bg.wasm.gz?v=4")]);
+async function loadEngine(report) {
+  report({ step: "download" });
+  const [engine, bytes] = await Promise.all([
+    import("./engine/dotzuki.js?v=4"),
+    getAsset("./engine/dotzuki_bg.wasm.gz?v=4", (loaded, total) => report({ step: "download", loaded, total })),
+  ]);
+  report({ step: "engine" });
   // Some static hosts already decode the gzip response during transfer.
   let module = bytes;
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
@@ -50,6 +69,7 @@ async function loadEngine() {
     module = new Response(stream, { headers: { "Content-Type": "application/wasm" } });
   }
   await engine.default({ module_or_path: module });
+  report({ step: "assets" });
   return engine.WasmRunner;
 }
 
@@ -69,13 +89,14 @@ async function loadProject() {
   return { assets: Object.fromEntries(imagesAndMusic), maps, battle: JSON.parse(decode(encounter)), encounter: decode(script) };
 }
 
-let resources;
-export async function playScene(draft, language, world, { explore = false, startMap = "Moonvale" } = {}) {
-  resources ??= Promise.all([loadEngine(), loadProject()]).catch(error => {
-    resources = undefined;
-    throw error;
-  });
-  const [WasmRunner, { assets, maps, battle, encounter }] = await resources;
+let engineReady, projectReady;
+export function prepareVillage(report) {
+  engineReady ??= loadEngine(report).catch(error => { engineReady = undefined; throw error; });
+  projectReady ??= loadProject().catch(error => { projectReady = undefined; throw error; });
+  return Promise.all([engineReady, projectReady]);
+}
+
+export function buildVillage([WasmRunner, { assets, maps, battle, encounter }], draft, language, world, startMap) {
   const objects = roomObjects(world);
   const files = {
     ".dotzuki-editor.json": jsonFile({
@@ -107,7 +128,5 @@ export async function playScene(draft, language, world, { explore = false, start
     const path = "data/audio/music/" + id + ".json";
     files[path] = assets[path];
   }
-  const game = new WasmRunner(JSON.stringify(files), undefined, language);
-  if (!explore) game.interact_at(...luna);
-  return game;
+  return new WasmRunner(JSON.stringify(files), undefined, language);
 }
