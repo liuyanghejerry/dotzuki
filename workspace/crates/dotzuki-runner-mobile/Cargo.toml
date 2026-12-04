@@ -18,7 +18,7 @@ modern-audio = ["dotzuki-runner/modern-audio"]
 dotzuki-mobile = { path = "../dotzuki-mobile", version = "0.12.0" }
 dotzuki-engine = { path = "../dotzuki-engine", version = "0.12.0" }
 dotzuki-renderer = { path = "../dotzuki-renderer", version = "0.12.0", default-features = false, features = ["image-assets"] }
-dotzuki-runner = { path = "../dotzuki-runner", version = "0.12.0", default-features = false }
+dotzuki-runner = { path = "../dotzuki-runner", version = "0.12.0", default-features = false, features = ["script-boa"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

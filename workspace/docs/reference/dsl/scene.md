@@ -424,6 +424,13 @@ choice. Scenes that use JavaScript objects, unknown host calls or core commands
 whose argument types need JavaScript evaluation also use Boa. Both backends share
 the runner's command handling, language, player position and saved flags.
 
+The `script-boa` Cargo feature is enabled by default in `dotzuki-runner` and
+`dotzuki-runner-web`. For a WASM project whose scenes all run in the native
+interpreter, build `dotzuki-runner-web` with `--no-default-features` to omit
+the JavaScript runtime. Loading or reloading a project that requires Boa then
+returns an error naming the scene file. Headless builds that also need JavaScript
+can select `--no-default-features --features script-boa`.
+
 A successful script reload affects the next activation. A suspended conversation
 or battle resumes with the program that started it. A compile error leaves the
 previous scenes available.

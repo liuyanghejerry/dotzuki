@@ -5,10 +5,9 @@ use dotzuki_engine_dsl::core_host::{
     dispatch_core_async, is_core_function, CORE_ASYNC_FUNCTIONS, CORE_STATEFUL_FUNCTIONS,
 };
 use dotzuki_engine_dsl::interpreter::{HostCall, Interpreter, ScriptHost, Value};
-use dotzuki_engine_script::{
-    engine::{SceneFlags, ScriptEngine},
-    CommandResult, ScriptCommand,
-};
+#[cfg(feature = "script-boa")]
+use dotzuki_engine_script::ScriptEngine;
+use dotzuki_engine_script::{CommandResult, SceneFlags, ScriptCommand};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
@@ -231,6 +230,7 @@ impl ScriptHost for RunnerHost {
 
 pub(crate) enum SceneVm {
     Native(Interpreter<RunnerHost>),
+    #[cfg(feature = "script-boa")]
     Boa(Box<ScriptEngine>),
 }
 
@@ -259,8 +259,14 @@ impl SceneVm {
             let mut vm = Interpreter::new(host);
             vm.load_scene_function(body, &native.variables)?;
             let cmd = vm.tick()?;
-            Ok((Self::Native(vm), cmd))
-        } else {
+            return Ok((Self::Native(vm), cmd));
+        }
+        #[cfg(not(feature = "script-boa"))]
+        {
+            Err(format!("missing scene {scene}"))
+        }
+        #[cfg(feature = "script-boa")]
+        {
             let js = project
                 .scene_js(scene)
                 .ok_or_else(|| format!("missing scene {scene}"))?;
@@ -285,6 +291,7 @@ impl SceneVm {
     ) -> Result<Option<ScriptCommand>, String> {
         match self {
             Self::Native(vm) => vm.signal_done(result),
+            #[cfg(feature = "script-boa")]
             Self::Boa(vm) => vm.signal_done(result).map_err(|e| e.to_string()),
         }
     }
@@ -294,6 +301,7 @@ impl SceneVm {
             Self::Native(vm) => {
                 vm.host_mut().flags.set(flag.to_owned(), value);
             }
+            #[cfg(feature = "script-boa")]
             Self::Boa(vm) => vm.set_flag(flag, value),
         }
     }
@@ -301,11 +309,13 @@ impl SceneVm {
     pub(crate) fn into_flag_changes(self) -> HashMap<String, bool> {
         match self {
             Self::Native(mut vm) => std::mem::take(&mut vm.host_mut().flags).into_changes(),
+            #[cfg(feature = "script-boa")]
             Self::Boa(vm) => vm.into_flag_changes(),
         }
     }
 }
 
+#[cfg(feature = "script-boa")]
 fn boa_engine() -> ScriptEngine {
     let mut engine = ScriptEngine::new();
     engine.register_async_fn("startBattle", |args, ctx| {
@@ -387,13 +397,18 @@ mod tests {
 }"#;
 
     #[test]
-    fn native_and_boa_resume_the_same_dialogue_choice_and_battle() {
+    fn enabled_backends_resume_the_same_dialogue_choice_and_battle() {
+        #[cfg(feature = "script-boa")]
         let raw = STORY.replace(
             "return",
             r#"@if (true) { @run { game.setFlag("raw"); } } return"#,
         );
         let flags = Rc::new(HashMap::from([("joined".into(), true)]));
-        for (source, is_native) in [(STORY, true), (raw.as_str(), false)] {
+        for (source, is_native) in [
+            (STORY, true),
+            #[cfg(feature = "script-boa")]
+            (raw.as_str(), false),
+        ] {
             let project = project(source);
             let (mut vm, command) =
                 SceneVm::start(&project, "Test", "main", &flags, "zh", (7, 8)).unwrap();
@@ -479,6 +494,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "script-boa")]
     #[test]
     fn random_text_draws_the_same_stream_for_arrays_and_variadic_arguments() {
         let story = r#"game_scene Test {
@@ -512,6 +528,7 @@ mod tests {
         assert_eq!(commands, run(&boa, false));
     }
 
+    #[cfg(feature = "script-boa")]
     #[test]
     fn inputs_that_require_javascript_coercion_keep_their_behavior() {
         let project = project(r#"game_scene Test { @storylines { @command("delay","2") } }"#);
@@ -522,10 +539,11 @@ mod tests {
     }
 
     #[test]
-    fn both_vms_drop_the_snapshot_and_return_only_final_changes() {
+    fn enabled_backends_drop_the_snapshot_and_return_only_final_changes() {
         let story = r#"game_scene Test { @storylines { @speaker("") { "Wait" } } }"#;
         for source in [
             story.to_string(),
+            #[cfg(feature = "script-boa")]
             story.replace("@speaker", "@run { } @speaker"),
         ] {
             let project = project(&source);
@@ -549,6 +567,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "script-boa")]
     #[test]
     fn boa_flag_snapshot_is_released_when_a_scene_is_abandoned() {
         let mut vm = ScriptEngine::new();
@@ -565,6 +584,7 @@ mod tests {
         assert_eq!(Rc::strong_count(&flags), 1);
     }
 
+    #[cfg(feature = "script-boa")]
     #[test]
     #[ignore = "reports activation timing on the local machine"]
     fn measure_short_scene_activations() {

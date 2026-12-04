@@ -27,7 +27,8 @@ js-sys = "0.3"
 console_error_panic_hook = { version = "0.1", optional = true }
 
 [features]
-default = []
+default = ["script-boa"]
+script-boa = ["dotzuki-runner/script-boa"]
 debug-panic-hook = ["dep:console_error_panic_hook"]
 # Modern file audio (WAV/OGG/FLAC/MP3) for the WASM runtime — forwarded to
 # dotzuki-runner's `modern-audio`; off by default to keep the bundle lean.

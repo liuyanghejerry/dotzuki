@@ -380,6 +380,12 @@ game_scene StartTown {
 未知宿主调用，或核心命令的参数类型需要 JavaScript 求值时，场景也使用 Boa。两种执行方式
 共用运行器的命令处理、语言、玩家位置和存档标记。
 
+`dotzuki-runner` 和 `dotzuki-runner-web` 默认开启 Cargo 特性 `script-boa`。
+如果 WASM 项目的所有场景都能由原生解释器执行，可用 `--no-default-features`
+构建 `dotzuki-runner-web`，省去 JavaScript 运行时。此时加载或重载需要 Boa 的项目，
+错误信息会指出对应的场景文件。需要 JavaScript 的无窗口构建可使用
+`--no-default-features --features script-boa`。
+
 成功重载脚本后，下次激活场景时会使用新版本。等待对话确认或战斗结果的场景会沿用启动时
 的程序继续执行。如果编译出错，运行器会保留上一次编译成功的场景。
 

@@ -241,6 +241,7 @@ fn broken_map_edit_keeps_old_map() {
     assert!(!game.is_blocked(2, 1), "old collision still in effect");
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn suspended_dialogue_survives_switching_backends_on_reload() {
     let (_tmp, root, mut game) = boot("suspended-backend");

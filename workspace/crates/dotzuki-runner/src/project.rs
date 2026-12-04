@@ -106,13 +106,7 @@ impl LoadedProject {
         let gfx_root = gfx_root_rel.as_ref().map(|g| root.join(g));
 
         let (report, native_scenes) = crate::compiled_scenes::load(files.as_ref(), &manifest)?;
-        if !report.diagnostics.is_empty() {
-            bail!(
-                "DSL compile failed with {} diagnostic(s):\n  {}",
-                report.diagnostics.len(),
-                report.diagnostics.join("\n  ")
-            );
-        }
+        validate_dsl(&report, &native_scenes, "compile")?;
 
         let (stem_to_name, name_to_stem) = stem_indexes(&report);
 
@@ -160,13 +154,7 @@ impl LoadedProject {
     pub fn recompile_scripts(&mut self) -> Result<()> {
         let (report, native_scenes) =
             crate::compiled_scenes::from_source(self.files.as_ref(), &self.manifest);
-        if !report.diagnostics.is_empty() {
-            bail!(
-                "DSL recompile failed with {} diagnostic(s):\n  {}",
-                report.diagnostics.len(),
-                report.diagnostics.join("\n  ")
-            );
-        }
+        validate_dsl(&report, &native_scenes, "recompile")?;
 
         let (stem_to_name, name_to_stem) = stem_indexes(&report);
 
@@ -235,6 +223,7 @@ impl LoadedProject {
 
     /// Borrow one generated script. A later definition of the same name wins,
     /// matching registration order in the full public ScriptLoader.
+    #[cfg(feature = "script-boa")]
     pub(crate) fn scene_js(&self, name: &str) -> Option<&str> {
         let scenes = &self.report.scenes;
         let end = scenes.partition_point(|entry| entry.0.as_str() <= name);
@@ -464,6 +453,31 @@ pub(crate) fn compile_project_dsl(
     });
     report.diagnostics.extend(read_errors);
     (report, native_scenes)
+}
+
+fn validate_dsl(
+    report: &CompileReport,
+    native: &BTreeMap<String, crate::scene::NativeScene<crate::compiled_scenes::FunctionBody>>,
+    operation: &str,
+) -> Result<()> {
+    if !report.diagnostics.is_empty() {
+        bail!(
+            "DSL {operation} failed with {} diagnostic(s):\n  {}",
+            report.diagnostics.len(),
+            report.diagnostics.join("\n  ")
+        );
+    }
+    if !cfg!(feature = "script-boa") {
+        if let Some((scene, _, path)) = report
+            .scenes
+            .iter()
+            .rev()
+            .find(|(name, _, _)| !native.contains_key(name))
+        {
+            bail!("{path}: scene {scene} requires JavaScript. Enable the script-boa feature to run this project.");
+        }
+    }
+    Ok(())
 }
 
 /// `.scene` file stem ↔ compiled scene name indexes for a compile report.

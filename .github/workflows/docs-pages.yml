@@ -37,6 +37,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Check homepage WASM download size
+        if: github.ref == 'refs/heads/master'
+        run: bash website/build-runner.sh --check-size
+
       - name: Install mdBook
         env:
           MDBOOK_VERSION: 0.5.4
