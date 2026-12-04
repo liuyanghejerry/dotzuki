@@ -58,8 +58,8 @@ async function getAsset(path, onDownload) {
 async function loadEngine(report) {
   report({ step: "download" });
   const [engine, bytes] = await Promise.all([
-    import("./engine/dotzuki.js?v=4"),
-    getAsset("./engine/dotzuki_bg.wasm.gz?v=4", (loaded, total) => report({ step: "download", loaded, total })),
+    import("./engine/dotzuki.js?v=7"),
+    getAsset("./engine/dotzuki_bg.wasm.gz?v=7", (loaded, total) => report({ step: "download", loaded, total })),
   ]);
   report({ step: "engine" });
   // Some static hosts already decode the gzip response during transfer.
