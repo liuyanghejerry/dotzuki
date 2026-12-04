@@ -1,4 +1,4 @@
-import { playScene, sceneSource } from "./project.js?v=4";
+import { buildVillage, prepareVillage, sceneSource } from "./project.js?v=6";
 import { doors, loadWorld, luna, maps, otherRoom, saveWorld, tracks, trainer } from "./world.js";
 import { worldEditor } from "./world-editor.js";
 import { gameAudio } from "./audio.js";
@@ -20,6 +20,11 @@ const status = document.getElementById("game-status");
 const canvas = document.getElementById("game-screen");
 const poster = document.getElementById("game-poster");
 const preview = document.getElementById("game-preview");
+const loading = document.getElementById("game-loading");
+const loadingStage = document.getElementById("loading-stage");
+const loadingAmount = document.getElementById("loading-amount");
+const loadingMeter = document.getElementById("loading-meter");
+const retry = document.getElementById("retry-game");
 const line = document.getElementById("game-line");
 const actions = document.getElementById("game-actions");
 const hint = document.getElementById("game-hint");
@@ -52,9 +57,73 @@ let lastTime = 0;
 let elapsed = 0;
 let windowActive = true;
 const editor = worldEditor(world, worldChanged);
+const workbench = document.querySelector(".workbench");
+let resourceProgress = { step: "download" };
+let standby;
+let preloadStarted = false;
 
 function worldKey(settings) {
   return JSON.stringify([settings.avatar, settings.west, settings.tiles]);
+}
+
+function villageKey(draft, lang, settings, startMap) {
+  return JSON.stringify([draft, lang, worldKey(settings), startMap]);
+}
+
+const stages = {
+  download: "正在下载试玩引擎", engine: "正在启动试玩引擎",
+  assets: "正在读取村庄素材", build: "正在生成你的村庄",
+};
+function showProgress({ step, loaded = 0, total = 0 }) {
+  const percent = total > 0 && loaded <= total ? Math.floor(100 * loaded / total) : null;
+  let amount = "";
+  if (percent !== null) amount = percent + "%";
+  else if (loaded) amount = loaded < 1_000_000 ? Math.ceil(loaded / 1000) + " KB" : (loaded / 1_000_000).toFixed(1) + " MB";
+  if (loadingStage.textContent === stages[step] && loadingAmount.textContent === amount) return;
+  if (loadingStage.textContent !== stages[step]) loadingStage.textContent = stages[step];
+  loadingAmount.textContent = amount;
+  if (percent === null) loadingMeter.removeAttribute("aria-valuenow");
+  else {
+    loadingMeter.setAttribute("aria-valuenow", String(percent));
+    loadingMeter.style.setProperty("--progress", percent + "%");
+  }
+}
+function reportResources(progress) {
+  resourceProgress = progress;
+  if (!loading.hidden) showProgress(progress);
+}
+
+async function warmVillage() {
+  if (preloadStarted || runner || !loading.hidden || navigator.connection?.saveData) return;
+  preloadStarted = true;
+  try {
+    const resources = await prepareVillage(reportResources);
+    await new Promise(resolve => {
+      if (window.requestIdleCallback) window.requestIdleCallback(resolve, { timeout: 1000 });
+      else setTimeout(resolve, 0);
+    });
+    if (runner || !loading.hidden || !error.hidden) return;
+    const draft = drafts[selected], startMap = editor.startMap();
+    standby = {
+      key: villageKey(draft, language, world, startMap),
+      game: buildVillage(resources, draft, language, world, startMap),
+    };
+    status.textContent = "村庄已就绪";
+  } catch {
+    // A user launch retries failed resources and can report the error in context.
+  }
+}
+
+async function takeVillage(key, draft, lang, settings, startMap) {
+  const ready = standby;
+  standby = undefined;
+  if (ready?.key === key) return ready.game;
+  ready?.game.free();
+  const resources = await prepareVillage(reportResources);
+  showProgress({ step: "build" });
+  // Give the browser a paint before synchronous WASM project construction.
+  if (!document.hidden) await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  return buildVillage(resources, draft, lang, settings, startMap);
 }
 function syncMusic() {
   audio.clear();
@@ -175,10 +244,50 @@ function actionButton(label, activate) {
   return button;
 }
 
-function pulse(bit) {
-  runner.advance(0);
-  runner.advance(bit);
-  runner.advance(0);
+function pulse(bit, game = runner) {
+  game.advance(0);
+  game.advance(bit);
+  game.advance(0);
+}
+
+// The workshop draft has one opening, two choices and one reply per choice.
+// Players can read it immediately, then continue at the same line in the runner.
+function showDraftDialogue(lines, lang, dialogue) {
+  const hadFocus = actions.contains(document.activeElement);
+  function option(label, page, ...inputs) {
+    return actionButton(label, () => {
+      dialogue.page = page;
+      dialogue.inputs.push(...inputs);
+      showDraftDialogue(lines, lang, dialogue);
+    });
+  }
+  actions.replaceChildren();
+  line.lang = "zh";
+  if (dialogue.page === "choices") {
+    line.textContent = "你想怎么回答？";
+    option(lines.firstChoice, "firstReply", 1).lang = lang;
+    option(lines.secondChoice, "secondReply", 128, 1).lang = lang;
+  } else if (dialogue.page === "finished") {
+    line.textContent = "这段剧情结束了。村庄准备好后就能自由走动。";
+  } else {
+    line.lang = lang;
+    line.textContent = "Luna: " + lines[dialogue.page];
+    option("继续对白", dialogue.page === "opening" ? "choices" : "finished", 1);
+  }
+  if (hadFocus) actions.firstElementChild?.focus({ preventScroll: true });
+}
+
+function offerDraftPreview(lines, lang, dialogue, startMap) {
+  actions.replaceChildren();
+  line.lang = "zh";
+  if (dialogue.page) showDraftDialogue(lines, lang, dialogue);
+  else if (startMap === "Moonvale") {
+    line.textContent = "等村门打开时，可以先和 Luna 聊聊。";
+    actionButton("和 Luna 交谈", () => {
+      dialogue.page = "opening";
+      showDraftDialogue(lines, lang, dialogue);
+    });
+  } else line.textContent = "正在准备" + maps[startMap].name + "。";
 }
 
 function moveTo(tile, title, npc) {
@@ -280,7 +389,7 @@ function nextFrame(time) {
   schedule();
 }
 function schedule() {
-  if (runner && !frame && onScreen && windowActive && !document.hidden) frame = requestAnimationFrame(nextFrame);
+  if (runner && loading.hidden && !frame && onScreen && windowActive && !document.hidden) frame = requestAnimationFrame(nextFrame);
 }
 function pause() {
   cancelAnimationFrame(frame);
@@ -293,7 +402,7 @@ if ("IntersectionObserver" in window) {
     onScreen = entry.isIntersecting;
     if (onScreen) schedule();
     else pause();
-  }).observe(document.querySelector(".workbench"));
+  }).observe(workbench);
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); else schedule(); });
 window.addEventListener("pagehide", pause);
@@ -390,7 +499,7 @@ explore.addEventListener("click", () => startGame({ exploreWorld: true }));
 
 enterVillage.addEventListener("click", () => startGame({ exploreWorld: true, startMap: "Moonvale" }));
 
-async function startGame({ exploreWorld, audition = false, startMap = exploreWorld ? editor.startMap() : "Moonvale" }) {
+async function startGame({ exploreWorld, audition = false, startMap = exploreWorld ? editor.startMap() : "Moonvale" }, retryState) {
   if (run.disabled || (!exploreWorld && !validDraft())) return;
   const draft = structuredClone(drafts[selected]);
   if (exploreWorld) {
@@ -402,45 +511,76 @@ async function startGame({ exploreWorld, audition = false, startMap = exploreWor
   }
   const lang = language;
   const settings = structuredClone(world);
+  const key = villageKey(draft, lang, settings, startMap);
+  const dialogue = retryState?.key === key ? retryState.dialogue : { page: exploreWorld ? null : "opening", inputs: [] };
+  const focusAtLaunch = document.activeElement;
   if (!world.muted) audio.unlock();
+  pause();
   run.disabled = explore.disabled = enterVillage.disabled = true;
-  runLabel.textContent = "载入中…";
-  status.textContent = "正在载入村庄…";
+  enterVillage.hidden = true;
+  canvas.inert = true;
+  actions.inert = Boolean(runner);
+  runLabel.textContent = "准备试玩…";
+  status.textContent = "准备试玩";
+  delete status.dataset.playing;
   error.hidden = true;
+  loading.hidden = false;
+  showProgress(resourceProgress);
+  if (!audition && matchMedia("(max-width: 720px)").matches) preview.scrollIntoView({ block: "start" });
+  let fresh;
   try {
+    if (!runner && standby?.key !== key) offerDraftPreview(draft[lang], lang, dialogue, startMap);
     context ??= canvas.getContext("2d");
     if (!context) throw new Error("浏览器无法创建游戏画面。");
-    const fresh = await playScene(draft, lang, settings, { explore: exploreWorld, startMap });
-    pause();
+    fresh = await takeVillage(key, draft, lang, settings, startMap);
+    if (dialogue.page) fresh.interact_at(...luna);
+    fresh.advance(0);
+    for (const input of dialogue.inputs) pulse(input, fresh);
     runner?.free();
     runner = fresh;
+    fresh = undefined;
     applied = settings;
     lastRun = lang + sceneSource(draft);
     lastPrompt = route = null;
-    storyEnded = false;
+    storyEnded = dialogue.page === "finished";
     canvas.lang = lang;
     canvas.hidden = hint.hidden = mute.hidden = false;
     poster.hidden = true;
-    status.dataset.playing = "";
     syncMusic();
-    runner.advance(0);
     paint(true);
-    schedule();
-    if (!audition) {
-      canvas.focus({ preventScroll: true });
-      if (matchMedia("(max-width: 720px)").matches) preview.scrollIntoView({ block: "start" });
-    }
   } catch (reason) {
-    error.textContent = "未能开始本次试玩。请重试。" + (reason?.message || String(reason));
+    fresh?.free();
+    error.querySelector("span").textContent = "未能开始本次试玩。" + (reason?.message || String(reason));
+    retry.onclick = () => startGame({ exploreWorld, audition, startMap }, { key, dialogue });
     error.hidden = false;
-    status.textContent = runner ? "上次试玩中" : "未启动";
+    status.textContent = runner ? "上次试玩中" : "载入失败";
   } finally {
+    loading.hidden = true;
+    enterVillage.hidden = false;
+    canvas.inert = actions.inert = false;
     run.disabled = explore.disabled = enterVillage.disabled = false;
     runLabel.textContent = runner ? "重新运行剧情" : "运行剧情";
+    if (runner) status.dataset.playing = "";
     if (error.hidden) updateSource();
+    if (!audition && error.hidden && (document.activeElement === document.body || document.activeElement === focusAtLaunch)) {
+      canvas.focus({ preventScroll: true });
+    }
+    schedule();
   }
 }
 
 updateEditor();
 document.getElementById("example-picker").hidden = false;
 run.disabled = explore.disabled = enterVillage.disabled = download.disabled = false;
+if ("IntersectionObserver" in window) {
+  const nearby = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    nearby.disconnect();
+    warmVillage();
+  }, { rootMargin: "480px 0px" });
+  nearby.observe(workbench);
+}
+workbench.addEventListener("focusin", warmVillage, { once: true });
+for (const link of document.querySelectorAll('a[href="#playground"]')) {
+  for (const event of ["pointerenter", "focus", "click"]) link.addEventListener(event, warmVillage, { once: true });
+}
