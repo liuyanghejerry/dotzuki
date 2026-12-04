@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-5a6f5c67.js";
+            window.path_to_searchindex_js = "../../searchindex-ae997f50.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-c7c2563c.js"></script>
@@ -534,6 +534,12 @@ its storylines and <code>@load</code> block, including when the block is inside 
 choice. Scenes that use JavaScript objects, unknown host calls or core commands
 whose argument types need JavaScript evaluation also use Boa. Both backends share
 the runner’s command handling, language, player position and saved flags.</p>
+<p>The <code>script-boa</code> Cargo feature is enabled by default in <code>dotzuki-runner</code> and
+<code>dotzuki-runner-web</code>. For a WASM project whose scenes all run in the native
+interpreter, build <code>dotzuki-runner-web</code> with <code>--no-default-features</code> to omit
+the JavaScript runtime. Loading or reloading a project that requires Boa then
+returns an error naming the scene file. Headless builds that also need JavaScript
+can select <code>--no-default-features --features script-boa</code>.</p>
 <p>A successful script reload affects the next activation. A suspended conversation
 or battle resumes with the program that started it. A compile error leaves the
 previous scenes available.</p>
