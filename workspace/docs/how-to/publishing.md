@@ -3,7 +3,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0 and the development tree based on a7d490c
+> - **Last verified**: v0.12.0 and the development tree based on 1110d0b
 
 Distribute a zero-Rust project as an editable directory or export it with a player.
 Before you start, check the [project manifest](../reference/project-manifest.md) and
@@ -98,12 +98,14 @@ dotzuki export --wechat-game .
 1. Import **dist/wechat-game** in WeChat DevTools. Select the directory containing
    `project.config.json`. The default tourist AppID supports local development.
 2. Tap **A** to advance dialogue, use the arrows to move, or tap a destination on
-   the map. Touching the player enables audio. Reach a stable point in the game,
+   the map. On clients with Web Audio, the first touch enables sound. Reach a stable point,
    switch away, then reopen it to check the saved position and progress.
 3. For device preview, export again with `--appid <your-mini-game-appid>` and use
-   **Preview** in DevTools. Test cold launch, sound after an interruption, and
-   save restoration on iOS and Android before releasing. Re-exporting into the same
-   directory preserves the AppID and DevTools settings.
+   **Preview** in DevTools. You can use a [WeChat Mini Game test account](https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html).
+   On each target platform (iOS, Android, or HarmonyOS), check cold launch, touch, and save
+   restoration. On clients with Web Audio, also check that playback resumes after an
+   interruption. Clients without Web Audio run the game silently. Re-exporting into the
+   same directory preserves the AppID and DevTools settings.
 
 The packaged editor supplies the runner. For a standalone CLI, pass its path with
 `--wechat-runtime`. The generated game ships its assets in a local code subpackage.

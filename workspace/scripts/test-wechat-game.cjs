@@ -163,6 +163,8 @@ async function play() {
   storage.set(saveKey, JSON.stringify(saved))
   global.TextEncoder = undefined
   global.TextDecoder = undefined
+  delete wx.onAudioInterruptionBegin
+  delete wx.onAudioInterruptionEnd
   await boot()
   frame()
   const restored = save()
@@ -171,7 +173,9 @@ async function play() {
   // Force another write from the new Wasm instance to distinguish restored state
   // from reading an old value that is still in the host's storage.
   const left = { changedTouches: [buttons['◀']] }
+  const beforeTouch = audioStarted
   events.TouchStart(left)
+  assert.equal(audioStarted, beforeTouch + 1)
   for (let i = 0; i < 10; i++) frame()
   events.TouchEnd(left)
   const moved = save()
@@ -180,6 +184,8 @@ async function play() {
   assert.ok(moved.flags['重逢🌙'])
   events.Hide()
   storage.set(saveKey, 'broken save')
+  const beforeSilentBoot = audioStarted
+  delete wx.createWebAudioContext
   await boot()
   frame()
   for (let i = 0; i < 6; i++) press('A')
@@ -194,6 +200,7 @@ async function play() {
   events.TouchEnd(mapTap)
   for (let i = 0; i < 60; i++) frame()
   assert.ok(save().player.x < fresh.player.x)
+  assert.equal(audioStarted, beforeSilentBoot)
   assert.equal(instantiated, 3)
 }
 

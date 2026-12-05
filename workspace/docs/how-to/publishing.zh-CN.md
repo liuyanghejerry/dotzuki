@@ -1,12 +1,12 @@
 # 发布与升级游戏
 
-> 本文是 `how-to/publishing.md` 的中文翻译，已同步本次开发版变更（源文档基于 commit a7d490c）。
+> 本文是 `how-to/publishing.md` 的中文翻译，已同步本次开发版变更（源文档基于 commit 1110d0b）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0 及基于 a7d490c 的开发版
+> - **Last verified**: v0.12.0 及基于 1110d0b 的开发版
 
 零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
 开始前请核对[项目清单](../reference/project-manifest.zh-CN.md)，并在项目根目录运行下文示例。
@@ -95,10 +95,12 @@ dotzuki export --wechat-game .
 
 1. 在微信开发者工具中导入 **dist/wechat-game**，选择含有 `project.config.json` 的那一层目录。
    默认的游客 AppID 可用于本地开发。
-2. 点 **A** 推进对白，按方向键移动，也可以点地图上的目的地。首次触摸后会启用声音。
+2. 点 **A** 推进对白，按方向键移动，也可以点地图上的目的地。支持 Web Audio 的客户端会在首次触摸后播放声音。
    在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。
 3. 真机预览时，加上 `--appid <你的小游戏AppID>` 重新导出，在开发者工具里点**预览**。
-   发布前分别在 iOS 和 Android 上验证冷启动、声音中断后恢复及读档。向同一目录重新导出会保留 AppID 和开发者工具设置。
+   也可以使用[微信小游戏测试号](https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html)。
+   在面向的各个平台（iOS、Android 或鸿蒙）检查冷启动、触控和读档。若客户端支持 Web Audio，还需检查声音中断后能否恢复播放。
+   缺少 Web Audio 的客户端会静音运行。向同一目录重新导出会保留 AppID 和开发者工具设置。
 
 打包版编辑器随附运行时。独立安装的 CLI 可用 `--wechat-runtime` 指定运行时路径。
 游戏资源随代码分包一起分发。包大小限制见 [CLI 参考](../reference/cli.zh-CN.md#dotzuki-export---wechat-game-dir)。

@@ -16,14 +16,16 @@ function createAudio() {
     }
   }
   function resume() {
-    if (!unlocked || !visible || interrupted) return
+    if (!unlocked || !visible || interrupted || typeof wx.createWebAudioContext !== 'function') return
     try {
       if (!ctx) ctx = wx.createWebAudioContext()
       Promise.resolve(ctx.resume()).catch(console.warn)
     } catch (error) { console.warn('Open game audio', error) }
   }
-  wx.onAudioInterruptionBegin(() => { interrupted = true; close() })
-  wx.onAudioInterruptionEnd(() => { interrupted = false; resume() })
+  if (typeof wx.onAudioInterruptionBegin === 'function' && typeof wx.onAudioInterruptionEnd === 'function') {
+    wx.onAudioInterruptionBegin(() => { interrupted = true; close() })
+    wx.onAudioInterruptionEnd(() => { interrupted = false; resume() })
+  }
   return {
     touch() { if (!ctx || ctx.state === 'suspended') { unlocked = true; resume() } },
     hide() { visible = false; close() },
