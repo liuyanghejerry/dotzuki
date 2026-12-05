@@ -1,5 +1,21 @@
 document.documentElement.classList.add("has-js");
 
+function resolveCloudOrigin() {
+  const meta = document.querySelector('meta[name="dotzuki-cloud-origin"]')?.content?.trim();
+  if (meta) return meta.replace(/\/+$/, "");
+  const host = location.hostname;
+  if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost")) {
+    return "http://app.localhost:5173";
+  }
+  return "https://app.dotzuki.com";
+}
+
+const cloudOrigin = resolveCloudOrigin();
+window.__dotzukiCloudOrigin = cloudOrigin;
+for (const link of document.querySelectorAll("a[data-cloud-path]")) {
+  link.href = cloudOrigin + link.dataset.cloudPath;
+}
+
 const nav = document.querySelector(".main-nav");
 const menu = document.querySelector(".menu-toggle");
 menu.hidden = false;
