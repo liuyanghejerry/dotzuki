@@ -12,6 +12,7 @@ const exampleOptions = document.getElementById("story-examples");
 const examplePrompt = document.getElementById("example-prompt");
 const run = document.getElementById("run-story");
 const download = document.getElementById("download-scene");
+const openCloud = document.getElementById("open-cloud-editor");
 const runLabel = run.querySelector("span");
 const note = document.getElementById("draft-note");
 const error = document.getElementById("story-error");
@@ -354,6 +355,7 @@ function showPrompt() {
     actionButton("找苔球切磋", () => moveTo([trainer[0], trainer[1] + 1], "正在前往切磋", trainer));
     actionButton("和 Luna 交谈", () => moveTo([luna[0], luna[1] + 1], "正在走向 Luna", luna));
     if (storyEnded) {
+      actionButton("带进云编辑器继续写", openInCloudEditor);
       actionButton("继续编辑", () => { editor.tab("story"); fields[0].focus(); fields[0].select(); });
       actionButton("再玩一次", () => form.requestSubmit());
     }
@@ -481,6 +483,29 @@ function validDraft() {
   return true;
 }
 
+function encodeBase64UrlUtf8(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function openInCloudEditor() {
+  if (!validDraft()) return;
+  const origin = window.__dotzukiCloudOrigin || "https://app.dotzuki.com";
+  const payload = {
+    v: 1,
+    title: examples[selected]?.title || "岔路",
+    lang: language,
+    scene: sceneSource(drafts[selected]),
+    west: world.west,
+    tiles: world.tiles.Moonvale,
+  };
+  location.href = origin + "/import/moonvale#" + encodeBase64UrlUtf8(JSON.stringify(payload));
+}
+
+openCloud?.addEventListener("click", openInCloudEditor);
+
 download.addEventListener("click", () => {
   if (!validDraft()) return;
   const file = new Blob([sceneSource(drafts[selected])], { type: "text/plain;charset=utf-8" });
@@ -572,6 +597,7 @@ async function startGame({ exploreWorld, audition = false, startMap = exploreWor
 updateEditor();
 document.getElementById("example-picker").hidden = false;
 run.disabled = explore.disabled = enterVillage.disabled = download.disabled = false;
+if (openCloud) openCloud.disabled = false;
 if ("IntersectionObserver" in window) {
   const nearby = new IntersectionObserver(([entry]) => {
     if (!entry.isIntersecting) return;
