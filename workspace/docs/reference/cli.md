@@ -3,7 +3,7 @@
 > - **Audience**: game authors, CI
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0 and the development tree based on a7d490c
+> - **Last verified**: v0.12.0
 
 Every `dotzuki` subcommand, flag and exit code for scaffolding, validating,
 running and exporting zero-Rust game projects.
@@ -172,10 +172,11 @@ python3 -m http.server --directory dist/web   # play at http://localhost:8000
 
 ## `dotzuki export --wechat-game <dir>`
 
-Available in development builds after v0.12.0. The output directory contains
-`project.config.json`. Its `minigame/` directory holds a portrait player and the
-`content/` subpackage with the Brotli-compressed runner and the game pack (`game.bin`).
-The player supports dialogue, battles, touch controls, stereo audio and local saves.
+The output directory contains `project.config.json`. Its `minigame/` directory holds a
+portrait player and a `content/` subpackage with the Brotli-compressed runner and
+the game pack (`game.bin`).
+The player supports dialogue, battles, touch controls, and local saves. Clients with
+Web Audio play stereo sound.
 
 | Flag | Default | Meaning |
 |---|---|---|

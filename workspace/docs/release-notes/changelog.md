@@ -16,6 +16,11 @@ with a migration guide under `migration/` (created per release).
 - Doc bodies do not mention "since vX.Y" — this page is the single place for
   version history (doc-standard §10).
 
+## Unreleased
+
+- Export a project as a WeChat Mini Game from the desktop editor or with
+  `dotzuki export --wechat-game`. See the [publishing guide](../how-to/publishing.md#export-a-wechat-mini-game).
+
 ## v0.12.0
 
 ### Breaking Rust API change

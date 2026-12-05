@@ -3,7 +3,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0 and the development tree based on 1110d0b
+> - **Last verified**: v0.12.0
 
 Distribute a zero-Rust project as an editable directory or export it with a player.
 Before you start, check the [project manifest](../reference/project-manifest.md) and
@@ -86,8 +86,8 @@ The input mask uses bits 0–7 for A, B, Select, Start, Right, Left, Up, and Dow
 
 ## Export a WeChat Mini Game
 
-In a development build after v0.12.0, choose **Play > Export WeChat Mini Game**
-in the desktop editor. From a source checkout, install the Rust target once and
+Choose **Play > Export WeChat Mini Game** in the desktop editor.
+From a source checkout, install the Rust target once and
 run the same export from your game directory.
 
 ```bash
@@ -95,7 +95,7 @@ rustup target add wasm32-wasip1
 dotzuki export --wechat-game .
 ```
 
-1. Import **dist/wechat-game** in WeChat DevTools. Select the directory containing
+1. Import `dist/wechat-game` in WeChat DevTools. Select the directory containing
    `project.config.json`. The default tourist AppID supports local development.
 2. Tap **A** to advance dialogue, use the arrows to move, or tap a destination on
    the map. On clients with Web Audio, the first touch enables sound. Reach a stable point,
