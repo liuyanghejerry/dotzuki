@@ -4,6 +4,7 @@ mod export;
 mod export_android;
 mod export_harmony;
 mod export_native;
+mod export_wechat;
 mod player;
 mod run;
 mod runner_pkg;
@@ -68,33 +69,42 @@ enum Commands {
         /// Export a HarmonyOS DevEco Studio project
         #[arg(long, group = "target")]
         harmony: bool,
+        /// Export a WeChat Mini Game project for WeChat DevTools
+        #[arg(long, group = "target")]
+        wechat_game: bool,
+        /// Prebuilt WASI mobile runner for a WeChat Mini Game
+        #[arg(long, requires = "wechat_game")]
+        wechat_runtime: Option<PathBuf>,
+        /// WeChat Mini Game AppID (defaults to the existing project's AppID or tourist mode)
+        #[arg(long, requires = "wechat_game")]
+        appid: Option<String>,
         /// Output directory (default: <project>/dist/<target>)
         #[arg(long)]
         out: Option<PathBuf>,
         /// Use this prebuilt dotzuki-runner-web wasm package directory
         /// instead of the workspace one (no wasm-pack needed)
-        #[arg(long, conflicts_with_all = ["native", "android", "harmony"])]
+        #[arg(long, requires = "web")]
         runner_pkg: Option<PathBuf>,
         /// Rebuild the runner wasm package with wasm-pack even when a
         /// prebuilt one exists
-        #[arg(long, conflicts_with_all = ["native", "android", "harmony"])]
+        #[arg(long, requires = "web")]
         rebuild_runner: bool,
         /// Use this prebuilt dotzuki-player binary instead of building it
         /// with cargo (needed when this CLI was built outside the dotzuki
         /// source tree)
-        #[arg(long, conflicts_with_all = ["web", "android", "harmony"])]
+        #[arg(long, requires = "native")]
         player_bin: Option<PathBuf>,
         /// Prebuilt aarch64 mobile `libdotzuki_runner_mobile.a`
-        #[arg(long, conflicts_with_all = ["web", "native"])]
+        #[arg(long, conflicts_with_all = ["web", "native", "wechat_game"])]
         mobile_lib: Option<PathBuf>,
-        /// localStorage key the web player page persists saves under
+        /// Storage key the web or WeChat player persists saves under
         /// (default: dotzuki-save:<title>) — hosts embedding the export pin
         /// their own key to keep existing players' saves valid
         #[arg(long, conflicts_with_all = ["native", "android", "harmony"])]
         save_key: Option<String>,
-        /// Player page UI language (loading/status/hint strings)
-        #[arg(long, default_value = "en", value_parser = ["en", "zh"], conflicts_with_all = ["native", "android", "harmony"])]
-        lang: String,
+        /// Web page UI language (default: en) or WeChat game language (default: client language)
+        #[arg(long, value_parser = ["en", "zh"], conflicts_with_all = ["native", "android", "harmony"])]
+        lang: Option<String>,
         /// Export even when DSL validation reports diagnostics
         #[arg(long)]
         force: bool,
@@ -160,6 +170,9 @@ fn main() -> anyhow::Result<()> {
             native,
             android,
             harmony,
+            wechat_game,
+            wechat_runtime,
+            appid,
             out,
             runner_pkg,
             rebuild_runner,
@@ -169,7 +182,17 @@ fn main() -> anyhow::Result<()> {
             lang,
             force,
         } => {
-            if android {
+            if wechat_game {
+                export_wechat::run(export_wechat::WechatExport {
+                    dir,
+                    out,
+                    wechat_runtime,
+                    appid,
+                    save_key,
+                    lang,
+                    force,
+                })?;
+            } else if android {
                 export_android::run(&export_android::AndroidExportArgs {
                     dir,
                     out,
@@ -198,7 +221,7 @@ fn main() -> anyhow::Result<()> {
                     rebuild_runner,
                     force,
                     save_key,
-                    lang,
+                    lang: lang.unwrap_or_else(|| "en".into()),
                 })?;
             }
         }

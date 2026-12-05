@@ -72,6 +72,12 @@ if (app.isPackaged && !process.env.DOTZUKI_ANDROID_MOBILE_LIB) {
   )
 }
 
+if (app.isPackaged && !process.env.DOTZUKI_WECHAT_RUNTIME) {
+  process.env.DOTZUKI_WECHAT_RUNTIME = path.join(
+    process.resourcesPath, 'mobile', 'wechat-game', 'dotzuki_runner_mobile.wasm',
+  )
+}
+
 /** @type {import('http').Server extends any ? any : never} */
 let apiServer = null // { url, port, close } from the prod api-server
 /** @type {string} base origin the renderer + main talk to for /api */
