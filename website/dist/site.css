@@ -84,14 +84,14 @@ code { font-family: var(--mono); font-size: .95em; }
   color: #faf8ff;
 }
 .brand img { display: block; width: 2.25rem; height: 2.25rem; image-rendering: pixelated; }
-.main-nav, .header-tools, .github-link { display: flex; align-items: center; }
+.main-nav, .header-tools, .github-link, .cloud-link { display: flex; align-items: center; }
 .main-nav { gap: clamp(1.3rem, 2.5vw, 2.35rem); }
 .main-nav a { font-size: .91rem; color: #c8c6d5; padding: .65rem 0; }
 .main-nav a:hover, .main-nav a[aria-current], footer nav a:hover { color: var(--accent); }
 .header-tools { gap: .7rem; }
-.github-link, .menu-toggle {
+.github-link, .cloud-link, .menu-toggle {
   justify-content: center;
-  gap: .6rem;
+  gap: .5rem;
   font: 600 .9rem var(--sans);
   padding: .57rem .92rem;
   min-height: 2.35rem;
@@ -99,8 +99,14 @@ code { font-family: var(--mono); font-size: .95em; }
   background: #1a1a26;
   border-radius: .32rem;
 }
+.cloud-link {
+  border-color: #7d67ad;
+  background: #28203a;
+  color: #efe6ff;
+}
+.cloud-link:hover { border-color: #c8b2f8; background: #35294d; }
 .github-link:hover, .menu-toggle:hover { border-color: #888098; background: #262434; }
-.github-link .icon { width: 1.1rem; height: 1.1rem; }
+.github-link .icon, .cloud-link .icon { width: 1.1rem; height: 1.1rem; }
 .menu-toggle { display: none; padding: .5rem; width: 2.5rem; height: 2.5rem; }
 
 /* Moonvale */
@@ -468,7 +474,10 @@ footer nav a { font-size: .875rem; color: #b8b3c6; }
 .example-picker { padding: .75rem 1.15rem; }
 #story-form { padding: 1rem 1.15rem .8rem; }
 #story-form .story-run { margin-top: .7rem; }
-#download-scene { min-height: 2.2rem; padding: .3rem .7rem; font-size: .88rem; }
+#download-scene, #open-cloud-editor { min-height: 2.2rem; padding: .3rem .75rem; font-size: .88rem; }
+#open-cloud-editor { border-color: #8f74c6; background: #2c2240; color: #f3e8ff; }
+#open-cloud-editor:hover { border-color: #d0b8ff; background: #3b2d56; }
+#open-cloud-editor .icon { width: 1rem; height: 1rem; }
 .launch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; padding: .9rem 1.15rem; border-top: 1px solid #3c3547; }
 #world-note, .tool-hint, #east-room, .music-heading a { font-size: .875rem; color: #beb4cc; }
 .world-panel { padding: 1.1rem 1.15rem 1rem; }
