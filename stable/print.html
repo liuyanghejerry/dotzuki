@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-ae997f50.js";
+            window.path_to_searchindex_js = "searchindex-d46c4c92.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-c7c2563c.js"></script>
@@ -3084,7 +3084,7 @@ ASCII chars per line for the best display.</li>
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0 and development commit c34bf5f</li>
+<li><strong>Last verified</strong>: v0.12.0</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -3160,6 +3160,29 @@ the pack size. See the <a href="#dotzuki-cli-reference">CLI reference</a> for th
 <p>Call <code>advance</code> for each simulation tick, then call <code>present</code> once on the retained canvas.
 For a host that needs a full pixel buffer, <code>tick</code> performs the simulation step itself.
 The input mask uses bits 0–7 for A, B, Select, Start, Right, Left, Up, and Down.</p>
+<h2 id="export-a-wechat-mini-game"><a class="header" href="#export-a-wechat-mini-game">Export a WeChat Mini Game</a></h2>
+<p>Choose <strong>Play &gt; Export WeChat Mini Game</strong> in the desktop editor.
+From a source checkout, install the Rust target once and
+run the same export from your game directory.</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --wechat-game .
+</code></pre>
+<ol>
+<li>Import <code>dist/wechat-game</code> in WeChat DevTools. Select the directory containing
+<code>project.config.json</code>. The default tourist AppID supports local development.</li>
+<li>Tap <strong>A</strong> to advance dialogue, use the arrows to move, or tap a destination on
+the map. On clients with Web Audio, the first touch enables sound. Reach a stable point,
+switch away, then reopen it to check the saved position and progress.</li>
+<li>For device preview, export again with <code>--appid &lt;your-mini-game-appid&gt;</code> and use
+<strong>Preview</strong> in DevTools. You can use a <a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">WeChat Mini Game test account</a>.
+On each target platform (iOS, Android, or HarmonyOS), check cold launch, touch, and save
+restoration. On clients with Web Audio, also check that playback resumes after an
+interruption. Clients without Web Audio run the game silently. Re-exporting into the
+same directory preserves the AppID and DevTools settings.</li>
+</ol>
+<p>The packaged editor supplies the runner. For a standalone CLI, pass its path with
+<code>--wechat-runtime</code>. The generated game ships its assets in a local code subpackage.
+See the <a href="#dotzuki-export---wechat-game-dir">CLI reference</a> for size limits.</p>
 <h2 id="export-for-native-desktops-or-mobile"><a class="header" href="#export-for-native-desktops-or-mobile">Export for native desktops or mobile</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
 dist/native/game --headless --frames 120 --screenshot native.png
@@ -7978,6 +8001,7 @@ manifest, not the CLI, defines the project layout.</p>
 <tr><td><code>dotzuki check &lt;dir&gt;</code></td><td>Compile every DSL file in the project and report diagnostics; exit 1 on errors. Also validates the <code>battle</code> section when present</td></tr>
 <tr><td><code>dotzuki run &lt;dir&gt;</code></td><td>Boot the project and play it in a window (or headless for CI/screenshots)</td></tr>
 <tr><td><code>dotzuki export --web &lt;dir&gt;</code></td><td>Export the project as a static web site (player page + game pack + WASM runner)</td></tr>
+<tr><td><code>dotzuki export --wechat-game &lt;dir&gt;</code></td><td>Export a WeChat DevTools Mini Game project with a touch player</td></tr>
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>Export the project as a native app directory (dotzuki-player binary + game pack)</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>Export an Android Studio project (mobile runtime + game pack)</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>Export a HarmonyOS DevEco Studio project (mobile runtime + game pack)</td></tr>
@@ -8113,6 +8137,33 @@ must pass <code>--runner-pkg</code>.</p>
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web   # play at http://localhost:8000
 </code></pre>
+<h2 id="dotzuki-export---wechat-game-dir"><a class="header" href="#dotzuki-export---wechat-game-dir"><code>dotzuki export --wechat-game &lt;dir&gt;</code></a></h2>
+<p>The output directory contains <code>project.config.json</code>. Its <code>minigame/</code> directory holds a
+portrait player and a <code>content/</code> subpackage with the Brotli-compressed runner and
+the game pack (<code>game.bin</code>).
+The player supports dialogue, battles, touch controls, and local saves. Clients with
+Web Audio play stereo sound.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;project&gt;/dist/wechat-game</code></td><td>Directory to import in WeChat DevTools</td></tr>
+<tr><td><code>--appid &lt;id&gt;</code></td><td>Existing AppID or <code>touristappid</code></td><td>Set the Mini Game AppID in the DevTools project</td></tr>
+<tr><td><code>--wechat-runtime &lt;file&gt;</code></td><td><code>DOTZUKI_WECHAT_RUNTIME</code> or source build</td><td>Uncompressed <code>dotzuki_runner_mobile.wasm</code> built for <code>wasm32-wasip1</code></td></tr>
+<tr><td><code>--lang en|zh</code></td><td>WeChat language</td><td>Set the starting language for a new game</td></tr>
+<tr><td><code>--save-key &lt;key&gt;</code></td><td><code>dotzuki-save:&lt;project name&gt;</code></td><td>WeChat local storage key for this game’s progress</td></tr>
+<tr><td><code>--force</code></td><td>off</td><td>Export despite project validation diagnostics</td></tr>
+</tbody>
+</table>
+</div>
+<p>The CLI in a source checkout builds the runtime using Cargo. Install the target with
+<code>rustup target add wasm32-wasip1</code>. A standalone CLI can use the matching runtime from
+a source build or an editor installation. The exporter checks the generated main
+package against 4 MiB and the main package plus subpackages against 30 MiB.
+See the <a href="#export-a-wechat-mini-game">publishing guide</a> and
+<a href="https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html">WeChat subpackage limits</a>.</p>
 <h2 id="dotzuki-export---native-dir"><a class="header" href="#dotzuki-export---native-dir"><code>dotzuki export --native &lt;dir&gt;</code></a></h2>
 <p>Packs the project into a <strong>native app directory</strong>: the game-agnostic
 <code>dotzuki-player</code> binary (the bin target of <code>dotzuki-runner</code>) plus the same
@@ -8200,6 +8251,7 @@ static library, and <code>game.dzpk</code>. See the
 <a href="#export-a-game-for-harmonyos">HarmonyOS export guide</a>.</p>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit codes</a></h2>
 <ul>
+<li><code>dotzuki export --wechat-game</code> returns <code>0</code> after writing the project and <code>1</code> for a validation, runtime, size or output error.</li>
 <li><code>dotzuki check</code>: <code>0</code> = all DSL compiles (and battle section validates); <code>1</code> = diagnostics found.</li>
 <li><code>dotzuki run</code>: <code>0</code> = clean exit.</li>
 <li><code>dotzuki export --web</code>: <code>0</code> = site written; <code>1</code> = validation failed
@@ -9636,6 +9688,11 @@ with a migration guide under <code>migration/</code> (created per release).</p>
 guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
+</ul>
+<h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
+<ul>
+<li>Export a project as a WeChat Mini Game from the desktop editor or with
+<code>dotzuki export --wechat-game</code>. See the <a href="#export-a-wechat-mini-game">publishing guide</a>.</li>
 </ul>
 <h2 id="v0120"><a class="header" href="#v0120">v0.12.0</a></h2>
 <h3 id="breaking-rust-api-change"><a class="header" href="#breaking-rust-api-change">Breaking Rust API change</a></h3>
@@ -16811,7 +16868,8 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至 v0.12.0 及后续开发版（源文档 commit dc4f8ec1b39a471731120f32a1d4353476be906f）。
+<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0
+（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -16819,7 +16877,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0 及开发提交 c34bf5f</li>
+<li><strong>Last verified</strong>: v0.12.0</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -16891,6 +16949,24 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 <p>每个模拟步调用一次 <code>advance</code>，之后在保留上次绘制内容的画布上调用一次 <code>present</code>。
 需要整帧像素的宿主可以使用 <code>tick</code>，该方法自身会推进模拟。
 输入掩码的第 0 至 7 位依次对应 A、B、Select、Start、右、左、上、下。</p>
+<h2 id="导出微信小游戏"><a class="header" href="#导出微信小游戏">导出微信小游戏</a></h2>
+<p>在桌面编辑器中选择 <strong>试玩 &gt; 导出微信小游戏</strong>。
+从引擎源码使用 CLI 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --wechat-game .
+</code></pre>
+<ol>
+<li>在微信开发者工具中导入 <code>dist/wechat-game</code>，选择含有 <code>project.config.json</code> 的那一层目录。
+默认的游客 AppID 可用于本地开发。</li>
+<li>点 <strong>A</strong> 推进对白，按方向键移动，也可以点地图上的目的地。支持 Web Audio 的客户端会在首次触摸后播放声音。
+在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。</li>
+<li>真机预览时，加上 <code>--appid &lt;你的小游戏AppID&gt;</code> 重新导出，在开发者工具里点<strong>预览</strong>。
+也可以使用<a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">微信小游戏测试号</a>。
+在面向的各个平台（iOS、Android 或鸿蒙）检查冷启动、触控和读档。若客户端支持 Web Audio，还需检查声音中断后能否恢复播放。
+缺少 Web Audio 的客户端会静音运行。向同一目录重新导出会保留 AppID 和开发者工具设置。</li>
+</ol>
+<p>打包版编辑器随附运行时。独立安装的 CLI 可用 <code>--wechat-runtime</code> 指定运行时路径。
+游戏资源随代码分包一起分发。包大小限制见 <a href="#dotzuki-export---wechat-game-dir-1">CLI 参考</a>。</p>
 <h2 id="导出桌面版或移动版"><a class="header" href="#导出桌面版或移动版">导出桌面版或移动版</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
 dist/native/game --headless --frames 120 --screenshot native.png
@@ -19425,7 +19501,7 @@ fn main() -&gt; Result&lt;(), GameShellError&gt; {
 <h1 id="dotzuki-cli-参考"><a class="header" href="#dotzuki-cli-参考">dotzuki CLI 参考</a></h1>
 <blockquote>
 <p>本文是 <code>reference/cli.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 38e455a39c8453a2c18a4283af7b343c5b586c6f）。
+（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -19458,6 +19534,7 @@ cargo build --release --bin dotzuki
 <tr><td><code>dotzuki check &lt;dir&gt;</code></td><td>编译项目中的每个 DSL 文件并报告诊断信息；出错时退出码为 1。有 <code>battle</code> 区块时还会校验它</td></tr>
 <tr><td><code>dotzuki run &lt;dir&gt;</code></td><td>启动项目并在窗口中游玩（或为 CI/截图以无头模式运行）</td></tr>
 <tr><td><code>dotzuki export --web &lt;dir&gt;</code></td><td>把项目导出为静态网站</td></tr>
+<tr><td><code>dotzuki export --wechat-game &lt;dir&gt;</code></td><td>导出可在微信开发者工具中导入的小游戏工程，内置触控播放器</td></tr>
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>把项目导出为原生应用目录</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>导出 Android Studio 工程（移动运行时 + 游戏 pack）</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>导出鸿蒙 DevEco Studio 工程（移动运行时 + 游戏 pack）</td></tr>
@@ -19585,6 +19662,29 @@ JSON index
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web   # 在 http://localhost:8000 游玩
 </code></pre>
+<h2 id="dotzuki-export---wechat-game-dir-1"><a class="header" href="#dotzuki-export---wechat-game-dir-1"><code>dotzuki export --wechat-game &lt;dir&gt;</code></a></h2>
+<p>输出目录包含 <code>project.config.json</code>。
+<code>minigame/</code> 下是竖屏播放器，<code>content/</code> 分包包含经 Brotli 压缩的运行时及游戏包
+<code>game.bin</code>。播放器支持对话、战斗、触控及本地存档。支持 Web Audio 的客户端可播放立体声。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>选项</th><th>默认值</th><th>用途</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;项目&gt;/dist/wechat-game</code></td><td>在微信开发者工具中导入的目录</td></tr>
+<tr><td><code>--appid &lt;id&gt;</code></td><td>已有 AppID 或 <code>touristappid</code></td><td>设置开发者工具工程中的小游戏 AppID</td></tr>
+<tr><td><code>--wechat-runtime &lt;file&gt;</code></td><td><code>DOTZUKI_WECHAT_RUNTIME</code> 或从源码构建</td><td>为 <code>wasm32-wasip1</code> 构建的未压缩 <code>dotzuki_runner_mobile.wasm</code></td></tr>
+<tr><td><code>--lang en|zh</code></td><td>微信语言</td><td>指定新游戏的初始语言</td></tr>
+<tr><td><code>--save-key &lt;key&gt;</code></td><td><code>dotzuki-save:&lt;项目名&gt;</code></td><td>在微信本地存储中标识游戏进度的键</td></tr>
+<tr><td><code>--force</code></td><td>关闭</td><td>项目校验有诊断信息时继续导出</td></tr>
+</tbody>
+</table>
+</div>
+<p>在引擎源码仓库中运行 CLI 时，先用 <code>rustup target add wasm32-wasip1</code> 安装目标，
+CLI 会调用 Cargo 构建运行时。独立安装的 CLI 可使用配套的源码构建产物或编辑器随附的运行时。
+导出器会检查生成的主包是否超过 4 MiB、主包和分包合计是否超过 30 MiB。
+详见<a href="#导出微信小游戏">发布指南</a>和<a href="https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html">微信分包限制</a>。</p>
 <h2 id="dotzuki-export---native-dir-1"><a class="header" href="#dotzuki-export---native-dir-1"><code>dotzuki export --native &lt;dir&gt;</code></a></h2>
 <p>把项目打包为<strong>原生应用目录</strong>：通用的 <code>dotzuki-player</code> 二进制文件
 （<code>dotzuki-runner</code> 的 bin target），以及 web 导出使用的同一个 <code>game.dzpk</code> pack。
@@ -19666,6 +19766,7 @@ Preferences 存档、C ABI header、静态库和 <code>game.dzpk</code>。参见
 <a href="#导出鸿蒙游戏">鸿蒙导出指南</a>。</p>
 <h2 id="退出码"><a class="header" href="#退出码">退出码</a></h2>
 <ul>
+<li><code>dotzuki export --wechat-game</code> 成功写出工程时返回 <code>0</code>，校验、运行时、包体积或写出错误时返回 <code>1</code>。</li>
 <li><code>dotzuki check</code>：<code>0</code> = 所有 DSL 编译通过（且 <code>battle</code> 区块校验通过）；<code>1</code> =
 发现诊断信息。</li>
 <li><code>dotzuki run</code>：<code>0</code> = 正常退出。</li>
@@ -22566,7 +22667,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
 <p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -22585,6 +22686,11 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li>每个版本先列出 <strong>breaking changes</strong>（附其迁移指南的链接），然后是值得注意
 的新增与修复。</li>
 <li>文档正文不提及 “since vX.Y”——本页是版本历史的唯一所在（doc-standard §10）。</li>
+</ul>
+<h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
+<ul>
+<li>可在桌面编辑器中导出微信小游戏，也可使用 <code>dotzuki export --wechat-game</code> 导出。
+参见<a href="#导出微信小游戏">发布指南</a>。</li>
 </ul>
 <h2 id="v0120-1"><a class="header" href="#v0120-1">v0.12.0</a></h2>
 <h3 id="rust-api-不兼容变更"><a class="header" href="#rust-api-不兼容变更">Rust API 不兼容变更</a></h3>

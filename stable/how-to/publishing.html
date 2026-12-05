@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ae997f50.js";
+            window.path_to_searchindex_js = "../searchindex-d46c4c92.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0 and development commit c34bf5f</li>
+<li><strong>Last verified</strong>: v0.12.0</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -262,6 +262,29 @@ the pack size. See the <a href="../reference/cli.html">CLI reference</a> for the
 <p>Call <code>advance</code> for each simulation tick, then call <code>present</code> once on the retained canvas.
 For a host that needs a full pixel buffer, <code>tick</code> performs the simulation step itself.
 The input mask uses bits 0–7 for A, B, Select, Start, Right, Left, Up, and Down.</p>
+<h2 id="export-a-wechat-mini-game"><a class="header" href="#export-a-wechat-mini-game">Export a WeChat Mini Game</a></h2>
+<p>Choose <strong>Play &gt; Export WeChat Mini Game</strong> in the desktop editor.
+From a source checkout, install the Rust target once and
+run the same export from your game directory.</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --wechat-game .
+</code></pre>
+<ol>
+<li>Import <code>dist/wechat-game</code> in WeChat DevTools. Select the directory containing
+<code>project.config.json</code>. The default tourist AppID supports local development.</li>
+<li>Tap <strong>A</strong> to advance dialogue, use the arrows to move, or tap a destination on
+the map. On clients with Web Audio, the first touch enables sound. Reach a stable point,
+switch away, then reopen it to check the saved position and progress.</li>
+<li>For device preview, export again with <code>--appid &lt;your-mini-game-appid&gt;</code> and use
+<strong>Preview</strong> in DevTools. You can use a <a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">WeChat Mini Game test account</a>.
+On each target platform (iOS, Android, or HarmonyOS), check cold launch, touch, and save
+restoration. On clients with Web Audio, also check that playback resumes after an
+interruption. Clients without Web Audio run the game silently. Re-exporting into the
+same directory preserves the AppID and DevTools settings.</li>
+</ol>
+<p>The packaged editor supplies the runner. For a standalone CLI, pass its path with
+<code>--wechat-runtime</code>. The generated game ships its assets in a local code subpackage.
+See the <a href="../reference/cli.html#dotzuki-export---wechat-game-dir">CLI reference</a> for size limits.</p>
 <h2 id="export-for-native-desktops-or-mobile"><a class="header" href="#export-for-native-desktops-or-mobile">Export for native desktops or mobile</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
 dist/native/game --headless --frames 120 --screenshot native.png

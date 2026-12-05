@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ae997f50.js";
+            window.path_to_searchindex_js = "../searchindex-d46c4c92.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="dotzuki-cli-参考"><a class="header" href="#dotzuki-cli-参考">dotzuki CLI 参考</a></h1>
 <blockquote>
 <p>本文是 <code>reference/cli.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 38e455a39c8453a2c18a4283af7b343c5b586c6f）。
+（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -216,6 +216,7 @@ cargo build --release --bin dotzuki
 <tr><td><code>dotzuki check &lt;dir&gt;</code></td><td>编译项目中的每个 DSL 文件并报告诊断信息；出错时退出码为 1。有 <code>battle</code> 区块时还会校验它</td></tr>
 <tr><td><code>dotzuki run &lt;dir&gt;</code></td><td>启动项目并在窗口中游玩（或为 CI/截图以无头模式运行）</td></tr>
 <tr><td><code>dotzuki export --web &lt;dir&gt;</code></td><td>把项目导出为静态网站</td></tr>
+<tr><td><code>dotzuki export --wechat-game &lt;dir&gt;</code></td><td>导出可在微信开发者工具中导入的小游戏工程，内置触控播放器</td></tr>
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>把项目导出为原生应用目录</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>导出 Android Studio 工程（移动运行时 + 游戏 pack）</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>导出鸿蒙 DevEco Studio 工程（移动运行时 + 游戏 pack）</td></tr>
@@ -343,6 +344,29 @@ JSON index
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web   # 在 http://localhost:8000 游玩
 </code></pre>
+<h2 id="dotzuki-export---wechat-game-dir"><a class="header" href="#dotzuki-export---wechat-game-dir"><code>dotzuki export --wechat-game &lt;dir&gt;</code></a></h2>
+<p>输出目录包含 <code>project.config.json</code>。
+<code>minigame/</code> 下是竖屏播放器，<code>content/</code> 分包包含经 Brotli 压缩的运行时及游戏包
+<code>game.bin</code>。播放器支持对话、战斗、触控及本地存档。支持 Web Audio 的客户端可播放立体声。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>选项</th><th>默认值</th><th>用途</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;项目&gt;/dist/wechat-game</code></td><td>在微信开发者工具中导入的目录</td></tr>
+<tr><td><code>--appid &lt;id&gt;</code></td><td>已有 AppID 或 <code>touristappid</code></td><td>设置开发者工具工程中的小游戏 AppID</td></tr>
+<tr><td><code>--wechat-runtime &lt;file&gt;</code></td><td><code>DOTZUKI_WECHAT_RUNTIME</code> 或从源码构建</td><td>为 <code>wasm32-wasip1</code> 构建的未压缩 <code>dotzuki_runner_mobile.wasm</code></td></tr>
+<tr><td><code>--lang en|zh</code></td><td>微信语言</td><td>指定新游戏的初始语言</td></tr>
+<tr><td><code>--save-key &lt;key&gt;</code></td><td><code>dotzuki-save:&lt;项目名&gt;</code></td><td>在微信本地存储中标识游戏进度的键</td></tr>
+<tr><td><code>--force</code></td><td>关闭</td><td>项目校验有诊断信息时继续导出</td></tr>
+</tbody>
+</table>
+</div>
+<p>在引擎源码仓库中运行 CLI 时，先用 <code>rustup target add wasm32-wasip1</code> 安装目标，
+CLI 会调用 Cargo 构建运行时。独立安装的 CLI 可使用配套的源码构建产物或编辑器随附的运行时。
+导出器会检查生成的主包是否超过 4 MiB、主包和分包合计是否超过 30 MiB。
+详见<a href="../how-to/publishing.zh-CN.html#导出微信小游戏">发布指南</a>和<a href="https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html">微信分包限制</a>。</p>
 <h2 id="dotzuki-export---native-dir"><a class="header" href="#dotzuki-export---native-dir"><code>dotzuki export --native &lt;dir&gt;</code></a></h2>
 <p>把项目打包为<strong>原生应用目录</strong>：通用的 <code>dotzuki-player</code> 二进制文件
 （<code>dotzuki-runner</code> 的 bin target），以及 web 导出使用的同一个 <code>game.dzpk</code> pack。
@@ -424,6 +448,7 @@ Preferences 存档、C ABI header、静态库和 <code>game.dzpk</code>。参见
 <a href="../how-to/export-harmonyos.zh-CN.html">鸿蒙导出指南</a>。</p>
 <h2 id="退出码"><a class="header" href="#退出码">退出码</a></h2>
 <ul>
+<li><code>dotzuki export --wechat-game</code> 成功写出工程时返回 <code>0</code>，校验、运行时、包体积或写出错误时返回 <code>1</code>。</li>
 <li><code>dotzuki check</code>：<code>0</code> = 所有 DSL 编译通过（且 <code>battle</code> 区块校验通过）；<code>1</code> =
 发现诊断信息。</li>
 <li><code>dotzuki run</code>：<code>0</code> = 正常退出。</li>

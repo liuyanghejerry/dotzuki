@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ae997f50.js";
+            window.path_to_searchindex_js = "../searchindex-d46c4c92.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -211,6 +211,7 @@ manifest, not the CLI, defines the project layout.</p>
 <tr><td><code>dotzuki check &lt;dir&gt;</code></td><td>Compile every DSL file in the project and report diagnostics; exit 1 on errors. Also validates the <code>battle</code> section when present</td></tr>
 <tr><td><code>dotzuki run &lt;dir&gt;</code></td><td>Boot the project and play it in a window (or headless for CI/screenshots)</td></tr>
 <tr><td><code>dotzuki export --web &lt;dir&gt;</code></td><td>Export the project as a static web site (player page + game pack + WASM runner)</td></tr>
+<tr><td><code>dotzuki export --wechat-game &lt;dir&gt;</code></td><td>Export a WeChat DevTools Mini Game project with a touch player</td></tr>
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>Export the project as a native app directory (dotzuki-player binary + game pack)</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>Export an Android Studio project (mobile runtime + game pack)</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>Export a HarmonyOS DevEco Studio project (mobile runtime + game pack)</td></tr>
@@ -346,6 +347,33 @@ must pass <code>--runner-pkg</code>.</p>
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web   # play at http://localhost:8000
 </code></pre>
+<h2 id="dotzuki-export---wechat-game-dir"><a class="header" href="#dotzuki-export---wechat-game-dir"><code>dotzuki export --wechat-game &lt;dir&gt;</code></a></h2>
+<p>The output directory contains <code>project.config.json</code>. Its <code>minigame/</code> directory holds a
+portrait player and a <code>content/</code> subpackage with the Brotli-compressed runner and
+the game pack (<code>game.bin</code>).
+The player supports dialogue, battles, touch controls, and local saves. Clients with
+Web Audio play stereo sound.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;project&gt;/dist/wechat-game</code></td><td>Directory to import in WeChat DevTools</td></tr>
+<tr><td><code>--appid &lt;id&gt;</code></td><td>Existing AppID or <code>touristappid</code></td><td>Set the Mini Game AppID in the DevTools project</td></tr>
+<tr><td><code>--wechat-runtime &lt;file&gt;</code></td><td><code>DOTZUKI_WECHAT_RUNTIME</code> or source build</td><td>Uncompressed <code>dotzuki_runner_mobile.wasm</code> built for <code>wasm32-wasip1</code></td></tr>
+<tr><td><code>--lang en|zh</code></td><td>WeChat language</td><td>Set the starting language for a new game</td></tr>
+<tr><td><code>--save-key &lt;key&gt;</code></td><td><code>dotzuki-save:&lt;project name&gt;</code></td><td>WeChat local storage key for this game’s progress</td></tr>
+<tr><td><code>--force</code></td><td>off</td><td>Export despite project validation diagnostics</td></tr>
+</tbody>
+</table>
+</div>
+<p>The CLI in a source checkout builds the runtime using Cargo. Install the target with
+<code>rustup target add wasm32-wasip1</code>. A standalone CLI can use the matching runtime from
+a source build or an editor installation. The exporter checks the generated main
+package against 4 MiB and the main package plus subpackages against 30 MiB.
+See the <a href="../how-to/publishing.html#export-a-wechat-mini-game">publishing guide</a> and
+<a href="https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html">WeChat subpackage limits</a>.</p>
 <h2 id="dotzuki-export---native-dir"><a class="header" href="#dotzuki-export---native-dir"><code>dotzuki export --native &lt;dir&gt;</code></a></h2>
 <p>Packs the project into a <strong>native app directory</strong>: the game-agnostic
 <code>dotzuki-player</code> binary (the bin target of <code>dotzuki-runner</code>) plus the same
@@ -433,6 +461,7 @@ static library, and <code>game.dzpk</code>. See the
 <a href="../how-to/export-harmonyos.html">HarmonyOS export guide</a>.</p>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit codes</a></h2>
 <ul>
+<li><code>dotzuki export --wechat-game</code> returns <code>0</code> after writing the project and <code>1</code> for a validation, runtime, size or output error.</li>
 <li><code>dotzuki check</code>: <code>0</code> = all DSL compiles (and battle section validates); <code>1</code> = diagnostics found.</li>
 <li><code>dotzuki run</code>: <code>0</code> = clean exit.</li>
 <li><code>dotzuki export --web</code>: <code>0</code> = site written; <code>1</code> = validation failed

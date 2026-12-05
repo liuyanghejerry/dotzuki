@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ae997f50.js";
+            window.path_to_searchindex_js = "../searchindex-d46c4c92.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -182,7 +182,8 @@
                     <main>
                         <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至 v0.12.0 及后续开发版（源文档 commit dc4f8ec1b39a471731120f32a1d4353476be906f）。
+<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0
+（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -190,7 +191,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0 及开发提交 c34bf5f</li>
+<li><strong>Last verified</strong>: v0.12.0</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -262,6 +263,24 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 <p>每个模拟步调用一次 <code>advance</code>，之后在保留上次绘制内容的画布上调用一次 <code>present</code>。
 需要整帧像素的宿主可以使用 <code>tick</code>，该方法自身会推进模拟。
 输入掩码的第 0 至 7 位依次对应 A、B、Select、Start、右、左、上、下。</p>
+<h2 id="导出微信小游戏"><a class="header" href="#导出微信小游戏">导出微信小游戏</a></h2>
+<p>在桌面编辑器中选择 <strong>试玩 &gt; 导出微信小游戏</strong>。
+从引擎源码使用 CLI 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --wechat-game .
+</code></pre>
+<ol>
+<li>在微信开发者工具中导入 <code>dist/wechat-game</code>，选择含有 <code>project.config.json</code> 的那一层目录。
+默认的游客 AppID 可用于本地开发。</li>
+<li>点 <strong>A</strong> 推进对白，按方向键移动，也可以点地图上的目的地。支持 Web Audio 的客户端会在首次触摸后播放声音。
+在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。</li>
+<li>真机预览时，加上 <code>--appid &lt;你的小游戏AppID&gt;</code> 重新导出，在开发者工具里点<strong>预览</strong>。
+也可以使用<a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">微信小游戏测试号</a>。
+在面向的各个平台（iOS、Android 或鸿蒙）检查冷启动、触控和读档。若客户端支持 Web Audio，还需检查声音中断后能否恢复播放。
+缺少 Web Audio 的客户端会静音运行。向同一目录重新导出会保留 AppID 和开发者工具设置。</li>
+</ol>
+<p>打包版编辑器随附运行时。独立安装的 CLI 可用 <code>--wechat-runtime</code> 指定运行时路径。
+游戏资源随代码分包一起分发。包大小限制见 <a href="../reference/cli.zh-CN.html#dotzuki-export---wechat-game-dir">CLI 参考</a>。</p>
 <h2 id="导出桌面版或移动版"><a class="header" href="#导出桌面版或移动版">导出桌面版或移动版</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
 dist/native/game --headless --frames 120 --screenshot native.png
