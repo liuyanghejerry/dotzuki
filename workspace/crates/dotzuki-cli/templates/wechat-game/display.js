@@ -1,6 +1,5 @@
-function inside(rect, x, y) {
-  return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h
-}
+const { TouchControls } = require('./controls.js')
+const arrows = [['▶', 16, 0.76, 0], ['◀', 32, -0.76, 0], ['▲', 64, 0, -0.76], ['▼', 128, 0, 0.76]]
 
 function createDisplay() {
   // WeChat makes the first canvas visible. Subsequent canvases are offscreen.
@@ -8,11 +7,10 @@ function createDisplay() {
   const ctx = canvas.getContext('2d')
   const surface = wx.createCanvas()
   const gameCtx = surface.getContext('2d')
-  let width, height, area, buttons, image
+  let width, height, area, controls, image
   let message = ''
   let runner = null
-  let held = 0, pending = 0, drawn = -1
-  const touches = new Map()
+  let needsDraw = true
 
   function layout() {
     const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()
@@ -36,22 +34,36 @@ function createDisplay() {
     const scale = Math.max(0, Math.min(room / w, (padTop - top - 4) / h))
     area = { x: left + (room - w * scale) / 2, y: top + (padTop - top - h * scale) / 2,
       w: w * scale, h: h * scale }
-    const button = (label, bit, x, y, w = cell, h = cell) => ({ label, bit, x, y, w, h })
+    const button = (label, bit, cx, cy, w, h = w) => ({ label, bit, x: cx - w / 2, y: cy - h / 2, w, h })
     const right = left + room
-    const mid = left + room / 2 - cell * 0.8
-    buttons = [
-      button('▲', 64, left + cell, padTop), button('◀', 32, left, padTop + cell),
-      button('▶', 16, left + cell * 2, padTop + cell), button('▼', 128, left + cell, padTop + 2 * cell),
-      button('B', 2, right - 2.4 * cell, padTop + 1.4 * cell, 1.15 * cell, 1.15 * cell),
-      button('A', 1, right - 1.15 * cell, padTop + 0.5 * cell, 1.15 * cell, 1.15 * cell),
-      button('START', 8, mid, padTop + cell * 0.75, cell * 1.6, cell * 0.7),
-      button('SELECT', 4, mid, padTop + cell * 1.65, cell * 1.6, cell * 0.7),
-    ]
-    cancel()
+    const mid = left + room / 2
+    const menuHeight = Math.min(48, cell * 1.3)
+    const pad = { x: left + 1.5 * cell, y: bottom - 1.5 * cell, r: 1.5 * cell }
+    controls = new TouchControls(pad, [
+      button('A', 1, right - 0.78 * cell, padTop + cell, 1.56 * cell),
+      button('B', 2, right - 2.36 * cell, padTop + 2.05 * cell, 1.4 * cell),
+      button('START', 8, mid, padTop + 0.8 * cell, 1.65 * cell, menuHeight),
+      button('SELECT', 4, mid, padTop + 2.2 * cell, 1.65 * cell, menuHeight),
+    ], area)
+    if (runner) runner.cancel()
     draw()
   }
 
+  function finishShape(fill, pressed) {
+    ctx.fillStyle = fill
+    ctx.fill()
+    ctx.lineWidth = pressed ? 2 : 1.2
+    ctx.strokeStyle = pressed ? '#8cdfff' : 'rgba(225,235,245,0.6)'
+    ctx.stroke()
+  }
+  function circle(x, y, r, fill, pressed) {
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    finishShape(fill, pressed)
+  }
+
   function draw() {
+    needsDraw = false
     ctx.fillStyle = '#171a20'
     ctx.fillRect(0, 0, width, height)
     ctx.textAlign = 'center'
@@ -64,54 +76,55 @@ function createDisplay() {
     }
     if (!runner) return
     ctx.drawImage(surface, area.x, area.y, area.w, area.h)
-    for (const b of buttons) {
-      ctx.fillStyle = held & b.bit ? '#507c95' : '#303946'
-      ctx.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2)
-      ctx.fillStyle = '#ffffff'
-      ctx.font = Math.min(18, b.h * 0.45) + 'px sans-serif'
-      ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2, b.w - 4)
+    const { pad, held } = controls
+    circle(pad.x, pad.y, pad.r, '#26303b', false)
+    ctx.font = 'bold ' + pad.r * 0.26 + 'px sans-serif'
+    for (const [label, bit, dx, dy] of arrows) {
+      ctx.fillStyle = held & bit ? '#8cdfff' : '#d1dce4'
+      ctx.fillText(label, pad.x + dx * pad.r, pad.y + dy * pad.r)
     }
-    drawn = held
+    const moving = (held & 0xf0) !== 0
+    circle(controls.thumbX, controls.thumbY, pad.r * (controls.padOwner === null ? 0.30 : 0.34),
+      moving ? '#83afc8' : '#546b7a', moving)
+    for (const b of controls.buttons) {
+      const pressed = (held & b.bit) !== 0
+      const x = b.x + b.w / 2, y = b.y + b.h / 2
+      const action = b.bit <= 2
+      const fill = pressed ? '#385769' : '#303946'
+      if (action) {
+        const inset = Math.min(4, b.w * 0.12) + (pressed ? b.w * 0.04 : 0)
+        circle(x, y, b.w / 2 - inset, fill, pressed)
+      } else {
+        const r = b.h * 0.32
+        ctx.beginPath()
+        ctx.arc(b.x + r, y, r, Math.PI / 2, 1.5 * Math.PI)
+        ctx.arc(b.x + b.w - r, y, r, 1.5 * Math.PI, 2.5 * Math.PI)
+        ctx.closePath()
+        finishShape(fill, pressed)
+      }
+      ctx.fillStyle = pressed ? '#8cdfff' : '#f0f5fa'
+      ctx.font = 'bold ' + (action ? b.w * 0.34 : b.h * 0.24) + 'px sans-serif'
+      ctx.fillText(b.label, x, y, b.w * 0.9)
+    }
   }
 
   function cancel() {
-    touches.clear()
-    held = pending = 0
+    controls.reset()
     if (runner) runner.cancel()
-    drawn = -1
-  }
-  function updateBits() {
-    let mask = 0
-    for (const touch of touches.values()) mask |= touch.bit
-    pending |= mask & ~held
-    held = mask
-  }
-  function hit(x, y) {
-    const button = buttons.find(b => inside(b, x, y))
-    return button ? button.bit : 0
+    needsDraw = true
   }
   function input(kind, event) {
     if (!runner || message) return
     if (kind === 'cancel') { cancel(); return }
+    const { held, padOwner, thumbX, thumbY } = controls
     for (const t of event.changedTouches) {
       const x = t.clientX, y = t.clientY
-      if (kind === 'start') {
-        touches.set(t.identifier, { x, y, tap: inside(area, x, y), bit: hit(x, y) })
-        continue
-      }
-      const touch = touches.get(t.identifier)
-      if (!touch) continue
-      if (Math.hypot(x - touch.x, y - touch.y) > 8) touch.tap = false
-      if (kind === 'end') {
-        if (touch.tap && inside(area, x, y)) {
-          runner.click((x - area.x) * runner.width / area.w, (y - area.y) * runner.height / area.h)
-        }
-        touches.delete(t.identifier)
-      } else {
-        touch.bit = hit(x, y)
+      if (controls.touch(kind, t.identifier, x, y)) {
+        runner.click((x - area.x) * runner.width / area.w, (y - area.y) * runner.height / area.h)
       }
     }
-    updateBits()
+    if (held !== controls.held || padOwner !== controls.padOwner ||
+        thumbX !== controls.thumbX || thumbY !== controls.thumbY) needsDraw = true
   }
 
   layout()
@@ -135,9 +148,9 @@ function createDisplay() {
         image.data.set(frame.data)
         gameCtx.putImageData(image, frame.x, frame.y)
       }
-      if (frame || drawn !== held || full) draw()
+      if (frame || needsDraw || full) draw()
     },
-    bits() { const bits = held | pending; pending = 0; return bits },
+    bits() { return controls.sample() },
     input, cancel,
   }
 }

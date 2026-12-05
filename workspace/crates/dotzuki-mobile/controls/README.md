@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, engine contributors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.9.1
+> - **Last verified**: v0.12.0
 
 Add the shared mobile touch overlay to an iOS game, or change the controller
 used by the Android and HarmonyOS exporters.
@@ -55,17 +55,21 @@ lower left, A/B at the lower right, Start/Select at the upper right, and setting
 Side swapping mirrors the entire arrangement. The game framebuffer keeps its aspect ratio.
 
 The shared controller operates in logical pt/dp/vp coordinates. Native hosts convert device
-insets and pointer coordinates before calling it. Each finger owns its original control until
-release. Movement uses an 18% central dead zone, a 1.22 axis-switch ratio near diagonals, and a
-bounded tracking radius. Sliding from A to Start cannot activate Start. Two fingers holding A
-keep A pressed until both release. Resize and cancellation discard ownership rather than
-allowing old move events to press a button again. A frame sampler retains brief presses
-between ticks without adding automatic repeat or queuing opposite movement directions.
+insets and pointer coordinates before calling it. The first finger on the stick owns movement
+until release. The thumb cap follows the finger to the rim. Dragging farther keeps the character
+moving. Movement engages at 18% of the pad radius and stops below 12%. Near a diagonal, the
+other axis takes over once its displacement exceeds the current axis by a factor of 1.22.
 
-The visible A/B circles sit inside their larger hit rectangles. Independent targets do not
-overlap; menu targets are 64×48 logical units. Controls adapt to compact windows down to a
-320×220 safe area. Below that size, controls remain disabled until the window becomes usable.
-The floating pad only starts within the movement-side thumb region.
+Hold an action with a second finger, or slide from A into the center of B to switch buttons.
+The transfer works in either direction and requires entering the inner 72% of the other button's
+radius. Menu buttons need a separate touch. Two fingers on one button hold it until both leave.
+The frame sampler retains short presses and the latest turn between ticks. Resizing the window
+or canceling a gesture releases the buttons and centers the thumb cap.
+
+A/B contract on press inside their larger hit rectangles. Menu targets measure 64×48 logical
+units. Controls fit safe areas down to 320×220 and turn off in smaller windows. A floating
+stick starts neutral at touchdown anywhere in its movement-side thumb region, including near
+safe-area edges.
 
 With the default vertical offset, fixed thumb controls leave 22% of the viewport
 height below them for the runner's bottom dialogue, including on unfolded phones

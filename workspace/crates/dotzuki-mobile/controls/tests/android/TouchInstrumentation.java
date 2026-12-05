@@ -50,14 +50,16 @@ public final class TouchInstrumentation extends Instrumentation {
         float[] layout = NativeBridge.INSTANCE.touchLayout();
         float px = layout[1] + layout[3] / 2, py = layout[2] + layout[4] / 2;
         float ax = layout[6] + layout[8] / 2, ay = layout[7] + layout[9] / 2;
+        float bx = layout[11] + layout[13] / 2, by = layout[12] + layout[14] / 2;
         pad.releaseAll();
         send(MotionEvent.ACTION_DOWN, new int[]{11}, new float[]{px + 40, py});
         expect(16);
         send(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
             new int[]{11, 29}, new float[]{px + 40, py, ax, ay}); expect(17);
         send(MotionEvent.ACTION_MOVE, new int[]{11, 29}, new float[]{px, py - 40, ax, ay}); expect(65);
-        // Release first pointer; the remaining index changes, but its ID owns A.
-        send(MotionEvent.ACTION_POINTER_UP, new int[]{11, 29}, new float[]{px, py - 40, ax, ay}); expect(1);
+        send(MotionEvent.ACTION_MOVE, new int[]{11, 29}, new float[]{px + layout[3] * 2, py, bx, by}); expect(18);
+        // The second finger still owns B after its pointer index changes.
+        send(MotionEvent.ACTION_POINTER_UP, new int[]{11, 29}, new float[]{px + layout[3] * 2, py, bx, by}); expect(2);
         send(MotionEvent.ACTION_MOVE, new int[]{29}, new float[]{ax, ay}); expect(1);
         send(MotionEvent.ACTION_UP, new int[]{29}, new float[]{ax, ay}); expect(0);
         send(MotionEvent.ACTION_DOWN, new int[]{7}, new float[]{px + 40, py}); expect(16);

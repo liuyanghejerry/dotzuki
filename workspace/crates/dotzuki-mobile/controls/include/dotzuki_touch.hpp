@@ -11,6 +11,8 @@
 namespace dotzuki::touch {
 constexpr int Pad = 8;
 constexpr int Settings = 9;
+constexpr int Thumb = 10; // Drawn above the pad, never a separate touch target.
+struct Point { float x = 0, y = 0; };
 struct Rect {
     float x = 0, y = 0, w = 0, h = 0;
     float cx() const { return x + w / 2; }
@@ -43,7 +45,7 @@ public:
             return false;
         }
         if (!fingers_.count(id)) return false;
-        if (control || std::abs(x - x_) > 8 || std::abs(y - y_) > 8) candidate_ = false;
+        if (control || std::hypot(x - x_, y - y_) > 8) candidate_ = false;
         if (kind != 2) return false;
         bool tap = candidate_ && id == id_ && fingers_.size() == 1;
         fingers_.erase(id);
@@ -107,7 +109,7 @@ public:
     // Event kinds: 0 down, 1 move, 2 up, 3 cancel all. Settings activates on up.
     bool event(int kind, int id, float x, float y) {
         if (kind == 3) { reset(); return false; }
-        if (!enabled_ || !std::isfinite(x) || !std::isfinite(y)) return false;
+        if (!enabled_ || (kind != 2 && (!std::isfinite(x) || !std::isfinite(y)))) return false;
         const uint8_t previousBits = bits();
         if (kind == 0) {
             if (fingers_.count(id)) return false;
@@ -120,7 +122,11 @@ public:
             if (hit == -1) return false;
             if (hit == Pad) {
                 padOwner_ = id;
+                padOrigin_ = {fixedPad_.cx(), fixedPad_.cy()};
                 if (options.floating) {
+                    // Clamp the artwork to the safe area, but start the gesture
+                    // at the finger so a touch near a system inset starts neutral.
+                    padOrigin_ = {x, y};
                     const float r = fixedPad_.w / 2;
                     const float left = options.mirrored ? safe.cx() : safe.x;
                     const float right = options.mirrored ? safe.x + safe.w : safe.cx();
@@ -135,15 +141,22 @@ public:
         auto &finger = found->second;
         if (kind == 2) {
             const bool settings = finger.control == Settings && bounds(Settings).contains(x, y);
-            if (finger.control == Pad) { padOwner_ = -1; controls[0].bounds = fixedPad_; }
+            if (finger.control == Pad) releasePad();
             fingers_.erase(found);
             return settings;
         }
         if (finger.control == Pad) {
-            const auto &pad = controls[0].bounds;
-            finger.bits = direction(x - pad.cx(), y - pad.cy(), pad.w / 2, finger.bits);
+            finger.bits = trackPad(x - padOrigin_.x, y - padOrigin_.y, finger.bits);
         } else if (finger.control < 8) {
-            // Ownership never jumps to another action or to Start while sliding.
+            // A thumb can roll between the two action buttons. Require a move
+            // into the other button's core before transferring ownership.
+            if (finger.control == 0 || finger.control == 1) {
+                const int other = 1 - finger.control;
+                const auto target = bounds(other);
+                if (std::hypot(x - target.cx(), y - target.cy()) <= target.w * .36f) {
+                    finger.control = other;
+                }
+            }
             finger.bits = bounds(finger.control).contains(x, y, 10) ? 1 << finger.control : 0;
         }
         // Preserve taps shorter than one game frame. Only takePresses is called
@@ -155,7 +168,7 @@ public:
             uint8_t next;
             do {
                 next = (old | rising) & 0x0f;
-                next |= (current & 0xf0) ? (current & 0xf0) : (old & 0xf0);
+                next |= (rising & 0xf0) ? (rising & 0xf0) : (old & 0xf0);
             } while (!pendingPresses_.compare_exchange_weak(old, next, std::memory_order_relaxed));
         }
         return false;
@@ -185,16 +198,27 @@ public:
     void reset() {
         fingers_.clear();
         pendingPresses_.store(0, std::memory_order_relaxed);
-        padOwner_ = -1;
-        controls[0].bounds = fixedPad_;
+        releasePad();
     }
     Rect bounds(int id) const {
         for (const auto &control : controls) if (control.id == id) return control.bounds;
         return {};
     }
+    // Keep render-only geometry out of hit testing. The thumb follows the
+    // finger even inside the dead zone and between two samples of the same bit.
+    std::array<Control, 7> visuals() const {
+        std::array<Control, 7> result;
+        std::copy(controls.begin(), controls.end(), result.begin());
+        const auto &pad = controls[0].bounds;
+        const float diameter = pad.w * (padOwner_ == -1 ? .30f : .34f);
+        result.back() = {Thumb, {pad.cx() + thumbOffset_.x - diameter / 2,
+            pad.cy() + thumbOffset_.y - diameter / 2, diameter, diameter}};
+        return result;
+    }
 
 private:
     Rect fixedPad_;
+    Point padOrigin_, thumbOffset_;
     int padOwner_ = -1;
     bool enabled_ = false;
     std::atomic<uint8_t> pendingPresses_{0};
@@ -207,9 +231,18 @@ private:
         return safe.contains(x, y) && y > std::max(safe.y + 76, p.cy() - p.h) &&
             std::abs(x - p.cx()) < p.w && (options.mirrored ? x > safe.cx() : x < safe.cx());
     }
-    static int direction(float x, float y, float radius, int previous) {
+    void releasePad() {
+        padOwner_ = -1;
+        thumbOffset_ = {};
+        controls[0].bounds = fixedPad_;
+    }
+    int trackPad(float x, float y, int previous) {
+        const float radius = controls[0].bounds.w / 2;
         const float length = std::hypot(x, y);
-        if (length < radius * .18f || length > radius * 2.2f) return 0;
+        const float travel = radius * .60f;
+        const float scale = length > travel ? travel / length : 1;
+        thumbOffset_ = {x * scale, y * scale};
+        if (length < radius * (previous ? .12f : .18f)) return 0;
         const float ax = std::abs(x), ay = std::abs(y);
         // Keep the previous axis near diagonals, but never retain its old sign.
         const bool horizontal = (previous & 0x30) ? ay <= ax * 1.22f :

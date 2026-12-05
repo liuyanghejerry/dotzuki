@@ -1,7 +1,7 @@
 # 发布与升级游戏
 
 > 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
+>（源文档 commit d96259dd8f87d4864a899c3411fe10466a5a4484）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
@@ -96,7 +96,9 @@ dotzuki export --wechat-game .
 
 1. 在微信开发者工具中导入 `dist/wechat-game`，选择含有 `project.config.json` 的那一层目录。
    默认的游客 AppID 可用于本地开发。
-2. 点 **A** 推进对白，按方向键移动，也可以点地图上的目的地。支持 Web Audio 的客户端会在首次触摸后播放声音。
+2. 点 **A** 推进对白，拖动左侧摇杆行走和转向，也可以单指点地图上的目的地。
+   移动时可用右手拇指按住 **A** 或 **B**，滑进另一键的中心即可换键。
+   支持 Web Audio 的客户端会在首次触摸后播放声音。
    在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。
 3. 真机预览时，加上 `--appid <你的小游戏AppID>` 重新导出，在开发者工具里点**预览**。
    也可以使用[微信小游戏测试号](https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html)。

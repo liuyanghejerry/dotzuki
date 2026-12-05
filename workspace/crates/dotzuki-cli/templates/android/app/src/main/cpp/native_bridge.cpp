@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <mutex>
 #include <shared_mutex>
@@ -44,15 +45,16 @@ Java_com_dotzuki_player_NativeBridge_touchConfigure(
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_dotzuki_player_NativeBridge_touchLayout(JNIEnv *env, jobject) {
-    float data[30];
+    const auto visuals = touch.visuals();
+    std::array<jfloat, visuals.size() * 5> data;
     size_t i = 0;
-    for (const auto &control : touch.controls) {
+    for (const auto &control : visuals) {
         data[i++] = static_cast<float>(control.id);
         data[i++] = control.bounds.x; data[i++] = control.bounds.y;
         data[i++] = control.bounds.w; data[i++] = control.bounds.h;
     }
-    auto result = env->NewFloatArray(30);
-    if (result) env->SetFloatArrayRegion(result, 0, 30, data);
+    auto result = env->NewFloatArray(data.size());
+    if (result) env->SetFloatArrayRegion(result, 0, data.size(), data.data());
     return result;
 }
 
