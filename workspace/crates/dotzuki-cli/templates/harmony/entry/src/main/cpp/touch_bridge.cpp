@@ -32,9 +32,10 @@ napi_value Configure(napi_env env, napi_callback_info info) {
 }
 napi_value Layout(napi_env env, napi_callback_info) {
     napi_value result;
-    napi_create_array_with_length(env, 30, &result);
+    const auto visuals = controller.visuals();
+    napi_create_array_with_length(env, visuals.size() * 5, &result);
     uint32_t index = 0;
-    for (const auto &control : controller.controls) {
+    for (const auto &control : visuals) {
         for (float n : {static_cast<float>(control.id), control.bounds.x,
                        control.bounds.y, control.bounds.w, control.bounds.h}) {
             napi_value value;

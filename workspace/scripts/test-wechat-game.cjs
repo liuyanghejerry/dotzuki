@@ -39,6 +39,7 @@ function build() {
 
 async function play() {
   const events = {}, buttons = {}, scheduled = new Map(), storage = new Map()
+  const circles = []
   let now = 1000, next = 0, instantiated = 0, subpackage = false, drawCount = 0
   let audioStarted = 0, audioClosed = 0, nonSilent = false, modal, viewport
   Date.now = () => now
@@ -46,7 +47,9 @@ async function play() {
   global.cancelAnimationFrame = id => scheduled.delete(id)
   global.wx = {
     createCanvas: () => ({ getContext: () => ({
-      scale() {}, fillRect() {},
+      scale() {}, fillRect() { circles.length = 0 },
+      beginPath() {}, closePath() {}, fill() {}, stroke() {},
+      arc(x, y, r) { assert.ok(r >= 0); circles.push({ x, y, r }) },
       drawImage(surface, x, y, w, h) { viewport = { x, y, w, h } },
       fillText(label, x, y) { buttons[label] = { clientX: x, clientY: y, identifier: 1 } },
       createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
@@ -130,6 +133,55 @@ async function play() {
     assert.equal(scheduled.size, 1)
     const value = storage.get(saveKey)
     return value && JSON.parse(value)
+  }
+
+  // Exercise the exported canvas/input pair between frames, including frames
+  // where the game doesn't repaint and only the stick's position has changed.
+  const display = require(path.join(game, 'display.js')).createDisplay()
+  const clicks = []
+  display.attach({ width: 320, height: 240, frame: () => null, cancel() {},
+    click: (x, y) => clicks.push([x, y]) })
+  const pad = circles[0]
+  function touch(kind, id, x, y) {
+    display.input(kind, { changedTouches: [{ identifier: id, clientX: x, clientY: y }] })
+  }
+  function stick(kind, dx, dy) { touch(kind, 0, pad.x + dx * pad.r, pad.y + dy * pad.r) }
+  function action(kind, key) { touch(kind, 7, buttons[key].clientX, buttons[key].clientY) }
+  stick('start', 0.15, 0); assert.equal(display.bits(), 0)
+  stick('move', 0.20, 0); assert.equal(display.bits(), 16)
+  stick('move', 0.15, 0); assert.equal(display.bits(), 16)
+  stick('move', 0.10, 0); assert.equal(display.bits(), 0)
+  stick('move', 0.5, 0); assert.equal(display.bits(), 16)
+  display.present(false)
+  const before = circles[1].x
+  stick('move', 0.35, 0)
+  display.present(false)
+  assert.ok(circles[1].x < before && circles[1].x > pad.x)
+  stick('move', 0.5, -0.54); assert.equal(display.bits(), 16)
+  stick('move', 0.5, -0.65); assert.equal(display.bits(), 64)
+  stick('move', 3, 0); assert.equal(display.bits(), 16)
+  display.present(false)
+  assert.ok(circles[1].x + circles[1].r <= pad.x + pad.r)
+  touch('start', 3, pad.x - pad.r / 2, pad.y); assert.equal(display.bits(), 16)
+  action('start', 'A'); assert.equal(display.bits(), 17)
+  action('move', 'B'); assert.equal(display.bits(), 18)
+  action('move', 'START'); assert.equal(display.bits(), 16)
+  action('move', 'B'); assert.equal(display.bits(), 18)
+  stick('end', 3, 0); assert.equal(display.bits(), 2)
+  display.present(false)
+  assert.equal(circles[1].x, pad.x)
+  action('end', 'B'); assert.equal(display.bits(), 0)
+  touch('end', 3, pad.x, pad.y)
+  stick('start', 0.5, 0); stick('move', 0, -0.5); stick('end', 0, -0.5)
+  assert.equal(display.bits(), 64); assert.equal(display.bits(), 0)
+  const mx = viewport.x + viewport.w / 2, my = viewport.y + viewport.h / 2
+  touch('start', 4, mx, my); action('start', 'A')
+  action('end', 'A'); touch('end', 4, mx, my); assert.deepEqual(clicks, [])
+  touch('start', 4, mx, my); touch('end', 4, mx + 6, my + 6); assert.deepEqual(clicks, [])
+  touch('start', 4, mx, my); touch('end', 4, mx, my)
+  assert.deepEqual(clicks, [[160, 120]])
+  for (const reset of [() => display.input('cancel'), events.WindowResize]) {
+    action('start', 'A'); reset(); action('move', 'A'); assert.equal(display.bits(), 0)
   }
 
   await boot()

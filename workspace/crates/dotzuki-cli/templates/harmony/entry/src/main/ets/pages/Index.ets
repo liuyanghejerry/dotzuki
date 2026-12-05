@@ -6,6 +6,11 @@ import DotzukiContext from '../types/DotzukiContext';
 
 const SAVE_STORE = 'dotzuki-game';
 const SAVE_KEY = 'save-v1';
+const PAD: number = 8;
+const THUMB: number = 10;
+const PAD_ARROWS: string[] = ['→', '←', '↑', '↓'];
+const PAD_ARROW_X: number[] = [0.38, -0.38, 0, 0];
+const PAD_ARROW_Y: number[] = [0, 0, -0.38, 0.38];
 
 @Entry
 @Component
@@ -98,7 +103,7 @@ struct Index {
   }
 
   configure(): void {
-    if (!this.native || this.viewWidth <= 0 || this.viewHeight <= 0) return;
+    if (!this.native) return;
     this.releaseAll();
     const left = this.getUIContext().px2vp(this.insets[0]);
     const top = this.getUIContext().px2vp(this.insets[1]);
@@ -172,27 +177,23 @@ struct Index {
       const x = layout[i + 1]; const y = layout[i + 2];
       const w = layout[i + 3]; const h = layout[i + 4];
       if (w <= 0) continue;
-      const pressed = id === 8 ? (this.inputBits & 240) !== 0 : id < 8 && (this.inputBits & (1 << id)) !== 0;
-      const shrink = id <= 1 ? 4 : 0;
+      const pressed = id === THUMB ? (this.inputBits & 240) !== 0 : id < 8 && (this.inputBits & (1 << id)) !== 0;
+      const shrink = id <= 1 ? (pressed ? 4 + w * 0.04 : 4) : 0;
       ctx.beginPath();
-      if (id === 8 || id <= 1) ctx.arc(x + w / 2, y + h / 2, w / 2 - shrink, 0, Math.PI * 2);
+      if (id === THUMB || id === PAD || id <= 1) ctx.arc(x + w / 2, y + h / 2, w / 2 - shrink, 0, Math.PI * 2);
       else ctx.rect(x, y + 4, w, h - 8);
-      ctx.fillStyle = `rgba(17,24,35,${pressed ? 0.72 : this.controlOpacity})`;
+      ctx.fillStyle = id === THUMB ? `rgba(135,184,209,${pressed ? 0.86 : 0.55})` :
+        `rgba(17,24,35,${pressed ? 0.72 : this.controlOpacity})`;
       ctx.fill();
       ctx.strokeStyle = pressed ? '#8CDFFF' : 'rgba(225,235,245,0.6)';
       ctx.lineWidth = pressed ? 2 : 1.2;
       ctx.stroke();
-      if (id === 8) {
-        const labels: string[] = ['→', '←', '↑', '↓'];
-        const dx: number[] = [0.31, -0.31, 0, 0];
-        const dy: number[] = [0, 0, -0.31, 0.31];
+      if (id === PAD) {
         for (let n = 0; n < 4; n++) {
-          this.drawLabel(labels[n], x + w / 2 + dx[n] * w, y + h / 2 + dy[n] * h,
-            23, (this.inputBits & (1 << (n + 4))) !== 0);
+          this.drawLabel(PAD_ARROWS[n], x + w / 2 + PAD_ARROW_X[n] * w, y + h / 2 + PAD_ARROW_Y[n] * h,
+            w * 0.13, (this.inputBits & (1 << (n + 4))) !== 0);
         }
-        ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, 4, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(220,232,244,0.45)'; ctx.fill();
-      } else {
+      } else if (id !== THUMB) {
         const title = id === 0 ? 'A' : id === 1 ? 'B' : id === 2 ? 'SELECT' : id === 3 ? 'START' : '⚙';
         this.drawLabel(title, x + w / 2, y + h / 2, id === 2 || id === 3 ? 11 : 24, pressed);
       }

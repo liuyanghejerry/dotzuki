@@ -17,6 +17,12 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 
+private const val PAD = 8
+private const val THUMB = 10
+private val padArrows = arrayOf("→", "←", "↑", "↓")
+private val padArrowX = floatArrayOf(.38f, -.38f, 0f, 0f)
+private val padArrowY = floatArrayOf(0f, 0f, -.38f, .38f)
+
 /** Transparent controls in window coordinates; the game keeps its own aspect ratio. */
 class GamepadView(context: Context) : View(context) {
     var onInputChanged: (Int) -> Unit = {}
@@ -72,7 +78,6 @@ class GamepadView(context: Context) : View(context) {
     }
 
     private fun configure() {
-        if (width == 0 || height == 0) return
         releaseAll()
         NativeBridge.touchConfigure(safe.left, safe.top,
             (width / density - safe.left - safe.right).coerceAtLeast(0f),
@@ -107,25 +112,25 @@ class GamepadView(context: Context) : View(context) {
             val id = layout[i].toInt()
             val rect = RectF(layout[i + 1], layout[i + 2], layout[i + 1] + layout[i + 3], layout[i + 2] + layout[i + 4])
             if (rect.width() <= 0) continue
-            if (id == 8) {
-                disc(canvas, rect, inputBits and 0xf0 != 0)
-                val r = rect.width() / 2
-                val arrows = arrayOf("→", "←", "↑", "↓")
-                val dx = floatArrayOf(.62f, -.62f, 0f, 0f)
-                val dy = floatArrayOf(0f, 0f, -.62f, .62f)
-                for (direction in 0..3) {
+            if (id == PAD) {
+                disc(canvas, rect, false)
+                for (direction in padArrows.indices) {
                     val pressed = inputBits and (1 shl (direction + 4)) != 0
-                    label(canvas, arrows[direction], rect.centerX() + dx[direction] * r,
-                        rect.centerY() + dy[direction] * r, 23f, pressed)
+                    label(canvas, padArrows[direction], rect.centerX() + padArrowX[direction] * rect.width(),
+                        rect.centerY() + padArrowY[direction] * rect.height(), rect.width() * .13f, pressed)
                 }
+            } else if (id == THUMB) {
+                val moving = inputBits and 0xf0 != 0
                 paint.style = Paint.Style.FILL
-                paint.color = Color.argb(110, 220, 232, 244)
-                canvas.drawCircle(rect.centerX(), rect.centerY(), 4f, paint)
+                paint.color = Color.argb(if (moving) 219 else 140, 135, 184, 209)
+                canvas.drawOval(rect, paint)
+                outline(canvas, rect, rect.width() / 2, moving)
             } else {
                 val pressed = id < 8 && inputBits and (1 shl id) != 0
                 if (id <= 1) {
                     // Visual circle is smaller than its touch target.
-                    rect.inset(4f, 4f)
+                    val inset = if (pressed) 4f + rect.width() * .04f else 4f
+                    rect.inset(inset, inset)
                     disc(canvas, rect, pressed)
                 } else {
                     paint.style = Paint.Style.FILL

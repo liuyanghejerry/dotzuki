@@ -147,28 +147,31 @@ static NSString *Text(NSString *en, NSString *zh) {
     [label drawAtPoint:CGPointMake(point.x - dimensions.width / 2, point.y - dimensions.height / 2) withAttributes:attributes];
 }
 - (void)drawRect:(CGRect)rect {
-    for (const auto &control : _controller.controls) {
+    for (const auto &control : _controller.visuals()) {
         const auto b = control.bounds;
         if (b.w <= 0) continue;
         const int id = control.id;
-        const BOOL pressed = id == Pad ? (_bits & 240) != 0 : id < 8 && (_bits & (1 << id));
+        const BOOL pressed = id == Thumb ? (_bits & 240) != 0 : id < 8 && (_bits & (1 << id));
         CGRect frame = CGRectMake(b.x, b.y, b.w, b.h);
-        if (id <= 1) frame = CGRectInset(frame, 4, 4);
-        UIBezierPath *path = (id == Pad || id <= 1) ? [UIBezierPath bezierPathWithOvalInRect:frame] :
+        if (id <= 1) {
+            const CGFloat inset = pressed ? 4 + b.w * .04 : 4;
+            frame = CGRectInset(frame, inset, inset);
+        }
+        UIBezierPath *path = (id == Thumb || id == Pad || id <= 1) ? [UIBezierPath bezierPathWithOvalInRect:frame] :
             [UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:16];
-        [[UIColor colorWithRed:.067 green:.094 blue:.137 alpha:pressed ? .72 : _options.opacity] setFill];
+        UIColor *fill = id == Thumb ? [UIColor colorWithRed:.53 green:.72 blue:.82 alpha:pressed ? .86 : .55] :
+            [UIColor colorWithRed:.067 green:.094 blue:.137 alpha:pressed ? .72 : _options.opacity];
+        [fill setFill];
         [path fill];
         [(pressed ? [UIColor colorWithRed:.55 green:.875 blue:1 alpha:1] : [UIColor colorWithWhite:.92 alpha:.6]) setStroke];
         path.lineWidth = pressed ? 2 : 1.2;
         [path stroke];
         if (id == Pad) {
             NSArray<NSString *> *labels = @[@"→", @"←", @"↑", @"↓"];
-            const float dx[] = {.31, -.31, 0, 0}, dy[] = {0, 0, -.31, .31};
+            const float dx[] = {.38, -.38, 0, 0}, dy[] = {0, 0, -.38, .38};
             for (int n = 0; n < 4; ++n) [self drawLabel:labels[n]
-                at:CGPointMake(b.cx() + dx[n] * b.w, b.cy() + dy[n] * b.h) size:23 pressed:(_bits & (1 << (n + 4))) != 0];
-            [[UIColor colorWithWhite:.9 alpha:.45] setFill];
-            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(b.cx() - 4, b.cy() - 4, 8, 8)] fill];
-        } else {
+                at:CGPointMake(b.cx() + dx[n] * b.w, b.cy() + dy[n] * b.h) size:b.w * .13 pressed:(_bits & (1 << (n + 4))) != 0];
+        } else if (id != Thumb) {
             NSString *label = id == 0 ? @"A" : id == 1 ? @"B" : id == 2 ? @"SELECT" : id == 3 ? @"START" : @"⚙";
             [self drawLabel:label at:CGPointMake(b.cx(), b.cy()) size:(id == 2 || id == 3) ? 11 : 24 pressed:pressed];
         }

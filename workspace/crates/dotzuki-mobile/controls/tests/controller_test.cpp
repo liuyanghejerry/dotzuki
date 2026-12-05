@@ -15,6 +15,8 @@ int main() {
     tap.event(1, 1, 220, 100, false);
     assert(!tap.event(2, 1, 200, 100, false)); // dragged and returned
     tap.event(0, 1, 200, 100, false);
+    assert(!tap.event(2, 1, 206, 106, false)); // diagonal drag past tap slop
+    tap.event(0, 1, 200, 100, false);
     tap.event(0, 2, 220, 100, false);
     assert(!tap.event(2, 2, 220, 100, false));
     assert(!tap.event(2, 1, 200, 100, false)); // multi-touch
@@ -42,6 +44,12 @@ int main() {
     // Two fingers on the same action: releasing one does not release the other.
     c.event(0, 1, a.cx(), a.cy()); c.event(0, 2, a.cx(), a.cy());
     c.event(2, 1, a.cx(), a.cy()); assert(c.bits() == 1);
+    // Graze B's outer edge, roll into its core, then slide back to A.
+    c.event(1, 2, b.x + 1, b.cy()); assert(c.bits() == 0);
+    c.event(1, 2, b.cx(), b.cy()); assert(c.bits() == 2);
+    c.event(0, 3, b.cx(), b.cy());
+    c.event(1, 2, a.cx(), a.cy()); assert(c.bits() == 3);
+    c.event(2, 3, b.cx(), b.cy()); assert(c.bits() == 1);
     // Sliding from A over Start does not open the game menu.
     auto start = c.bounds(3);
     c.event(1, 2, start.cx(), start.cy()); assert(c.bits() == 0);
@@ -54,8 +62,20 @@ int main() {
     c.event(0, 1, pad.cx() + 40, pad.cy());
     c.event(0, 2, pad.cx() - 40, pad.cy()); assert(c.bits() == 16);
     c.event(2, 2, pad.cx(), pad.cy()); assert(c.bits() == 16);
-    c.event(1, 1, pad.cx() + 200, pad.cy()); assert(c.bits() == 0);
+    c.event(1, 1, pad.cx() + 200, pad.cy()); assert(c.bits() == 16);
+    auto thumb = c.visuals().back();
+    assert(thumb.id == Thumb);
+    assert(thumb.bounds.cx() > pad.cx() && thumb.bounds.x + thumb.bounds.w < pad.x + pad.w);
+    assert(thumb.bounds.cy() == pad.cy());
     c.event(1, 1, pad.cx() + 80, pad.cy()); assert(c.bits() == 16);
+    // The thumb moves continuously, while separate engage/release radii
+    // suppress flicker when it hovers near the neutral position.
+    const float r = pad.w / 2;
+    c.event(1, 1, pad.cx() + r * .15f, pad.cy()); assert(c.bits() == 16);
+    c.event(1, 1, pad.cx() + r * .10f, pad.cy()); assert(c.bits() == 0);
+    c.event(1, 1, pad.cx() + r * .15f, pad.cy()); assert(c.bits() == 0);
+    assert(std::abs(c.visuals().back().bounds.cx() - (pad.cx() + r * .15f)) < .001f);
+    c.event(1, 1, pad.cx() + r * .20f, pad.cy()); assert(c.bits() == 16);
     c.layout({0, 0, 800, 400}, {}); assert(c.bits() == 0);
     c.event(1, 1, pad.cx() + 40, pad.cy()); assert(c.bits() == 0);
     menu = c.bounds(Settings);
@@ -73,6 +93,12 @@ int main() {
     c.event(1, 2, pad.cx() - 40, pad.cy());
     c.event(2, 2, pad.cx(), pad.cy()); assert(c.sample(0) == 32);
     c.event(0, 3, a.cx(), a.cy()); c.reset(); assert(c.sample(0) == 0);
+    assert(c.visuals().back().bounds.cx() == pad.cx());
+    // An action press cannot requeue an already sampled movement after release.
+    c.event(0, 1, pad.cx() + 42, pad.cy()); assert(c.sample(c.bits()) == 16);
+    c.event(0, 2, a.cx(), a.cy());
+    c.event(2, 1, pad.cx() + 42, pad.cy()); assert(c.sample(c.bits()) == 1);
+    c.event(2, 2, NAN, NAN); assert(c.bits() == 0);
     // Safe-area geometry across landscape/portrait fallback/tablet/windowed sizes.
     for (auto size : {Rect{44, 0, 724, 354}, Rect{0, 0, 640, 360}, Rect{0, 0, 320, 220},
                       Rect{0, 24, 1024, 720}, Rect{0, 44, 390, 700}, Rect{0, 0, 932, 400}}) {
@@ -99,6 +125,13 @@ int main() {
             c.event(1, 11, origin.cx() + 35, origin.cy()); assert(c.bits() == 16);
             c.event(2, 11, origin.cx(), origin.cy());
             assert(c.bounds(Pad).x == pad.x && c.bounds(Pad).y == pad.y);
+            // At the safe edge only the floating artwork is clamped. The
+            // gesture starts neutral and takes its displacement from touchdown.
+            const float edge = mirror ? size.x + size.w - pad.w * .22f : size.x + pad.w * .22f;
+            c.event(0, 12, edge, pad.cy()); assert(c.active(Pad) && c.bits() == 0);
+            c.event(1, 12, edge, pad.cy() - 34); assert(c.bits() == 64);
+            c.event(3, 0, 0, 0);
+            assert(std::abs(c.visuals().back().bounds.cx() - pad.cx()) < .001f);
         }
     }
     // The runner's bottom dialogue occupies 20% of the viewport, including on

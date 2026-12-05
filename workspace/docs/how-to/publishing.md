@@ -97,9 +97,10 @@ dotzuki export --wechat-game .
 
 1. Import `dist/wechat-game` in WeChat DevTools. Select the directory containing
    `project.config.json`. The default tourist AppID supports local development.
-2. Tap **A** to advance dialogue, use the arrows to move, or tap a destination on
-   the map. On clients with Web Audio, the first touch enables sound. Reach a stable point,
-   switch away, then reopen it to check the saved position and progress.
+2. Tap **A** to advance dialogue. Drag the left stick to walk and turn, or tap a map destination
+   with one finger. The right thumb can hold **A** or **B** while moving and slide into the
+   center of the other button to switch. On clients with Web Audio, the first touch enables sound.
+   Reach a stable point, switch away, then reopen the game to check the saved position and progress.
 3. For device preview, export again with `--appid <your-mini-game-appid>` and use
    **Preview** in DevTools. You can use a [WeChat Mini Game test account](https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html).
    On each target platform (iOS, Android, or HarmonyOS), check cold launch, touch, and save

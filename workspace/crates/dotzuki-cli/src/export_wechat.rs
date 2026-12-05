@@ -38,6 +38,10 @@ const TEMPLATES: &[(&str, &[u8])] = &[
         include_bytes!("../templates/wechat-game/display.js"),
     ),
     (
+        "controls.js",
+        include_bytes!("../templates/wechat-game/controls.js"),
+    ),
+    (
         "audio.js",
         include_bytes!("../templates/wechat-game/audio.js"),
     ),

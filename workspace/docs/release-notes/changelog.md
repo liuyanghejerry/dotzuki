@@ -20,6 +20,9 @@ with a migration guide under `migration/` (created per release).
 
 - Export a project as a WeChat Mini Game from the desktop editor or with
   `dotzuki export --wechat-game`. See the [publishing guide](../how-to/publishing.md#export-a-wechat-mini-game).
+- On iOS, Android, HarmonyOS, and WeChat Mini Game, the virtual stick follows the thumb,
+  keeps movement active beyond the rim, and supports turns during an A/B hold.
+  Slide into the other action button's center to switch without lifting.
 
 ## v0.12.0
 
