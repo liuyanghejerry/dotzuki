@@ -3,7 +3,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0 and development commit c34bf5f
+> - **Last verified**: v0.12.0
 
 Distribute a zero-Rust project as an editable directory or export it with a player.
 Before you start, check the [project manifest](../reference/project-manifest.md) and
@@ -83,6 +83,33 @@ Development builds after v0.12.0 also expose controls for custom player pages.
 Call `advance` for each simulation tick, then call `present` once on the retained canvas.
 For a host that needs a full pixel buffer, `tick` performs the simulation step itself.
 The input mask uses bits 0–7 for A, B, Select, Start, Right, Left, Up, and Down.
+
+## Export a WeChat Mini Game
+
+Choose **Play > Export WeChat Mini Game** in the desktop editor.
+From a source checkout, install the Rust target once and
+run the same export from your game directory.
+
+```bash
+rustup target add wasm32-wasip1
+dotzuki export --wechat-game .
+```
+
+1. Import `dist/wechat-game` in WeChat DevTools. Select the directory containing
+   `project.config.json`. The default tourist AppID supports local development.
+2. Tap **A** to advance dialogue, use the arrows to move, or tap a destination on
+   the map. On clients with Web Audio, the first touch enables sound. Reach a stable point,
+   switch away, then reopen it to check the saved position and progress.
+3. For device preview, export again with `--appid <your-mini-game-appid>` and use
+   **Preview** in DevTools. You can use a [WeChat Mini Game test account](https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html).
+   On each target platform (iOS, Android, or HarmonyOS), check cold launch, touch, and save
+   restoration. On clients with Web Audio, also check that playback resumes after an
+   interruption. Clients without Web Audio run the game silently. Re-exporting into the
+   same directory preserves the AppID and DevTools settings.
+
+The packaged editor supplies the runner. For a standalone CLI, pass its path with
+`--wechat-runtime`. The generated game ships its assets in a local code subpackage.
+See the [CLI reference](../reference/cli.md#dotzuki-export---wechat-game-dir) for size limits.
 
 ## Export for native desktops or mobile
 

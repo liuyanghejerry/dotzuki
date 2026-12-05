@@ -1,6 +1,6 @@
 // @ts-nocheck -- route handlers use the loose dev-server types (see assets.ts)
 // ──────────────────────────────────────────────────────────────────────────
-// Game export — POST /api/export { target?: 'web' | 'native' | 'android' | 'harmony' } shells out to
+// Game export — POST /api/export { target?: 'web' | 'native' | 'android' | 'harmony' | 'wechat-game' } shells out to
 // the dotzuki CLI so the editor's export is
 // byte-identical to the command-line one: same bundle rules, same diagnostic
 // gate, same player artifacts. Nothing about bundling is reimplemented here.
@@ -22,7 +22,7 @@ import { fileURLToPath } from 'url'
 import { sendJson, sendError, readBody } from '../http'
 import { getProjectRoot, configFile } from '../projectConfig'
 
-const TARGETS = new Set(['web', 'native', 'android', 'harmony'])
+const TARGETS = new Set(['web', 'native', 'android', 'harmony', 'wechat-game'])
 
 /** Longest a single export may take (a cold native player build is minutes). */
 const EXPORT_TIMEOUT_MS = 10 * 60 * 1000
@@ -76,12 +76,12 @@ export function registerExport(server: any) {
       } catch {
         return sendError(
           res,
-          'Request body must be JSON ({ "target": "web" | "native" | "android" | "harmony" })',
+          'Request body must be JSON ({ "target": "web" | "native" | "android" | "harmony" | "wechat-game" })',
           400,
         )
       }
       if (!TARGETS.has(target)) {
-        return sendError(res, `Unknown export target '${target}' (expected web|native|android|harmony)`, 400)
+        return sendError(res, `Unknown export target '${target}' (expected web|native|android|harmony|wechat-game)`, 400)
       }
 
       const cli = findDotzukiCli()

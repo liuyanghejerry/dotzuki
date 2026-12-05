@@ -1,7 +1,7 @@
 <template>
   <div class="h-full flex flex-col bg-canvas text-ink">
     <!-- Toolbar -->
-    <div class="flex items-center gap-3 px-4 py-2 bg-surface border-b border-border shrink-0">
+    <div class="flex flex-wrap items-center gap-3 px-4 py-2 bg-surface border-b border-border shrink-0">
       <span class="text-sm font-semibold text-ink-secondary">🎮 {{ $t('play.title') }}</span>
       <button
         @click="restart"
@@ -37,6 +37,11 @@
         :disabled="exporting !== null"
         class="px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay disabled:opacity-50"
       >{{ exporting === 'web' ? $t('play.exporting') : $t('play.exportWeb') }}</button>
+      <button
+        @click="exportGame('wechat-game')"
+        :disabled="exporting !== null"
+        class="px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay disabled:opacity-50"
+      >{{ exporting === 'wechat-game' ? $t('play.exporting') : $t('play.exportWechatGame') }}</button>
       <button
         @click="exportGame('native')"
         :disabled="exporting !== null"
@@ -324,13 +329,13 @@ function toggleMute() {
 }
 
 // ── Export (dotzuki export via POST /api/export) ──
-type ExportTarget = 'web' | 'native' | 'android' | 'harmony'
+type ExportTarget = 'web' | 'native' | 'android' | 'harmony' | 'wechat-game'
 const exporting = ref<ExportTarget | null>(null)
 const exportResult = ref<{ ok: boolean; message: string } | null>(null)
 
 /**
  * Toolbar: export — the server shells out to the dotzuki CLI, so the result
- * is the same artifact `dotzuki export --web|--native|--android|--harmony` would write. On
+ * is the same artifact `dotzuki export --web|--native|--android|--harmony|--wechat-game` would write. On
  * success the message carries the output path (dist/<target> in the project).
  */
 async function exportGame(target: ExportTarget) {

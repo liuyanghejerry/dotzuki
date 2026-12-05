@@ -23,7 +23,7 @@ const SKIP_DIRS: [&str; 4] = ["node_modules", ".git", "target", "dist"];
 /// The one dotfile that must ship: the runner needs the project manifest.
 const MANIFEST_FILE: &str = ".dotzuki-editor.json";
 
-/// The pack file name every export target ships (`game.dzpk`).
+/// Conventional filename for a binary game pack.
 pub const PACK_FILE: &str = "game.dzpk";
 
 /// Recursively collect `root` into `posix rel path → raw content` with the
@@ -64,9 +64,22 @@ pub fn collect_project_files_with_caps(
     max_file: u64,
     max_total: u64,
 ) -> Result<BTreeMap<String, Vec<u8>>> {
+    collect_excluding(root, None, max_file, max_total)
+}
+
+/// Exclude an existing export directory when a caller selects a custom output
+/// inside the project. Both input paths must use the same root.
+pub fn collect_excluding(
+    root: &Path,
+    exclude: Option<&Path>,
+    max_file: u64,
+    max_total: u64,
+) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut files = BTreeMap::new();
     let mut total: u64 = 0;
-    walk(root, "", &mut files, &mut total, max_file, max_total)?;
+    walk(
+        root, "", &mut files, &mut total, max_file, max_total, exclude,
+    )?;
     Ok(files)
 }
 
@@ -78,6 +91,7 @@ fn walk(
     total: &mut u64,
     max_file: u64,
     max_total: u64,
+    exclude: Option<&Path>,
 ) -> Result<()> {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .with_context(|| format!("failed to list {}", dir.display()))?
@@ -90,6 +104,9 @@ fn walk(
             continue; // non-UTF-8 name: cannot be an index key
         };
         let full = entry.path();
+        if Some(full.as_path()) == exclude {
+            continue;
+        }
         let meta = std::fs::symlink_metadata(&full)
             .with_context(|| format!("failed to stat {}", full.display()))?;
         let child_rel = if rel.is_empty() {
@@ -104,7 +121,7 @@ fn walk(
             if SKIP_DIRS.contains(&name.as_str()) || name.starts_with('.') {
                 continue;
             }
-            walk(&full, &child_rel, out, total, max_file, max_total)?;
+            walk(&full, &child_rel, out, total, max_file, max_total, exclude)?;
         } else if meta.is_file() {
             if name != MANIFEST_FILE && (name.starts_with('.') || name.ends_with(".bak")) {
                 continue;

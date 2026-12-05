@@ -18,6 +18,8 @@ impl MobileRunner {
         let mut game = RunnerGame::new(
             project,
             RunnerOptions {
+                #[cfg(target_os = "wasi")]
+                lang: std::env::var("LANG").unwrap_or_else(|_| "en".into()),
                 watch: false,
                 headless: true,
                 pcm_audio: true,
@@ -81,6 +83,35 @@ impl MobileGame for RunnerAdapter {
     }
 }
 dotzuki_mobile::export_mobile_abi!(MobileRunner::from_pack);
+
+// A Wasm host cannot pass its own buffers through the mobile C ABI. Allocate
+// in linear memory, with alignment suitable for pixels, PCM and FrameRect.
+#[cfg(target_os = "wasi")]
+mod wasm_buffers {
+    use std::alloc::{alloc, dealloc, Layout};
+
+    #[no_mangle]
+    pub extern "C" fn dotzuki_alloc(bytes: usize) -> *mut u8 {
+        let Ok(layout) = Layout::from_size_align(bytes, 8) else {
+            return std::ptr::null_mut();
+        };
+        if bytes == 0 {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: the layout has nonzero size.
+        unsafe { alloc(layout) }
+    }
+
+    /// # Safety
+    /// The pointer must be live and come from `dotzuki_alloc(bytes)`.
+    #[no_mangle]
+    pub unsafe extern "C" fn dotzuki_free(ptr: *mut u8, bytes: usize) {
+        if !ptr.is_null() {
+            let layout = Layout::from_size_align(bytes, 8).expect("allocation layout");
+            unsafe { dealloc(ptr, layout) };
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

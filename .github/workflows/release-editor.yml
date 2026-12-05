@@ -75,7 +75,7 @@ jobs:
       - name: Install Rust toolchain (wasm32 target)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown,wasm32-wasip1
 
       - name: Install wasm-pack
         uses: taiki-e/install-action@v2
@@ -116,6 +116,17 @@ jobs:
         run: |
           pnpm run build:wasm:release
           pnpm run build:wasm-runner:release
+
+      - name: Build WeChat Mini Game runtime
+        working-directory: workspace
+        run: cargo build --locked --release --lib -p dotzuki-runner-mobile --features modern-audio --target wasm32-wasip1
+
+      - name: Upload WeChat runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: wechat-runtime
+          if-no-files-found: error
+          path: workspace/target/wasm32-wasip1/release/dotzuki_runner_mobile.wasm
 
       - name: Upload WASM packages
         uses: actions/upload-artifact@v4
@@ -252,6 +263,12 @@ jobs:
           name: android-mobile-runtime
           path: workspace/target/aarch64-linux-android/release
 
+      - name: Download WeChat runtime for the editor
+        uses: actions/download-artifact@v4
+        with:
+          name: wechat-runtime
+          path: workspace/target/wasm32-wasip1/release
+
       - name: Verify Android mobile runtime
         shell: bash
         run: test -f workspace/target/aarch64-linux-android/release/libdotzuki_runner_mobile.a
@@ -317,6 +334,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           pnpm run electron:build
+          test -s dist-electron/mobile/wechat-game/dotzuki_runner_mobile.wasm
           pnpm exec electron-builder --config electron-builder.cjs --publish never ${{ matrix.build_args }}
 
       - name: Upload distributables
