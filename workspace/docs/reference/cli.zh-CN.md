@@ -1,12 +1,13 @@
 # dotzuki CLI 参考
 
-> 本文是 `reference/cli.md` 的中文翻译，已同步本次开发版变更（源文档基于 commit a7d490c）。
+> 本文是 `reference/cli.md` 的中文翻译，同步至引擎版本 v0.12.0
+>（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, CI
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0 及基于 a7d490c 的开发版
+> - **Last verified**: v0.12.0
 
 用于生成骨架、校验和运行零 Rust 游戏项目的每个 `dotzuki` 子命令、flag 和退出
 码。
@@ -167,9 +168,9 @@ python3 -m http.server --directory dist/web   # 在 http://localhost:8000 游玩
 
 ## `dotzuki export --wechat-game <dir>`
 
-v0.12.0 之后的开发版提供此功能。输出目录包含 `project.config.json`。
+输出目录包含 `project.config.json`。
 `minigame/` 下是竖屏播放器，`content/` 分包包含经 Brotli 压缩的运行时及游戏包
-`game.bin`。播放器支持对话、战斗、触控、立体声及本地存档。
+`game.bin`。播放器支持对话、战斗、触控及本地存档。支持 Web Audio 的客户端可播放立体声。
 
 | 选项 | 默认值 | 用途 |
 |---|---|---|

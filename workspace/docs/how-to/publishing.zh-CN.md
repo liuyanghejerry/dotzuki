@@ -1,12 +1,13 @@
 # 发布与升级游戏
 
-> 本文是 `how-to/publishing.md` 的中文翻译，已同步本次开发版变更（源文档基于 commit 1110d0b）。
+> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.12.0
+>（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0 及基于 1110d0b 的开发版
+> - **Last verified**: v0.12.0
 
 零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
 开始前请核对[项目清单](../reference/project-manifest.zh-CN.md)，并在项目根目录运行下文示例。
@@ -85,7 +86,7 @@ v0.12.0 之后的开发版还为自定义播放器页面提供以下方法。
 
 ## 导出微信小游戏
 
-在 v0.12.0 之后的开发版桌面编辑器中，选择 **试玩 > 导出微信小游戏**。
+在桌面编辑器中选择 **试玩 > 导出微信小游戏**。
 从引擎源码使用 CLI 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。
 
 ```bash
@@ -93,7 +94,7 @@ rustup target add wasm32-wasip1
 dotzuki export --wechat-game .
 ```
 
-1. 在微信开发者工具中导入 **dist/wechat-game**，选择含有 `project.config.json` 的那一层目录。
+1. 在微信开发者工具中导入 `dist/wechat-game`，选择含有 `project.config.json` 的那一层目录。
    默认的游客 AppID 可用于本地开发。
 2. 点 **A** 推进对白，按方向键移动，也可以点地图上的目的地。支持 Web Audio 的客户端会在首次触摸后播放声音。
    在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。
