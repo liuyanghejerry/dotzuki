@@ -1,7 +1,7 @@
 # 变更日志
 
 > 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+>（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
@@ -18,6 +18,11 @@
 - 每个版本先列出 **breaking changes**（附其迁移指南的链接），然后是值得注意
   的新增与修复。
 - 文档正文不提及 "since vX.Y"——本页是版本历史的唯一所在（doc-standard §10）。
+
+## 尚未发布
+
+- 可在桌面编辑器中导出微信小游戏，也可使用 `dotzuki export --wechat-game` 导出。
+  参见[发布指南](../how-to/publishing.zh-CN.md#导出微信小游戏)。
 
 ## v0.12.0
 

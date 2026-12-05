@@ -139,7 +139,7 @@ fn write_site(
 }
 
 /// The default localStorage key the player page persists saves under.
-fn default_save_key(title: &str) -> String {
+pub(crate) fn default_save_key(title: &str) -> String {
     format!("dotzuki-save:{title}")
 }
 

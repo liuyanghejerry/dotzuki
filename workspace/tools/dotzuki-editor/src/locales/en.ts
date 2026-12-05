@@ -845,6 +845,7 @@ export default {
     exportWeb: 'Export Web',
     exportNative: 'Export Native',
     exportAndroid: 'Export Android',
+    exportWechatGame: 'Export WeChat Mini Game',
     exportHarmony: 'Export HarmonyOS',
     exporting: 'Exporting…',
     exportDone: 'Exported to {path} (dist is never bundled, so re-exporting is safe)',

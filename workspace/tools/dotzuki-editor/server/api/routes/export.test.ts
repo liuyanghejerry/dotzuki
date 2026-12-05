@@ -58,6 +58,14 @@ describe.skipIf(process.platform === 'win32')('POST /api/export', () => {
     return fs.readFileSync(path.join(stubDir, 'args.txt'), 'utf-8')
   }
 
+  it('exports an importable WeChat project through the CLI', async () => {
+    writeProjectConfig(root())
+    const res = await call(makeExportServer().routes, '/api/export', mockReq('POST', { target: 'wechat-game' }))
+    expect(res.status).toBe(200)
+    expect(res.json().out).toBe(path.join(root(), 'dist', 'wechat-game'))
+    expect(stubArgs()).toContain(`export --wechat-game ${root()}`)
+  })
+
   it('answers 405 for non-POST methods', async () => {
     writeProjectConfig(root())
     const res = await call(makeExportServer().routes, '/api/export', mockReq('GET'))
