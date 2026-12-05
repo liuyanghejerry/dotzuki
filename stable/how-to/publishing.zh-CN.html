@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d46c4c92.js";
+            window.path_to_searchindex_js = "../searchindex-a2ac704f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
+（源文档 commit d96259dd8f87d4864a899c3411fe10466a5a4484）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -272,7 +272,9 @@ dotzuki export --wechat-game .
 <ol>
 <li>在微信开发者工具中导入 <code>dist/wechat-game</code>，选择含有 <code>project.config.json</code> 的那一层目录。
 默认的游客 AppID 可用于本地开发。</li>
-<li>点 <strong>A</strong> 推进对白，按方向键移动，也可以点地图上的目的地。支持 Web Audio 的客户端会在首次触摸后播放声音。
+<li>点 <strong>A</strong> 推进对白，拖动左侧摇杆行走和转向，也可以单指点地图上的目的地。
+移动时可用右手拇指按住 <strong>A</strong> 或 <strong>B</strong>，滑进另一键的中心即可换键。
+支持 Web Audio 的客户端会在首次触摸后播放声音。
 在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。</li>
 <li>真机预览时，加上 <code>--appid &lt;你的小游戏AppID&gt;</code> 重新导出，在开发者工具里点<strong>预览</strong>。
 也可以使用<a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">微信小游戏测试号</a>。
