@@ -1,7 +1,7 @@
 # dotzuki CLI 参考
 
 > 本文是 `reference/cli.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
+>（源文档 commit a0b0c9bbc48f8b77ea23520db242103bc77c801c）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, CI
@@ -193,8 +193,8 @@ CLI 会调用 Cargo 构建运行时。独立安装的 CLI 可使用配套的源�
 包内 PNG 无损保存游戏包与播放器初始数据。游戏使用 Canvas 2D 绘制画面，
 在支持 Web Audio 的客户端上，第一次触摸会启用声音。
 
-| 参数 | 默认值 | 说明 |
-| --- | --- | --- |
+| 选项 | 默认值 | 用途 |
+|---|---|---|
 | `--out <dir>` | `<项目>/dist/xiaohongshu` | `game.zip` 的输出目录 |
 | `--xiaohongshu-runtime <dir>` | `DOTZUKI_XIAOHONGSHU_RUNTIME` 或源码构建 | 同一次构建生成的 `player.js` 和 `memory.bin` 所在目录 |
 | `--save-key <key>` | `dotzuki-save:<项目名>` | 小工具存储中的游戏存档键 |

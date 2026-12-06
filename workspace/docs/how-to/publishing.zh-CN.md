@@ -123,7 +123,7 @@ dotzuki export --xiaohongshu .
 2. 使用小红书的 `redapp` CLI 在本地预览时，将 ZIP 解压到空目录，
    运行 `redapp dev --dir <解压目录>`，打开命令输出的本地地址。
 3. 点 **A** 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
-   在地图上关闭游戏，重新打开即可从存档位置继续。
+   请在可存档的位置关闭游戏，重新打开即可从该位置继续。
 
 包体限制和预构建播放器参数见 [CLI 参考](../reference/cli.zh-CN.md#dotzuki-export---xiaohongshu-dir)。
 
