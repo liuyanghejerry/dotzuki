@@ -1,0 +1,394 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>发布与升级指南 - dotzuki Engine Book</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="../favicon-8114d1fc.png">
+        <link rel="stylesheet" href="../css/variables-8adf115d.css">
+        <link rel="stylesheet" href="../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../css/chrome-d279d366.css">
+        <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="../highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="../tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex-5c5980cd.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc-02921cfb.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">dotzuki Engine Book</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/liuyanghejerry/dotzuki" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/liuyanghejerry/dotzuki/edit/master/workspace/docs/./how-to/publishing.zh-CN.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <span class=fa-svg id="git-edit-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M421.7 220.3l-11.3 11.3-22.6 22.6-205 205c-6.6 6.6-14.8 11.5-23.8 14.1L30.8 511c-8.4 2.5-17.5 .2-23.7-6.1S-1.5 489.7 1 481.2L38.7 353.1c2.6-9 7.5-17.2 14.1-23.8l205-205 22.6-22.6 11.3-11.3 33.9 33.9 62.1 62.1 33.9 33.9zM96 353.9l-9.3 9.3c-.9 .9-1.6 2.1-2 3.4l-25.3 86 86-25.3c1.3-.4 2.5-1.1 3.4-2l9.3-9.3H112c-8.8 0-16-7.2-16-16V353.9zM453.3 19.3l39.4 39.4c25 25 25 65.5 0 90.5l-14.5 14.5-22.6 22.6-11.3 11.3-33.9-33.9-62.1-62.1L314.3 67.7l11.3-11.3 22.6-22.6 14.5-14.5c25-25 65.5-25 90.5 0z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
+<blockquote>
+<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+内容以英文源为准。</p>
+</blockquote>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: game authors, rust developers</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
+</ul>
+</blockquote>
+<p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
+开始前请核对<a href="../reference/project-manifest.zh-CN.html">项目清单</a>，并在项目根目录运行下文示例。</p>
+<h2 id="交付可编辑的项目"><a class="header" href="#交付可编辑的项目">交付可编辑的项目</a></h2>
+<p>复制 <code>.dotzuki-editor.json</code> 及其指定的数据、图像和场景目录。使用开发游戏时相同版本的
+CLI 或编辑器。在复制出来的目录中，校验文件并启动游戏。</p>
+<pre><code class="language-bash">dotzuki check .
+dotzuki run .
+</code></pre>
+<p>运行器把存档写入项目目录下的 <code>.dotzuki-save.json</code>。如果安装目录只读，
+用 <code>dotzuki run . --save-file &lt;writable-path&gt;</code> 指定可写路径。</p>
+<h2 id="对项目做冒烟测试"><a class="header" href="#对项目做冒烟测试">对项目做冒烟测试</a></h2>
+<pre><code class="language-bash">dotzuki run . --headless --frames 60
+dotzuki run . --headless --frames 120 --screenshot boot.png
+</code></pre>
+<p>这两条命令都以无头模式运行，无需打开窗口或音频设备。第二条将最后一帧写入 PNG。
+加上 <code>--save</code> 可以测试游戏到达可存档状态时的写入行为。</p>
+<h2 id="导出网页版"><a class="header" href="#导出网页版">导出网页版</a></h2>
+<pre><code class="language-bash">dotzuki export --web . --out dist/web
+python3 -m http.server --directory dist/web
+</code></pre>
+<p>打开 <code>http://localhost:8000</code> 即可游玩。将 <code>dist/web/</code> 中的文件上传到静态网站即可分享游戏。
+该目录包含 <code>index.html</code>、<code>wasm/</code> 下的 WebAssembly 运行器和 <code>game.dzpk</code>。
+页面处理键盘输入和 WebAudio，并将存档写入 <code>localStorage</code>。在桌面编辑器中，
+<strong>试玩 &gt; 导出 Web</strong> 会使用随附的运行器执行同一导出操作。
+如果单独安装了 CLI，请用 <code>--runner-pkg</code> 指定配套的 WebAssembly 包。</p>
+<p>各导出目标都会校验项目。分发前请先修复诊断报告中的问题。用 <code>--force</code> 可以导出含有
+DSL 错误的包，播放器会在启动时报告这些错误。包中保留项目清单和源文件。通过校验且含有
+DSL 文件的项目还会打入<a href="../reference/glossary.html#compiled-scene-assets">预编译场景数据</a>。
+配套播放器按需加载原生函数，旧版播放器可以读取随包源码。
+CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳过构建目录、清单以外的隐藏文件
+以及 <code>*.bak</code>。生成的场景数据额外占用包空间。完整收集规则见 <a href="../reference/cli.zh-CN.html">CLI 参考</a>。</p>
+<p>如果要编写自己的播放器页面，可以参考导出生成的 <code>index.html</code>。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>WasmRunner</code> 方法</th><th>用途</th></tr>
+</thead>
+<tbody>
+<tr><td><code>WasmRunner.fromPack(bytes, saveJson?)</code></td><td>从 <code>Uint8Array</code> 形式的 <code>.dzpk</code> 启动游戏，可同时恢复存档</td></tr>
+<tr><td><code>new WasmRunner(filesJson, saveJson?, language?)</code></td><td>从编辑器提供的 JSON 字符串启动，其中各文件的内容以 base64 编码</td></tr>
+<tr><td><code>advance(inputBitmask)</code></td><td>将游戏模拟和音频推进一帧</td></tr>
+<tr><td><code>story_prompt()</code></td><td>读取当前剧情提示的 JSON 字符串。对白包含 <code>text</code>，选择菜单包含 <code>choices</code> 和从零开始的 <code>selected</code> 索引。没有提示时返回 <code>undefined</code>。</td></tr>
+<tr><td><code>present(ctx, full)</code></td><td>将累计变化绘制到 2D 画布。画布尺寸改变或上下文恢复后传入 <code>true</code></td></tr>
+<tr><td><code>tick(inputBitmask)</code></td><td>推进一帧并返回完整的 RGBA 快照</td></tr>
+<tr><td><code>take_audio()</code></td><td>取出交错排列的 44.1 kHz 立体声 <code>f32</code> 采样</td></tr>
+<tr><td><code>width()</code> / <code>height()</code></td><td>读取帧缓冲尺寸（320 × 240）</td></tr>
+<tr><td><code>export_save()</code> / <code>import_save(json)</code></td><td>在可存档时导出当前状态，或恢复已有存档</td></tr>
+</tbody>
+</table>
+</div>
+<p>自定义播放器页面还可以读取提示、选择音乐，以及控制角色在地图上的移动。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>WasmRunner</code> 方法</th><th>用途</th></tr>
+</thead>
+<tbody>
+<tr><td><code>map_id()</code></td><td>读取当前地图 ID。纯对白项目返回 <code>undefined</code>。</td></tr>
+<tr><td><code>walk_to_tile(x, y)</code></td><td>寻路到当前地图中的绝对图块坐标。返回 <code>true</code> 表示已接受寻路请求。</td></tr>
+<tr><td><code>npc_at_pixel(x, y)</code></td><td>以帧缓冲像素坐标检测指针下的 NPC。命中时返回含图块坐标的 <code>Int32Array</code>。</td></tr>
+<tr><td><code>interact_at(x, y)</code></td><td>面向并交谈指定相邻图块上的 NPC。开始交互时返回 <code>true</code>。</td></tr>
+<tr><td><code>battle_prompt()</code></td><td>读取战斗状态的 JSON 字符串，含 <code>text</code>、<code>choices</code>、<code>selected</code>、<code>player</code> 和 <code>enemy</code>。双方都有名称、当前和最大 HP。战斗以外返回 <code>undefined</code>。</td></tr>
+<tr><td><code>set_music(id?)</code></td><td>按 ID 播放 <code>data/audio/music/</code> 中的曲目。省略 ID 可停止播放，未知 ID 返回 <code>false</code>。</td></tr>
+</tbody>
+</table>
+</div>
+<p>每个模拟步调用一次 <code>advance</code>，之后在保留上次绘制内容的画布上调用一次 <code>present</code>。
+需要整帧像素的宿主可以使用 <code>tick</code>，该方法自身会推进模拟。
+输入掩码的第 0 至 7 位依次对应 A、B、Select、Start、右、左、上、下。</p>
+<h2 id="为微信和小红书导出构建-cli"><a class="header" href="#为微信和小红书导出构建-cli">为微信和小红书导出构建 CLI</a></h2>
+<p><a href="https://github.com/liuyanghejerry/dotzuki/releases/latest">桌面编辑器</a>自带两个平台的播放器。
+从 crates.io 安装的 CLI 也可以使用同版本编辑器的播放器文件。macOS 的资源目录是
+<code>Dotzuki Editor.app/Contents/Resources/</code>，Windows 的资源目录是编辑器安装目录下的 <code>resources/</code>。</p>
+<p>如果要在本地构建播放器，请检出与 CLI 版本对应的引擎标签，然后在源码的 <code>workspace/</code> 目录安装 CLI。
+安装后保留源码目录，供 CLI 在首次导出时构建播放器。</p>
+<pre><code class="language-bash">cargo install --locked --path crates/dotzuki-cli
+</code></pre>
+<h2 id="导出微信小游戏"><a class="header" href="#导出微信小游戏">导出微信小游戏</a></h2>
+<p>在桌面编辑器中选择 <strong>试玩 &gt; 导出微信小游戏</strong>。
+使用<a href="#为微信和小红书导出构建-cli">从源码构建的 CLI</a> 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --wechat-game .
+</code></pre>
+<ol>
+<li>在微信开发者工具中导入 <code>dist/wechat-game</code>，选择含有 <code>project.config.json</code> 的那一层目录。
+默认的游客 AppID 可用于本地开发。</li>
+<li>点 <strong>A</strong> 推进对白，拖动左侧摇杆行走和转向，也可以单指点地图上的目的地。
+移动时可用右手拇指按住 <strong>A</strong> 或 <strong>B</strong>，滑进另一键的中心即可换键。
+支持 Web Audio 的客户端会在首次触摸后播放声音。
+在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。</li>
+<li>真机预览时，加上 <code>--appid &lt;你的小游戏AppID&gt;</code> 重新导出，在开发者工具里点<strong>预览</strong>。
+也可以使用<a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">微信小游戏测试号</a>。
+向同一目录重新导出会保留 AppID 和开发者工具设置。若客户端支持 Web Audio，切到后台再返回，检查声音能否恢复播放。
+缺少 Web Audio 的客户端会静音运行。</li>
+</ol>
+<p>教程游戏已在鸿蒙手机上的微信中跑通。触屏可以推进对白、移动和战斗，重新打开游戏后保留了角色位置与战斗胜利标记，
+从后台返回后也恢复了音频播放。<a href="https://github.com/liuyanghejerry/dotzuki/pull/136">真机验证记录</a></p>
+<p>使用 crates.io 的 CLI 时，用 <code>--wechat-runtime</code> 指定编辑器资源目录下
+<code>mobile/wechat-game/dotzuki_runner_mobile.wasm</code> 的路径。
+游戏资源随代码分包一起分发。包大小限制见 <a href="../reference/cli.zh-CN.html#dotzuki-export---wechat-game-dir">CLI 参考</a>。</p>
+<h2 id="导出小红书小工具"><a class="header" href="#导出小红书小工具">导出小红书小工具</a></h2>
+<p>在桌面编辑器中选择 <strong>试玩 &gt; 导出小红书小工具</strong>，即可生成<a href="../reference/glossary.html#xiaohongshu-mini-tool">小红书小工具</a>离线包。
+编辑器自带播放器。使用<a href="#为微信和小红书导出构建-cli">从源码构建的 CLI</a> 时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
+首次导出会下载指定版本的构建工具，生成的 JavaScript 播放器可用于后续导出。</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --xiaohongshu .
+</code></pre>
+<ol>
+<li>在 <code>dist/xiaohongshu/game.zip</code> 找到可上传的 ZIP，入口 <code>index.html</code> 位于包的根目录。</li>
+<li>使用小红书的 <code>redapp</code> CLI 在本地预览时，将 ZIP 解压到空目录，
+运行 <code>redapp dev --dir &lt;解压目录&gt;</code>，打开命令输出的本地地址。</li>
+<li>点 <strong>A</strong> 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
+请在可存档的位置关闭游戏，重新打开即可从该位置继续。</li>
+</ol>
+<p>教程游戏已在小红书官方 <code>redapp dev</code> 模拟器中通过触控完成对话和战斗。
+重启小工具后，游戏恢复了角色位置与战斗胜利标记。<a href="https://github.com/liuyanghejerry/dotzuki/pull/139">模拟器验证记录</a></p>
+<p>使用 crates.io 的 CLI 时，用 <code>--xiaohongshu-runtime</code> 指定编辑器资源目录下 <code>mobile/xiaohongshu/</code> 的路径。
+包体限制见 <a href="../reference/cli.zh-CN.html#dotzuki-export---xiaohongshu-dir">CLI 参考</a>。</p>
+<h2 id="导出桌面版或移动版"><a class="header" href="#导出桌面版或移动版">导出桌面版或移动版</a></h2>
+<pre><code class="language-bash">dotzuki export --native . --out dist/native
+dist/native/game --headless --frames 120 --screenshot native.png
+</code></pre>
+<p>CLI 会打印可执行文件路径。以 <code>.</code> 为项目参数时，文件名是 <code>game</code>（Windows 上为
+<code>game.exe</code>）。以 <code>my-game</code> 等目录名为参数时，可执行文件使用该名称。
+将可执行文件和 <code>game.dzpk</code> 一起分发。播放器打开同目录下的游戏包，并将存档写入该目录，
+因此请选择可写的安装目录。播放器也支持旧的 <code>game.bundle.json</code> 格式。</p>
+<p>请在每个待分发的桌面操作系统上构建对应版本。在引擎源码目录中，可以用 Cargo 构建本机播放器。
+如果单独安装了 CLI，用 <code>--player-bin</code> 指定配套的可执行文件。桌面编辑器的
+<strong>试玩 &gt; 导出原生</strong> 会使用随附的播放器。移动端所需的运行库和导出步骤见
+<a href="export-android.zh-CN.html">Android 导出指南</a>或<a href="export-harmonyos.zh-CN.html">鸿蒙导出指南</a>。</p>
+<h2 id="升级现有游戏"><a class="header" href="#升级现有游戏">升级现有游戏</a></h2>
+<ol>
+<li>备份 <code>.dotzuki-save.json</code>，用当前工具链运行 <code>dotzuki check .</code>。</li>
+<li>升级 CLI 或编辑器。再次校验项目，载入存档，运行一个场景并完成一场战斗。
+运行器支持格式版本 1 至 3 的存档，会拒绝更新格式的存档。</li>
+<li>使用各目标配套的播放器或运行库重新导出，分发更新后的预编译场景数据。</li>
+</ol>
+<p>Rust 游戏应在 <code>Cargo.toml</code> 中一并更新各 <code>dotzuki-*</code> 依赖版本或 git 标签，然后在
+游戏仓库中运行 <code>cargo update</code> 和 <code>cargo build</code>。升级自定义运行器或使用新的导出目标时，
+请参阅<a href="../release-notes/migration/v0.13.0.zh-CN.html">迁移指南</a>。</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../how-to/i18n.zh-CN.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="../how-to/export-android.zh-CN.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../how-to/i18n.zh-CN.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="../how-to/export-android.zh-CN.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr-ef4e11c1.min.js"></script>
+        <script src="../mark-09e88c2c.min.js"></script>
+        <script src="../searcher-09f2665d.js"></script>
+
+        <script src="../clipboard-1626706a.min.js"></script>
+        <script src="../highlight-abc7f01d.js"></script>
+        <script src="../book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>
