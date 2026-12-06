@@ -1,7 +1,7 @@
 # dotzuki CLI 参考
 
 > 本文是 `reference/cli.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 673dbe526fd72ef63e9573ae9e96ae410f93f287）。
+>（源文档 commit c394e0348696837ca05de368b42c80b61c0d6a43）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, CI
@@ -40,7 +40,7 @@ cargo build --release --bin dotzuki
 | `dotzuki export --android <dir>` | 导出 Android Studio 工程（移动运行时 + 游戏 pack） |
 | `dotzuki export --harmony <dir>` | 导出鸿蒙 DevEco Studio 工程（移动运行时 + 游戏 pack） |
 | `dotzuki export --ios <dir>` | 导出 iOS Xcode 工程（SwiftUI + Metal 运行时 + 游戏 pack） |
-| `dotzuki import-midi <input>` | 将标准 MIDI 文件（`.mid`）转换为 dotzuki `TrackDef` JSON 音轨 |
+| `dotzuki import-midi <input>` | 将标准 MIDI 文件（`.mid`）转换为 [GB-APU](./glossary.md) [`TrackDef`](./glossary.md) JSON 音轨 |
 
 ## `dotzuki new <name>`
 

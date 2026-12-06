@@ -1,7 +1,7 @@
 # 音频制作指南
 
 > 本文是 `how-to/audio.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 80f41c722e5dc9837a55aaad7632d6a00147bf08）。
+>（源文档 commit c394e0348696837ca05de368b42c80b61c0d6a43）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, rust developers
