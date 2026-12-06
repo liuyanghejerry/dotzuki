@@ -411,7 +411,7 @@ impl ScriptHost for RunnerHost {
 }
 
 pub(crate) enum SceneVm {
-    Native(Interpreter<RunnerHost>),
+    Native(Box<Interpreter<RunnerHost>>),
     #[cfg(feature = "script-boa")]
     Boa(Box<ScriptEngine>),
 }
@@ -463,7 +463,7 @@ impl SceneVm {
             let mut vm = Interpreter::new(host);
             vm.load_scene_function(body, &native.variables)?;
             let cmd = vm.tick()?;
-            return Ok((Self::Native(vm), cmd));
+            return Ok((Self::Native(Box::new(vm)), cmd));
         }
         #[cfg(not(feature = "script-boa"))]
         {

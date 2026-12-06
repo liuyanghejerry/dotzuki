@@ -321,7 +321,7 @@ impl RunnerGame {
             let cmd = self.signal(&mut engine, CommandResult::Void);
             self.pump(engine, cmd, false);
         } else {
-            self.mode = Mode::Cutscene(state);
+            self.mode = Mode::Cutscene(Box::new(state));
         }
     }
 

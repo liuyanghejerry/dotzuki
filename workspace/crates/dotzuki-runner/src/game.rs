@@ -222,7 +222,7 @@ enum Mode {
     /// A scene-imposed delay is counting down.
     Delay(DelayState),
     /// A scripted walk or overhead emotion bubble is playing out.
-    Cutscene(CutsceneState),
+    Cutscene(Box<CutsceneState>),
     /// A battle is running (the scene is suspended). Boxed: the battle is
     /// by far the largest mode payload.
     Battle(Box<BattleState>),

@@ -1044,10 +1044,10 @@ impl RunnerGame {
                     if steps.is_empty() {
                         cmd = self.signal(&mut engine, CommandResult::Void);
                     } else {
-                        self.mode = Mode::Cutscene(CutsceneState {
+                        self.mode = Mode::Cutscene(Box::new(CutsceneState {
                             engine,
                             kind: CutsceneKind::PlayerWalk { steps },
-                        });
+                        }));
                         return;
                     }
                 }
@@ -1056,10 +1056,10 @@ impl RunnerGame {
                     if queue.is_empty() {
                         cmd = self.signal(&mut engine, CommandResult::Void);
                     } else {
-                        self.mode = Mode::Cutscene(CutsceneState {
+                        self.mode = Mode::Cutscene(Box::new(CutsceneState {
                             engine,
                             kind: CutsceneKind::PlayerWalk { steps: queue },
-                        });
+                        }));
                         return;
                     }
                 }
@@ -1072,10 +1072,10 @@ impl RunnerGame {
                     if steps.is_empty() {
                         cmd = self.signal(&mut engine, CommandResult::Void);
                     } else {
-                        self.mode = Mode::Cutscene(CutsceneState {
+                        self.mode = Mode::Cutscene(Box::new(CutsceneState {
                             engine,
                             kind: CutsceneKind::PlayerWalk { steps },
-                        });
+                        }));
                         return;
                     }
                 }
@@ -1088,10 +1088,10 @@ impl RunnerGame {
                         let steps = waypoint_steps(origin, &path);
                         if !steps.is_empty() {
                             self.queue_npc_steps(idx, steps);
-                            self.mode = Mode::Cutscene(CutsceneState {
+                            self.mode = Mode::Cutscene(Box::new(CutsceneState {
                                 engine,
                                 kind: CutsceneKind::NpcWalk { npc_index: idx },
-                            });
+                            }));
                             return;
                         }
                     }
@@ -1123,10 +1123,10 @@ impl RunnerGame {
                         );
                         if !steps.is_empty() {
                             self.queue_npc_steps(idx, steps);
-                            self.mode = Mode::Cutscene(CutsceneState {
+                            self.mode = Mode::Cutscene(Box::new(CutsceneState {
                                 engine,
                                 kind: CutsceneKind::NpcWalk { npc_index: idx },
-                            });
+                            }));
                             return;
                         }
                     }
@@ -1152,10 +1152,10 @@ impl RunnerGame {
                 Some(ScriptCommand::AwaitNpcMove { npc_id }) => {
                     if let Some(idx) = self.find_npc_index(&npc_id) {
                         if self.npc_states.get(idx).is_some_and(NpcLiveState::is_busy) {
-                            self.mode = Mode::Cutscene(CutsceneState {
+                            self.mode = Mode::Cutscene(Box::new(CutsceneState {
                                 engine,
                                 kind: CutsceneKind::NpcWalk { npc_index: idx },
-                            });
+                            }));
                             return;
                         }
                     }
@@ -1187,13 +1187,13 @@ impl RunnerGame {
                         }
                         if !npc_steps.is_empty() || !player_steps.is_empty() {
                             self.queue_npc_steps(idx, npc_steps);
-                            self.mode = Mode::Cutscene(CutsceneState {
+                            self.mode = Mode::Cutscene(Box::new(CutsceneState {
                                 engine,
                                 kind: CutsceneKind::Follow {
                                     npc_index: idx,
                                     player_steps,
                                 },
-                            });
+                            }));
                             return;
                         }
                     }
@@ -1211,12 +1211,12 @@ impl RunnerGame {
                         }
                     }
                     self.retained.invalidate();
-                    self.mode = Mode::Cutscene(CutsceneState {
+                    self.mode = Mode::Cutscene(Box::new(CutsceneState {
                         engine,
                         kind: CutsceneKind::Emotion {
                             frames_left: EMOTION_FRAMES,
                         },
-                    });
+                    }));
                     return;
                 }
                 Some(ScriptCommand::ShowScene {
@@ -1546,7 +1546,10 @@ impl RunnerGame {
             }
         }
 
-        match std::mem::replace(&mut self.mode, Mode::Overworld) {
+        if matches!(self.mode, Mode::Overworld) {
+            self.update_overworld(input);
+        } else {
+            match std::mem::replace(&mut self.mode, Mode::Overworld) {
             Mode::Text(mut state) => {
                 if input.is_just_pressed(GbButton::A) {
                     state.pages.pop_front();
@@ -1601,7 +1604,7 @@ impl RunnerGame {
                     self.mode = Mode::Delay(state);
                 }
             }
-            Mode::Cutscene(state) => self.update_cutscene(state),
+            Mode::Cutscene(state) => self.update_cutscene(*state),
             Mode::Battle(mut state) => {
                 state.battle.update(input);
                 if let Some(outcome) = state.battle.outcome() {
@@ -1676,6 +1679,7 @@ impl RunnerGame {
             // projects (and with it the end card).
             Mode::Idle => {
                 self.mode = Mode::Idle;
+            }
             }
         }
 
