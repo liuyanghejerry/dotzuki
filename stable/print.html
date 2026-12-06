@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-5c5980cd.js";
+            window.path_to_searchindex_js = "searchindex-25fe0980.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-02921cfb.js"></script>
+        <script src="toc-8f77cf8d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -240,6 +240,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 <tr><td><a href="#publishing-and-upgrading-a-game"><code>how-to/publishing.md</code></a></td><td>Project delivery, headless smoke tests, web and native exports, WeChat Mini Games, Xiaohongshu Mini Tools, and engine upgrades</td></tr>
 <tr><td><a href="#export-a-game-for-android"><code>how-to/export-android.md</code></a></td><td>Building the mobile runtime and exporting an Android Studio project</td></tr>
 <tr><td><a href="#export-a-game-for-harmonyos"><code>how-to/export-harmonyos.md</code></a></td><td>Building the mobile runtime and exporting a DevEco Studio project</td></tr>
+<tr><td><a href="#export-a-game-for-ios"><code>how-to/export-ios.md</code></a></td><td>Building the mobile runtime and exporting an Xcode project for iOS</td></tr>
 </tbody>
 </table>
 </div>
@@ -2725,10 +2726,10 @@ JSON, and the consumer/renderer interprets it).</li>
 <h1 id="audio-authoring-guide"><a class="header" href="#audio-authoring-guide">Audio Authoring Guide</a></h1>
 <blockquote>
 <ul>
-<li><strong>Audience</strong>: game authors</li>
+<li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.1</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Declarative JSON track files describe music and SFX for the four GB hardware
@@ -2830,15 +2831,18 @@ bare commands, <code>@command(...)</code>, or <code>@run { ... }</code>):</p>
 <p>Music is <strong>deduplicated</strong> by track id — calling <code>playMusic</code> with the currently
 playing id does not restart the song. Fade-outs step the master volume one
 level every 10 video frames before cutting the track.</p>
-<h2 id="file-audio-wav--ogg--flac--mp3--optional"><a class="header" href="#file-audio-wav--ogg--flac--mp3--optional">File audio (WAV / OGG / FLAC / MP3) — optional</a></h2>
-<p>Besides JSON <code>TrackDef</code> chiptune, the runtime can play <strong>real audio files</strong>
-(WAV, OGG-Vorbis, FLAC, MP3) streamed through the engine’s modern mixer, with
-volume/pan/fade, BGM/SFX mixing buses and per-bus DSP (lowpass, reverb).</p>
-<p>This is an <strong>optional, build-time capability</strong>: the runtime must be compiled
-with the <code>modern-audio</code> feature (games enable it on their <code>dotzuki-runner</code> /
-<code>dotzuki-web</code> dependency). Without the feature, audio files are ignored and
-file-track commands stay silent no-ops — nothing is compiled in and no
-decoder dependency is built.</p>
+<h2 id="file-audio-wav--ogg--flac--mp3"><a class="header" href="#file-audio-wav--ogg--flac--mp3">File audio (WAV / OGG / FLAC / MP3)</a></h2>
+<p>Besides JSON <code>TrackDef</code> chiptune, the runtime plays streamed audio files
+(WAV, OGG-Vorbis, FLAC, MP3) through the engine’s modern mixer, with
+volume/pan/fade, BGM/SFX mixing buses, and per-bus DSP (lowpass, reverb).</p>
+<p><code>dotzuki run</code> and <code>dotzuki export</code> (<code>--web</code>, <code>--native</code>, <code>--android</code>,
+<code>--harmony</code>, <code>--ios</code>, <code>--wechat-game</code>, and <code>--xiaohongshu</code>) enable the
+<code>modern-audio</code> feature out of the box, so zero-Rust projects play audio files
+without extra setup. Custom Rust hosts that depend on <code>dotzuki-runner</code> or
+<code>dotzuki-runner-web</code> with <code>default-features = false</code> opt in by enabling
+<code>modern-audio</code> (<code>dotzuki-web</code> also exposes a <code>modern-audio</code> feature); when
+disabled, file-track commands stay silent no-ops and Cargo skips the decoder
+dependencies.</p>
 <h3 id="layout-1"><a class="header" href="#layout-1">Layout</a></h3>
 <p>Audio files live anywhere under <code>&lt;dataRoot&gt;/audio/</code> alongside JSON tracks
 (loaded recursively):</p>
@@ -3415,6 +3419,62 @@ System interruptions, window changes, and canceled gestures release input.
 Re-export updates generated shell sources; preserve custom host changes before replacing them.
 See <a href="../crates/dotzuki-mobile/controls/README.html">Shared Touch Controls</a> for the implementation
 and iOS integration contract.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="export-a-game-for-ios"><a class="header" href="#export-a-game-for-ios">Export a Game for iOS</a></h1>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: game authors, engine contributors</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
+</ul>
+</blockquote>
+<p>Build the shared mobile runtime and package a
+<a href="#glossary">zero-Rust project</a> into an Xcode project backed by
+<code>dotzuki-runner-mobile</code> (SwiftUI + Metal + <code>AVAudioEngine</code>).</p>
+<p>Before you start, read <a href="#publishing-and-upgrading-a-game">Publishing &amp; Upgrading</a> and install
+Xcode 15+ and <a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a>
+(<code>brew install xcodegen</code>) on macOS.</p>
+<h2 id="1-build-the-rust-mobile-runtime-2"><a class="header" href="#1-build-the-rust-mobile-runtime-2">1. Build the Rust mobile runtime</a></h2>
+<p>Install the iOS Rust target and build <code>dotzuki-runner-mobile</code> from <code>workspace/</code>:</p>
+<pre><code class="language-bash">rustup target add aarch64-apple-ios
+cd workspace
+cargo build --release -p dotzuki-runner-mobile --target aarch64-apple-ios
+</code></pre>
+<p>The output is <code>target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a</code>,
+which targets physical arm64 iOS devices. To run on the iOS Simulator on Apple
+Silicon instead, add and build <code>aarch64-apple-ios-sim</code>.</p>
+<h2 id="2-export-the-xcode-project"><a class="header" href="#2-export-the-xcode-project">2. Export the Xcode project</a></h2>
+<pre><code class="language-bash">dotzuki export --ios path/to/your-game
+</code></pre>
+<p>Or pass a prebuilt static library directly:</p>
+<pre><code class="language-bash">dotzuki export --ios path/to/your-game \
+  --mobile-lib path/to/libdotzuki_runner_mobile.a
+</code></pre>
+<p>The command writes <code>&lt;project&gt;/dist/ios/</code> containing:</p>
+<ul>
+<li><code>project.yml</code> — XcodeGen project specification.</li>
+<li><code>Sources/DotzukiApp.swift</code> — SwiftUI + <code>MTKView</code> Metal renderer,
+<code>AVAudioEngine</code> PCM streaming, touch controls, and <code>UserDefaults</code> save
+persistence.</li>
+<li><code>Sources/DotzukiBridge.h</code> and <code>Include/dotzuki_runner_mobile.h</code> — C ABI
+bridge to <code>dotzuki-runner-mobile</code>.</li>
+<li><code>Sources/Info.plist</code> — iOS app bundle metadata.</li>
+<li><code>Resources/project.pack</code> — bundled game data, maps, compiled scenes, and
+audio.</li>
+<li><code>Libs/libdotzuki_runner_mobile.a</code> — static runtime library (copied when
+provided via <code>--mobile-lib</code>, <code>DOTZUKI_IOS_MOBILE_LIB</code>, or found in
+<code>target/aarch64-apple-ios/release/</code>).</li>
+<li><code>README.md</code> — quick reference for generating and building the Xcode project.</li>
+</ul>
+<h2 id="3-generate-and-run-in-xcode"><a class="header" href="#3-generate-and-run-in-xcode">3. Generate and run in Xcode</a></h2>
+<pre><code class="language-bash">cd path/to/your-game/dist/ios
+xcodegen generate
+open *.xcodeproj
+</code></pre>
+<p>Select a physical iOS device target (for <code>aarch64-apple-ios</code>, or an Apple
+Silicon Simulator target if you built <code>aarch64-apple-ios-sim</code>) and press
+<strong>Run</strong>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="game-project-spec--zero-rust-dotzuki-engine-projects"><a class="header" href="#game-project-spec--zero-rust-dotzuki-engine-projects">Game Project Spec — zero-Rust dotzuki-engine projects</a></h1>
 <p>The zero-Rust project contract: directory layout, manifest schema, and run/check/playtest behavior.</p>
@@ -8014,7 +8074,7 @@ and browser smoke tests; the example above remains an unverified skeleton.</li>
 <li><strong>Audience</strong>: game authors, CI</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Every <code>dotzuki</code> subcommand, flag and exit code for scaffolding, validating,
@@ -8044,6 +8104,8 @@ manifest, not the CLI, defines the project layout.</p>
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>Export the project as a native app directory (dotzuki-player binary + game pack)</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>Export an Android Studio project (mobile runtime + game pack)</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>Export a HarmonyOS DevEco Studio project (mobile runtime + game pack)</td></tr>
+<tr><td><code>dotzuki export --ios &lt;dir&gt;</code></td><td>Export an iOS Xcode / XcodeGen project (Swift + Metal + mobile runtime + game pack)</td></tr>
+<tr><td><code>dotzuki import-midi &lt;input&gt;</code></td><td>Convert a Standard MIDI (<code>.mid</code>) file into a <a href="#glossary">GB-APU</a> <a href="#glossary"><code>TrackDef</code></a> JSON track</td></tr>
 </tbody>
 </table>
 </div>
@@ -8315,6 +8377,46 @@ library first, then pass its path:</p>
 renderer, OHAudio output, Preferences save storage, the C ABI header, the
 static library, and <code>game.dzpk</code>. See the
 <a href="#export-a-game-for-harmonyos">HarmonyOS export guide</a>.</p>
+<h2 id="dotzuki-export---ios-dir"><a class="header" href="#dotzuki-export---ios-dir"><code>dotzuki export --ios &lt;dir&gt;</code></a></h2>
+<p>Packs the project into an iOS XcodeGen application backed by
+<code>dotzuki-runner-mobile</code> (SwiftUI + Metal + <code>AVAudioEngine</code>).</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;project&gt;/dist/ios</code></td><td>Xcode project output directory</td></tr>
+<tr><td><code>--mobile-lib &lt;path&gt;</code></td><td>workspace target or <code>DOTZUKI_IOS_MOBILE_LIB</code></td><td>Prebuilt iOS <code>libdotzuki_runner_mobile.a</code></td></tr>
+<tr><td><code>--force</code></td><td>off</td><td>Export even when validation reports diagnostics</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-bash">dotzuki export --ios . \
+  --mobile-lib target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a
+</code></pre>
+<p>The output includes <code>project.yml</code>, <code>Sources/DotzukiApp.swift</code>,
+<code>Sources/DotzukiBridge.h</code>, <code>Sources/Info.plist</code>,
+<code>Include/dotzuki_runner_mobile.h</code>, <code>Resources/project.pack</code>, <code>README.md</code>, and
+(when provided or detected) <code>Libs/libdotzuki_runner_mobile.a</code>. See the
+<a href="#export-a-game-for-ios">iOS export guide</a>.</p>
+<h2 id="dotzuki-import-midi-input"><a class="header" href="#dotzuki-import-midi-input"><code>dotzuki import-midi &lt;input&gt;</code></a></h2>
+<p>Converts a Standard MIDI File (<code>.mid</code>, Type 0 or Type 1) into a dotzuki
+<code>TrackDef</code> JSON file ready for <code>&lt;dataRoot&gt;/audio/</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;file&gt;</code></td><td><code>&lt;input&gt;.json</code></td><td>Output <code>TrackDef</code> JSON path</td></tr>
+<tr><td><code>--id &lt;id&gt;</code></td><td>file stem</td><td>Track id referenced by <code>playMusic</code> / <code>playSound</code></td></tr>
+<tr><td><code>--name &lt;name&gt;</code></td><td>file stem</td><td>Human-readable track display name</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-bash">dotzuki import-midi town.mid --out data/audio/music/town.json --id town
+</code></pre>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit codes</a></h2>
 <ul>
 <li><code>dotzuki export --xiaohongshu</code> returns <code>0</code> after writing the ZIP and <code>1</code> on an export error.</li>
@@ -8333,6 +8435,10 @@ available.</li>
 <li><code>dotzuki export --harmony</code>: <code>0</code> = DevEco Studio project written; <code>1</code> =
 validation failed, project over the pack caps, or no mobile runtime library
 available.</li>
+<li><code>dotzuki export --ios</code>: <code>0</code> = Xcode project written; <code>1</code> = validation failed
+(without <code>--force</code>), project over the pack caps, or an I/O error.</li>
+<li><code>dotzuki import-midi</code>: <code>0</code> = <code>TrackDef</code> JSON written; <code>1</code> = invalid MIDI
+input or an I/O error.</li>
 </ul>
 <h2 id="notes-1"><a class="header" href="#notes-1">Notes</a></h2>
 <ul>
@@ -14357,7 +14463,7 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <h1 id="dotzuki-引擎--文档索引"><a class="header" href="#dotzuki-引擎--文档索引">dotzuki 引擎 — 文档索引</a></h1>
 <blockquote>
 <p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+（源文档 commit 80f41c722e5dc9837a55aaad7632d6a00147bf08）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本目录是 <strong>dotzuki 开发者文档的入口</strong>。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -14419,6 +14525,7 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <tr><td><a href="#发布与升级游戏">发布与升级游戏</a></td><td>项目交付、无头模式冒烟测试、网页与原生导出、微信小游戏、小红书小工具及引擎升级</td></tr>
 <tr><td><a href="#导出-android-游戏"><code>how-to/export-android.zh-CN.md</code></a></td><td>构建移动运行时并导出 Android Studio 工程</td></tr>
 <tr><td><a href="#导出鸿蒙游戏"><code>how-to/export-harmonyos.zh-CN.md</code></a></td><td>构建移动运行时并导出 DevEco Studio 工程</td></tr>
+<tr><td><a href="#导出-ios-游戏"><code>how-to/export-ios.zh-CN.md</code></a></td><td>构建移动运行时并导出 iOS Xcode 工程</td></tr>
 </tbody>
 </table>
 </div>
@@ -16669,15 +16776,16 @@ cargo test -p minimon                # the 5-system authoring proof + controls
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="音频制作指南"><a class="header" href="#音频制作指南">音频制作指南</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/audio.md</code> 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+<p>本文是 <code>how-to/audio.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit c394e0348696837ca05de368b42c80b61c0d6a43）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
 <ul>
-<li><strong>Audience</strong>: game authors</li>
+<li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>声明式 JSON 音轨文件描述四个 GB 硬件通道的音乐与 SFX；22 条命令清单见
@@ -16769,13 +16877,17 @@ cargo test -p minimon                # the 5-system authoring proof + controls
 </div>
 <p>音乐按音轨 id <strong>去重</strong>——用当前正在播放的 id 调用 <code>playMusic</code> 不会重启歌曲。渐弱每
 10 个视频帧把主音量降低一档，然后切断音轨。</p>
-<h2 id="文件音频wav--ogg--flac--mp3可选"><a class="header" href="#文件音频wav--ogg--flac--mp3可选">文件音频（WAV / OGG / FLAC / MP3）——可选</a></h2>
-<p>除了 JSON <code>TrackDef</code> 芯片音乐，运行时还可以播放<strong>真实的音频文件</strong>（WAV、OGG-Vorbis、
-FLAC、MP3），通过引擎的现代混音器流式播放，支持音量/声像/淡入淡出、BGM/SFX 混音总
-线以及每总线 DSP（lowpass、混响）。</p>
-<p>这是<strong>构建期的可选能力</strong>：运行时必须用 <code>modern-audio</code> feature 编译（游戏在
-<code>dotzuki-runner</code> / <code>dotzuki-web</code> 依赖上启用）。没有该 feature 时，音频文件会被忽略，
-文件音轨命令保持静默空操作——不编译任何代码，也不构建解码器依赖。</p>
+<h2 id="文件音频wav--ogg--flac--mp3"><a class="header" href="#文件音频wav--ogg--flac--mp3">文件音频（WAV / OGG / FLAC / MP3）</a></h2>
+<p>除了 JSON <code>TrackDef</code> 芯片音乐，运行时还通过引擎的现代混音器流式播放音频文件
+（WAV、OGG-Vorbis、FLAC、MP3），支持音量/声像/淡入淡出、BGM/SFX 混音总线以及
+每总线 DSP（lowpass、混响）。</p>
+<p><code>dotzuki run</code> 与 <code>dotzuki export</code>（<code>--web</code>、<code>--native</code>、<code>--android</code>、
+<code>--harmony</code>、<code>--ios</code>、<code>--wechat-game</code> 与 <code>--xiaohongshu</code>）默认开启
+<code>modern-audio</code> feature，零 Rust 项目放入音频文件即可直接播放。以
+<code>default-features = false</code> 依赖 <code>dotzuki-runner</code> 或 <code>dotzuki-runner-web</code>
+的自定义 Rust 宿主可手动开启 <code>modern-audio</code>（<code>dotzuki-web</code> 同样提供
+<code>modern-audio</code> feature）；关闭该 feature 时，文件音轨命令保持静默空操作，也不
+会编译解码器依赖。</p>
 <h3 id="目录布局-1"><a class="header" href="#目录布局-1">目录布局</a></h3>
 <p>音频文件可以放在 <code>&lt;dataRoot&gt;/audio/</code> 下的任意位置，与 JSON 音轨并存（递归加载）：</p>
 <pre><code>data/audio/
@@ -17299,6 +17411,62 @@ Start/Select 位于右上，所有控件避让窗口安全区。
 <p>方向盘支持不抬指换向，方向与 A/B 可同时按住。系统打断、窗口变化和取消事件会释放输入。
 重新导出会更新生成的外壳源文件；保留自行修改的宿主代码后再替换。
 实现与 iOS 接入见<a href="../crates/dotzuki-mobile/controls/README.zh-CN.html">共享触控控制器</a>。</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="导出-ios-游戏"><a class="header" href="#导出-ios-游戏">导出 iOS 游戏</a></h1>
+<blockquote>
+<p>本文是 <code>how-to/export-ios.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit a79b0f89803c1c08ba216f3e6c51057917cbdc25）。
+内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
+</blockquote>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: game authors, engine contributors</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
+</ul>
+</blockquote>
+<p>构建共享移动运行时，并将<a href="#glossary">零 Rust 项目</a>打包为基于
+<code>dotzuki-runner-mobile</code>（SwiftUI + Metal + <code>AVAudioEngine</code>）的 Xcode 工程。</p>
+<p>开始前，请阅读<a href="#发布与升级游戏">发布与升级</a>，并在 macOS 上安装 Xcode 15+
+和 <a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a>（<code>brew install xcodegen</code>）。</p>
+<h2 id="1-构建-rust-移动运行时-2"><a class="header" href="#1-构建-rust-移动运行时-2">1. 构建 Rust 移动运行时</a></h2>
+<p>安装 iOS Rust 目标，并在 <code>workspace/</code> 下构建 <code>dotzuki-runner-mobile</code>：</p>
+<pre><code class="language-bash">rustup target add aarch64-apple-ios
+cd workspace
+cargo build --release -p dotzuki-runner-mobile --target aarch64-apple-ios
+</code></pre>
+<p>产物为 <code>target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a</code>，面向 arm64
+iOS 真机。如果要在 Apple Silicon 的 iOS 模拟器上运行，请添加并构建
+<code>aarch64-apple-ios-sim</code> 目标。</p>
+<h2 id="2-导出-xcode-工程"><a class="header" href="#2-导出-xcode-工程">2. 导出 Xcode 工程</a></h2>
+<pre><code class="language-bash">dotzuki export --ios path/to/your-game
+</code></pre>
+<p>也可直接指定预编译静态库：</p>
+<pre><code class="language-bash">dotzuki export --ios path/to/your-game \
+  --mobile-lib path/to/libdotzuki_runner_mobile.a
+</code></pre>
+<p>命令会在 <code>&lt;project&gt;/dist/ios/</code> 生成：</p>
+<ul>
+<li><code>project.yml</code> — XcodeGen 工程描述。</li>
+<li><code>Sources/DotzukiApp.swift</code> — SwiftUI + <code>MTKView</code> Metal 渲染、<code>AVAudioEngine</code>
+PCM 音频流、触控按键及 <code>UserDefaults</code> 存档持久化。</li>
+<li><code>Sources/DotzukiBridge.h</code> 与 <code>Include/dotzuki_runner_mobile.h</code> —
+<code>dotzuki-runner-mobile</code> C ABI 桥接头文件。</li>
+<li><code>Sources/Info.plist</code> — iOS 应用包元数据。</li>
+<li><code>Resources/project.pack</code> — 打包后的项目数据、地图、预编译场景数据与音频资源。</li>
+<li><code>Libs/libdotzuki_runner_mobile.a</code> — 运行时静态库（仅在指定 <code>--mobile-lib</code>、
+<code>DOTZUKI_IOS_MOBILE_LIB</code>，或在 <code>target/aarch64-apple-ios/release/</code> 自动找到
+时复制）。</li>
+<li><code>README.md</code> — 生成和构建 Xcode 工程的快速参考。</li>
+</ul>
+<h2 id="3-生成并在-xcode-中运行"><a class="header" href="#3-生成并在-xcode-中运行">3. 生成并在 Xcode 中运行</a></h2>
+<pre><code class="language-bash">cd path/to/your-game/dist/ios
+xcodegen generate
+open *.xcodeproj
+</code></pre>
+<p>在 Xcode 中选择 iOS 真机目标（使用 <code>aarch64-apple-ios</code> 时；如构建了
+<code>aarch64-apple-ios-sim</code>，则选择 Apple Silicon 模拟器目标），然后点击 <strong>Run</strong>。</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="游戏项目规范--零-rust-dotzuki-engine-项目"><a class="header" href="#游戏项目规范--零-rust-dotzuki-engine-项目">游戏项目规范 — 零 Rust dotzuki-engine 项目</a></h1>
 <blockquote>
@@ -19646,8 +19814,8 @@ fn main() -&gt; Result&lt;(), GameShellError&gt; {
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="dotzuki-cli-参考"><a class="header" href="#dotzuki-cli-参考">dotzuki CLI 参考</a></h1>
 <blockquote>
-<p>本文是 <code>reference/cli.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit a0b0c9bbc48f8b77ea23520db242103bc77c801c）。
+<p>本文是 <code>reference/cli.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit c394e0348696837ca05de368b42c80b61c0d6a43）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -19655,7 +19823,7 @@ fn main() -&gt; Result&lt;(), GameShellError&gt; {
 <li><strong>Audience</strong>: game authors, CI</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>用于生成骨架、校验和运行零 Rust 游戏项目的每个 <code>dotzuki</code> 子命令、flag 和退出
@@ -19685,6 +19853,8 @@ cargo build --release --bin dotzuki
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>把项目导出为原生应用目录</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>导出 Android Studio 工程（移动运行时 + 游戏 pack）</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>导出鸿蒙 DevEco Studio 工程（移动运行时 + 游戏 pack）</td></tr>
+<tr><td><code>dotzuki export --ios &lt;dir&gt;</code></td><td>导出 iOS Xcode 工程（SwiftUI + Metal 运行时 + 游戏 pack）</td></tr>
+<tr><td><code>dotzuki import-midi &lt;input&gt;</code></td><td>将标准 MIDI 文件（<code>.mid</code>）转换为 <a href="#glossary">GB-APU</a> <a href="#glossary"><code>TrackDef</code></a> JSON 音轨</td></tr>
 </tbody>
 </table>
 </div>
@@ -19937,6 +20107,45 @@ dist/native/game               # Windows 上为 game.exe
 <p>输出包括 ArkTS 生命周期和控制器、XComponent GLES3 renderer、OHAudio 输出、
 Preferences 存档、C ABI header、静态库和 <code>game.dzpk</code>。参见
 <a href="#导出鸿蒙游戏">鸿蒙导出指南</a>。</p>
+<h2 id="dotzuki-export---ios-dir-1"><a class="header" href="#dotzuki-export---ios-dir-1"><code>dotzuki export --ios &lt;dir&gt;</code></a></h2>
+<p>把项目打包为基于 <code>dotzuki-runner-mobile</code>（SwiftUI + Metal + <code>AVAudioEngine</code>）的
+iOS XcodeGen 应用。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>默认值</th><th>含义</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;project&gt;/dist/ios</code></td><td>Xcode 工程输出目录</td></tr>
+<tr><td><code>--mobile-lib &lt;path&gt;</code></td><td>workspace target 或 <code>DOTZUKI_IOS_MOBILE_LIB</code></td><td>预构建的 iOS <code>libdotzuki_runner_mobile.a</code></td></tr>
+<tr><td><code>--force</code></td><td>off</td><td>即使校验报告诊断信息也导出</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-bash">dotzuki export --ios . \
+  --mobile-lib target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a
+</code></pre>
+<p>输出包括 <code>project.yml</code>、<code>Sources/DotzukiApp.swift</code>、<code>Sources/DotzukiBridge.h</code>、
+<code>Sources/Info.plist</code>、<code>Include/dotzuki_runner_mobile.h</code>、<code>Resources/project.pack</code>、
+<code>README.md</code>，以及（在指定或自动检测到时）<code>Libs/libdotzuki_runner_mobile.a</code>。参见
+<a href="#导出-ios-游戏">iOS 导出指南</a>。</p>
+<h2 id="dotzuki-import-midi-input-1"><a class="header" href="#dotzuki-import-midi-input-1"><code>dotzuki import-midi &lt;input&gt;</code></a></h2>
+<p>将标准 MIDI 文件（<code>.mid</code>，Type 0 或 Type 1）转换为可直接放入 <code>&lt;dataRoot&gt;/audio/</code>
+的 dotzuki <code>TrackDef</code> JSON 文件。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>默认值</th><th>含义</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;file&gt;</code></td><td><code>&lt;input&gt;.json</code></td><td>输出的 <code>TrackDef</code> JSON 路径</td></tr>
+<tr><td><code>--id &lt;id&gt;</code></td><td>文件名（不含扩展名）</td><td><code>playMusic</code> / <code>playSound</code> 引用的音轨 id</td></tr>
+<tr><td><code>--name &lt;name&gt;</code></td><td>文件名（不含扩展名）</td><td>音轨显示名称</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-bash">dotzuki import-midi town.mid --out data/audio/music/town.json --id town
+</code></pre>
 <h2 id="退出码"><a class="header" href="#退出码">退出码</a></h2>
 <ul>
 <li><code>dotzuki export --xiaohongshu</code> 写出 ZIP 后返回 <code>0</code>，导出出错时返回 <code>1</code>。</li>
@@ -19952,6 +20161,10 @@ Preferences 存档、C ABI header、静态库和 <code>game.dzpk</code>。参见
 项目超过 pack 限制，或 Android 运行时静态库不可用。</li>
 <li><code>dotzuki export --harmony</code>：<code>0</code> = 已写出 DevEco Studio 工程；<code>1</code> = 校验失败、
 项目超过 pack 限制，或移动运行时 library 不可用。</li>
+<li><code>dotzuki export --ios</code>：<code>0</code> = 已写出 Xcode 工程；<code>1</code> = 校验失败（未传
+<code>--force</code>）、项目超过 pack 限制或 I/O 错误。</li>
+<li><code>dotzuki import-midi</code>：<code>0</code> = 已写出 <code>TrackDef</code> JSON；<code>1</code> = 无效的 MIDI 输入或
+I/O 错误。</li>
 </ul>
 <h2 id="说明"><a class="header" href="#说明">说明</a></h2>
 <ul>

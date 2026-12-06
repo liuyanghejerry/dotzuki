@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-5c5980cd.js";
+            window.path_to_searchindex_js = "../searchindex-25fe0980.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-02921cfb.js"></script>
+        <script src="../toc-8f77cf8d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -182,15 +182,16 @@
                     <main>
                         <h1 id="音频制作指南"><a class="header" href="#音频制作指南">音频制作指南</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/audio.md</code> 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+<p>本文是 <code>how-to/audio.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit c394e0348696837ca05de368b42c80b61c0d6a43）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
 <ul>
-<li><strong>Audience</strong>: game authors</li>
+<li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>声明式 JSON 音轨文件描述四个 GB 硬件通道的音乐与 SFX；22 条命令清单见
@@ -282,13 +283,17 @@
 </div>
 <p>音乐按音轨 id <strong>去重</strong>——用当前正在播放的 id 调用 <code>playMusic</code> 不会重启歌曲。渐弱每
 10 个视频帧把主音量降低一档，然后切断音轨。</p>
-<h2 id="文件音频wav--ogg--flac--mp3可选"><a class="header" href="#文件音频wav--ogg--flac--mp3可选">文件音频（WAV / OGG / FLAC / MP3）——可选</a></h2>
-<p>除了 JSON <code>TrackDef</code> 芯片音乐，运行时还可以播放<strong>真实的音频文件</strong>（WAV、OGG-Vorbis、
-FLAC、MP3），通过引擎的现代混音器流式播放，支持音量/声像/淡入淡出、BGM/SFX 混音总
-线以及每总线 DSP（lowpass、混响）。</p>
-<p>这是<strong>构建期的可选能力</strong>：运行时必须用 <code>modern-audio</code> feature 编译（游戏在
-<code>dotzuki-runner</code> / <code>dotzuki-web</code> 依赖上启用）。没有该 feature 时，音频文件会被忽略，
-文件音轨命令保持静默空操作——不编译任何代码，也不构建解码器依赖。</p>
+<h2 id="文件音频wav--ogg--flac--mp3"><a class="header" href="#文件音频wav--ogg--flac--mp3">文件音频（WAV / OGG / FLAC / MP3）</a></h2>
+<p>除了 JSON <code>TrackDef</code> 芯片音乐，运行时还通过引擎的现代混音器流式播放音频文件
+（WAV、OGG-Vorbis、FLAC、MP3），支持音量/声像/淡入淡出、BGM/SFX 混音总线以及
+每总线 DSP（lowpass、混响）。</p>
+<p><code>dotzuki run</code> 与 <code>dotzuki export</code>（<code>--web</code>、<code>--native</code>、<code>--android</code>、
+<code>--harmony</code>、<code>--ios</code>、<code>--wechat-game</code> 与 <code>--xiaohongshu</code>）默认开启
+<code>modern-audio</code> feature，零 Rust 项目放入音频文件即可直接播放。以
+<code>default-features = false</code> 依赖 <code>dotzuki-runner</code> 或 <code>dotzuki-runner-web</code>
+的自定义 Rust 宿主可手动开启 <code>modern-audio</code>（<code>dotzuki-web</code> 同样提供
+<code>modern-audio</code> feature）；关闭该 feature 时，文件音轨命令保持静默空操作，也不
+会编译解码器依赖。</p>
 <h3 id="目录布局-1"><a class="header" href="#目录布局-1">目录布局</a></h3>
 <p>音频文件可以放在 <code>&lt;dataRoot&gt;/audio/</code> 下的任意位置，与 JSON 音轨并存（递归加载）：</p>
 <pre><code>data/audio/

@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-5c5980cd.js";
+            window.path_to_searchindex_js = "../searchindex-25fe0980.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-02921cfb.js"></script>
+        <script src="../toc-8f77cf8d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="dotzuki-cli-参考"><a class="header" href="#dotzuki-cli-参考">dotzuki CLI 参考</a></h1>
 <blockquote>
-<p>本文是 <code>reference/cli.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit a0b0c9bbc48f8b77ea23520db242103bc77c801c）。
+<p>本文是 <code>reference/cli.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit c394e0348696837ca05de368b42c80b61c0d6a43）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -191,7 +191,7 @@
 <li><strong>Audience</strong>: game authors, CI</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>用于生成骨架、校验和运行零 Rust 游戏项目的每个 <code>dotzuki</code> 子命令、flag 和退出
@@ -221,6 +221,8 @@ cargo build --release --bin dotzuki
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>把项目导出为原生应用目录</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>导出 Android Studio 工程（移动运行时 + 游戏 pack）</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>导出鸿蒙 DevEco Studio 工程（移动运行时 + 游戏 pack）</td></tr>
+<tr><td><code>dotzuki export --ios &lt;dir&gt;</code></td><td>导出 iOS Xcode 工程（SwiftUI + Metal 运行时 + 游戏 pack）</td></tr>
+<tr><td><code>dotzuki import-midi &lt;input&gt;</code></td><td>将标准 MIDI 文件（<code>.mid</code>）转换为 <a href="./glossary.html">GB-APU</a> <a href="./glossary.html"><code>TrackDef</code></a> JSON 音轨</td></tr>
 </tbody>
 </table>
 </div>
@@ -473,6 +475,45 @@ dist/native/game               # Windows 上为 game.exe
 <p>输出包括 ArkTS 生命周期和控制器、XComponent GLES3 renderer、OHAudio 输出、
 Preferences 存档、C ABI header、静态库和 <code>game.dzpk</code>。参见
 <a href="../how-to/export-harmonyos.zh-CN.html">鸿蒙导出指南</a>。</p>
+<h2 id="dotzuki-export---ios-dir"><a class="header" href="#dotzuki-export---ios-dir"><code>dotzuki export --ios &lt;dir&gt;</code></a></h2>
+<p>把项目打包为基于 <code>dotzuki-runner-mobile</code>（SwiftUI + Metal + <code>AVAudioEngine</code>）的
+iOS XcodeGen 应用。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>默认值</th><th>含义</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;project&gt;/dist/ios</code></td><td>Xcode 工程输出目录</td></tr>
+<tr><td><code>--mobile-lib &lt;path&gt;</code></td><td>workspace target 或 <code>DOTZUKI_IOS_MOBILE_LIB</code></td><td>预构建的 iOS <code>libdotzuki_runner_mobile.a</code></td></tr>
+<tr><td><code>--force</code></td><td>off</td><td>即使校验报告诊断信息也导出</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-bash">dotzuki export --ios . \
+  --mobile-lib target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a
+</code></pre>
+<p>输出包括 <code>project.yml</code>、<code>Sources/DotzukiApp.swift</code>、<code>Sources/DotzukiBridge.h</code>、
+<code>Sources/Info.plist</code>、<code>Include/dotzuki_runner_mobile.h</code>、<code>Resources/project.pack</code>、
+<code>README.md</code>，以及（在指定或自动检测到时）<code>Libs/libdotzuki_runner_mobile.a</code>。参见
+<a href="../how-to/export-ios.zh-CN.html">iOS 导出指南</a>。</p>
+<h2 id="dotzuki-import-midi-input"><a class="header" href="#dotzuki-import-midi-input"><code>dotzuki import-midi &lt;input&gt;</code></a></h2>
+<p>将标准 MIDI 文件（<code>.mid</code>，Type 0 或 Type 1）转换为可直接放入 <code>&lt;dataRoot&gt;/audio/</code>
+的 dotzuki <code>TrackDef</code> JSON 文件。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>默认值</th><th>含义</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;file&gt;</code></td><td><code>&lt;input&gt;.json</code></td><td>输出的 <code>TrackDef</code> JSON 路径</td></tr>
+<tr><td><code>--id &lt;id&gt;</code></td><td>文件名（不含扩展名）</td><td><code>playMusic</code> / <code>playSound</code> 引用的音轨 id</td></tr>
+<tr><td><code>--name &lt;name&gt;</code></td><td>文件名（不含扩展名）</td><td>音轨显示名称</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-bash">dotzuki import-midi town.mid --out data/audio/music/town.json --id town
+</code></pre>
 <h2 id="退出码"><a class="header" href="#退出码">退出码</a></h2>
 <ul>
 <li><code>dotzuki export --xiaohongshu</code> 写出 ZIP 后返回 <code>0</code>，导出出错时返回 <code>1</code>。</li>
@@ -488,6 +529,10 @@ Preferences 存档、C ABI header、静态库和 <code>game.dzpk</code>。参见
 项目超过 pack 限制，或 Android 运行时静态库不可用。</li>
 <li><code>dotzuki export --harmony</code>：<code>0</code> = 已写出 DevEco Studio 工程；<code>1</code> = 校验失败、
 项目超过 pack 限制，或移动运行时 library 不可用。</li>
+<li><code>dotzuki export --ios</code>：<code>0</code> = 已写出 Xcode 工程；<code>1</code> = 校验失败（未传
+<code>--force</code>）、项目超过 pack 限制或 I/O 错误。</li>
+<li><code>dotzuki import-midi</code>：<code>0</code> = 已写出 <code>TrackDef</code> JSON；<code>1</code> = 无效的 MIDI 输入或
+I/O 错误。</li>
 </ul>
 <h2 id="说明"><a class="header" href="#说明">说明</a></h2>
 <ul>

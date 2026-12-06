@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-5c5980cd.js";
+            window.path_to_searchindex_js = "../searchindex-25fe0980.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-02921cfb.js"></script>
+        <script src="../toc-8f77cf8d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: game authors, CI</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Every <code>dotzuki</code> subcommand, flag and exit code for scaffolding, validating,
@@ -216,6 +216,8 @@ manifest, not the CLI, defines the project layout.</p>
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>Export the project as a native app directory (dotzuki-player binary + game pack)</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>Export an Android Studio project (mobile runtime + game pack)</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>Export a HarmonyOS DevEco Studio project (mobile runtime + game pack)</td></tr>
+<tr><td><code>dotzuki export --ios &lt;dir&gt;</code></td><td>Export an iOS Xcode / XcodeGen project (Swift + Metal + mobile runtime + game pack)</td></tr>
+<tr><td><code>dotzuki import-midi &lt;input&gt;</code></td><td>Convert a Standard MIDI (<code>.mid</code>) file into a <a href="./glossary.html">GB-APU</a> <a href="./glossary.html"><code>TrackDef</code></a> JSON track</td></tr>
 </tbody>
 </table>
 </div>
@@ -487,6 +489,46 @@ library first, then pass its path:</p>
 renderer, OHAudio output, Preferences save storage, the C ABI header, the
 static library, and <code>game.dzpk</code>. See the
 <a href="../how-to/export-harmonyos.html">HarmonyOS export guide</a>.</p>
+<h2 id="dotzuki-export---ios-dir"><a class="header" href="#dotzuki-export---ios-dir"><code>dotzuki export --ios &lt;dir&gt;</code></a></h2>
+<p>Packs the project into an iOS XcodeGen application backed by
+<code>dotzuki-runner-mobile</code> (SwiftUI + Metal + <code>AVAudioEngine</code>).</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;project&gt;/dist/ios</code></td><td>Xcode project output directory</td></tr>
+<tr><td><code>--mobile-lib &lt;path&gt;</code></td><td>workspace target or <code>DOTZUKI_IOS_MOBILE_LIB</code></td><td>Prebuilt iOS <code>libdotzuki_runner_mobile.a</code></td></tr>
+<tr><td><code>--force</code></td><td>off</td><td>Export even when validation reports diagnostics</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-bash">dotzuki export --ios . \
+  --mobile-lib target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a
+</code></pre>
+<p>The output includes <code>project.yml</code>, <code>Sources/DotzukiApp.swift</code>,
+<code>Sources/DotzukiBridge.h</code>, <code>Sources/Info.plist</code>,
+<code>Include/dotzuki_runner_mobile.h</code>, <code>Resources/project.pack</code>, <code>README.md</code>, and
+(when provided or detected) <code>Libs/libdotzuki_runner_mobile.a</code>. See the
+<a href="../how-to/export-ios.html">iOS export guide</a>.</p>
+<h2 id="dotzuki-import-midi-input"><a class="header" href="#dotzuki-import-midi-input"><code>dotzuki import-midi &lt;input&gt;</code></a></h2>
+<p>Converts a Standard MIDI File (<code>.mid</code>, Type 0 or Type 1) into a dotzuki
+<code>TrackDef</code> JSON file ready for <code>&lt;dataRoot&gt;/audio/</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;file&gt;</code></td><td><code>&lt;input&gt;.json</code></td><td>Output <code>TrackDef</code> JSON path</td></tr>
+<tr><td><code>--id &lt;id&gt;</code></td><td>file stem</td><td>Track id referenced by <code>playMusic</code> / <code>playSound</code></td></tr>
+<tr><td><code>--name &lt;name&gt;</code></td><td>file stem</td><td>Human-readable track display name</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-bash">dotzuki import-midi town.mid --out data/audio/music/town.json --id town
+</code></pre>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit codes</a></h2>
 <ul>
 <li><code>dotzuki export --xiaohongshu</code> returns <code>0</code> after writing the ZIP and <code>1</code> on an export error.</li>
@@ -505,6 +547,10 @@ available.</li>
 <li><code>dotzuki export --harmony</code>: <code>0</code> = DevEco Studio project written; <code>1</code> =
 validation failed, project over the pack caps, or no mobile runtime library
 available.</li>
+<li><code>dotzuki export --ios</code>: <code>0</code> = Xcode project written; <code>1</code> = validation failed
+(without <code>--force</code>), project over the pack caps, or an I/O error.</li>
+<li><code>dotzuki import-midi</code>: <code>0</code> = <code>TrackDef</code> JSON written; <code>1</code> = invalid MIDI
+input or an I/O error.</li>
 </ul>
 <h2 id="notes"><a class="header" href="#notes">Notes</a></h2>
 <ul>
