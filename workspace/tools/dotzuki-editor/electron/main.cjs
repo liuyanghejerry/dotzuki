@@ -78,6 +78,10 @@ if (app.isPackaged && !process.env.DOTZUKI_WECHAT_RUNTIME) {
   )
 }
 
+if (app.isPackaged && !process.env.DOTZUKI_XIAOHONGSHU_RUNTIME) {
+  process.env.DOTZUKI_XIAOHONGSHU_RUNTIME = path.join(process.resourcesPath, 'mobile', 'xiaohongshu')
+}
+
 /** @type {import('http').Server extends any ? any : never} */
 let apiServer = null // { url, port, close } from the prod api-server
 /** @type {string} base origin the renderer + main talk to for /api */

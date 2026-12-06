@@ -1,7 +1,7 @@
 # dotzuki CLI 参考
 
 > 本文是 `reference/cli.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
+>（源文档 commit a0b0c9bbc48f8b77ea23520db242103bc77c801c）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, CI
@@ -35,6 +35,7 @@ cargo build --release --bin dotzuki
 | `dotzuki run <dir>` | 启动项目并在窗口中游玩（或为 CI/截图以无头模式运行） |
 | `dotzuki export --web <dir>` | 把项目导出为静态网站 |
 | `dotzuki export --wechat-game <dir>` | 导出可在微信开发者工具中导入的小游戏工程，内置触控播放器 |
+| `dotzuki export --xiaohongshu <dir>` | 生成[小红书小工具](./glossary.md#xiaohongshu-mini-tool)离线 ZIP |
 | `dotzuki export --native <dir>` | 把项目导出为原生应用目录 |
 | `dotzuki export --android <dir>` | 导出 Android Studio 工程（移动运行时 + 游戏 pack） |
 | `dotzuki export --harmony <dir>` | 导出鸿蒙 DevEco Studio 工程（移动运行时 + 游戏 pack） |
@@ -186,6 +187,30 @@ CLI 会调用 Cargo 构建运行时。独立安装的 CLI 可使用配套的源�
 导出器会检查生成的主包是否超过 4 MiB、主包和分包合计是否超过 30 MiB。
 详见[发布指南](../how-to/publishing.zh-CN.md#导出微信小游戏)和[微信分包限制](https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html)。
 
+## `dotzuki export --xiaohongshu <dir>`
+
+输出的 `game.zip` 在根目录包含 `index.html` 和经典 JavaScript 播放器。
+包内 PNG 无损保存游戏包与播放器初始数据。游戏使用 Canvas 2D 绘制画面，
+在支持 Web Audio 的客户端上，第一次触摸会启用声音。
+
+| 选项 | 默认值 | 用途 |
+|---|---|---|
+| `--out <dir>` | `<项目>/dist/xiaohongshu` | `game.zip` 的输出目录 |
+| `--xiaohongshu-runtime <dir>` | `DOTZUKI_XIAOHONGSHU_RUNTIME` 或源码构建 | 同一次构建生成的 `player.js` 和 `memory.bin` 所在目录 |
+| `--save-key <key>` | `dotzuki-save:<项目名>` | 小工具存储中的游戏存档键 |
+| `--lang en\|zh` | 客户端语言（中文或英文） | 新游戏的初始语言 |
+| `--force` | 关闭 | 项目校验报告诊断后继续导出 |
+
+从源码构建需要 Rust 的 `wasm32-wasip1` 目标、Node.js 和 npm。构建脚本将移动播放器转换为
+JavaScript 并缓存，供后续导出复用。独立安装的 CLI 可指定桌面编辑器中的
+`Resources/mobile/xiaohongshu` 目录。导出器在替换已有 ZIP 前会检查单脚本 15 MiB、
+解包后 30 MiB 和 ZIP 10 MiB 的上限。
+
+小红书客户端 9.46.0 及更高版本支持小工具存储。存储不可用或首次读取失败时，
+播放器会提示本次游玩无法存档，玩家仍可继续操作。
+参见[发布指南](../how-to/publishing.zh-CN.md#导出小红书小工具)和
+[小红书容器文档](https://miniapp-sandbox.xiaohongshu.com/minitool/doc)。
+
 ## `dotzuki export --native <dir>`
 
 把项目打包为**原生应用目录**：通用的 `dotzuki-player` 二进制文件
@@ -269,6 +294,7 @@ Preferences 存档、C ABI header、静态库和 `game.dzpk`。参见
 
 ## 退出码
 
+- `dotzuki export --xiaohongshu` 写出 ZIP 后返回 `0`，导出出错时返回 `1`。
 - `dotzuki export --wechat-game` 成功写出工程时返回 `0`，校验、运行时、包体积或写出错误时返回 `1`。
 - `dotzuki check`：`0` = 所有 DSL 编译通过（且 `battle` 区块校验通过）；`1` =
   发现诊断信息。

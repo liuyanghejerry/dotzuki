@@ -99,18 +99,19 @@ function stageCliBins() {
 stageCliBins()
 
 // Release CI cross-compiles these runtimes once for every editor installer.
-function stageMobileRuntime(platform, target, file) {
+function stageMobileRuntime(platform, target, ...files) {
   const destDir = path.join(root, 'dist-electron', 'mobile', platform)
-  const src = path.resolve(root, '..', '..', 'target', target, 'release', file)
+  const srcDir = path.resolve(root, '..', '..', 'target', target, 'release')
   fs.rmSync(destDir, { recursive: true, force: true })
   fs.mkdirSync(destDir, { recursive: true })
-  if (fs.existsSync(src)) {
-    fs.copyFileSync(src, path.join(destDir, file))
-    console.log(`Staged ${platform} runtime from ${src}`)
+  if (files.every(file => fs.existsSync(path.join(srcDir, file)))) {
+    for (const file of files) fs.copyFileSync(path.join(srcDir, file), path.join(destDir, file))
+    console.log(`Staged ${platform} runtime from ${srcDir}`)
   } else {
-    fs.writeFileSync(path.join(destDir, 'README.txt'), `Build the ${target} mobile runtime before packaging.\n`)
-    console.warn(`Missing ${src} for ${platform} export`)
+    fs.writeFileSync(path.join(destDir, 'README.txt'), `Build the ${target} runtime to enable ${platform} export.\n`)
+    console.warn(`Missing runtime in ${srcDir} for ${platform} export`)
   }
 }
 stageMobileRuntime('android', 'aarch64-linux-android', 'libdotzuki_runner_mobile.a')
 stageMobileRuntime('wechat-game', 'wasm32-wasip1', 'dotzuki_runner_mobile.wasm')
+stageMobileRuntime('xiaohongshu', 'xiaohongshu', 'player.js', 'memory.bin')

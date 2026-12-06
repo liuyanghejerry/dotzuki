@@ -137,7 +137,7 @@ async function play() {
 
   // Exercise the exported canvas/input pair between frames, including frames
   // where the game doesn't repaint and only the stick's position has changed.
-  const display = require(path.join(game, 'display.js')).createDisplay()
+  const display = require(path.join(game, 'display.js')).createDisplay(wx)
   const clicks = []
   display.attach({ width: 320, height: 240, frame: () => null, cancel() {},
     click: (x, y) => clicks.push([x, y]) })

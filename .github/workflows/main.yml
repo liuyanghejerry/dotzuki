@@ -282,6 +282,16 @@ jobs:
           cargo build --locked -p dotzuki-cli
           node scripts/test-wechat-game.cjs target/debug/dotzuki
 
+      - name: Play the offline Xiaohongshu Mini Tool tutorial
+        working-directory: workspace
+        run: |
+          node --test scripts/test-xiaohongshu-storage.cjs
+          target/debug/dotzuki export --xiaohongshu examples/your-first-game --out "$RUNNER_TEMP/mini-tool"
+          unzip -q "$RUNNER_TEMP/mini-tool/game.zip" -d "$RUNNER_TEMP/mini-tool/site"
+          npm install --prefix "$RUNNER_TEMP/mini-tool-browser" --no-save playwright-core@1.62.1
+          CHROME_BIN="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/mini-tool-browser/node_modules" \
+            node scripts/test-xiaohongshu.cjs "$RUNNER_TEMP/mini-tool/site"
+
   dependency-policy:
     runs-on: ubuntu-latest
     permissions:

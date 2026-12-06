@@ -112,6 +112,27 @@ The packaged editor supplies the runner. For a standalone CLI, pass its path wit
 `--wechat-runtime`. The generated game ships its assets in a local code subpackage.
 See the [CLI reference](../reference/cli.md#dotzuki-export---wechat-game-dir) for size limits.
 
+## Export a Xiaohongshu Mini Tool
+
+Choose **Play > Export Xiaohongshu Mini Tool** in the desktop editor to build an
+[offline Mini Tool](../reference/glossary.md#xiaohongshu-mini-tool). The editor supplies the player.
+From a source checkout, install Node.js with npm and run the following from the game directory.
+The first export downloads the pinned build tools and prepares a reusable JavaScript player.
+
+```bash
+rustup target add wasm32-wasip1
+dotzuki export --xiaohongshu .
+```
+
+1. Find the upload package at `dist/xiaohongshu/game.zip`. Its root contains `index.html`.
+2. To preview locally with Xiaohongshu's `redapp` CLI, extract the ZIP into an empty directory.
+   Run `redapp dev --dir <extracted-directory>` and open the local preview URL.
+3. Tap **A** to advance dialogue, then use the stick or tap a map tile to move. With Mini Tool
+   Storage available, close and reopen the game at a stable point to resume the saved position.
+
+For package limits and the prebuilt-player option, see the
+[CLI reference](../reference/cli.md#dotzuki-export---xiaohongshu-dir).
+
 ## Export for native desktops or mobile
 
 ```bash

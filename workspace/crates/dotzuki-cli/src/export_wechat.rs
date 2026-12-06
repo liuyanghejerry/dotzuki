@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -35,15 +34,27 @@ const TEMPLATES: &[(&str, &[u8])] = &[
     ),
     (
         "display.js",
-        include_bytes!("../templates/wechat-game/display.js"),
+        include_bytes!("../templates/mini-player/display.js"),
     ),
     (
         "controls.js",
-        include_bytes!("../templates/wechat-game/controls.js"),
+        include_bytes!("../templates/mini-player/controls.js"),
     ),
     (
         "audio.js",
-        include_bytes!("../templates/wechat-game/audio.js"),
+        include_bytes!("../templates/mini-player/audio.js"),
+    ),
+    (
+        "wasi.js",
+        include_bytes!("../templates/mini-player/wasi.js"),
+    ),
+    (
+        "runner.js",
+        include_bytes!("../templates/mini-player/runner.js"),
+    ),
+    (
+        "player.js",
+        include_bytes!("../templates/mini-player/player.js"),
     ),
     (
         "game.json",
@@ -143,50 +154,7 @@ fn locate_runtime(path: Option<PathBuf>) -> Result<PathBuf> {
     {
         return Ok(path);
     }
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    if !workspace
-        .join("crates/dotzuki-runner-mobile/Cargo.toml")
-        .is_file()
-    {
-        bail!("supply --wechat-runtime <dotzuki_runner_mobile.wasm> from a wasm32-wasip1 release build");
-    }
-    let output = Command::new("cargo")
-        .current_dir(&workspace)
-        .args([
-            "build",
-            "--locked",
-            "--release",
-            "--lib",
-            "-p",
-            "dotzuki-runner-mobile",
-            "--features",
-            "modern-audio",
-            "--target",
-            "wasm32-wasip1",
-            "--message-format=json-render-diagnostics",
-        ])
-        .stderr(std::process::Stdio::inherit())
-        .output()
-        .context("run cargo to build the WeChat runtime")?;
-    if !output.status.success() {
-        bail!("WeChat runtime build failed. Install the target with ‘rustup target add wasm32-wasip1’ or supply --wechat-runtime");
-    }
-    for line in output.stdout.split(|b| *b == b'\n') {
-        if let Ok(msg) = serde_json::from_slice::<Value>(line) {
-            if msg["target"]["name"] == "dotzuki_runner_mobile" {
-                if let Some(paths) = msg["filenames"].as_array() {
-                    if let Some(path) = paths
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .find(|s| s.ends_with(".wasm"))
-                    {
-                        return Ok(PathBuf::from(path));
-                    }
-                }
-            }
-        }
-    }
-    bail!("cargo did not emit the WeChat runtime")
+    crate::wasi_runtime::build("release")
 }
 
 // Report a browser runner or an older mobile library before writing the project.

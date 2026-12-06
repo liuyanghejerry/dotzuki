@@ -22,6 +22,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.22"
 brotli = "9"
+png = "0.18"
+# zip 9.8 raises the minimum Rust version above this workspace's 1.88.
+zip = { version = "~9.7.3", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3"
 wasmparser = { version = "0.245", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }

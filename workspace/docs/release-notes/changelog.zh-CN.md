@@ -1,7 +1,7 @@
 # 变更日志
 
 > 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit d96259dd8f87d4864a899c3411fe10466a5a4484）。
+>（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
@@ -21,6 +21,7 @@
 
 ## 尚未发布
 
+- 可通过桌面编辑器或 `dotzuki export --xiaohongshu` 导出[小红书小工具](../how-to/publishing.zh-CN.md#导出小红书小工具)离线 ZIP。
 - 可在桌面编辑器中导出微信小游戏，也可使用 `dotzuki export --wechat-game` 导出。
   参见[发布指南](../how-to/publishing.zh-CN.md#导出微信小游戏)。
 - iOS、Android、HarmonyOS 和微信小游戏的摇杆帽会随拇指移动。拖出外圈仍能行走，

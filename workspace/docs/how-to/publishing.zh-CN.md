@@ -1,7 +1,7 @@
 # 发布与升级游戏
 
 > 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit d96259dd8f87d4864a899c3411fe10466a5a4484）。
+>（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
@@ -107,6 +107,25 @@ dotzuki export --wechat-game .
 
 打包版编辑器随附运行时。独立安装的 CLI 可用 `--wechat-runtime` 指定运行时路径。
 游戏资源随代码分包一起分发。包大小限制见 [CLI 参考](../reference/cli.zh-CN.md#dotzuki-export---wechat-game-dir)。
+
+## 导出小红书小工具
+
+在桌面编辑器中选择 **试玩 > 导出小红书小工具**，即可生成[小红书小工具](../reference/glossary.md#xiaohongshu-mini-tool)离线包。
+编辑器自带播放器。从源码导出时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
+首次导出会下载指定版本的构建工具，生成的 JavaScript 播放器可用于后续导出。
+
+```bash
+rustup target add wasm32-wasip1
+dotzuki export --xiaohongshu .
+```
+
+1. 在 `dist/xiaohongshu/game.zip` 找到可上传的 ZIP，入口 `index.html` 位于包的根目录。
+2. 使用小红书的 `redapp` CLI 在本地预览时，将 ZIP 解压到空目录，
+   运行 `redapp dev --dir <解压目录>`，打开命令输出的本地地址。
+3. 点 **A** 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
+   请在可存档的位置关闭游戏，重新打开即可从该位置继续。
+
+包体限制和预构建播放器参数见 [CLI 参考](../reference/cli.zh-CN.md#dotzuki-export---xiaohongshu-dir)。
 
 ## 导出桌面版或移动版
 

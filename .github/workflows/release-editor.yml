@@ -121,6 +121,18 @@ jobs:
         working-directory: workspace
         run: cargo build --locked --release --lib -p dotzuki-runner-mobile --features modern-audio --target wasm32-wasip1
 
+      - name: Prepare offline Xiaohongshu player
+        working-directory: workspace
+        run: |
+          cargo build --locked --profile mini-tool --lib -p dotzuki-runner-mobile --features modern-audio --target wasm32-wasip1
+          node scripts/build-xiaohongshu-runtime.mjs target/wasm32-wasip1/mini-tool/dotzuki_runner_mobile.wasm target/xiaohongshu/release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xiaohongshu-runtime
+          if-no-files-found: error
+          path: workspace/target/xiaohongshu/release/
+
       - name: Upload WeChat runtime
         uses: actions/upload-artifact@v4
         with:
@@ -263,6 +275,11 @@ jobs:
           name: android-mobile-runtime
           path: workspace/target/aarch64-linux-android/release
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: xiaohongshu-runtime
+          path: workspace/target/xiaohongshu/release
+
       - name: Download WeChat runtime for the editor
         uses: actions/download-artifact@v4
         with:
@@ -334,6 +351,8 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           pnpm run electron:build
+          test -s dist-electron/mobile/xiaohongshu/player.js
+          test -s dist-electron/mobile/xiaohongshu/memory.bin
           test -s dist-electron/mobile/wechat-game/dotzuki_runner_mobile.wasm
           pnpm exec electron-builder --config electron-builder.cjs --publish never ${{ matrix.build_args }}
 
