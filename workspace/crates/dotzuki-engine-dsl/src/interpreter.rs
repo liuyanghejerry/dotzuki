@@ -650,10 +650,10 @@ impl<H: ScriptHost> Interpreter<H> {
                 .join("\n")
         };
         let lang = self.host.lang().to_string();
-        let rendered = body(&lang);
+        let rendered = self.interpolate(&body(&lang));
         Ok(match name_str {
             Some(n) if n.is_empty() => rendered,
-            Some(n) => format!("{}: {}", n, rendered),
+            Some(n) => format!("{}: {}", self.interpolate(&n), rendered),
             None => {
                 let rendered_name = match self.eval(name)? {
                     Eval::Value(v) => v,
@@ -670,7 +670,7 @@ impl<H: ScriptHost> Interpreter<H> {
     }
 
     fn localized_text(&mut self, text: &LocalizedText) -> String {
-        match text {
+        let raw = match text {
             LocalizedText::Plain(s) => s.clone(),
             LocalizedText::Localized(pairs) => {
                 let lang = self.host.lang().to_string();
@@ -680,7 +680,48 @@ impl<H: ScriptHost> Interpreter<H> {
                     .map(|(_, s)| s.clone())
                     .unwrap_or_else(|| text.default_text().to_string())
             }
+        };
+        self.interpolate(&raw)
+    }
+
+    /// Replace `{var}` placeholders with live variable values from `self.vars`.
+    /// Unknown `{names}` are left intact; `{{` and `}}` escape literal braces.
+    fn interpolate(&self, text: &str) -> String {
+        if !text.contains('{') && !text.contains('}') {
+            return text.to_string();
         }
+        let bytes = text.as_bytes();
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'{' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                    out.push('{');
+                    i += 2;
+                    continue;
+                }
+                if let Some(rel_end) = text[i + 1..].find('}') {
+                    let key = &text[i + 1..i + 1 + rel_end];
+                    if !key.is_empty()
+                        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    {
+                        if let Some(val) = self.lookup(key) {
+                            out.push_str(&val.to_text());
+                            i += rel_end + 2;
+                            continue;
+                        }
+                    }
+                }
+            } else if bytes[i] == b'}' && i + 1 < bytes.len() && bytes[i + 1] == b'}' {
+                out.push('}');
+                i += 2;
+                continue;
+            }
+            let ch = text[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        out
     }
 
     /// Single-pass expression evaluation. Async command calls surface as

@@ -1,7 +1,7 @@
 # dotzuki 引擎 — 文档索引
 
 > 本文是 `index.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+>（源文档 commit 80f41c722e5dc9837a55aaad7632d6a00147bf08）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 本目录是 **dotzuki 开发者文档的入口**。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -52,6 +52,7 @@
 | [发布与升级游戏](./how-to/publishing.zh-CN.md) | 项目交付、无头模式冒烟测试、网页与原生导出、微信小游戏、小红书小工具及引擎升级 |
 | [`how-to/export-android.zh-CN.md`](./how-to/export-android.zh-CN.md) | 构建移动运行时并导出 Android Studio 工程 |
 | [`how-to/export-harmonyos.zh-CN.md`](./how-to/export-harmonyos.zh-CN.md) | 构建移动运行时并导出 DevEco Studio 工程 |
+| [`how-to/export-ios.zh-CN.md`](./how-to/export-ios.zh-CN.md) | 构建移动运行时并导出 iOS Xcode 工程 |
 
 ## 参考
 

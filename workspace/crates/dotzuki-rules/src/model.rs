@@ -398,6 +398,20 @@ pub enum Predicate {
     /// [`RuleBindings::has_status`](crate::RuleBindings::has_status) binding (no new
     /// binding). Pure read; no entropy.
     SourceHasStatus(String),
+    /// True iff the selector's named counter slot is `>= value`.
+    CounterGE {
+        /// Counter key (e.g. `"bide"`, `"stockpile"`, `"sub_hp"`).
+        key: String,
+        /// Minimum inclusive threshold.
+        value: i32,
+    },
+    /// True iff the selector's named counter slot equals `value`.
+    CounterEQ {
+        /// Counter key.
+        key: String,
+        /// Expected exact value.
+        value: i32,
+    },
 }
 
 /// The closed primitive op vocabulary (doc 11 §1.1 + doc 12 §3.1). Each variant
@@ -622,6 +636,35 @@ pub enum Op {
     RemoveStatus {
         /// The selector whose non-volatile status to clear.
         target: Selector,
+    },
+    /// Write a named integer counter slot on `target` (`0` clears the slot).
+    SetCounter {
+        /// The selector whose counter slot to write.
+        target: Selector,
+        /// Counter key.
+        key: String,
+        /// Value to store.
+        value: i32,
+    },
+    /// Add `delta` to a named integer counter slot on `target`.
+    AddCounter {
+        /// The selector whose counter slot to update.
+        target: Selector,
+        /// Counter key.
+        key: String,
+        /// Signed delta to add.
+        delta: i32,
+    },
+    /// Queue a deferred `TryBoost` sub-event for the driver to dispatch through
+    /// the target's veto handlers (Phase 2 nested-veto cascade, e.g. Intimidate
+    /// → Clear Body) without re-entering dispatch from inside a handler.
+    QueueTryBoost {
+        /// The selector whose stat would be boosted/lowered.
+        target: Selector,
+        /// Interned stat name.
+        stat: String,
+        /// Signed stage delta.
+        stages: i8,
     },
 }
 

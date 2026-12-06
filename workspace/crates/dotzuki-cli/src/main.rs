@@ -3,9 +3,11 @@ mod check;
 mod export;
 mod export_android;
 mod export_harmony;
+mod export_ios;
 mod export_native;
 mod export_wechat;
 mod export_xiaohongshu;
+mod midi;
 mod player;
 mod run;
 mod runner_pkg;
@@ -77,6 +79,9 @@ enum Commands {
         /// Export an offline Xiaohongshu Mini Tool ZIP
         #[arg(long, group = "target")]
         xiaohongshu: bool,
+        /// Export an iOS Xcode / XcodeGen project (Swift + Metal)
+        #[arg(long, group = "target")]
+        ios: bool,
         /// Prebuilt JavaScript player directory for a Xiaohongshu Mini Tool
         #[arg(long, requires = "xiaohongshu")]
         xiaohongshu_runtime: Option<PathBuf>,
@@ -108,10 +113,10 @@ enum Commands {
         /// Storage key for the web, WeChat, or Xiaohongshu player
         /// (default: dotzuki-save:<title>) — hosts embedding the export pin
         /// their own key to keep existing players' saves valid
-        #[arg(long, conflicts_with_all = ["native", "android", "harmony"])]
+        #[arg(long, conflicts_with_all = ["native", "android", "harmony", "ios"])]
         save_key: Option<String>,
         /// Player language (web defaults to en, WeChat and Xiaohongshu use the client language)
-        #[arg(long, value_parser = ["en", "zh"], conflicts_with_all = ["native", "android", "harmony"])]
+        #[arg(long, value_parser = ["en", "zh"], conflicts_with_all = ["native", "android", "harmony", "ios"])]
         lang: Option<String>,
         /// Export even when DSL validation reports diagnostics
         #[arg(long)]
@@ -153,6 +158,20 @@ enum Commands {
         #[arg(long)]
         save: bool,
     },
+    /// Convert a Standard MIDI (.mid) file into a dotzuki GB-APU TrackDef JSON
+    ImportMidi {
+        /// Path to the source .mid file
+        input: PathBuf,
+        /// Output JSON path (default: <input>.json)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Track id used by playMusic/playSound (default: file stem)
+        #[arg(long)]
+        id: Option<String>,
+        /// Human-readable track display name (default: file stem)
+        #[arg(long)]
+        name: Option<String>,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -183,6 +202,7 @@ fn main() -> anyhow::Result<()> {
             xiaohongshu,
             xiaohongshu_runtime,
             appid,
+            ios,
             out,
             runner_pkg,
             rebuild_runner,
@@ -213,6 +233,13 @@ fn main() -> anyhow::Result<()> {
                 })?;
             } else if harmony {
                 export_harmony::run(&export_harmony::HarmonyExportArgs {
+                    dir,
+                    out,
+                    mobile_lib,
+                    force,
+                })?;
+            } else if ios {
+                export_ios::run(&export_ios::IosExportArgs {
                     dir,
                     out,
                     mobile_lib,
@@ -262,6 +289,19 @@ fn main() -> anyhow::Result<()> {
             save_file,
             save,
         })?,
+        Commands::ImportMidi {
+            input,
+            out,
+            id,
+            name,
+        } => {
+            midi::run(&midi::MidiImportArgs {
+                input,
+                out,
+                id,
+                name,
+            })?;
+        }
     }
     Ok(())
 }

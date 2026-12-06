@@ -249,6 +249,7 @@ impl Battle {
                 status: c.status.clone(),
                 level: c.level,
                 exp: c.exp,
+                equipment: c.equipment.clone(),
             })
             .collect()
     }
@@ -270,6 +271,7 @@ impl Battle {
             Phase::Skills => self.skill_items(),
             Phase::Party | Phase::ForcedSwitch => self.party_items(),
             Phase::Items => self.item_items(),
+            Phase::ItemTarget { .. } => self.revive_target_items(),
             Phase::Narrate { .. } => Vec::new(),
         }
     }
@@ -335,6 +337,27 @@ impl Battle {
                 format!("{} ×{count}", item.name)
             })
             .collect()
+    }
+
+    /// The target-list labels for a battle revive item (fainted allies are
+    /// selectable; living allies are marked `×`).
+    fn revive_target_items(&self) -> Vec<String> {
+        self.party
+            .iter()
+            .map(|c| {
+                let label = format!("{} {}/{}", c.name, c.hp, c.max_hp);
+                if c.hp > 0 {
+                    format!("× {label}")
+                } else {
+                    label
+                }
+            })
+            .collect()
+    }
+
+    /// The first fainted party index a revive item may target.
+    fn first_fainted(&self) -> usize {
+        self.party.iter().position(|c| c.hp == 0).unwrap_or(0)
     }
 
     /// Indexes into `items` of the items with a positive inventory count.
@@ -434,14 +457,57 @@ impl Battle {
                     self.cursor = 0;
                     return;
                 }
-                let n = self.usable_items().len();
+                let usable = self.usable_items();
+                let n = usable.len();
                 self.move_cursor(input, n);
                 if input.is_just_pressed(GbButton::A) && n > 0 {
                     let pick = self.cursor;
+                    let item_idx = usable[pick];
+                    if self.items[item_idx].revive {
+                        if self.party.iter().any(|c| c.hp == 0) {
+                            self.cursor = self.first_fainted();
+                            self.phase = Phase::ItemTarget { item_idx };
+                        } else {
+                            let line = if self.lang == "zh" {
+                                "没有任何效果。".to_string()
+                            } else {
+                                "It won't have any effect.".to_string()
+                            };
+                            let mut lines = VecDeque::new();
+                            narrate(&mut self.log, &mut lines, line);
+                            self.phase = Phase::Narrate {
+                                lines,
+                                after: After::Menu,
+                            };
+                        }
+                        return;
+                    }
                     self.execute_item_round(pick);
                     return;
                 }
                 self.phase = Phase::Items;
+            }
+            Phase::ItemTarget { item_idx } => {
+                if input.is_just_pressed(GbButton::B) {
+                    self.phase = Phase::Items;
+                    self.cursor = 0;
+                    return;
+                }
+                let n = self.party.len();
+                self.move_cursor(input, n);
+                if input.is_just_pressed(GbButton::A)
+                    && self.party.get(self.cursor).is_some_and(|c| c.hp == 0)
+                {
+                    let target = self.cursor;
+                    let item = self.items[item_idx].clone();
+                    self.play_round(
+                        FirstMover::Player,
+                        Some(RoundAction::TargetedItem(item, target)),
+                        Some(RoundAction::EnemyChoice),
+                    );
+                    return;
+                }
+                self.phase = Phase::ItemTarget { item_idx };
             }
             Phase::ForcedSwitch => {
                 let n = self.party.len();
@@ -501,7 +567,11 @@ impl Battle {
             Some(RoundAction::Skill(
                 self.player().skills[player_pick].clone(),
             )),
-            Some(RoundAction::Skill(ai_pick(&self.enemy))),
+            Some(RoundAction::Skill(ai_pick(
+                &self.enemy,
+                self.player(),
+                &self.chart,
+            ))),
         );
     }
 
@@ -539,7 +609,8 @@ impl Battle {
             match (phase, action) {
                 (TurnPhase::Action, RoundAction::Skill(skill)) => self.perform(side, skill, lines),
                 (TurnPhase::Action, RoundAction::EnemyChoice) => {
-                    self.perform(side, &ai_pick(&self.enemy), lines)
+                    let pick = ai_pick(&self.enemy, self.player(), &self.chart);
+                    self.perform(side, &pick, lines)
                 }
                 (TurnPhase::Residual, RoundAction::Skill(_) | RoundAction::EnemyChoice) => {
                     self.residual(side, last_existing_effect, lines)
@@ -551,7 +622,12 @@ impl Battle {
                     }
                     self.switch_to(*idx, lines);
                 }
-                (TurnPhase::Action, RoundAction::Item(item)) => self.use_item(item, lines),
+                (TurnPhase::Action, RoundAction::Item(item)) => {
+                    self.use_item_on(self.active, item, lines)
+                }
+                (TurnPhase::Action, RoundAction::TargetedItem(item, idx)) => {
+                    self.use_item_on(*idx, item, lines)
+                }
                 (TurnPhase::Action, RoundAction::Run) => {
                     let (line, after) = if self.trainer {
                         (run_blocked_line(&self.lang), After::Menu)
@@ -710,23 +786,121 @@ impl Battle {
         );
     }
 
-    fn use_item(&mut self, item: &BattleItem, lines: &mut VecDeque<String>) {
-        let before = self.player().hp;
-        let healed = before.saturating_add(item.heal).min(self.player().max_hp);
-        self.party[self.active].hp = healed;
+    /// Override the active enemy's level (`startWildBattle(species, level)`),
+    /// recomputing grown stats when a `levels` block is configured and syncing
+    /// the RON opponent mirror.
+    pub fn override_enemy_level(&mut self, level: u8) {
+        if level == 0 {
+            return;
+        }
+        self.enemy.level = level;
+        if let Some(levels) = &self.levels {
+            self.enemy.recompute_stats(levels);
+            self.enemy.hp = self.enemy.max_hp;
+            self.enemy.mp = self.enemy.max_mp;
+        }
+        if let Some(hooks) = &mut self.hooks {
+            hooks.state.opponent_battlers[0] = hooks::mirror_of(
+                &self.enemy,
+                &hooks.rules.compiled().stats,
+                &hooks.rules.status_names,
+                hooks.rules.has_resource,
+            );
+        }
+    }
+
+    fn use_item_on(&mut self, target_idx: usize, item: &BattleItem, lines: &mut VecDeque<String>) {
         if let Some(count) = self.inventory.get_mut(&item.id) {
             *count = count.saturating_sub(1);
             if *count == 0 {
                 self.inventory.remove(&item.id);
             }
         }
-        let name = self.player().name.clone();
-        narrate(&mut self.log, lines, format!("{name} used {}!", item.name));
+        let user_name = self.player().name.clone();
         narrate(
             &mut self.log,
             lines,
-            format!("{name} recovered {} HP!", healed - before),
+            format!("{user_name} used {}!", item.name),
         );
+
+        let Some(target) = self.party.get_mut(target_idx) else {
+            return;
+        };
+        let target_name = target.name.clone();
+
+        if item.revive {
+            if target.hp == 0 {
+                let hp = if item.revive_hp > 0 {
+                    item.revive_hp.min(target.max_hp)
+                } else {
+                    (target.max_hp / 2).max(1)
+                };
+                target.hp = hp;
+                target.status = None;
+                let line = if self.lang == "zh" {
+                    format!("{target_name} 复苏了（{hp} HP）！")
+                } else {
+                    format!("{target_name} was revived ({hp} HP)!")
+                };
+                narrate(&mut self.log, lines, line);
+            } else {
+                let line = if self.lang == "zh" {
+                    "没有任何效果。".to_string()
+                } else {
+                    "It won't have any effect.".to_string()
+                };
+                narrate(&mut self.log, lines, line);
+            }
+        } else {
+            let mut any_effect = false;
+            if item.heal > 0 {
+                let before = target.hp;
+                let healed = before.saturating_add(item.heal).min(target.max_hp);
+                target.hp = healed;
+                narrate(
+                    &mut self.log,
+                    lines,
+                    format!("{target_name} recovered {} HP!", healed - before),
+                );
+                any_effect = true;
+            }
+            if item.heal_mp > 0 {
+                let before_mp = target.mp;
+                let healed_mp = before_mp.saturating_add(item.heal_mp).min(target.max_mp);
+                target.mp = healed_mp;
+                let line = if self.lang == "zh" {
+                    format!("{target_name} 恢复了 {} 点 MP！", healed_mp - before_mp)
+                } else {
+                    format!("{target_name} recovered {} MP!", healed_mp - before_mp)
+                };
+                narrate(&mut self.log, lines, line);
+                any_effect = true;
+            }
+            if let Some(cure) = &item.cure_status {
+                if cure.matches(target.status.as_deref()) {
+                    let cured = target.status.take().unwrap_or_default();
+                    let line = if self.lang == "zh" {
+                        format!("{target_name} 的 {cured} 状态解除了！")
+                    } else {
+                        format!("{target_name} was cured of {cured}!")
+                    };
+                    narrate(&mut self.log, lines, line);
+                    any_effect = true;
+                }
+            }
+            if !any_effect {
+                let line = if self.lang == "zh" {
+                    "没有任何效果。".to_string()
+                } else {
+                    "It won't have any effect.".to_string()
+                };
+                narrate(&mut self.log, lines, line);
+            }
+        }
+
+        if target_idx == self.active {
+            self.sync_to_mirrors();
+        }
     }
 
     /// A forced replacement after a faint (a free action): the new member
@@ -1380,6 +1554,7 @@ impl Battle {
             Phase::Skills => "Choose a skill!",
             Phase::Party => "Switch to whom?",
             Phase::Items => "Use which item?",
+            Phase::ItemTarget { .. } => "Use on whom?",
             Phase::ForcedSwitch => "Choose your next fighter!",
             Phase::Narrate { lines, .. } => {
                 if let Some(line) = lines.front() {

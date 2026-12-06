@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 description = "Generic JRPG UI widget library — dialog, yes/no, flex menu widgets using the Painter trait"
 
 [features]

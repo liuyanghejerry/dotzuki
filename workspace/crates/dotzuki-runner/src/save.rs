@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,91 @@ pub const SAVE_VERSION: u32 = 3;
 
 /// Default save file name in the project directory.
 pub const DEFAULT_SAVE_FILE: &str = ".dotzuki-save.json";
+
+/// Number of built-in save slots exposed in the Start menu.
+pub const SAVE_SLOTS: usize = 3;
+
+/// Persistent cross-scene variable stored in [`GameSave::vars`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SaveVar {
+    /// Numeric variable (counters, affection, quest stages).
+    Number(f64),
+    /// String variable (player name, chosen faction, notes).
+    Text(String),
+}
+
+impl SaveVar {
+    /// Return the numeric value if this variable is a number.
+    pub fn as_number(&self) -> Option<f64> {
+        match self {
+            Self::Number(n) => Some(*n),
+            Self::Text(_) => None,
+        }
+    }
+
+    /// Return the string value if this variable is text.
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(s) => Some(s),
+            Self::Number(_) => None,
+        }
+    }
+}
+
+/// Summary metadata for one save slot, used by the Start menu slot picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveSlotMeta {
+    /// 0-based slot index (`0..SAVE_SLOTS`).
+    pub slot: usize,
+    /// Whether this slot currently holds a valid save.
+    pub occupied: bool,
+    /// Map id recorded in the save, if any.
+    pub map: Option<String>,
+    /// Total play time in seconds.
+    pub play_time_secs: u32,
+    /// Lead party member level, if a party was saved.
+    pub lead_level: Option<u8>,
+    /// Number of party members in the save.
+    pub party_size: usize,
+}
+
+/// Format elapsed seconds as `MM:SS` (or `H:MM:SS` once >= 1 hour).
+pub fn format_play_time(secs: u32) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+/// Resolve the file path for save slot `slot` (`0` = `base` verbatim for
+/// backwards compatibility; `1` = `<stem>.slot2.<ext>`, etc.).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn slot_path(base: &Path, slot: usize) -> PathBuf {
+    if slot == 0 {
+        return base.to_path_buf();
+    }
+    let slot_num = slot + 1;
+    let parent = base.parent().unwrap_or_else(|| Path::new(""));
+    let file_name = base
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(DEFAULT_SAVE_FILE);
+    let name = if let Some((stem, ext)) = file_name.rsplit_once('.') {
+        if stem.is_empty() {
+            format!("{file_name}.slot{slot_num}")
+        } else {
+            format!("{stem}.slot{slot_num}.{ext}")
+        }
+    } else {
+        format!("{file_name}.slot{slot_num}")
+    };
+    parent.join(name)
+}
 
 /// Saved player state (tile coordinates + facing + elevation level).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,6 +163,9 @@ pub struct PartyMemberSave {
     /// EXP progress toward the next level; absent ⇒ 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub exp: u32,
+    /// Equipped item ids by slot (`slot` → `item_id`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub equipment: HashMap<String, String>,
 }
 
 fn default_level() -> u8 {
@@ -128,6 +216,27 @@ pub struct GameSave {
     /// (or its default) applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub money: Option<u32>,
+    /// Ordered active party member ids when customized via `party.starting`,
+    /// `joinParty`, `giveMonster`, or `leaveParty`.
+    #[serde(
+        default,
+        rename = "partyRoster",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub party_roster: Option<Vec<String>>,
+    /// Persistent map-object visibility overrides (`true` = shown, `false` = hidden).
+    #[serde(
+        default,
+        rename = "objectStates",
+        skip_serializing_if = "HashMap::is_empty"
+    )]
+    pub object_states: HashMap<String, bool>,
+    /// Persistent typed cross-scene variables (`Number` or `Text`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub vars: HashMap<String, SaveVar>,
+    /// Total play time in seconds at save time.
+    #[serde(default, rename = "playTimeSecs", skip_serializing_if = "is_zero")]
+    pub play_time_secs: u32,
 }
 
 impl GameSave {
@@ -186,6 +295,55 @@ impl GameSave {
         }
     }
 
+    /// Extract lightweight slot preview metadata from an optional [`GameSave`].
+    pub fn slot_meta(slot: usize, save: Option<&Self>) -> SaveSlotMeta {
+        match save {
+            Some(s) => {
+                let lead_level = s
+                    .party
+                    .as_ref()
+                    .and_then(|p| p.first())
+                    .map(|m| m.level.max(1));
+                let party_size = s
+                    .party_roster
+                    .as_ref()
+                    .map_or_else(|| s.party.as_ref().map_or(0, Vec::len), Vec::len);
+                SaveSlotMeta {
+                    slot,
+                    occupied: true,
+                    map: s.map.clone(),
+                    play_time_secs: s.play_time_secs,
+                    lead_level,
+                    party_size,
+                }
+            }
+            None => SaveSlotMeta {
+                slot,
+                occupied: false,
+                map: None,
+                play_time_secs: 0,
+                lead_level: None,
+                party_size: 0,
+            },
+        }
+    }
+
+    /// Read and validate save slot `slot` relative to `base`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_slot(base: &Path, slot: usize) -> Option<Self> {
+        Self::load(&slot_path(base, slot))
+    }
+
+    /// Write this save to slot `slot` relative to `base`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the temp file can't be written or renamed into place.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_slot(&self, base: &Path, slot: usize) -> Result<()> {
+        self.write(&slot_path(base, slot))
+    }
+
     /// Write the save as pretty JSON, via a temp file + rename so a crash
     /// mid-write can't leave a truncated save behind.
     ///
@@ -236,6 +394,10 @@ mod tests {
             party: None,
             inventory: None,
             money: None,
+            party_roster: None,
+            object_states: HashMap::new(),
+            vars: HashMap::new(),
+            play_time_secs: 0,
             heal_point: None,
         }
     }
@@ -252,6 +414,7 @@ mod tests {
                 status: Some("poison".to_string()),
                 level: 1,
                 exp: 0,
+                equipment: HashMap::new(),
             },
             PartyMemberSave {
                 id: "bryn".to_string(),
@@ -260,6 +423,7 @@ mod tests {
                 status: None,
                 level: 1,
                 exp: 0,
+                equipment: HashMap::new(),
             },
         ]);
         save.inventory = Some(HashMap::from([("potion".to_string(), 2)]));
@@ -355,6 +519,7 @@ mod tests {
             status: None,
             level: 2,
             exp: 3,
+            equipment: HashMap::new(),
         }]);
         save.write(&path).expect("write");
         let loaded = GameSave::load(&path).expect("save loads");

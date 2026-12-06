@@ -1,19 +1,36 @@
+//! Classic JRPG screen widgets built on [`crate::Painter`].
+
+/// Overworld inventory bag screen widget.
 pub mod bag;
+/// In-battle item selection bag widget.
 pub mod battle_bag;
+/// In-battle root action menu (Fight / Party / Bag / Run).
 pub mod battle_main;
+/// In-battle move/skill selection menu widget.
 pub mod battle_move;
+/// In-battle party switch screen widget.
 pub mod battle_party;
+/// In-battle narration text box widget.
 pub mod battle_text;
+/// Monster/bestiary encyclopedia list and detail widget.
 pub mod dex;
 mod dialog;
 mod flex_menu;
+/// Title / Start-menu vertical list widget.
 pub mod main_menu_or_start;
+/// Shop (buy / sell / quantity / confirmation) widgets.
 pub mod mart;
+/// Character naming keyboard grid widget.
 pub mod naming_screen;
+/// Settings / options menu widget.
 pub mod options_menu;
+/// Overworld party status list widget.
 pub mod party_list;
+/// Intro speech and preset-name choice widget.
 pub mod prof_speech;
+/// Save-file slot summary and confirmation widget.
 pub mod save_menu;
+/// Character stats and move-summary screen widget.
 pub mod stats_screen;
 mod yes_no;
 

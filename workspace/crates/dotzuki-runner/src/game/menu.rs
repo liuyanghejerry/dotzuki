@@ -54,16 +54,27 @@ use super::{
     draw_textbox, find_spawn, paginate, parse_facing, Mode, RunnerGame, SCREEN_H, SCREEN_W,
 };
 use crate::battle::{
-    draw_panel, exp_to_next, get_num, get_str, growth_stat, text, PartyMemberState,
+    apply_stat_bonus, draw_panel, exp_to_next, get_num, get_str, growth_stat, parse_cure_target,
+    parse_equip_item, parse_revive, text, CureTarget, EquipBonuses, PartyMemberState,
     BASIC_ATTACK_NAME,
 };
-use crate::manifest::{DEFAULT_CURRENCY, DEFAULT_SKILLS_FIELD};
+use crate::manifest::{
+    DEFAULT_CURE_FIELD, DEFAULT_CURRENCY, DEFAULT_EQUIP_EFFECT_FIELD, DEFAULT_EQUIP_SLOTS,
+    DEFAULT_EQUIP_SLOT_FIELD, DEFAULT_MP_FIELD, DEFAULT_REVIVE_FIELD, DEFAULT_SKILLS_FIELD,
+};
 use crate::project::LoadedProject;
 
 /// Blackout frames before the whiteout message shows.
 const WHITEOUT_BLACKOUT_FRAMES: u32 = 30;
 
 // ── mode payloads ─────────────────────────────────────────────────────────────
+
+/// Whether the save-slot picker is saving or loading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveSlotMode {
+    Save,
+    Load,
+}
 
 /// Which Start-menu view is showing.
 pub enum MenuView {
@@ -75,6 +86,10 @@ pub enum MenuView {
     Bag,
     /// Picking the party member a bag item is used on.
     BagTarget { item: String },
+    /// Picking one of the 3 save slots (Left/Right toggles Save/Load).
+    SaveSlots { mode: SaveSlotMode },
+    /// Viewing and unequipping one party member's equipment slots.
+    Equip { member_idx: usize },
     /// A one-line message ("Game saved.", "It won't have any effect.", …);
     /// any button dismisses back to `back`.
     Note { text: String, back: NoteBack },
@@ -85,6 +100,7 @@ pub enum MenuView {
 pub enum NoteBack {
     Root,
     Bag,
+    SaveSlots(SaveSlotMode),
 }
 
 /// Live Start-menu state.
@@ -163,8 +179,12 @@ struct Labels {
     party: &'static str,
     bag: &'static str,
     save: &'static str,
+    load: &'static str,
     close: &'static str,
     saved: &'static str,
+    empty_slot: &'static str,
+    save_slot_prompt: &'static str,
+    load_slot_prompt: &'static str,
     no_effect: &'static str,
     empty: &'static str,
     no_party: &'static str,
@@ -187,8 +207,12 @@ const LABELS_EN: Labels = Labels {
     party: "Party",
     bag: "Bag",
     save: "Save",
+    load: "Load",
     close: "Close",
     saved: "Game saved.",
+    empty_slot: "That slot is empty.",
+    save_slot_prompt: "Save slot (L/R: Load)",
+    load_slot_prompt: "Load slot (L/R: Save)",
     no_effect: "It won't have any effect.",
     empty: "(empty)",
     no_party: "No party members.",
@@ -211,8 +235,12 @@ const LABELS_ZH: Labels = Labels {
     party: "队伍",
     bag: "背包",
     save: "存档",
+    load: "读档",
     close: "关闭",
     saved: "已保存。",
+    empty_slot: "该槽位为空。",
+    save_slot_prompt: "选择存档位（左右切换读档）",
+    load_slot_prompt: "选择读档位（左右切换存档）",
     no_effect: "没有任何效果。",
     empty: "（空）",
     no_party: "还没有伙伴。",
@@ -248,6 +276,33 @@ fn recovered_line(lang: &str, name: &str, n: u32) -> String {
     }
 }
 
+/// "<name> recovered <n> MP!"
+fn recovered_mp_line(lang: &str, name: &str, n: u32) -> String {
+    if lang == "zh" {
+        format!("{name} 恢复了 {n} 点 MP！")
+    } else {
+        format!("{name} recovered {n} MP!")
+    }
+}
+
+/// "<name> was revived!"
+fn revived_line(lang: &str, name: &str, hp: u32) -> String {
+    if lang == "zh" {
+        format!("{name} 复苏了（{hp} HP）！")
+    } else {
+        format!("{name} was revived ({hp} HP)!")
+    }
+}
+
+/// "<name> was cured of <status>!"
+fn cured_line(lang: &str, name: &str, status: &str) -> String {
+    if lang == "zh" {
+        format!("{name} 的 {status} 状态解除了！")
+    } else {
+        format!("{name} was cured of {status}!")
+    }
+}
+
 /// "Bought a <name>!" shop note.
 fn bought_line(lang: &str, name: &str) -> String {
     if lang == "zh" {
@@ -277,14 +332,49 @@ fn collapsed_line(lang: &str, name: &str) -> String {
 
 // ── record-derived info (items / party) ───────────────────────────────────────
 
-/// The menu/shop view of one item record: display name, heal amount
-/// (usability gate) and price. Without a `battle.items` block every item is
-/// an unusable, priceless id.
+/// The menu/shop view of one item record: display name, recovery/revive/cure
+/// fields, and price. Without a `battle.items` block every item is an unusable,
+/// priceless id.
 #[derive(Debug, Clone)]
 pub struct ItemInfo {
     pub name: String,
     pub heal: u32,
+    pub heal_mp: u32,
+    pub revive: bool,
+    pub revive_hp: u32,
+    pub cure_status: Option<CureTarget>,
+    pub equip_slot: Option<String>,
+    pub equip_bonuses: EquipBonuses,
     pub price: u32,
+}
+
+impl ItemInfo {
+    /// Whether this item has at least one usable effect in the Bag.
+    pub fn is_usable(&self) -> bool {
+        self.heal > 0 || self.heal_mp > 0 || self.revive || self.cure_status.is_some()
+    }
+
+    /// Whether this item can be equipped into an equipment slot.
+    pub fn is_equippable(&self) -> bool {
+        self.equip_slot.is_some()
+    }
+
+    /// Whether applying this item to `member` would change any state.
+    pub fn can_apply_to(&self, member: &MemberInfo) -> bool {
+        if self.revive {
+            return member.hp == 0;
+        }
+        if member.hp == 0 {
+            return false;
+        }
+        let can_hp = self.heal > 0 && member.hp < member.max_hp;
+        let can_mp = self.heal_mp > 0 && member.mp < member.max_mp;
+        let can_cure = self
+            .cure_status
+            .as_ref()
+            .is_some_and(|c| c.matches(member.status.as_deref()));
+        can_hp || can_mp || can_cure
+    }
 }
 
 /// Resolve an item id against the manifest's `battle.items` table.
@@ -292,6 +382,12 @@ pub fn item_info(project: &LoadedProject, id: &str) -> ItemInfo {
     let fallback = || ItemInfo {
         name: id.to_string(),
         heal: 0,
+        heal_mp: 0,
+        revive: false,
+        revive_hp: 0,
+        cure_status: None,
+        equip_slot: None,
+        equip_bonuses: EquipBonuses::default(),
         price: 0,
     };
     let Some(items) = project
@@ -305,12 +401,44 @@ pub fn item_info(project: &LoadedProject, id: &str) -> ItemInfo {
     let Some(dir) = project.table_dir_rel(&items.table) else {
         return fallback();
     };
+    let mp_field = items.mp_field.as_deref().unwrap_or(DEFAULT_MP_FIELD);
+    let revive_field = items
+        .revive_field
+        .as_deref()
+        .unwrap_or(DEFAULT_REVIVE_FIELD);
+    let cure_field = items.cure_field.as_deref().unwrap_or(DEFAULT_CURE_FIELD);
+    let equip_cfg = project
+        .manifest()
+        .battle
+        .as_ref()
+        .and_then(|b| b.equipment.as_ref());
+    let slot_field = equip_cfg
+        .map(|e| e.slot_field.as_str())
+        .unwrap_or(DEFAULT_EQUIP_SLOT_FIELD);
+    let effect_field = equip_cfg
+        .map(|e| e.effect_field.as_str())
+        .unwrap_or(DEFAULT_EQUIP_EFFECT_FIELD);
     match project.records.read(&dir, id) {
-        Ok(rec) => ItemInfo {
-            name: get_str(&rec, "name").unwrap_or(id).to_string(),
-            heal: get_num(&rec, &items.heal_field).unwrap_or(0),
-            price: get_num(&rec, "price").unwrap_or(0),
-        },
+        Ok(rec) => {
+            let heal = get_num(&rec, &items.heal_field).unwrap_or(0);
+            let (revive, revive_hp) = parse_revive(&rec, revive_field, heal);
+            let (equip_slot, equip_bonuses) = match parse_equip_item(&rec, slot_field, effect_field)
+            {
+                Some((slot, bonuses)) => (Some(slot), bonuses),
+                None => (None, EquipBonuses::default()),
+            };
+            ItemInfo {
+                name: get_str(&rec, "name").unwrap_or(id).to_string(),
+                heal,
+                heal_mp: get_num(&rec, mp_field).unwrap_or(0),
+                revive,
+                revive_hp,
+                cure_status: parse_cure_target(&rec, cure_field),
+                equip_slot,
+                equip_bonuses,
+                price: get_num(&rec, "price").unwrap_or(0),
+            }
+        }
         Err(e) => {
             log::warn!("item record '{id}': {e:#}");
             fallback()
@@ -342,6 +470,8 @@ pub struct MemberInfo {
     pub element: Option<String>,
     /// Skill display names (record ids resolved through the skills table).
     pub skills: Vec<String>,
+    /// Currently equipped items (`slot` → `item_id`).
+    pub equipment: std::collections::HashMap<String, String>,
 }
 
 /// The party as the menu displays it: every record of the party table
@@ -350,7 +480,14 @@ pub struct MemberInfo {
 /// the persistent state, else the record's `levelField`, default 1) — and
 /// current HP/MP/status from `state` (full when no battle/save produced one
 /// yet). Empty when the project has no battle section / party table.
-pub fn party_info(project: &LoadedProject, state: Option<&[PartyMemberState]>) -> Vec<MemberInfo> {
+/// Roster-aware party member details: when `roster` is `Some`, lists
+/// only those member ids in that exact order; when `None`, falls back to the
+/// manifest's `battle.party.starting` list or all records of the party table.
+pub fn party_info_with_roster(
+    project: &LoadedProject,
+    state: Option<&[PartyMemberState]>,
+    roster: Option<&[String]>,
+) -> Vec<MemberInfo> {
     let Some(battle) = project.manifest().battle.as_ref() else {
         return Vec::new();
     };
@@ -370,8 +507,16 @@ pub fn party_info(project: &LoadedProject, state: Option<&[PartyMemberState]>) -
         .skills
         .as_ref()
         .and_then(|s| project.table_dir_rel(&s.table));
+    let table_ids;
+    let ids: &[String] = match roster.or(party_ref.starting.as_deref()) {
+        Some(custom) => custom,
+        None => {
+            table_ids = project.records.ids(&dir);
+            &table_ids
+        }
+    };
     let mut out = Vec::new();
-    for id in project.records.ids(&dir).iter() {
+    for id in ids.iter() {
         let Ok(rec) = project.records.read(&dir, id) else {
             continue;
         };
@@ -395,13 +540,33 @@ pub fn party_info(project: &LoadedProject, state: Option<&[PartyMemberState]>) -
             Some(levels) => growth_stat(raw, level, levels.growth),
             None => raw,
         };
-        let max_hp = grown(get_num(&rec, &stats.hp).unwrap_or(1));
-        let max_mp = grown(
-            battle
-                .resource
-                .as_deref()
-                .and_then(|f| get_num(&rec, f))
-                .unwrap_or(0),
+        let equipment = cur.map(|m| m.equipment.clone()).unwrap_or_default();
+        let mut eq_bonuses = EquipBonuses::default();
+        if !equipment.is_empty() {
+            let mut keys: Vec<&String> = equipment.keys().collect();
+            keys.sort();
+            for k in keys {
+                if let Some(item_id) = equipment.get(k) {
+                    let info = item_info(project, item_id);
+                    eq_bonuses.add(&info.equip_bonuses);
+                }
+            }
+        }
+        let max_hp = apply_stat_bonus(
+            grown(get_num(&rec, &stats.hp).unwrap_or(1)),
+            eq_bonuses.hp,
+            1,
+        );
+        let max_mp = apply_stat_bonus(
+            grown(
+                battle
+                    .resource
+                    .as_deref()
+                    .and_then(|f| get_num(&rec, f))
+                    .unwrap_or(0),
+            ),
+            eq_bonuses.mp,
+            0,
         );
         out.push(MemberInfo {
             name: get_str(&rec, "name").unwrap_or(&id).to_string(),
@@ -413,11 +578,24 @@ pub fn party_info(project: &LoadedProject, state: Option<&[PartyMemberState]>) -
             level,
             exp,
             exp_to_next,
-            attack: grown(get_num(&rec, &stats.attack).unwrap_or(1)),
-            defense: grown(get_num(&rec, &stats.defense).unwrap_or(1)),
-            speed: grown(get_num(&rec, &stats.speed).unwrap_or(1)),
+            attack: apply_stat_bonus(
+                grown(get_num(&rec, &stats.attack).unwrap_or(1)),
+                eq_bonuses.attack,
+                1,
+            ),
+            defense: apply_stat_bonus(
+                grown(get_num(&rec, &stats.defense).unwrap_or(1)),
+                eq_bonuses.defense,
+                1,
+            ),
+            speed: apply_stat_bonus(
+                grown(get_num(&rec, &stats.speed).unwrap_or(1)),
+                eq_bonuses.speed,
+                1,
+            ),
             element: get_str(&rec, "element").map(str::to_string),
             skills: skill_names(&rec, &skills_field, &project.records, skills_dir.as_deref()),
+            equipment,
             id: id.clone(),
         });
     }
@@ -479,7 +657,7 @@ impl RunnerGame {
 
     /// Materialize the persistent inventory from the manifest's starting
     /// counts the first time menu/shop code needs it.
-    fn ensure_inventory(&mut self) {
+    pub(crate) fn ensure_inventory(&mut self) {
         if self.inventory.is_none() {
             self.inventory = Some(
                 self.project
@@ -493,30 +671,212 @@ impl RunnerGame {
         }
     }
 
+    /// The active party roster: explicit `party_roster` if customized, else
+    /// `battle.party.starting` from the manifest (`None` ⇒ all party records).
+    pub(crate) fn active_party_roster(&self) -> Option<&[String]> {
+        self.party_roster.as_deref().or_else(|| {
+            self.project
+                .manifest()
+                .battle
+                .as_ref()
+                .and_then(|b| b.party.as_ref())
+                .and_then(|p| p.starting.as_deref())
+        })
+    }
+
+    /// Active party member ids in display/battle order (without parsing record JSON).
+    pub(crate) fn active_party_ids(&self) -> Vec<String> {
+        if let Some(roster) = self.active_party_roster() {
+            return roster.to_vec();
+        }
+        self.project
+            .manifest()
+            .battle
+            .as_ref()
+            .and_then(|b| b.party.as_ref())
+            .and_then(|p| self.project.table_dir_rel(&p.table))
+            .map(|dir| self.project.records.ids(&dir).to_vec())
+            .unwrap_or_default()
+    }
+
     /// Materialize the persistent party state (full HP/MP, no status) the
-    /// first time menu code needs it (e.g. a Bag heal before any battle).
+    /// first time menu/party code needs it (e.g. a Bag heal before any battle).
     /// Level/exp seed from the records (the `levelField`, default 1 / 0).
-    fn ensure_party_state(&mut self) {
-        if self.party_state.is_some() {
-            return;
+    pub(crate) fn ensure_party_state(&mut self) {
+        if self.party_state.is_none() {
+            let members = party_info_with_roster(&self.project, None, self.active_party_roster());
+            if !members.is_empty() {
+                self.party_state = Some(
+                    members
+                        .into_iter()
+                        .map(|m| PartyMemberState {
+                            id: m.id,
+                            hp: m.max_hp,
+                            mp: m.max_mp,
+                            status: None,
+                            level: m.level,
+                            exp: m.exp,
+                            equipment: m.equipment,
+                        })
+                        .collect(),
+                );
+            }
         }
-        let members = party_info(&self.project, None);
-        if members.is_empty() {
-            return;
+    }
+
+    /// Recruit `id` into the active party (at `level_override` when `> 0`),
+    /// returning `true` if newly added to the active roster.
+    pub(crate) fn join_party(&mut self, id: &str, level_override: u8) -> bool {
+        let (stats, levels, resource, rec) = {
+            let Some(battle) = self.project.manifest().battle.as_ref() else {
+                return false;
+            };
+            let Some(party_ref) = battle.party.as_ref() else {
+                return false;
+            };
+            let Some(dir) = self.project.table_dir_rel(&party_ref.table) else {
+                return false;
+            };
+            let Ok(rec) = self.project.records.read(&dir, id) else {
+                log::warn!("joinParty('{id}'): no such record in party table");
+                return false;
+            };
+            (
+                battle.stats.clone().unwrap_or_default(),
+                battle.levels.clone(),
+                battle.resource.clone(),
+                rec,
+            )
+        };
+        self.ensure_party_state();
+        let mut roster = self.active_party_ids();
+        if roster.iter().any(|m| m == id) {
+            return false;
         }
-        self.party_state = Some(
-            members
-                .into_iter()
-                .map(|m| PartyMemberState {
-                    id: m.id,
-                    hp: m.max_hp,
-                    mp: m.max_mp,
-                    status: None,
-                    level: m.level,
-                    exp: m.exp,
-                })
-                .collect(),
+        roster.push(id.to_string());
+        self.party_roster = Some(roster);
+
+        let party = self.party_state.get_or_insert_with(Vec::new);
+        if let Some(existing) = party.iter_mut().find(|m| m.id == id) {
+            if level_override > 0 && levels.is_some() {
+                existing.level = level_override;
+            }
+            return true;
+        }
+        let level = match &levels {
+            Some(levels) => {
+                if level_override > 0 {
+                    level_override
+                } else {
+                    get_num(&rec, &levels.level_field).unwrap_or(1).min(255) as u8
+                }
+            }
+            None => {
+                if level_override > 0 {
+                    level_override
+                } else {
+                    1
+                }
+            }
+        };
+        let grown = |raw: u32| match &levels {
+            Some(levels) => growth_stat(raw, level.max(1), levels.growth),
+            None => raw,
+        };
+        let max_hp = grown(get_num(&rec, &stats.hp).unwrap_or(1));
+        let max_mp = grown(
+            resource
+                .as_deref()
+                .and_then(|f| get_num(&rec, f))
+                .unwrap_or(0),
         );
+        party.push(PartyMemberState {
+            id: id.to_string(),
+            hp: max_hp,
+            mp: max_mp,
+            status: None,
+            level: level.max(1),
+            exp: 0,
+            equipment: std::collections::HashMap::new(),
+        });
+        true
+    }
+
+    /// Remove `id` from the active party roster while preserving its persistent
+    /// state in `party_state` so rejoining retains level/EXP.
+    pub(crate) fn leave_party(&mut self, id: &str) -> bool {
+        self.ensure_party_state();
+        let mut roster = self.active_party_ids();
+        let before = roster.len();
+        roster.retain(|m| m != id);
+        if roster.len() == before {
+            return false;
+        }
+        self.party_roster = Some(roster);
+        true
+    }
+
+    /// Configured equipment slot ids (from `battle.equipment.slots` or defaults).
+    pub(crate) fn equip_slots(&self) -> Vec<String> {
+        self.project
+            .manifest()
+            .battle
+            .as_ref()
+            .and_then(|b| b.equipment.as_ref())
+            .map(|e| e.slots.clone())
+            .unwrap_or_else(|| {
+                DEFAULT_EQUIP_SLOTS
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .collect()
+            })
+    }
+
+    /// Equip `item_id` onto party member `member_id`, decrementing the bag by 1
+    /// and returning any previously equipped item in that slot to the bag.
+    pub fn equip_item(&mut self, member_id: &str, item_id: &str) -> bool {
+        let info = item_info(&self.project, item_id);
+        let Some(slot) = info.equip_slot else {
+            return false;
+        };
+        self.ensure_party_state();
+        self.ensure_inventory();
+        let inv = self
+            .inventory
+            .get_or_insert_with(std::collections::HashMap::new);
+        let count = inv.get(item_id).copied().unwrap_or(0);
+        if count == 0 {
+            return false;
+        }
+        let Some(party) = &mut self.party_state else {
+            return false;
+        };
+        let Some(member) = party.iter_mut().find(|m| m.id == member_id) else {
+            return false;
+        };
+        if count == 1 {
+            inv.remove(item_id);
+        } else {
+            inv.insert(item_id.to_string(), count - 1);
+        }
+        if let Some(prev) = member.equipment.insert(slot, item_id.to_string()) {
+            *inv.entry(prev).or_insert(0) += 1;
+        }
+        true
+    }
+
+    /// Unequip `slot` from `member_id`, returning the removed item id to the bag.
+    pub fn unequip_slot(&mut self, member_id: &str, slot: &str) -> Option<String> {
+        self.ensure_party_state();
+        self.ensure_inventory();
+        let party = self.party_state.as_mut()?;
+        let member = party.iter_mut().find(|m| m.id == member_id)?;
+        let removed = member.equipment.remove(slot)?;
+        let inv = self
+            .inventory
+            .get_or_insert_with(std::collections::HashMap::new);
+        *inv.entry(removed.clone()).or_insert(0) += 1;
+        Some(removed)
     }
 
     /// Inventory entries with a positive count, sorted by item id.
@@ -559,7 +919,12 @@ impl RunnerGame {
                     let cursor = state.cursor;
                     state.cursor = 0;
                     match self.pick_root(cursor) {
-                        Some(view) => view,
+                        Some(view) => {
+                            if matches!(view, MenuView::SaveSlots { .. }) {
+                                state.cursor = self.active_save_slot % crate::save::SAVE_SLOTS;
+                            }
+                            view
+                        }
                         None => {
                             self.mode = Mode::Overworld;
                             return;
@@ -568,11 +933,60 @@ impl RunnerGame {
                 }
             }
             MenuView::Party => {
-                if confirmed || cancelled {
+                if input.is_just_pressed(GbButton::Right) {
+                    let count = self.active_party_ids().len();
+                    if count > 0 {
+                        state.cursor = 0;
+                        MenuView::Equip { member_idx: 0 }
+                    } else {
+                        MenuView::Party
+                    }
+                } else if confirmed || cancelled {
                     state.cursor = 0;
                     MenuView::Root
                 } else {
                     MenuView::Party
+                }
+            }
+            MenuView::Equip { mut member_idx } => {
+                let members = party_info_with_roster(
+                    &self.project,
+                    self.party_state.as_deref(),
+                    self.active_party_roster(),
+                );
+                let slots = self.equip_slots();
+                if cancelled || members.is_empty() || slots.is_empty() {
+                    state.cursor = 0;
+                    MenuView::Party
+                } else {
+                    if input.is_just_pressed(GbButton::Left) {
+                        member_idx = (member_idx + members.len() - 1) % members.len();
+                        state.cursor = 0;
+                    } else if input.is_just_pressed(GbButton::Right) {
+                        member_idx = (member_idx + 1) % members.len();
+                        state.cursor = 0;
+                    }
+                    move_cursor(input, &mut state.cursor, slots.len());
+                    if confirmed {
+                        let m = &members[member_idx % members.len()];
+                        let slot = &slots[state.cursor % slots.len()];
+                        if let Some(removed_id) = self.unequip_slot(&m.id, slot) {
+                            let item_name = item_info(&self.project, &removed_id).name;
+                            let text = if self.lang == "zh" {
+                                format!("{} 卸下了 {}。", m.name, item_name)
+                            } else {
+                                format!("{} unequipped {}.", m.name, item_name)
+                            };
+                            MenuView::Note {
+                                text,
+                                back: NoteBack::Root,
+                            }
+                        } else {
+                            MenuView::Equip { member_idx }
+                        }
+                    } else {
+                        MenuView::Equip { member_idx }
+                    }
                 }
             }
             MenuView::Bag => {
@@ -587,7 +1001,8 @@ impl RunnerGame {
                         move_cursor(input, &mut state.cursor, entries.len());
                         if confirmed {
                             let id = entries[state.cursor % entries.len()].clone();
-                            if item_info(&self.project, &id).heal > 0 {
+                            let info = item_info(&self.project, &id);
+                            if info.is_usable() || info.is_equippable() {
                                 self.ensure_party_state();
                                 state.cursor = 0;
                                 MenuView::BagTarget { item: id }
@@ -607,7 +1022,11 @@ impl RunnerGame {
                 if cancelled {
                     MenuView::Bag
                 } else {
-                    let members = party_info(&self.project, self.party_state.as_deref());
+                    let members = party_info_with_roster(
+                        &self.project,
+                        self.party_state.as_deref(),
+                        self.active_party_roster(),
+                    );
                     if members.is_empty() {
                         MenuView::Bag
                     } else {
@@ -621,12 +1040,57 @@ impl RunnerGame {
                     }
                 }
             }
+            MenuView::SaveSlots { mut mode } => {
+                if cancelled {
+                    state.cursor = 2;
+                    MenuView::Root
+                } else {
+                    if input.is_just_pressed(GbButton::Left)
+                        || input.is_just_pressed(GbButton::Right)
+                    {
+                        mode = match mode {
+                            SaveSlotMode::Save => SaveSlotMode::Load,
+                            SaveSlotMode::Load => SaveSlotMode::Save,
+                        };
+                        self.retained.invalidate();
+                    }
+                    move_cursor(input, &mut state.cursor, crate::save::SAVE_SLOTS);
+                    if confirmed {
+                        let slot = state.cursor % crate::save::SAVE_SLOTS;
+                        match mode {
+                            SaveSlotMode::Save => {
+                                self.save_to_slot(slot);
+                                MenuView::Note {
+                                    text: l.saved.to_string(),
+                                    back: NoteBack::Root,
+                                }
+                            }
+                            SaveSlotMode::Load => {
+                                if self.load_from_slot(slot) {
+                                    self.mode = Mode::Overworld;
+                                    return;
+                                }
+                                MenuView::Note {
+                                    text: l.empty_slot.to_string(),
+                                    back: NoteBack::SaveSlots(mode),
+                                }
+                            }
+                        }
+                    } else {
+                        MenuView::SaveSlots { mode }
+                    }
+                }
+            }
             MenuView::Note { text, back } => {
                 if confirmed || cancelled {
                     state.cursor = 0;
                     match back {
                         NoteBack::Root => MenuView::Root,
                         NoteBack::Bag => MenuView::Bag,
+                        NoteBack::SaveSlots(mode) => {
+                            state.cursor = self.active_save_slot % crate::save::SAVE_SLOTS;
+                            MenuView::SaveSlots { mode }
+                        }
                     }
                 } else {
                     MenuView::Note { text, back }
@@ -638,51 +1102,101 @@ impl RunnerGame {
 
     /// The root-entry pick: `None` = Close.
     fn pick_root(&mut self, cursor: usize) -> Option<MenuView> {
-        let l = labels(&self.lang);
         match cursor {
             0 => Some(MenuView::Party),
             1 => {
                 self.ensure_inventory();
                 Some(MenuView::Bag)
             }
-            2 => {
-                // Saving is always allowed from the menu, even where the
-                // automatic stable-state saves are off.
-                self.write_save_now();
-                Some(MenuView::Note {
-                    text: l.saved.to_string(),
-                    back: NoteBack::Root,
-                })
-            }
+            2 => Some(MenuView::SaveSlots {
+                mode: SaveSlotMode::Save,
+            }),
             _ => None,
         }
     }
 
-    /// Apply a bag item to a party member: heal (capped at max), decrement
-    /// the count. Fainted or full-HP members reject with the classic line.
+    /// Apply a bag item to a party member: HP heal, MP restore, revive, or
+    /// status cure; decrement count when at least one effect applies.
     fn use_bag_item(&mut self, item: &str, member: &MemberInfo) -> MenuView {
         let l = labels(&self.lang);
-        if member.hp == 0 || member.hp >= member.max_hp {
+        let info = item_info(&self.project, item);
+        if info.is_equippable() {
+            if self.equip_item(&member.id, item) {
+                let text = if self.lang == "zh" {
+                    format!("{} 装备了 {}！", member.name, info.name)
+                } else {
+                    format!("{} equipped {}!", member.name, info.name)
+                };
+                return MenuView::Note {
+                    text,
+                    back: NoteBack::Bag,
+                };
+            }
             return MenuView::Note {
                 text: l.no_effect.to_string(),
                 back: NoteBack::Bag,
             };
         }
-        let healed = item_info(&self.project, item)
-            .heal
-            .min(member.max_hp - member.hp);
-        if let Some(party) = &mut self.party_state {
-            if let Some(p) = party.iter_mut().find(|p| p.id == member.id) {
-                p.hp += healed;
+        if !info.can_apply_to(member) {
+            return MenuView::Note {
+                text: l.no_effect.to_string(),
+                back: NoteBack::Bag,
+            };
+        }
+
+        let mut notes = Vec::new();
+        if info.revive {
+            let target_hp = if info.revive_hp > 0 {
+                info.revive_hp.min(member.max_hp)
+            } else {
+                (member.max_hp / 2).max(1)
+            };
+            if let Some(party) = &mut self.party_state {
+                if let Some(p) = party.iter_mut().find(|p| p.id == member.id) {
+                    p.hp = target_hp;
+                    p.status = None;
+                }
+            }
+            notes.push(revived_line(&self.lang, &member.name, target_hp));
+        } else {
+            if info.heal > 0 && member.hp < member.max_hp {
+                let healed = info.heal.min(member.max_hp - member.hp);
+                if let Some(party) = &mut self.party_state {
+                    if let Some(p) = party.iter_mut().find(|p| p.id == member.id) {
+                        p.hp += healed;
+                    }
+                }
+                notes.push(recovered_line(&self.lang, &member.name, healed));
+            }
+            if info.heal_mp > 0 && member.mp < member.max_mp {
+                let healed_mp = info.heal_mp.min(member.max_mp - member.mp);
+                if let Some(party) = &mut self.party_state {
+                    if let Some(p) = party.iter_mut().find(|p| p.id == member.id) {
+                        p.mp += healed_mp;
+                    }
+                }
+                notes.push(recovered_mp_line(&self.lang, &member.name, healed_mp));
+            }
+            if let Some(cure) = &info.cure_status {
+                if cure.matches(member.status.as_deref()) {
+                    let cured_status = member.status.clone().unwrap_or_default();
+                    if let Some(party) = &mut self.party_state {
+                        if let Some(p) = party.iter_mut().find(|p| p.id == member.id) {
+                            p.status = None;
+                        }
+                    }
+                    notes.push(cured_line(&self.lang, &member.name, &cured_status));
+                }
             }
         }
+
         self.ensure_inventory();
         if let Some(inv) = &mut self.inventory {
             let count = inv.entry(item.to_string()).or_insert(0);
             *count = count.saturating_sub(1);
         }
         MenuView::Note {
-            text: recovered_line(&self.lang, &member.name, healed),
+            text: notes.join(" "),
             back: NoteBack::Bag,
         }
     }
@@ -699,7 +1213,11 @@ impl RunnerGame {
             ]
             .to_vec(),
             MenuView::Party => {
-                let members = party_info(&self.project, self.party_state.as_deref());
+                let members = party_info_with_roster(
+                    &self.project,
+                    self.party_state.as_deref(),
+                    self.active_party_roster(),
+                );
                 if members.is_empty() {
                     return vec![l.no_party.to_string()];
                 }
@@ -729,6 +1247,19 @@ impl RunnerGame {
                     if let Some(need) = m.exp_to_next {
                         lines.push(format!("EXP {}/{need}", m.exp));
                     }
+                    if !m.equipment.is_empty() {
+                        let mut slots: Vec<&String> = m.equipment.keys().collect();
+                        slots.sort();
+                        let eq_names: Vec<String> = slots
+                            .into_iter()
+                            .filter_map(|s| {
+                                m.equipment
+                                    .get(s)
+                                    .map(|id| item_info(&self.project, id).name)
+                            })
+                            .collect();
+                        lines.push(format!("EQ: {}", eq_names.join(", ")));
+                    }
                     lines.push(format!("{}: {}", l.skills, m.skills.join(", ")));
                 }
                 lines
@@ -751,16 +1282,55 @@ impl RunnerGame {
                     })
                     .collect()
             }
-            MenuView::BagTarget { .. } => {
-                let members = party_info(&self.project, self.party_state.as_deref());
+            MenuView::BagTarget { item } => {
+                let members = party_info_with_roster(
+                    &self.project,
+                    self.party_state.as_deref(),
+                    self.active_party_roster(),
+                );
                 if members.is_empty() {
                     return vec![l.no_party.to_string()];
+                }
+                let info = item_info(&self.project, item);
+                if info.is_equippable() {
+                    let b = &info.equip_bonuses;
+                    let mut diff = Vec::new();
+                    if b.attack != 0 {
+                        diff.push(format!("ATK{:+}", b.attack));
+                    }
+                    if b.defense != 0 {
+                        diff.push(format!("DEF{:+}", b.defense));
+                    }
+                    if b.speed != 0 {
+                        diff.push(format!("SPD{:+}", b.speed));
+                    }
+                    if b.hp != 0 {
+                        diff.push(format!("HP{:+}", b.hp));
+                    }
+                    if b.mp != 0 {
+                        diff.push(format!("MP{:+}", b.mp));
+                    }
+                    let suffix = if diff.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {}", diff.join(" "))
+                    };
+                    return members
+                        .iter()
+                        .map(|m| format!("{}{}", m.name, suffix))
+                        .collect();
                 }
                 members
                     .iter()
                     .map(|m| {
-                        let row = format!("{} HP {}/{}", m.name, m.hp, m.max_hp);
-                        if m.hp == 0 || m.hp >= m.max_hp {
+                        let mut row = format!("{} HP {}/{}", m.name, m.hp, m.max_hp);
+                        if info.heal_mp > 0 {
+                            row.push_str(&format!(" MP {}/{}", m.mp, m.max_mp));
+                        }
+                        if let Some(status) = &m.status {
+                            row.push_str(&format!(" ({status})"));
+                        }
+                        if !info.can_apply_to(m) {
                             format!("× {row}")
                         } else {
                             row
@@ -768,6 +1338,43 @@ impl RunnerGame {
                     })
                     .collect()
             }
+            MenuView::Equip { member_idx } => {
+                let members = party_info_with_roster(
+                    &self.project,
+                    self.party_state.as_deref(),
+                    self.active_party_roster(),
+                );
+                let Some(m) = members.get(*member_idx % members.len().max(1)) else {
+                    return vec![l.no_party.to_string()];
+                };
+                self.equip_slots()
+                    .into_iter()
+                    .map(|slot| {
+                        let equipped = m
+                            .equipment
+                            .get(&slot)
+                            .map(|id| item_info(&self.project, id).name)
+                            .unwrap_or_else(|| l.empty.to_string());
+                        format!("{slot}: {equipped}")
+                    })
+                    .collect()
+            }
+            MenuView::SaveSlots { .. } => self
+                .save_slots()
+                .into_iter()
+                .map(|meta| {
+                    let n = meta.slot + 1;
+                    if !meta.occupied {
+                        return format!("{n}: {}", l.empty);
+                    }
+                    let map = meta.map.as_deref().unwrap_or("-");
+                    let time = crate::save::format_play_time(meta.play_time_secs);
+                    match meta.lead_level {
+                        Some(lv) => format!("{n}: {map} Lv{lv} {time}"),
+                        None => format!("{n}: {map} {time}"),
+                    }
+                })
+                .collect(),
             MenuView::Note { text, .. } => vec![text.clone()],
         }
     }
@@ -781,8 +1388,12 @@ impl RunnerGame {
     ) -> Option<ListCursor> {
         let l = labels(&self.lang);
         match &state.view {
-            MenuView::Root | MenuView::Bag | MenuView::BagTarget { .. } => {
-                if !matches!(state.view, MenuView::Root) {
+            MenuView::Root
+            | MenuView::Bag
+            | MenuView::BagTarget { .. }
+            | MenuView::Equip { .. }
+            | MenuView::SaveSlots { .. } => {
+                if matches!(state.view, MenuView::Bag | MenuView::BagTarget { .. }) {
                     // Money header above the list (shop parity).
                     text(
                         fb,
@@ -791,9 +1402,18 @@ impl RunnerGame {
                         12,
                         Rgba::rgb(0xF0, 0xF0, 0xF0),
                     );
+                } else if let MenuView::SaveSlots { mode } = state.view {
+                    let header = match mode {
+                        SaveSlotMode::Save => l.save,
+                        SaveSlotMode::Load => l.load,
+                    };
+                    text(fb, header, 16, 12, Rgba::rgb(0xF0, 0xF0, 0xF0));
                 }
                 let rows = self.menu_lines_for(state);
-                let position = if matches!(state.view, MenuView::BagTarget { .. }) {
+                let position = if matches!(
+                    state.view,
+                    MenuView::BagTarget { .. } | MenuView::SaveSlots { .. }
+                ) {
                     Placement::CornerWithPrompt
                 } else {
                     Placement::Corner
@@ -801,6 +1421,12 @@ impl RunnerGame {
                 let cursor = draw_list(fb, &rows, state.cursor, position, retain);
                 if let MenuView::BagTarget { .. } = &state.view {
                     draw_textbox(fb, l.use_on_whom);
+                } else if let MenuView::SaveSlots { mode } = &state.view {
+                    let prompt = match mode {
+                        SaveSlotMode::Save => l.save_slot_prompt,
+                        SaveSlotMode::Load => l.load_slot_prompt,
+                    };
+                    draw_textbox(fb, prompt);
                 }
                 return cursor;
             }
@@ -1028,12 +1654,13 @@ impl RunnerGame {
     /// Open the whiteout: blackout, then the "<Name> collapsed…" line. The
     /// heal + respawn land when the message is dismissed ([`apply_whiteout`]).
     pub(crate) fn start_whiteout(&mut self) {
-        let name = match self.party_state.as_ref().and_then(|p| p.first()) {
-            Some(first) => party_info(&self.project, self.party_state.as_deref())
-                .into_iter()
-                .find(|m| m.id == first.id)
-                .map(|m| m.name)
-                .unwrap_or_else(|| first.id.clone()),
+        let members = party_info_with_roster(
+            &self.project,
+            self.party_state.as_deref(),
+            self.active_party_roster(),
+        );
+        let name = match members.first() {
+            Some(first) => first.name.clone(),
             None if self.lang == "zh" => "你".to_string(),
             None => "You".to_string(),
         };

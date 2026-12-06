@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "Generic runtime that boots a zero-Rust jrpg game project (manifest, DSL, maps)"
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 
 [[bin]]
 name = "dotzuki-player"
@@ -13,7 +14,7 @@ path = "src/bin/dotzuki-player.rs"
 required-features = ["gpu"]
 
 [features]
-default = ["gpu", "watch", "device-audio", "script-boa"]
+default = ["gpu", "watch", "device-audio", "script-boa", "modern-audio"]
 # JavaScript fallback for scenes outside the native DSL interpreter's repertoire.
 script-boa = ["dotzuki-engine-script/script-boa"]
 # Windowed/GPU renderer bits (pixels/winit) — native play; off for WASM.
@@ -21,8 +22,8 @@ gpu = ["dotzuki-renderer/gpu", "dep:dotzuki-app"]
 # notify-based hot reload (`dotzuki run --watch`) — native only.
 watch = ["dep:notify"]
 # Modern file audio (WAV/OGG/FLAC/MP3) for the BGM/SFX scene commands —
-# forwarded to dotzuki-audio's `modern-audio`; off by default so projects
-# that only use TrackDef JSON chiptune stay dependency-light.
+# forwarded to dotzuki-audio's `modern-audio`; enabled by default for zero-Rust
+# play/export, and disabled via `default-features = false` for minimal WASM builds.
 modern-audio = ["dotzuki-audio/modern-audio"]
 # Native desktop audio output. Mobile and WASM hosts disable this feature and
 # pull PCM through `RunnerGame::render_audio` into their platform audio API.

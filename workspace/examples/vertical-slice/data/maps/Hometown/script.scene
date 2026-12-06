@@ -1,0 +1,62 @@
+@import "common.scene"
+
+game_scene Hometown {
+    @storyline("hometown_intro") {
+        @trigger(map = "Hometown", on_enter = true)
+        setVar("questStep", 1)
+        showScene("QuestHud")
+        updateUI("QuestHud", "{\"questTitle\": \"Talk to Guide\"}")
+        showEmotionBubble("player", "!")
+        @speaker("Guide") {
+            @t("Welcome to {townName}, {heroName}!", "欢迎来到{townName}，{heroName}！")
+            @t("Visit me to gear up, recruit Bryn, or challenge the Shrine Boss.", "来找我购买装备、招募布林，或挑战神殿首领。")
+        }
+        hideScene("QuestHud")
+    }
+
+    @storyline("guide_talk") {
+        @trigger(map = "Hometown", npc = "Guide")
+        @speaker("Guide") {
+            @t("How can I help you, {heroName}?", "需要什么帮助，{heroName}？")
+        }
+        @choice {
+            @option(@t("Recruit Bryn", "招募布林")) {
+                @if (inParty("bryn")) {
+                    @speaker("Guide") {
+                        @t("Bryn is already in your party!", "布林已经在你的队伍中了！")
+                    }
+                } @else {
+                    joinParty("bryn", 2)
+                    giveItem("iron_sword", 1)
+                    addVar("questStep", 1)
+                    @speaker("Guide") {
+                        @t("Bryn joined the party and brought an Iron Sword!", "布林加入了队伍，并带来了铁剑！")
+                    }
+                }
+            }
+            @option(@t("Open Shop", "打开商店")) {
+                openShop(["potion", "ether", "antidote", "phoenix_feather", "iron_sword", "oak_shield"])
+            }
+            @option(@t("Shrine Boss Battle", "挑战神殿首领")) {
+                result = startBattle("shrine_boss")
+                @if (result == "win") {
+                    setFlag("CLEARED_SHRINE_BOSS")
+                    addVar("questStep", 1)
+                    @speaker("Guide") {
+                        @t("Victory! {townName} is safe once more.", "胜利！{townName}重归安宁。")
+                    }
+                } @else {
+                    @speaker("Guide") {
+                        @t("Heal up at the inn and try again!", "先回复状态再来挑战吧！")
+                    }
+                }
+            }
+            @option(@t("Rest & Heal", "休息恢复")) {
+                heal()
+                @speaker("Guide") {
+                    @t("All patched up!", "状态已全部恢复！")
+                }
+            }
+        }
+    }
+}

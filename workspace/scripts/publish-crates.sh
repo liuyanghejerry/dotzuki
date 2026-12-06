@@ -158,6 +158,14 @@ for p in meta["packages"]:
         continue
     if p["version"] != version:
         errors.append(f"{p['name']}: package version {p['version']} != workspace version {version}")
+    readme = p.get("readme")
+    if not readme:
+        errors.append(f"{p['name']}: missing `readme` field in Cargo.toml")
+    else:
+        from pathlib import Path
+        readme_path = Path(p["manifest_path"]).parent / readme
+        if not readme_path.is_file():
+            errors.append(f"{p['name']}: declared readme {readme_path} does not exist")
     for dep in p["dependencies"]:
         if not dep["name"].startswith("dotzuki-"):
             continue

@@ -9,7 +9,7 @@ let gold = 500;
 let name = "RED";
 
 export async function storyline_main() {
-  await game.showText("Prof: You have {gold} gold, {name}!");
+  await game.showText(`Prof: You have ${gold} gold, ${name}!`);
 }
 
 //# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJ2ZXJzaW9uIjozLCJmaWxlIjoiVmFycy5qcyIsInNvdXJjZXMiOlsidmFyc190ZXN0LnNjZW5lIl0sIm5hbWVzIjpbXSwibWFwcGluZ3MiOiJBQUFBO0FBQUEsQUFRUSJ9

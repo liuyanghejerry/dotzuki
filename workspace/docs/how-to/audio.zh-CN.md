@@ -1,12 +1,13 @@
 # 音频制作指南
 
-> 本文是 `how-to/audio.md` 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+> 本文是 `how-to/audio.md` 的中文翻译，同步至引擎版本 v0.13.0
+>（源文档 commit c394e0348696837ca05de368b42c80b61c0d6a43）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
-> - **Audience**: game authors
+> - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.1.0
+> - **Last verified**: v0.13.0
 
 声明式 JSON 音轨文件描述四个 GB 硬件通道的音乐与 SFX；22 条命令清单见
 [音频命令参考](../reference/audio-commands.md)。
@@ -99,15 +100,19 @@ data/audio/
 音乐按音轨 id **去重**——用当前正在播放的 id 调用 `playMusic` 不会重启歌曲。渐弱每
 10 个视频帧把主音量降低一档，然后切断音轨。
 
-## 文件音频（WAV / OGG / FLAC / MP3）——可选
+## 文件音频（WAV / OGG / FLAC / MP3）
 
-除了 JSON `TrackDef` 芯片音乐，运行时还可以播放**真实的音频文件**（WAV、OGG-Vorbis、
-FLAC、MP3），通过引擎的现代混音器流式播放，支持音量/声像/淡入淡出、BGM/SFX 混音总
-线以及每总线 DSP（lowpass、混响）。
+除了 JSON `TrackDef` 芯片音乐，运行时还通过引擎的现代混音器流式播放音频文件
+（WAV、OGG-Vorbis、FLAC、MP3），支持音量/声像/淡入淡出、BGM/SFX 混音总线以及
+每总线 DSP（lowpass、混响）。
 
-这是**构建期的可选能力**：运行时必须用 `modern-audio` feature 编译（游戏在
-`dotzuki-runner` / `dotzuki-web` 依赖上启用）。没有该 feature 时，音频文件会被忽略，
-文件音轨命令保持静默空操作——不编译任何代码，也不构建解码器依赖。
+`dotzuki run` 与 `dotzuki export`（`--web`、`--native`、`--android`、
+`--harmony`、`--ios`、`--wechat-game` 与 `--xiaohongshu`）默认开启
+`modern-audio` feature，零 Rust 项目放入音频文件即可直接播放。以
+`default-features = false` 依赖 `dotzuki-runner` 或 `dotzuki-runner-web`
+的自定义 Rust 宿主可手动开启 `modern-audio`（`dotzuki-web` 同样提供
+`modern-audio` feature）；关闭该 feature 时，文件音轨命令保持静默空操作，也不
+会编译解码器依赖。
 
 ### 目录布局
 

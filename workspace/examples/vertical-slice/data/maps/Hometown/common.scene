@@ -1,0 +1,12 @@
+game_scene Common {
+    @variables {
+        heroName = "Aria"
+        townName = "Moonvale"
+    }
+    @storyline("shared_inn") {
+        @speaker("Guide") {
+            @t("Rest up, {heroName}! Your party is fully healed.", "好好休息，{heroName}！队伍已恢复全满。")
+        }
+        heal()
+    }
+}

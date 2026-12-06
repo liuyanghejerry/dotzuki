@@ -1,0 +1,31 @@
+name: __APP_SLUG__
+options:
+  bundleIdPrefix: com.dotzuki
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  __APP_SLUG__:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources/project.pack
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: "__APP_NAME__"
+        PRODUCT_BUNDLE_IDENTIFIER: "__BUNDLE_ID__"
+        SWIFT_OBJC_BRIDGING_HEADER: "Sources/DotzukiBridge.h"
+        HEADER_SEARCH_PATHS:
+          - "$(PROJECT_DIR)/Include"
+        LIBRARY_SEARCH_PATHS:
+          - "$(PROJECT_DIR)/Libs"
+        OTHER_LDFLAGS:
+          - "-ldotzuki_runner_mobile"
+          - "-framework"
+          - "Metal"
+          - "-framework"
+          - "MetalKit"
+          - "-framework"
+          - "AVFoundation"
+        INFOPLIST_FILE: "Sources/Info.plist"

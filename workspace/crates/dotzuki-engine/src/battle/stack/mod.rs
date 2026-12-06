@@ -2052,3 +2052,211 @@ mod effectiveness_fold_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod doubles_multitarget_tests {
+    use super::dispatch::{run_event_checked, CollectedHandler};
+    use super::*;
+    use crate::battle::rng::ScriptedRng as EngineScriptedRng;
+    use crate::battle::stack::ctx::{BattleCtx, EffectProvider, EffectState};
+    use crate::battle::stack::event::{Effect, EffectId, HandlerResult, RelayVar};
+    use crate::battle::{
+        BattleProvider, BattleState, BattlerRef, BattlerState, DamageResult, EffectResult, EnumMap,
+        MoveEffect,
+    };
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum DStat {
+        Hp,
+        Spd,
+    }
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[allow(dead_code)]
+    enum DStatus {
+        None,
+    }
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[allow(dead_code)]
+    enum DType {
+        Normal,
+    }
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct DSpecies;
+    #[derive(Debug, Clone, PartialEq)]
+    struct DMove;
+    #[derive(Clone)]
+    struct DKind;
+
+    struct DProvider;
+    impl BattleProvider for DProvider {
+        type Monster = ();
+        type Move = DMove;
+        type Ability = ();
+        type Status = DStatus;
+        type Stat = DStat;
+        type Species = DSpecies;
+        type Type = DType;
+        type Item = ();
+        fn calculate_damage(
+            &self,
+            _: &Self::Move,
+            _: &BattlerState<Self>,
+            _: &BattlerState<Self>,
+            _: u8,
+            _: bool,
+        ) -> DamageResult {
+            DamageResult {
+                damage: 80,
+                effectiveness: 1.0,
+                is_miss: false,
+            }
+        }
+        fn select_move(&self, b: &BattlerState<Self>, _: &BattleState<Self>) -> Self::Move {
+            b.moves.first().cloned().unwrap()
+        }
+        fn apply_move_effect(
+            &self,
+            _: MoveEffect,
+            _: &mut BattlerState<Self>,
+            _: &mut BattlerState<Self>,
+        ) -> EffectResult {
+            EffectResult::NoEffect
+        }
+        fn create_monster(&self, s: Self::Species, _: u8) -> BattlerState<Self> {
+            BattlerState::new(s, 100, 100, EnumMap::new(), vec![DMove])
+        }
+    }
+
+    impl EffectProvider for DProvider {
+        type EffectStateKind = DKind;
+        fn effect_for_move(&self, _: &Self::Move) -> Option<&'static Effect<Self>> {
+            None
+        }
+        fn effect_for_status(&self, _: &Self::Status) -> Option<&'static Effect<Self>> {
+            None
+        }
+        fn turn_order_rank(&self, _: &BattleState<Self>, _: BattlerRef, _: &DMove) -> (i32, i32) {
+            (0, 0)
+        }
+    }
+
+    fn make_battler(hp: u16, spd: u16) -> BattlerState<DProvider> {
+        let mut stats = EnumMap::new();
+        stats.set(DStat::Hp, hp);
+        stats.set(DStat::Spd, spd);
+        BattlerState::new(DSpecies, hp, hp, stats, vec![DMove])
+    }
+
+    /// Follow Me / Lightning Rod redirect handler: swaps target `(1, 0)` → `(1, 1)`.
+    fn redirect_to_slot_1(
+        _ctx: &mut BattleCtx<'_, DProvider>,
+        _relay: RelayVar,
+        _target: BattlerRef,
+        _source: BattlerRef,
+        _effect: EffectId,
+    ) -> HandlerResult {
+        HandlerResult::Set(RelayVar::Int(1))
+    }
+
+    /// Spread-move AOE handler: scales incoming damage by 3/4 (75%) and applies it.
+    fn aoe_spread_hit(
+        ctx: &mut BattleCtx<'_, DProvider>,
+        relay: RelayVar,
+        target: BattlerRef,
+        _source: BattlerRef,
+        _effect: EffectId,
+    ) -> HandlerResult {
+        let scaled = relay.scale(3, 4);
+        if let RelayVar::Damage(d) = scaled {
+            ctx.battler_mut(target).take_damage(d);
+            // Record execution order in a shared counter on the attacker.
+            let step = ctx
+                .battler_mut(BattlerRef::new(0, 0))
+                .add_counter("order", 1);
+            ctx.battler_mut(target).set_counter("hit_order", step);
+        }
+        HandlerResult::Unchanged
+    }
+
+    #[test]
+    fn doubles_redirect_target_and_aoe_speed_ordered_spread() {
+        let mut state = BattleState::<DProvider>::new(
+            vec![make_battler(100, 90), make_battler(100, 70)],
+            vec![make_battler(100, 60), make_battler(100, 120)],
+        );
+        let e1 = EffectId(1);
+        let mut effects = vec![EffectState {
+            id: e1,
+            kind: DKind,
+            host: BattlerRef::new(1, 1),
+            effect_order: 1,
+        }];
+        let mut rng = EngineScriptedRng::new(vec![0, 1]);
+        let mut mv = MoveContext::default();
+        let mut ctx = BattleCtx {
+            state: &mut state,
+            effects: &mut effects,
+            rng: &mut rng,
+            mv: &mut mv,
+        };
+
+        // 1. fast_exit target redirection: slot 1 redirects single-target hit from slot 0 → slot 1.
+        let redirect_hs = vec![CollectedHandler {
+            order: 0,
+            priority: 1,
+            sub_order: 0,
+            speed: 120,
+            effect_order: 1,
+            target: BattlerRef::new(1, 0),
+            source: BattlerRef::new(0, 0),
+            source_effect: e1,
+            call: redirect_to_slot_1,
+        }];
+        let redirected = run_event_checked(&mut ctx, redirect_hs, RelayVar::Int(0), true);
+        assert_eq!(
+            redirected,
+            RelayVar::Int(1),
+            "Follow Me redirected target from slot 0 to slot 1"
+        );
+
+        // 2. AOE spread hit against both opponent slots (1, 0) [spd 60] and (1, 1) [spd 120]:
+        //    both take 80 * 3/4 = 60 damage, resolved fastest-first (slot 1 before slot 0).
+        let aoe_hs = vec![
+            CollectedHandler {
+                order: 0,
+                priority: 0,
+                sub_order: 0,
+                speed: 60,
+                effect_order: 1,
+                target: BattlerRef::new(1, 0),
+                source: BattlerRef::new(0, 0),
+                source_effect: e1,
+                call: aoe_spread_hit,
+            },
+            CollectedHandler {
+                order: 0,
+                priority: 0,
+                sub_order: 0,
+                speed: 120,
+                effect_order: 2,
+                target: BattlerRef::new(1, 1),
+                source: BattlerRef::new(0, 0),
+                source_effect: e1,
+                call: aoe_spread_hit,
+            },
+        ];
+        run_event_checked(&mut ctx, aoe_hs, RelayVar::Damage(80), false);
+        assert_eq!(ctx.battler(BattlerRef::new(1, 0)).hp, 40);
+        assert_eq!(ctx.battler(BattlerRef::new(1, 1)).hp, 40);
+        assert_eq!(
+            ctx.battler(BattlerRef::new(1, 1)).counter("hit_order"),
+            1,
+            "faster slot (1, 1) resolved first"
+        );
+        assert_eq!(
+            ctx.battler(BattlerRef::new(1, 0)).counter("hit_order"),
+            2,
+            "slower slot (1, 0) resolved second"
+        );
+    }
+}

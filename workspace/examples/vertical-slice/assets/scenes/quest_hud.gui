@@ -1,0 +1,8 @@
+screen QuestHud {
+  panel {
+    rect = {tx: 0, ty: 0, tw: 20, th: 3}
+    text(@t("QUEST: {questTitle}", "任务：{questTitle}")) {
+      rect = {tx: 1, ty: 1, tw: 18, th: 1}
+    }
+  }
+}

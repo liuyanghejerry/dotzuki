@@ -50,6 +50,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 | [`how-to/publishing.md`](./how-to/publishing.md) | Project delivery, headless smoke tests, web and native exports, WeChat Mini Games, Xiaohongshu Mini Tools, and engine upgrades |
 | [`how-to/export-android.md`](./how-to/export-android.md) | Building the mobile runtime and exporting an Android Studio project |
 | [`how-to/export-harmonyos.md`](./how-to/export-harmonyos.md) | Building the mobile runtime and exporting a DevEco Studio project |
+| [`how-to/export-ios.md`](./how-to/export-ios.md) | Building the mobile runtime and exporting an Xcode project for iOS |
 
 ## Reference
 

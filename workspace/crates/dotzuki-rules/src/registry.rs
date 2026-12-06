@@ -424,6 +424,8 @@ where
             },
             // `TargetHasAnyStatus` references no name (the binding answers it).
             Predicate::TargetHasAnyStatus => Ok(()),
+            // Keyed counters are free-form runtime slots.
+            Predicate::CounterGE { .. } | Predicate::CounterEQ { .. } => Ok(()),
         }
     };
     match op {
@@ -442,7 +444,7 @@ where
         // binding's `make_volatile`, exactly like `HasVolatile` is resolved by
         // `has_volatile`) — not an interned name, so nothing to validate at load.
         Op::InflictVolatile { .. } => Ok(()),
-        Op::Boost { stat, .. } => check_stat(stat),
+        Op::Boost { stat, .. } | Op::QueueTryBoost { stat, .. } => check_stat(stat),
         Op::ScaleRelay { when, .. } => {
             for p in when {
                 check_pred(p)?;
@@ -461,9 +463,11 @@ where
         // SetDamage / DamageCurrentHpFraction / RemoveStatus reference no
         // closed-vocabulary name (the level reach is the binding's `battler_level`,
         // validated by type; RemoveStatus clears whatever status is held by name).
-        Op::SetDamage { .. } | Op::DamageCurrentHpFraction { .. } | Op::RemoveStatus { .. } => {
-            Ok(())
-        }
+        Op::SetDamage { .. }
+        | Op::DamageCurrentHpFraction { .. }
+        | Op::RemoveStatus { .. }
+        | Op::SetCounter { .. }
+        | Op::AddCounter { .. } => Ok(()),
         // RepeatHits: the count source is a plain number (no name). Validate the
         // final-hit rider's nested ops (its InflictStatus status + guard names) NOW,
         // recursively, so an unknown name in Twineedle's poison rider is a LOAD error.

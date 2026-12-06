@@ -349,6 +349,21 @@ impl LoadedProject {
             .context("project compiled no scenes; nothing to boot into")
     }
 
+    /// Compiled `.gui` layout JSON for `name` (exact or case-insensitive match).
+    pub fn ui_layout_json(&self, name: &str) -> Option<&str> {
+        self.report
+            .ui_layouts
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .or_else(|| {
+                self.report
+                    .ui_layouts
+                    .iter()
+                    .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+            })
+            .map(|(_, json, _)| json.as_str())
+    }
+
     /// Load a map by id from this project's maps dir.
     pub fn load_map(&self, map_id: &str) -> Result<RuntimeMap> {
         self.map_cache

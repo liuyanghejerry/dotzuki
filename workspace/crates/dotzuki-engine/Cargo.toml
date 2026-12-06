@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "A general-purpose JRPG game engine built from Game Boy tile rendering principles"
 repository = "https://github.com/liuyanghejerry/dotzuki"
 license.workspace = true
+readme = "README.md"
 documentation = "https://docs.rs/dotzuki-engine"
 
 [dependencies]

@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "wasm-bindgen shell that embeds dotzuki-runner's RunnerGame in the browser editor for in-page playtests"
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 
 # rlib is included alongside cdylib so the wrapper can be unit-tested
 # natively (`cargo test -p dotzuki-runner-web`); wasm-pack still consumes the cdylib.
@@ -27,11 +28,12 @@ js-sys = "0.3"
 console_error_panic_hook = { version = "0.1", optional = true }
 
 [features]
-default = ["script-boa"]
+default = ["script-boa", "modern-audio"]
 script-boa = ["dotzuki-runner/script-boa"]
 debug-panic-hook = ["dep:console_error_panic_hook"]
 # Modern file audio (WAV/OGG/FLAC/MP3) for the WASM runtime — forwarded to
-# dotzuki-runner's `modern-audio`; off by default to keep the bundle lean.
+# dotzuki-runner's `modern-audio`; enabled by default for web exports and editor
+# playtests, and omitted via `--no-default-features` for minimal bundles.
 modern-audio = ["dotzuki-runner/modern-audio"]
 
 [dev-dependencies]

@@ -19,12 +19,8 @@ impl RunnerGame {
             return None;
         }
         let tile = self.pixel_tile(x, y)?;
-        self.map
-            .as_ref()?
-            .objects()
-            .npcs
-            .iter()
-            .any(|npc| (npc.x, npc.y) == tile)
+        (0..self.npc_states.len())
+            .any(|i| self.npc_tile(i) == Some(tile))
             .then_some(tile)
     }
 
@@ -70,12 +66,8 @@ impl RunnerGame {
             (1, 0) => Direction::Right,
             _ => return false,
         };
-        let Some(index) = self.map.as_ref().and_then(|map| {
-            map.objects()
-                .npcs
-                .iter()
-                .position(|npc| (npc.x, npc.y) == (x, y))
-        }) else {
+        let Some(index) = (0..self.npc_states.len()).find(|&i| self.npc_tile(i) == Some((x, y)))
+        else {
             return false;
         };
         self.cancel_navigation();
@@ -112,6 +104,8 @@ impl RunnerGame {
         };
         let world = NavigationView {
             map,
+            npc_states: &self.npc_states,
+            object_states: &self.object_states,
             start: current,
         };
         if let Some((x, y)) = self.pending_destination.take() {

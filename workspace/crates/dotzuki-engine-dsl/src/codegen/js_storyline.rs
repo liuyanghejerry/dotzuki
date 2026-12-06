@@ -139,21 +139,91 @@ fn compile_expression(expr: &Expression) -> String {
     }
 }
 
+/// Emit a JS string literal (or template literal when `{var}` references a
+/// variable in `scope`), matching the native AST interpreter's interpolation.
+fn emit_js_text(raw: &str, scope: &crate::hash::HashSet<String>) -> String {
+    if scope.is_empty() || (!raw.contains('{') && !raw.contains('}')) {
+        return serde_json::to_string(raw).unwrap();
+    }
+    let bytes = raw.as_bytes();
+    let mut has_var = false;
+    let mut tpl = String::with_capacity(raw.len() + 8);
+    tpl.push('`');
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                tpl.push('{');
+                has_var = true;
+                i += 2;
+                continue;
+            }
+            if let Some(rel_end) = raw[i + 1..].find('}') {
+                let key = &raw[i + 1..i + 1 + rel_end];
+                if !key.is_empty()
+                    && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && scope.contains(key)
+                {
+                    tpl.push_str("${");
+                    tpl.push_str(key);
+                    tpl.push('}');
+                    has_var = true;
+                    i += rel_end + 2;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'}' && i + 1 < bytes.len() && bytes[i + 1] == b'}' {
+            tpl.push('}');
+            has_var = true;
+            i += 2;
+            continue;
+        }
+        let ch = raw[i..].chars().next().unwrap();
+        match ch {
+            '\\' => tpl.push_str("\\\\"),
+            '`' => tpl.push_str("\\`"),
+            '$' if raw[i + 1..].starts_with('{') => tpl.push_str("\\$"),
+            '\n' => tpl.push_str("\\n"),
+            '\r' => tpl.push_str("\\r"),
+            _ => tpl.push(ch),
+        }
+        i += ch.len_utf8();
+    }
+    tpl.push('`');
+    if has_var {
+        tpl
+    } else {
+        serde_json::to_string(raw).unwrap()
+    }
+}
+
+#[allow(dead_code)]
 fn compile_story_stmt(
     stmt: &StoryStmt,
     sourcemap: &mut SourceMapBuilder,
     line: &mut u32,
     depth: usize,
 ) -> String {
+    let empty = crate::hash::HashSet::default();
+    compile_story_stmt_in_scope(stmt, sourcemap, line, depth, &empty)
+}
+
+fn compile_story_stmt_in_scope(
+    stmt: &StoryStmt,
+    sourcemap: &mut SourceMapBuilder,
+    line: &mut u32,
+    depth: usize,
+    scope: &crate::hash::HashSet<String>,
+) -> String {
     match stmt {
         StoryStmt::Speaker { name, texts, span } => {
-            compile_speaker(name, texts, span, sourcemap, line, depth)
+            compile_speaker(name, texts, span, sourcemap, line, depth, scope)
         }
         StoryStmt::Say { name, texts, span } => {
-            compile_speaker(name, texts, span, sourcemap, line, depth)
+            compile_speaker(name, texts, span, sourcemap, line, depth, scope)
         }
         StoryStmt::Choice { options, span } => {
-            compile_choice(options, span, sourcemap, line, depth)
+            compile_choice(options, span, sourcemap, line, depth, scope)
         }
         StoryStmt::If {
             condition,
@@ -168,13 +238,18 @@ fn compile_story_stmt(
             sourcemap,
             line,
             depth,
+            scope,
         ),
         StoryStmt::Each {
             item_var,
             source,
             body,
             span,
-        } => compile_each(item_var, source, body, span, sourcemap, line, depth),
+        } => {
+            let mut inner = scope.clone();
+            inner.insert(item_var.clone());
+            compile_each(item_var, source, body, span, sourcemap, line, depth, &inner)
+        }
         StoryStmt::Assign { name, value, span } => {
             compile_assign(name, value, span, sourcemap, line, depth)
         }
@@ -210,6 +285,7 @@ fn compile_speaker(
     sourcemap: &mut SourceMapBuilder,
     line: &mut u32,
     depth: usize,
+    scope: &crate::hash::HashSet<String>,
 ) -> String {
     sourcemap.record_span(&to_sm_span(span), *line, 0);
 
@@ -225,7 +301,8 @@ fn compile_speaker(
         .join("\n");
 
     let text_arg = if !has_localized {
-        // Monolingual fast path — byte-for-byte the historical output.
+        // Monolingual fast path — byte-for-byte the historical output when no
+        // `{var}` placeholders match variables in `scope`.
         let body = en_body;
         if let Some(name_str) = as_string_lit(name) {
             let full = if name_str.is_empty() {
@@ -233,14 +310,19 @@ fn compile_speaker(
             } else {
                 format!("{}: {}", name_str, body)
             };
-            serde_json::to_string(&full).unwrap()
+            emit_js_text(&full, scope)
         } else {
             let name_js = compile_expression(name);
-            let escaped_body = body
-                .replace('\\', "\\\\")
-                .replace('`', "\\`")
-                .replace("${", "\\${");
-            format!("`${{{}}}: {}`", name_js, escaped_body)
+            let body_js = emit_js_text(&body, scope);
+            if body_js.starts_with('`') && body_js.ends_with('`') {
+                format!("`${{{}}}: {}`", name_js, &body_js[1..body_js.len() - 1])
+            } else {
+                let escaped_body = body
+                    .replace('\\', "\\\\")
+                    .replace('`', "\\`")
+                    .replace("${", "\\${");
+                format!("`${{{}}}: {}`", name_js, escaped_body)
+            }
         }
     } else {
         // Bilingual — emit `game.t("en", "zh")`. For a string-literal speaker
@@ -262,16 +344,16 @@ fn compile_speaker(
             };
             format!(
                 "game.t({}, {})",
-                serde_json::to_string(&en_full).unwrap(),
-                serde_json::to_string(&zh_full).unwrap()
+                emit_js_text(&en_full, scope),
+                emit_js_text(&zh_full, scope)
             )
         } else {
             let name_js = compile_expression(name);
             format!(
                 "`${{{}}}: ${{game.t({}, {})}}`",
                 name_js,
-                serde_json::to_string(&en_body).unwrap(),
-                serde_json::to_string(&zh_body).unwrap()
+                emit_js_text(&en_body, scope),
+                emit_js_text(&zh_body, scope)
             )
         }
     };
@@ -292,6 +374,7 @@ fn compile_choice(
     sourcemap: &mut SourceMapBuilder,
     line: &mut u32,
     depth: usize,
+    scope: &crate::hash::HashSet<String>,
 ) -> String {
     sourcemap.record_span(&to_sm_span(span), *line, 0);
 
@@ -301,8 +384,24 @@ fn compile_choice(
     let labels: Vec<String> = options
         .iter()
         .map(|o| match &o.label {
-            LocalizedText::Plain(s) => serde_json::to_string(s).unwrap(),
-            LocalizedText::Localized(pairs) => crate::codegen::i18n::localized_pairs_to_js_t(pairs),
+            LocalizedText::Plain(s) => emit_js_text(s, scope),
+            LocalizedText::Localized(pairs) => {
+                let en = pairs
+                    .iter()
+                    .find(|(l, _)| l == "en")
+                    .map(|(_, s)| s.as_str())
+                    .unwrap_or("");
+                let zh = pairs
+                    .iter()
+                    .find(|(l, _)| l == "zh")
+                    .map(|(_, s)| s.as_str())
+                    .unwrap_or(en);
+                format!(
+                    "game.t({}, {})",
+                    emit_js_text(en, scope),
+                    emit_js_text(zh, scope)
+                )
+            }
         })
         .collect();
     let labels_js = format!("[{}]", labels.join(", "));
@@ -330,7 +429,7 @@ fn compile_choice(
         *line += 1;
 
         for body_stmt in &opt.body {
-            let body_js = compile_story_stmt(body_stmt, sourcemap, line, depth + 1);
+            let body_js = compile_story_stmt_in_scope(body_stmt, sourcemap, line, depth + 1, scope);
             out.push_str(&body_js);
         }
     }
@@ -350,6 +449,7 @@ fn compile_if(
     sourcemap: &mut SourceMapBuilder,
     line: &mut u32,
     depth: usize,
+    scope: &crate::hash::HashSet<String>,
 ) -> String {
     sourcemap.record_span(&to_sm_span(span), *line, 0);
 
@@ -362,7 +462,7 @@ fn compile_if(
     *line += 1;
 
     for stmt in then_branch {
-        let js = compile_story_stmt(stmt, sourcemap, line, depth + 1);
+        let js = compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope);
         out.push_str(&js);
     }
 
@@ -374,7 +474,7 @@ fn compile_if(
         *line += 1;
 
         for stmt in else_branch {
-            let js = compile_story_stmt(stmt, sourcemap, line, depth + 1);
+            let js = compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope);
             out.push_str(&js);
         }
 
@@ -394,6 +494,7 @@ fn compile_each(
     sourcemap: &mut SourceMapBuilder,
     line: &mut u32,
     depth: usize,
+    scope: &crate::hash::HashSet<String>,
 ) -> String {
     sourcemap.record_span(&to_sm_span(span), *line, 0);
 
@@ -408,7 +509,7 @@ fn compile_each(
     *line += 1;
 
     for stmt in body {
-        let js = compile_story_stmt(stmt, sourcemap, line, depth + 1);
+        let js = compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope);
         out.push_str(&js);
     }
 
@@ -561,8 +662,11 @@ fn compile_named_block(
         line += 1;
     }
 
+    let mut scope: crate::hash::HashSet<String> = module_vars.iter().cloned().collect();
+    scope.extend(declared.iter().cloned());
+
     for stmt in &rest {
-        let js = compile_story_stmt(stmt, sourcemap, &mut line, 1);
+        let js = compile_story_stmt_in_scope(stmt, sourcemap, &mut line, 1, &scope);
         out.push_str(&js);
     }
 

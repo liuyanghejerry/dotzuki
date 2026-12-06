@@ -1,0 +1,7 @@
+{
+  "id": "shrine_boss",
+  "name": "Shrine Guardian",
+  "enemies": ["goblin", "shadow_knight"],
+  "trainer": true,
+  "money": 150
+}

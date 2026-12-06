@@ -128,6 +128,8 @@ mod tests;
 
 #[cfg(feature = "script-boa")]
 pub use api_registrar::ScriptApiRegistrar;
+#[cfg(feature = "script-boa")]
+pub use boa_engine::{JsString, JsValue};
 pub use command::{CommandResult, ScriptCommand};
 pub use config::MapScriptConfig;
 pub use cutscene::CutsceneManager;

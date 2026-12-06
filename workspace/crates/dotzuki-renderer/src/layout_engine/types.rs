@@ -632,6 +632,24 @@ pub struct TextParams {
     /// becomes a `scale × scale` block. `None`/`1` = normal size. Powers big
     /// title/heading text (e.g. a title-screen logo). Ignored on the tile path.
     pub scale: Option<u32>,
+
+    /// Optional boolean/template expression (`"true"` or `"{isFocused}"`)
+    /// activating focused highlight styling on buttons/list items.
+    #[serde(default)]
+    pub focused: Option<String>,
+
+    /// Optional boolean/template expression (`"true"` or `"{isDisabled}"`)
+    /// activating dimmed disabled styling (takes precedence over `focused`).
+    #[serde(default)]
+    pub disabled: Option<String>,
+
+    /// Color override when `focused` evaluates to truthy (default `"#FFD700"`).
+    #[serde(default)]
+    pub focused_color: Option<String>,
+
+    /// Color override when `disabled` evaluates to truthy (default `"#888888"`).
+    #[serde(default)]
+    pub disabled_color: Option<String>,
 }
 
 #[derive(Debug, Clone)]

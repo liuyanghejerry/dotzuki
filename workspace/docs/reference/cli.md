@@ -3,7 +3,7 @@
 > - **Audience**: game authors, CI
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 Every `dotzuki` subcommand, flag and exit code for scaffolding, validating,
 running and exporting zero-Rust game projects.
@@ -35,6 +35,8 @@ manifest, not the CLI, defines the project layout.
 | `dotzuki export --native <dir>` | Export the project as a native app directory (dotzuki-player binary + game pack) |
 | `dotzuki export --android <dir>` | Export an Android Studio project (mobile runtime + game pack) |
 | `dotzuki export --harmony <dir>` | Export a HarmonyOS DevEco Studio project (mobile runtime + game pack) |
+| `dotzuki export --ios <dir>` | Export an iOS Xcode / XcodeGen project (Swift + Metal + mobile runtime + game pack) |
+| `dotzuki import-midi <input>` | Convert a Standard MIDI (`.mid`) file into a [GB-APU](./glossary.md) [`TrackDef`](./glossary.md) JSON track |
 
 ## `dotzuki new <name>`
 
@@ -307,6 +309,43 @@ renderer, OHAudio output, Preferences save storage, the C ABI header, the
 static library, and `game.dzpk`. See the
 [HarmonyOS export guide](../how-to/export-harmonyos.md).
 
+## `dotzuki export --ios <dir>`
+
+Packs the project into an iOS XcodeGen application backed by
+`dotzuki-runner-mobile` (SwiftUI + Metal + `AVAudioEngine`).
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--out <dir>` | `<project>/dist/ios` | Xcode project output directory |
+| `--mobile-lib <path>` | workspace target or `DOTZUKI_IOS_MOBILE_LIB` | Prebuilt iOS `libdotzuki_runner_mobile.a` |
+| `--force` | off | Export even when validation reports diagnostics |
+
+```bash
+dotzuki export --ios . \
+  --mobile-lib target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a
+```
+
+The output includes `project.yml`, `Sources/DotzukiApp.swift`,
+`Sources/DotzukiBridge.h`, `Sources/Info.plist`,
+`Include/dotzuki_runner_mobile.h`, `Resources/project.pack`, `README.md`, and
+(when provided or detected) `Libs/libdotzuki_runner_mobile.a`. See the
+[iOS export guide](../how-to/export-ios.md).
+
+## `dotzuki import-midi <input>`
+
+Converts a Standard MIDI File (`.mid`, Type 0 or Type 1) into a dotzuki
+`TrackDef` JSON file ready for `<dataRoot>/audio/`.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--out <file>` | `<input>.json` | Output `TrackDef` JSON path |
+| `--id <id>` | file stem | Track id referenced by `playMusic` / `playSound` |
+| `--name <name>` | file stem | Human-readable track display name |
+
+```bash
+dotzuki import-midi town.mid --out data/audio/music/town.json --id town
+```
+
 ## Exit codes
 
 - `dotzuki export --xiaohongshu` returns `0` after writing the ZIP and `1` on an export error.
@@ -325,6 +364,10 @@ static library, and `game.dzpk`. See the
 - `dotzuki export --harmony`: `0` = DevEco Studio project written; `1` =
   validation failed, project over the pack caps, or no mobile runtime library
   available.
+- `dotzuki export --ios`: `0` = Xcode project written; `1` = validation failed
+  (without `--force`), project over the pack caps, or an I/O error.
+- `dotzuki import-midi`: `0` = `TrackDef` JSON written; `1` = invalid MIDI
+  input or an I/O error.
 
 ## Notes
 

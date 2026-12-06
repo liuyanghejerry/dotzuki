@@ -87,6 +87,18 @@ pub const DEFAULT_RULES_FILE: &str = "data/rules.ron";
 
 /// Default record field making an item battle-usable (heal amount).
 pub const DEFAULT_HEAL_FIELD: &str = "healHp";
+/// Default record field holding an item's MP/resource restore amount.
+pub const DEFAULT_MP_FIELD: &str = "healMp";
+/// Default record field marking a revive item (`true` or HP amount).
+pub const DEFAULT_REVIVE_FIELD: &str = "revive";
+/// Default record field naming the status (or `"all"`) cured by an item.
+pub const DEFAULT_CURE_FIELD: &str = "cureStatus";
+/// Default item-record field holding the equipment slot id (e.g. `"weapon"`).
+pub const DEFAULT_EQUIP_SLOT_FIELD: &str = "equipSlot";
+/// Default item-record field holding a passive `rules.ron` effect id.
+pub const DEFAULT_EQUIP_EFFECT_FIELD: &str = "effect";
+/// Standard equipment slot ids when `battle.equipment.slots` is omitted.
+pub const DEFAULT_EQUIP_SLOTS: &[&str] = &["weapon", "head", "body", "accessory"];
 
 /// The optional top-level `battle` section: how project data tables map onto
 /// the generic battle system. Every key is optional; the defaults match
@@ -129,6 +141,50 @@ pub struct BattleSection {
     /// `level` fields only feed RON level-ops (v1 behavior, unchanged).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub levels: Option<BattleLevels>,
+    /// Equipment slots & record field mapping; absent ⇒ standard slots
+    /// (`weapon`/`head`/`body`/`accessory`) apply whenever an item declares
+    /// `equipSlot`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equipment: Option<BattleEquipment>,
+}
+
+/// Optional equipment configuration on [`BattleSection`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BattleEquipment {
+    /// Ordered equipment slot ids (default: `["weapon", "head", "body", "accessory"]`).
+    #[serde(default = "default_equip_slots")]
+    pub slots: Vec<String>,
+    /// Item record field naming which slot the item occupies (default `"equipSlot"`).
+    #[serde(rename = "slotField", default = "default_equip_slot_field")]
+    pub slot_field: String,
+    /// Item record field naming a passive `rules.ron` effect id (default `"effect"`).
+    #[serde(rename = "effectField", default = "default_equip_effect_field")]
+    pub effect_field: String,
+}
+
+impl Default for BattleEquipment {
+    fn default() -> Self {
+        Self {
+            slots: default_equip_slots(),
+            slot_field: default_equip_slot_field(),
+            effect_field: default_equip_effect_field(),
+        }
+    }
+}
+
+fn default_equip_slots() -> Vec<String> {
+    DEFAULT_EQUIP_SLOTS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
+}
+
+fn default_equip_slot_field() -> String {
+    DEFAULT_EQUIP_SLOT_FIELD.to_string()
+}
+
+fn default_equip_effect_field() -> String {
+    DEFAULT_EQUIP_EFFECT_FIELD.to_string()
 }
 
 /// The battle items block: the items table, which record field makes an item
@@ -138,10 +194,23 @@ pub struct BattleItems {
     /// Table id of the items table.
     pub table: String,
     /// Item record field holding the heal amount; an item is battle-usable
-    /// iff its record has a positive number there (default `"healHp"`).
-    /// Free-text `effect` fields are display-only.
+    /// iff its record has a positive number there (default `"healHp"`), or
+    /// defines an MP restore, revive, or status cure effect.
     #[serde(rename = "healField", default = "default_heal_field")]
     pub heal_field: String,
+    /// Optional override for the MP/resource restore field (default `"healMp"`).
+    #[serde(rename = "mpField", default, skip_serializing_if = "Option::is_none")]
+    pub mp_field: Option<String>,
+    /// Optional override for the revive field (default `"revive"`).
+    #[serde(
+        rename = "reviveField",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub revive_field: Option<String>,
+    /// Optional override for the status-cure field (default `"cureStatus"`).
+    #[serde(rename = "cureField", default, skip_serializing_if = "Option::is_none")]
+    pub cure_field: Option<String>,
     /// The starting inventory (record id → count), applied at first boot.
     #[serde(default)]
     pub starting: HashMap<String, u32>,
@@ -244,6 +313,10 @@ fn default_curve_exponent() -> u32 {
 pub struct BattleTableRef {
     /// Table id (matched against the data activity's `config.tables[].id`).
     pub table: String,
+    /// Optional initial active-party roster (`battle.party.starting`); when
+    /// absent, every record of `table` starts in the party sorted by id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting: Option<Vec<String>>,
 }
 
 /// The skills table reference + the record field names the battle reads.

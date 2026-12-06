@@ -1628,3 +1628,74 @@ fn repeat_hits_follow_live_hp_after_redirects_and_preserve_zero_damage_riders() 
         }
     }
 }
+
+#[test]
+fn keyed_counters_and_counter_predicates_work_purely_from_ron() {
+    let ron = r#"Ruleset(
+        stats:["Hp","Atk","SpD"],
+        effects: [
+            Effect(id:"stockpile", kind:Move, hooks:[
+                Hook(on:"AfterMove", do:[
+                    AddCounter(target:Source, key:"stockpile", delta:1)
+                ])
+            ]),
+            Effect(id:"spit_up", kind:Move, hooks:[
+                Hook(on:"ModifyDamage", do:[
+                    ScaleRelay(num:2, den:1, when:[CounterGE(key:"stockpile", value:2)]),
+                    SetCounter(target:Target, key:"stockpile", value:0)
+                ])
+            ])
+        ],
+    )"#;
+    compile_and_install(ron).unwrap();
+    let mut h = Harness::new(MType::Normal, MType::Normal);
+    let mut rng = ScriptedRng::new(vec![]);
+
+    // Fire stockpile twice: player counter goes 0 -> 1 -> 2.
+    h.fire(Event::AfterMove, RelayVar::Unit, &mut rng);
+    assert_eq!(h.state.player_battlers[0].counter("stockpile"), 1);
+    h.fire(Event::AfterMove, RelayVar::Unit, &mut rng);
+    assert_eq!(h.state.player_battlers[0].counter("stockpile"), 2);
+
+    // Move the counter onto the target slot to exercise CounterGE + SetCounter(0).
+    h.state.opponent_battlers[0].set_counter("stockpile", 2);
+    let out = h.fire(Event::ModifyDamage, RelayVar::Damage(50), &mut rng);
+    assert_eq!(out, RelayVar::Damage(100));
+    assert_eq!(h.state.opponent_battlers[0].counter("stockpile"), 0);
+}
+
+#[test]
+fn queue_try_boost_enables_intimidate_clear_body_nested_veto_cascade() {
+    let ron = r#"Ruleset(
+        stats:["Hp","Atk","SpD"],
+        effects: [
+            Effect(id:"intimidate", kind:Ability, hooks:[
+                Hook(on:"SwitchIn", do:[
+                    QueueTryBoost(target:Foe, stat:"Atk", stages:-1)
+                ])
+            ]),
+            Effect(id:"clear_body", kind:Ability, hooks:[
+                Hook(on:"TryBoost", do:[
+                    VetoIf(cond:RelayIntLt(0))
+                ])
+            ])
+        ],
+    )"#;
+    compile_and_install(ron).unwrap();
+    let mut h = Harness::new(MType::Normal, MType::Normal);
+    let mut rng = ScriptedRng::new(vec![]);
+
+    let _ = crate::drain_pending_boosts();
+    h.fire(Event::SwitchIn, RelayVar::Unit, &mut rng);
+    let pending = crate::drain_pending_boosts();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].stages, -1);
+
+    // Outer driver routes the queued TryBoost through Clear Body: vetoed!
+    let verdict = h.fire(
+        Event::TryBoost,
+        RelayVar::Int(pending[0].stages as i64),
+        &mut rng,
+    );
+    assert_eq!(verdict, RelayVar::Bool(false));
+}

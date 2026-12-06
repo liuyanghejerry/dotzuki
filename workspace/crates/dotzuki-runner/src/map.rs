@@ -58,6 +58,12 @@ pub struct NpcDef {
     /// Storyline/text the NPC speaks when talked to (may be empty).
     #[serde(default)]
     pub talk: String,
+    /// Optional visibility toggle key targeted by `showObject`/`hideObject`.
+    #[serde(default, alias = "toggleId")]
+    pub toggle: String,
+    /// Whether the NPC starts hidden until revealed with `showObject`.
+    #[serde(default, alias = "defaultHidden")]
+    pub hidden: bool,
 }
 
 fn default_facing() -> String {
