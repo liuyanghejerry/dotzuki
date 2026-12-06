@@ -201,13 +201,13 @@ Writes `game.zip` with a root `index.html`, a classic JavaScript player, and loc
 that carry the project's game pack and the player's initial data. The game uses Canvas 2D
 and enables audio on the first touch when the client provides Web Audio.
 
-| Option | Default | Description |
-| --- | --- | --- |
+| Flag | Default | Meaning |
+|---|---|---|
 | `--out <dir>` | `<project>/dist/xiaohongshu` | Directory for `game.zip` |
 | `--xiaohongshu-runtime <dir>` | `DOTZUKI_XIAOHONGSHU_RUNTIME` or source build | Prebuilt `player.js` and `memory.bin` from the same player build |
 | `--save-key <key>` | `dotzuki-save:<project name>` | Mini Tool Storage key |
 | `--lang en\|zh` | Client language (Chinese or English) | Starting language |
-| `--force` | Off | Export despite project validation diagnostics |
+| `--force` | off | Export despite project validation diagnostics |
 
 A source build uses Rust's `wasm32-wasip1` target, Node.js, and npm. The build translates the
 mobile player to JavaScript and caches it for later exports. With a standalone CLI, supply
