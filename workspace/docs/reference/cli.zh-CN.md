@@ -1,13 +1,13 @@
 # dotzuki CLI 参考
 
-> 本文是 `reference/cli.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit a0b0c9bbc48f8b77ea23520db242103bc77c801c）。
+> 本文是 `reference/cli.md` 的中文翻译，同步至引擎版本 v0.13.0
+>（源文档 commit a79b0f89803c1c08ba216f3e6c51057917cbdc25）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, CI
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 用于生成骨架、校验和运行零 Rust 游戏项目的每个 `dotzuki` 子命令、flag 和退出
 码。
@@ -39,6 +39,8 @@ cargo build --release --bin dotzuki
 | `dotzuki export --native <dir>` | 把项目导出为原生应用目录 |
 | `dotzuki export --android <dir>` | 导出 Android Studio 工程（移动运行时 + 游戏 pack） |
 | `dotzuki export --harmony <dir>` | 导出鸿蒙 DevEco Studio 工程（移动运行时 + 游戏 pack） |
+| `dotzuki export --ios <dir>` | 导出 iOS Xcode 工程（SwiftUI + Metal 运行时 + 游戏 pack） |
+| `dotzuki import-midi <input>` | 将标准 MIDI 文件（`.mid`）转换为 dotzuki `TrackDef` JSON 音轨 |
 
 ## `dotzuki new <name>`
 
@@ -292,6 +294,42 @@ dotzuki export --harmony . \
 Preferences 存档、C ABI header、静态库和 `game.dzpk`。参见
 [鸿蒙导出指南](../how-to/export-harmonyos.zh-CN.md)。
 
+## `dotzuki export --ios <dir>`
+
+把项目打包为基于 `dotzuki-runner-mobile`（SwiftUI + Metal + `AVAudioEngine`）的
+iOS XcodeGen 应用。
+
+| Flag | 默认值 | 含义 |
+|---|---|---|
+| `--out <dir>` | `<project>/dist/ios` | Xcode 工程输出目录 |
+| `--mobile-lib <path>` | workspace target 或 `DOTZUKI_IOS_MOBILE_LIB` | 预构建的 iOS `libdotzuki_runner_mobile.a` |
+| `--force` | off | 即使校验报告诊断信息也导出 |
+
+```bash
+dotzuki export --ios . \
+  --mobile-lib target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a
+```
+
+输出包括 `project.yml`、`Sources/DotzukiApp.swift`、`Sources/DotzukiBridge.h`、
+`Sources/Info.plist`、`Include/dotzuki_runner_mobile.h`、`Resources/project.pack`、
+`README.md`，以及（在指定或自动检测到时）`Libs/libdotzuki_runner_mobile.a`。参见
+[iOS 导出指南](../how-to/export-ios.zh-CN.md)。
+
+## `dotzuki import-midi <input>`
+
+将标准 MIDI 文件（`.mid`，Type 0 或 Type 1）转换为可直接放入 `<dataRoot>/audio/`
+的 dotzuki `TrackDef` JSON 文件。
+
+| Flag | 默认值 | 含义 |
+|---|---|---|
+| `--out <file>` | `<input>.json` | 输出的 `TrackDef` JSON 路径 |
+| `--id <id>` | 文件名（不含扩展名） | `playMusic` / `playSound` 引用的音轨 id |
+| `--name <name>` | 文件名（不含扩展名） | 音轨显示名称 |
+
+```bash
+dotzuki import-midi town.mid --out data/audio/music/town.json --id town
+```
+
 ## 退出码
 
 - `dotzuki export --xiaohongshu` 写出 ZIP 后返回 `0`，导出出错时返回 `1`。
@@ -307,6 +345,10 @@ Preferences 存档、C ABI header、静态库和 `game.dzpk`。参见
   项目超过 pack 限制，或 Android 运行时静态库不可用。
 - `dotzuki export --harmony`：`0` = 已写出 DevEco Studio 工程；`1` = 校验失败、
   项目超过 pack 限制，或移动运行时 library 不可用。
+- `dotzuki export --ios`：`0` = 已写出 Xcode 工程；`1` = 校验失败（未传
+  `--force`）、项目超过 pack 限制或 I/O 错误。
+- `dotzuki import-midi`：`0` = 已写出 `TrackDef` JSON；`1` = 无效的 MIDI 输入或
+  I/O 错误。
 
 ## 说明
 
