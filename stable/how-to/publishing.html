@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a2ac704f.js";
+            window.path_to_searchindex_js = "../searchindex-87f39238.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -286,6 +286,23 @@ same directory preserves the AppID and DevTools settings.</li>
 <p>The packaged editor supplies the runner. For a standalone CLI, pass its path with
 <code>--wechat-runtime</code>. The generated game ships its assets in a local code subpackage.
 See the <a href="../reference/cli.html#dotzuki-export---wechat-game-dir">CLI reference</a> for size limits.</p>
+<h2 id="export-a-xiaohongshu-mini-tool"><a class="header" href="#export-a-xiaohongshu-mini-tool">Export a Xiaohongshu Mini Tool</a></h2>
+<p>Choose <strong>Play &gt; Export Xiaohongshu Mini Tool</strong> in the desktop editor to build an
+<a href="../reference/glossary.html#xiaohongshu-mini-tool">offline Mini Tool</a>. The editor supplies the player.
+From a source checkout, install Node.js with npm and run the following from the game directory.
+The first export downloads the pinned build tools and prepares a reusable JavaScript player.</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --xiaohongshu .
+</code></pre>
+<ol>
+<li>Find the upload package at <code>dist/xiaohongshu/game.zip</code>. Its root contains <code>index.html</code>.</li>
+<li>To preview locally with Xiaohongshu’s <code>redapp</code> CLI, extract the ZIP into an empty directory.
+Run <code>redapp dev --dir &lt;extracted-directory&gt;</code> and open the local preview URL.</li>
+<li>Tap <strong>A</strong> to advance dialogue, then use the stick or tap a map tile to move. With Mini Tool
+Storage available, close and reopen the game at a stable point to resume the saved position.</li>
+</ol>
+<p>For package limits and the prebuilt-player option, see the
+<a href="../reference/cli.html#dotzuki-export---xiaohongshu-dir">CLI reference</a>.</p>
 <h2 id="export-for-native-desktops-or-mobile"><a class="header" href="#export-for-native-desktops-or-mobile">Export for native desktops or mobile</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
 dist/native/game --headless --frames 120 --screenshot native.png

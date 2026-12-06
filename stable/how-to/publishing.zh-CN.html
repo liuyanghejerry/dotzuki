@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a2ac704f.js";
+            window.path_to_searchindex_js = "../searchindex-87f39238.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit d96259dd8f87d4864a899c3411fe10466a5a4484）。
+（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -283,6 +283,21 @@ dotzuki export --wechat-game .
 </ol>
 <p>打包版编辑器随附运行时。独立安装的 CLI 可用 <code>--wechat-runtime</code> 指定运行时路径。
 游戏资源随代码分包一起分发。包大小限制见 <a href="../reference/cli.zh-CN.html#dotzuki-export---wechat-game-dir">CLI 参考</a>。</p>
+<h2 id="导出小红书小工具"><a class="header" href="#导出小红书小工具">导出小红书小工具</a></h2>
+<p>在桌面编辑器中选择 <strong>试玩 &gt; 导出小红书小工具</strong>，即可生成<a href="../reference/glossary.html#xiaohongshu-mini-tool">小红书小工具</a>离线包。
+编辑器自带播放器。从源码导出时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
+首次导出会下载指定版本的构建工具，生成的 JavaScript 播放器可用于后续导出。</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --xiaohongshu .
+</code></pre>
+<ol>
+<li>在 <code>dist/xiaohongshu/game.zip</code> 找到可上传的 ZIP，入口 <code>index.html</code> 位于包的根目录。</li>
+<li>使用小红书的 <code>redapp</code> CLI 在本地预览时，将 ZIP 解压到空目录，
+运行 <code>redapp dev --dir &lt;解压目录&gt;</code>，打开命令输出的本地地址。</li>
+<li>点 <strong>A</strong> 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
+请在可存档的位置关闭游戏，重新打开即可从该位置继续。</li>
+</ol>
+<p>包体限制和预构建播放器参数见 <a href="../reference/cli.zh-CN.html#dotzuki-export---xiaohongshu-dir">CLI 参考</a>。</p>
 <h2 id="导出桌面版或移动版"><a class="header" href="#导出桌面版或移动版">导出桌面版或移动版</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
 dist/native/game --headless --frames 120 --screenshot native.png

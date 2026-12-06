@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a2ac704f.js";
+            window.path_to_searchindex_js = "../searchindex-87f39238.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -212,6 +212,7 @@ manifest, not the CLI, defines the project layout.</p>
 <tr><td><code>dotzuki run &lt;dir&gt;</code></td><td>Boot the project and play it in a window (or headless for CI/screenshots)</td></tr>
 <tr><td><code>dotzuki export --web &lt;dir&gt;</code></td><td>Export the project as a static web site (player page + game pack + WASM runner)</td></tr>
 <tr><td><code>dotzuki export --wechat-game &lt;dir&gt;</code></td><td>Export a WeChat DevTools Mini Game project with a touch player</td></tr>
+<tr><td><code>dotzuki export --xiaohongshu &lt;dir&gt;</code></td><td>Write an offline <a href="./glossary.html#xiaohongshu-mini-tool">Xiaohongshu Mini Tool</a> ZIP</td></tr>
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>Export the project as a native app directory (dotzuki-player binary + game pack)</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>Export an Android Studio project (mobile runtime + game pack)</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>Export a HarmonyOS DevEco Studio project (mobile runtime + game pack)</td></tr>
@@ -374,6 +375,33 @@ a source build or an editor installation. The exporter checks the generated main
 package against 4 MiB and the main package plus subpackages against 30 MiB.
 See the <a href="../how-to/publishing.html#export-a-wechat-mini-game">publishing guide</a> and
 <a href="https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html">WeChat subpackage limits</a>.</p>
+<h2 id="dotzuki-export---xiaohongshu-dir"><a class="header" href="#dotzuki-export---xiaohongshu-dir"><code>dotzuki export --xiaohongshu &lt;dir&gt;</code></a></h2>
+<p>Writes <code>game.zip</code> with a root <code>index.html</code>, a classic JavaScript player, and local PNG files
+that carry the project’s game pack and the player’s initial data. The game uses Canvas 2D
+and enables audio on the first touch when the client provides Web Audio.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;project&gt;/dist/xiaohongshu</code></td><td>Directory for <code>game.zip</code></td></tr>
+<tr><td><code>--xiaohongshu-runtime &lt;dir&gt;</code></td><td><code>DOTZUKI_XIAOHONGSHU_RUNTIME</code> or source build</td><td>Prebuilt <code>player.js</code> and <code>memory.bin</code> from the same player build</td></tr>
+<tr><td><code>--save-key &lt;key&gt;</code></td><td><code>dotzuki-save:&lt;project name&gt;</code></td><td>Mini Tool Storage key</td></tr>
+<tr><td><code>--lang en|zh</code></td><td>Client language (Chinese or English)</td><td>Starting language</td></tr>
+<tr><td><code>--force</code></td><td>off</td><td>Export despite project validation diagnostics</td></tr>
+</tbody>
+</table>
+</div>
+<p>A source build uses Rust’s <code>wasm32-wasip1</code> target, Node.js, and npm. The build translates the
+mobile player to JavaScript and caches it for later exports. With a standalone CLI, supply
+the two prebuilt files from the desktop editor’s <code>Resources/mobile/xiaohongshu</code> directory.
+The exporter checks the 15 MiB script, 30 MiB expanded package, and 10 MiB ZIP limits
+before replacing an existing ZIP.</p>
+<p>Saves use Mini Tool Storage on clients 9.46.0 and later. When storage is unavailable or
+the initial read fails, the player displays a notice and allows play for the session.
+See the <a href="../how-to/publishing.html#export-a-xiaohongshu-mini-tool">publishing guide</a> and
+<a href="https://miniapp-sandbox.xiaohongshu.com/minitool/doc">Xiaohongshu’s container documentation</a>.</p>
 <h2 id="dotzuki-export---native-dir"><a class="header" href="#dotzuki-export---native-dir"><code>dotzuki export --native &lt;dir&gt;</code></a></h2>
 <p>Packs the project into a <strong>native app directory</strong>: the game-agnostic
 <code>dotzuki-player</code> binary (the bin target of <code>dotzuki-runner</code>) plus the same
@@ -461,6 +489,7 @@ static library, and <code>game.dzpk</code>. See the
 <a href="../how-to/export-harmonyos.html">HarmonyOS export guide</a>.</p>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit codes</a></h2>
 <ul>
+<li><code>dotzuki export --xiaohongshu</code> returns <code>0</code> after writing the ZIP and <code>1</code> on an export error.</li>
 <li><code>dotzuki export --wechat-game</code> returns <code>0</code> after writing the project and <code>1</code> for a validation, runtime, size or output error.</li>
 <li><code>dotzuki check</code>: <code>0</code> = all DSL compiles (and battle section validates); <code>1</code> = diagnostics found.</li>
 <li><code>dotzuki run</code>: <code>0</code> = clean exit.</li>

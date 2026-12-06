@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-a2ac704f.js";
+            window.path_to_searchindex_js = "searchindex-87f39238.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-c7c2563c.js"></script>
@@ -3184,6 +3184,23 @@ same directory preserves the AppID and DevTools settings.</li>
 <p>The packaged editor supplies the runner. For a standalone CLI, pass its path with
 <code>--wechat-runtime</code>. The generated game ships its assets in a local code subpackage.
 See the <a href="#dotzuki-export---wechat-game-dir">CLI reference</a> for size limits.</p>
+<h2 id="export-a-xiaohongshu-mini-tool"><a class="header" href="#export-a-xiaohongshu-mini-tool">Export a Xiaohongshu Mini Tool</a></h2>
+<p>Choose <strong>Play &gt; Export Xiaohongshu Mini Tool</strong> in the desktop editor to build an
+<a href="#xiaohongshu-mini-tool">offline Mini Tool</a>. The editor supplies the player.
+From a source checkout, install Node.js with npm and run the following from the game directory.
+The first export downloads the pinned build tools and prepares a reusable JavaScript player.</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --xiaohongshu .
+</code></pre>
+<ol>
+<li>Find the upload package at <code>dist/xiaohongshu/game.zip</code>. Its root contains <code>index.html</code>.</li>
+<li>To preview locally with Xiaohongshu’s <code>redapp</code> CLI, extract the ZIP into an empty directory.
+Run <code>redapp dev --dir &lt;extracted-directory&gt;</code> and open the local preview URL.</li>
+<li>Tap <strong>A</strong> to advance dialogue, then use the stick or tap a map tile to move. With Mini Tool
+Storage available, close and reopen the game at a stable point to resume the saved position.</li>
+</ol>
+<p>For package limits and the prebuilt-player option, see the
+<a href="#dotzuki-export---xiaohongshu-dir">CLI reference</a>.</p>
 <h2 id="export-for-native-desktops-or-mobile"><a class="header" href="#export-for-native-desktops-or-mobile">Export for native desktops or mobile</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
 dist/native/game --headless --frames 120 --screenshot native.png
@@ -8003,6 +8020,7 @@ manifest, not the CLI, defines the project layout.</p>
 <tr><td><code>dotzuki run &lt;dir&gt;</code></td><td>Boot the project and play it in a window (or headless for CI/screenshots)</td></tr>
 <tr><td><code>dotzuki export --web &lt;dir&gt;</code></td><td>Export the project as a static web site (player page + game pack + WASM runner)</td></tr>
 <tr><td><code>dotzuki export --wechat-game &lt;dir&gt;</code></td><td>Export a WeChat DevTools Mini Game project with a touch player</td></tr>
+<tr><td><code>dotzuki export --xiaohongshu &lt;dir&gt;</code></td><td>Write an offline <a href="#xiaohongshu-mini-tool">Xiaohongshu Mini Tool</a> ZIP</td></tr>
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>Export the project as a native app directory (dotzuki-player binary + game pack)</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>Export an Android Studio project (mobile runtime + game pack)</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>Export a HarmonyOS DevEco Studio project (mobile runtime + game pack)</td></tr>
@@ -8165,6 +8183,33 @@ a source build or an editor installation. The exporter checks the generated main
 package against 4 MiB and the main package plus subpackages against 30 MiB.
 See the <a href="#export-a-wechat-mini-game">publishing guide</a> and
 <a href="https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html">WeChat subpackage limits</a>.</p>
+<h2 id="dotzuki-export---xiaohongshu-dir"><a class="header" href="#dotzuki-export---xiaohongshu-dir"><code>dotzuki export --xiaohongshu &lt;dir&gt;</code></a></h2>
+<p>Writes <code>game.zip</code> with a root <code>index.html</code>, a classic JavaScript player, and local PNG files
+that carry the project’s game pack and the player’s initial data. The game uses Canvas 2D
+and enables audio on the first touch when the client provides Web Audio.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;project&gt;/dist/xiaohongshu</code></td><td>Directory for <code>game.zip</code></td></tr>
+<tr><td><code>--xiaohongshu-runtime &lt;dir&gt;</code></td><td><code>DOTZUKI_XIAOHONGSHU_RUNTIME</code> or source build</td><td>Prebuilt <code>player.js</code> and <code>memory.bin</code> from the same player build</td></tr>
+<tr><td><code>--save-key &lt;key&gt;</code></td><td><code>dotzuki-save:&lt;project name&gt;</code></td><td>Mini Tool Storage key</td></tr>
+<tr><td><code>--lang en|zh</code></td><td>Client language (Chinese or English)</td><td>Starting language</td></tr>
+<tr><td><code>--force</code></td><td>off</td><td>Export despite project validation diagnostics</td></tr>
+</tbody>
+</table>
+</div>
+<p>A source build uses Rust’s <code>wasm32-wasip1</code> target, Node.js, and npm. The build translates the
+mobile player to JavaScript and caches it for later exports. With a standalone CLI, supply
+the two prebuilt files from the desktop editor’s <code>Resources/mobile/xiaohongshu</code> directory.
+The exporter checks the 15 MiB script, 30 MiB expanded package, and 10 MiB ZIP limits
+before replacing an existing ZIP.</p>
+<p>Saves use Mini Tool Storage on clients 9.46.0 and later. When storage is unavailable or
+the initial read fails, the player displays a notice and allows play for the session.
+See the <a href="#export-a-xiaohongshu-mini-tool">publishing guide</a> and
+<a href="https://miniapp-sandbox.xiaohongshu.com/minitool/doc">Xiaohongshu’s container documentation</a>.</p>
 <h2 id="dotzuki-export---native-dir"><a class="header" href="#dotzuki-export---native-dir"><code>dotzuki export --native &lt;dir&gt;</code></a></h2>
 <p>Packs the project into a <strong>native app directory</strong>: the game-agnostic
 <code>dotzuki-player</code> binary (the bin target of <code>dotzuki-runner</code>) plus the same
@@ -8252,6 +8297,7 @@ static library, and <code>game.dzpk</code>. See the
 <a href="#export-a-game-for-harmonyos">HarmonyOS export guide</a>.</p>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit codes</a></h2>
 <ul>
+<li><code>dotzuki export --xiaohongshu</code> returns <code>0</code> after writing the ZIP and <code>1</code> on an export error.</li>
 <li><code>dotzuki export --wechat-game</code> returns <code>0</code> after writing the project and <code>1</code> for a validation, runtime, size or output error.</li>
 <li><code>dotzuki check</code>: <code>0</code> = all DSL compiles (and battle section validates); <code>1</code> = diagnostics found.</li>
 <li><code>dotzuki run</code>: <code>0</code> = clean exit.</li>
@@ -8314,6 +8360,9 @@ per-locale values, and the runtime language selects the value. See
 <a href="#i18n-guide">the i18n guide</a>.</li>
 <li><strong>RON</strong> — the Rusty Object Notation config format used for battle rules
 (<code>rules.ron</code>).</li>
+<li><a id="xiaohongshu-mini-tool"></a><strong>Xiaohongshu Mini Tool</strong>（小红书小工具）— an offline
+HTML game or app that runs in Xiaohongshu’s Mini Tool container. Dotzuki packages a
+JavaScript player and project data in a ZIP. See the <a href="#export-a-xiaohongshu-mini-tool">publishing guide</a>.</li>
 </ul>
 <h2 id="map-components"><a class="header" href="#map-components">Map components</a></h2>
 <ul>
@@ -9692,6 +9741,8 @@ version history (doc-standard §10).</li>
 </ul>
 <h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
 <ul>
+<li>Export an offline <a href="#export-a-xiaohongshu-mini-tool">Xiaohongshu Mini Tool</a>
+ZIP from the desktop editor or with <code>dotzuki export --xiaohongshu</code>.</li>
 <li>Export a project as a WeChat Mini Game from the desktop editor or with
 <code>dotzuki export --wechat-game</code>. See the <a href="#export-a-wechat-mini-game">publishing guide</a>.</li>
 <li>On iOS, Android, HarmonyOS, and WeChat Mini Game, the virtual stick follows the thumb,
@@ -16873,7 +16924,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit d96259dd8f87d4864a899c3411fe10466a5a4484）。
+（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -16973,6 +17024,21 @@ dotzuki export --wechat-game .
 </ol>
 <p>打包版编辑器随附运行时。独立安装的 CLI 可用 <code>--wechat-runtime</code> 指定运行时路径。
 游戏资源随代码分包一起分发。包大小限制见 <a href="#dotzuki-export---wechat-game-dir-1">CLI 参考</a>。</p>
+<h2 id="导出小红书小工具"><a class="header" href="#导出小红书小工具">导出小红书小工具</a></h2>
+<p>在桌面编辑器中选择 <strong>试玩 &gt; 导出小红书小工具</strong>，即可生成<a href="#xiaohongshu-mini-tool">小红书小工具</a>离线包。
+编辑器自带播放器。从源码导出时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
+首次导出会下载指定版本的构建工具，生成的 JavaScript 播放器可用于后续导出。</p>
+<pre><code class="language-bash">rustup target add wasm32-wasip1
+dotzuki export --xiaohongshu .
+</code></pre>
+<ol>
+<li>在 <code>dist/xiaohongshu/game.zip</code> 找到可上传的 ZIP，入口 <code>index.html</code> 位于包的根目录。</li>
+<li>使用小红书的 <code>redapp</code> CLI 在本地预览时，将 ZIP 解压到空目录，
+运行 <code>redapp dev --dir &lt;解压目录&gt;</code>，打开命令输出的本地地址。</li>
+<li>点 <strong>A</strong> 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
+请在可存档的位置关闭游戏，重新打开即可从该位置继续。</li>
+</ol>
+<p>包体限制和预构建播放器参数见 <a href="#dotzuki-export---xiaohongshu-dir-1">CLI 参考</a>。</p>
 <h2 id="导出桌面版或移动版"><a class="header" href="#导出桌面版或移动版">导出桌面版或移动版</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
 dist/native/game --headless --frames 120 --screenshot native.png
@@ -19507,7 +19573,7 @@ fn main() -&gt; Result&lt;(), GameShellError&gt; {
 <h1 id="dotzuki-cli-参考"><a class="header" href="#dotzuki-cli-参考">dotzuki CLI 参考</a></h1>
 <blockquote>
 <p>本文是 <code>reference/cli.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit ef840aa304699694ea64dd1c65aa39d6a30aa5a4）。
+（源文档 commit a0b0c9bbc48f8b77ea23520db242103bc77c801c）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -19541,6 +19607,7 @@ cargo build --release --bin dotzuki
 <tr><td><code>dotzuki run &lt;dir&gt;</code></td><td>启动项目并在窗口中游玩（或为 CI/截图以无头模式运行）</td></tr>
 <tr><td><code>dotzuki export --web &lt;dir&gt;</code></td><td>把项目导出为静态网站</td></tr>
 <tr><td><code>dotzuki export --wechat-game &lt;dir&gt;</code></td><td>导出可在微信开发者工具中导入的小游戏工程，内置触控播放器</td></tr>
+<tr><td><code>dotzuki export --xiaohongshu &lt;dir&gt;</code></td><td>生成<a href="#xiaohongshu-mini-tool">小红书小工具</a>离线 ZIP</td></tr>
 <tr><td><code>dotzuki export --native &lt;dir&gt;</code></td><td>把项目导出为原生应用目录</td></tr>
 <tr><td><code>dotzuki export --android &lt;dir&gt;</code></td><td>导出 Android Studio 工程（移动运行时 + 游戏 pack）</td></tr>
 <tr><td><code>dotzuki export --harmony &lt;dir&gt;</code></td><td>导出鸿蒙 DevEco Studio 工程（移动运行时 + 游戏 pack）</td></tr>
@@ -19691,6 +19758,32 @@ python3 -m http.server --directory dist/web   # 在 http://localhost:8000 游玩
 CLI 会调用 Cargo 构建运行时。独立安装的 CLI 可使用配套的源码构建产物或编辑器随附的运行时。
 导出器会检查生成的主包是否超过 4 MiB、主包和分包合计是否超过 30 MiB。
 详见<a href="#导出微信小游戏">发布指南</a>和<a href="https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html">微信分包限制</a>。</p>
+<h2 id="dotzuki-export---xiaohongshu-dir-1"><a class="header" href="#dotzuki-export---xiaohongshu-dir-1"><code>dotzuki export --xiaohongshu &lt;dir&gt;</code></a></h2>
+<p>输出的 <code>game.zip</code> 在根目录包含 <code>index.html</code> 和经典 JavaScript 播放器。
+包内 PNG 无损保存游戏包与播放器初始数据。游戏使用 Canvas 2D 绘制画面，
+在支持 Web Audio 的客户端上，第一次触摸会启用声音。</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>选项</th><th>默认值</th><th>用途</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--out &lt;dir&gt;</code></td><td><code>&lt;项目&gt;/dist/xiaohongshu</code></td><td><code>game.zip</code> 的输出目录</td></tr>
+<tr><td><code>--xiaohongshu-runtime &lt;dir&gt;</code></td><td><code>DOTZUKI_XIAOHONGSHU_RUNTIME</code> 或源码构建</td><td>同一次构建生成的 <code>player.js</code> 和 <code>memory.bin</code> 所在目录</td></tr>
+<tr><td><code>--save-key &lt;key&gt;</code></td><td><code>dotzuki-save:&lt;项目名&gt;</code></td><td>小工具存储中的游戏存档键</td></tr>
+<tr><td><code>--lang en|zh</code></td><td>客户端语言（中文或英文）</td><td>新游戏的初始语言</td></tr>
+<tr><td><code>--force</code></td><td>关闭</td><td>项目校验报告诊断后继续导出</td></tr>
+</tbody>
+</table>
+</div>
+<p>从源码构建需要 Rust 的 <code>wasm32-wasip1</code> 目标、Node.js 和 npm。构建脚本将移动播放器转换为
+JavaScript 并缓存，供后续导出复用。独立安装的 CLI 可指定桌面编辑器中的
+<code>Resources/mobile/xiaohongshu</code> 目录。导出器在替换已有 ZIP 前会检查单脚本 15 MiB、
+解包后 30 MiB 和 ZIP 10 MiB 的上限。</p>
+<p>小红书客户端 9.46.0 及更高版本支持小工具存储。存储不可用或首次读取失败时，
+播放器会提示本次游玩无法存档，玩家仍可继续操作。
+参见<a href="#导出小红书小工具">发布指南</a>和
+<a href="https://miniapp-sandbox.xiaohongshu.com/minitool/doc">小红书容器文档</a>。</p>
 <h2 id="dotzuki-export---native-dir-1"><a class="header" href="#dotzuki-export---native-dir-1"><code>dotzuki export --native &lt;dir&gt;</code></a></h2>
 <p>把项目打包为<strong>原生应用目录</strong>：通用的 <code>dotzuki-player</code> 二进制文件
 （<code>dotzuki-runner</code> 的 bin target），以及 web 导出使用的同一个 <code>game.dzpk</code> pack。
@@ -19772,6 +19865,7 @@ Preferences 存档、C ABI header、静态库和 <code>game.dzpk</code>。参见
 <a href="#导出鸿蒙游戏">鸿蒙导出指南</a>。</p>
 <h2 id="退出码"><a class="header" href="#退出码">退出码</a></h2>
 <ul>
+<li><code>dotzuki export --xiaohongshu</code> 写出 ZIP 后返回 <code>0</code>，导出出错时返回 <code>1</code>。</li>
 <li><code>dotzuki export --wechat-game</code> 成功写出工程时返回 <code>0</code>，校验、运行时、包体积或写出错误时返回 <code>1</code>。</li>
 <li><code>dotzuki check</code>：<code>0</code> = 所有 DSL 编译通过（且 <code>battle</code> 区块校验通过）；<code>1</code> =
 发现诊断信息。</li>
@@ -22673,7 +22767,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
 <p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit d96259dd8f87d4864a899c3411fe10466a5a4484）。
+（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -22695,6 +22789,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 </ul>
 <h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
 <ul>
+<li>可通过桌面编辑器或 <code>dotzuki export --xiaohongshu</code> 导出<a href="#导出小红书小工具">小红书小工具</a>离线 ZIP。</li>
 <li>可在桌面编辑器中导出微信小游戏，也可使用 <code>dotzuki export --wechat-game</code> 导出。
 参见<a href="#导出微信小游戏">发布指南</a>。</li>
 <li>iOS、Android、HarmonyOS 和微信小游戏的摇杆帽会随拇指移动。拖出外圈仍能行走，
