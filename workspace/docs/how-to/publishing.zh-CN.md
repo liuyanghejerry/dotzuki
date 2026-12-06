@@ -1,13 +1,13 @@
 # 发布与升级游戏
 
-> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
+> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
+>（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
 开始前请核对[项目清单](../reference/project-manifest.zh-CN.md)，并在项目根目录运行下文示例。
@@ -62,14 +62,14 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 | `WasmRunner.fromPack(bytes, saveJson?)` | 从 `Uint8Array` 形式的 `.dzpk` 启动游戏，可同时恢复存档 |
 | `new WasmRunner(filesJson, saveJson?, language?)` | 从编辑器提供的 JSON 字符串启动，其中各文件的内容以 base64 编码 |
 | `advance(inputBitmask)` | 将游戏模拟和音频推进一帧 |
-| `story_prompt()`（v0.12.0 之后的开发版） | 读取当前剧情提示的 JSON 字符串。对白包含 `text`，选择菜单包含 `choices` 和从零开始的 `selected` 索引。没有提示时返回 `undefined`。 |
+| `story_prompt()` | 读取当前剧情提示的 JSON 字符串。对白包含 `text`，选择菜单包含 `choices` 和从零开始的 `selected` 索引。没有提示时返回 `undefined`。 |
 | `present(ctx, full)` | 将累计变化绘制到 2D 画布。画布尺寸改变或上下文恢复后传入 `true` |
 | `tick(inputBitmask)` | 推进一帧并返回完整的 RGBA 快照 |
 | `take_audio()` | 取出交错排列的 44.1 kHz 立体声 `f32` 采样 |
 | `width()` / `height()` | 读取帧缓冲尺寸（320 × 240） |
 | `export_save()` / `import_save(json)` | 在可存档时导出当前状态，或恢复已有存档 |
 
-v0.12.0 之后的开发版还为自定义播放器页面提供以下方法。
+自定义播放器页面还可以读取提示、选择音乐，以及控制角色在地图上的移动。
 
 | `WasmRunner` 方法 | 用途 |
 |---|---|
@@ -86,8 +86,11 @@ v0.12.0 之后的开发版还为自定义播放器页面提供以下方法。
 
 ## 为微信和小红书导出构建 CLI
 
-导出这两种格式时，请使用从引擎 `master` 分支构建的 CLI 或桌面编辑器。
-要安装 CLI，请在引擎源码的 `workspace/` 目录运行以下命令。
+[桌面编辑器](https://github.com/liuyanghejerry/dotzuki/releases/latest)自带两个平台的播放器。
+从 crates.io 安装的 CLI 也可以使用同版本编辑器的播放器文件。macOS 的资源目录是
+`Dotzuki Editor.app/Contents/Resources/`，Windows 的资源目录是编辑器安装目录下的 `resources/`。
+
+如果要在本地构建播放器，请检出与 CLI 版本对应的引擎标签，然后在源码的 `workspace/` 目录安装 CLI。
 安装后保留源码目录，供 CLI 在首次导出时构建播放器。
 
 ```bash
@@ -118,7 +121,8 @@ dotzuki export --wechat-game .
 教程游戏已在鸿蒙手机上的微信中跑通。触屏可以推进对白、移动和战斗，重新打开游戏后保留了角色位置与战斗胜利标记，
 从后台返回后也恢复了音频播放。[真机验证记录](https://github.com/liuyanghejerry/dotzuki/pull/136)
 
-打包版编辑器随附运行时。独立安装的 CLI 可用 `--wechat-runtime` 指定运行时路径。
+使用 crates.io 的 CLI 时，用 `--wechat-runtime` 指定编辑器资源目录下
+`mobile/wechat-game/dotzuki_runner_mobile.wasm` 的路径。
 游戏资源随代码分包一起分发。包大小限制见 [CLI 参考](../reference/cli.zh-CN.md#dotzuki-export---wechat-game-dir)。
 
 ## 导出小红书小工具
@@ -141,7 +145,8 @@ dotzuki export --xiaohongshu .
 教程游戏已在小红书官方 `redapp dev` 模拟器中通过触控完成对话和战斗。
 重启小工具后，游戏恢复了角色位置与战斗胜利标记。[模拟器验证记录](https://github.com/liuyanghejerry/dotzuki/pull/139)
 
-包体限制和预构建播放器参数见 [CLI 参考](../reference/cli.zh-CN.md#dotzuki-export---xiaohongshu-dir)。
+使用 crates.io 的 CLI 时，用 `--xiaohongshu-runtime` 指定编辑器资源目录下 `mobile/xiaohongshu/` 的路径。
+包体限制见 [CLI 参考](../reference/cli.zh-CN.md#dotzuki-export---xiaohongshu-dir)。
 
 ## 导出桌面版或移动版
 
@@ -168,5 +173,5 @@ CLI 会打印可执行文件路径。以 `.` 为项目参数时，文件名是 `
 3. 使用各目标配套的播放器或运行库重新导出，分发更新后的预编译场景数据。
 
 Rust 游戏应在 `Cargo.toml` 中一并更新各 `dotzuki-*` 依赖版本或 git 标签，然后在
-游戏仓库中运行 `cargo update` 和 `cargo build`。升级自定义战斗或移动端宿主时，
-请参阅[迁移指南](../release-notes/migration/v0.12.0.zh-CN.md)。
+游戏仓库中运行 `cargo update` 和 `cargo build`。升级自定义运行器或使用新的导出目标时，
+请参阅[迁移指南](../release-notes/migration/v0.13.0.zh-CN.md)。

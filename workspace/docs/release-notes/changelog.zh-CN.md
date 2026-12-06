@@ -1,13 +1,13 @@
 # 变更日志
 
-> 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
+> 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.13.0
+>（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 引擎版本历史。版本号跟随 workspace 版本（`workspace/Cargo.toml`，所有
 `dotzuki-*` crate 共享）；每个 release 都附带一份 `migration/` 目录下的迁移指
@@ -19,13 +19,19 @@
   的新增与修复。
 - 文档正文不提及 "since vX.Y"——本页是版本历史的唯一所在（doc-standard §10）。
 
-## 尚未发布
+## v0.13.0
+
+禁用默认特性的 `dotzuki-runner` 和 `dotzuki-runner-web` 自定义构建，
+需要启用 `script-boa` 才能运行依赖 JavaScript 的场景。
+运行器特性与播放器资源的配置见[迁移指南](migration/v0.13.0.zh-CN.md)。
 
 - 可通过桌面编辑器或 `dotzuki export --xiaohongshu` 导出[小红书小工具](../how-to/publishing.zh-CN.md#导出小红书小工具)离线 ZIP。
 - 可在桌面编辑器中导出微信小游戏，也可使用 `dotzuki export --wechat-game` 导出。
   参见[发布指南](../how-to/publishing.zh-CN.md#导出微信小游戏)。
 - iOS、Android、HarmonyOS 和微信小游戏的摇杆帽会随拇指移动。拖出外圈仍能行走，
   按住 A/B 时也能转向。拇指滑进另一动作键的中心即可换键。
+- 自定义网页播放器可以读取对白和战斗选项、选择音乐，并让角色走到指定图块。
+  [官网的村庄编辑与试玩](https://dotzuki.com/#playground)使用这些接口，让访客在浏览器中修改村庄并进入游戏。
 
 ## v0.12.0
 
