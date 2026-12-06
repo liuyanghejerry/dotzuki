@@ -20,6 +20,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 | Authoring **audio** (`data/audio/*.json` tracks) | [`how-to/audio.md`](./how-to/audio.md) for the format, [`reference/audio-commands.md`](./reference/audio-commands.md) for the 22 commands |
 | Writing **bilingual text** | [`how-to/i18n.md`](./how-to/i18n.md) — `game.lang()` / `game.t()` / `@t` |
 | Running / automating projects from the terminal | [`reference/cli.md`](./reference/cli.md) — `dotzuki new` / `check` / `run` and every flag |
+| Taking a game to WeChat or Xiaohongshu | [Export a WeChat Mini Game](./how-to/publishing.md#export-a-wechat-mini-game) for WeChat DevTools or [export a Xiaohongshu Mini Tool](./how-to/publishing.md#export-a-xiaohongshu-mini-tool) as an offline ZIP |
 | Shipping / deploying / upgrading | [`how-to/publishing.md`](./how-to/publishing.md) — project delivery, headless CI, WASM web play, engine upgrades, save compatibility |
 | **Rust developer** extending the engine | [`explanation/architecture.md`](./explanation/architecture.md) for the current architecture, [`reference/rustdoc.md`](./reference/rustdoc.md) for the crate map + docs.rs links, [`explanation/game-data.md`](./explanation/game-data.md) for the `GameData` trait; engine systems (shops, link play, debug server, audio runtime, resource manager, game shell) have their own pages under `reference/` |
 | Looking up a term | [`reference/glossary.md`](./reference/glossary.md) — the authoritative term list |
@@ -46,7 +47,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 | [`how-to/audio.md`](./how-to/audio.md) | `TrackDef` JSON tracks, channels, scene playback, authoring notes |
 | [`how-to/assets.md`](./how-to/assets.md) | Asset pipeline: tilesets, the shared tile library, 2bpp conversion, fonts |
 | [`how-to/i18n.md`](./how-to/i18n.md) | Bilingual text: the `game` i18n API and `@t` syntax |
-| [`how-to/publishing.md`](./how-to/publishing.md) | Shipping a project, headless smoke tests, WASM web play, engine upgrades |
+| [`how-to/publishing.md`](./how-to/publishing.md) | Project delivery, headless smoke tests, web and native exports, WeChat Mini Games, Xiaohongshu Mini Tools, and engine upgrades |
 | [`how-to/export-android.md`](./how-to/export-android.md) | Building the mobile runtime and exporting an Android Studio project |
 | [`how-to/export-harmonyos.md`](./how-to/export-harmonyos.md) | Building the mobile runtime and exporting a DevEco Studio project |
 

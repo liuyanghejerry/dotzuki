@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101019">
-  <meta name="description" content="dotzuki 是一款开源 Rust JRPG 引擎。用可视化编辑器绘制像素地图，用脚本编排双语剧情，用数据设计回合制战斗。">
+  <meta name="description" content="dotzuki 是一款开源 Rust JRPG 引擎。绘制像素地图、编写双语剧情、设计回合制战斗，把同一个游戏导出为网页游戏、原生应用、微信小游戏或小红书小工具。">
   <link rel="canonical" href="https://dotzuki.com/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://dotzuki.com/">
   <meta property="og:image" content="https://dotzuki.com/assets/moonvale.webp">
   <meta property="og:title" content="dotzuki · 把故事写成像素冒险">
-  <meta property="og:description" content="从第一张地图到第一场战斗，探索 dotzuki 开源 JRPG 引擎。">
+  <meta property="og:description" content="用 dotzuki 制作像素 JRPG，把同一个游戏导出为网页游戏、原生应用、微信小游戏或小红书小工具。">
   <meta property="og:locale" content="zh_CN">
   <title>dotzuki · 开源 JRPG 游戏引擎</title>
   <link rel="icon" type="image/png" href="./assets/dotzuki.png">
@@ -79,7 +79,7 @@
         <div class="hero-content">
           <p class="hero-tag"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span lang="en">OPEN SOURCE JRPG ENGINE</span></p>
           <h1 id="hero-title">把故事写成<br><em>像素冒险。</em></h1>
-          <p class="hero-lead">用可视化编辑器绘制地图，用脚本编排剧情。<br class="wide-only">无需编写 Rust，打开浏览器即可创作并发布自己的经典 JRPG。</p>
+          <p class="hero-lead">用编辑器绘制地图，用脚本编排剧情，无需编写 Rust。<br class="wide-only">同一个 JRPG 可以导出为网页游戏、微信小游戏或小红书小工具。</p>
           <div class="hero-actions">
             <a class="button primary" href="#playground"><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg>在线创作试玩</a>
             <a class="button secondary" href="https://app.dotzuki.com/" data-cloud-path="/"><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg>免安装云编辑器</a>
@@ -94,7 +94,7 @@
       <ul class="wrap facts-inner" aria-label="引擎概要">
         <li><svg class="icon" aria-hidden="true"><use href="#i-chip"/></svg>Rust 驱动</li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-braces"/></svg>声明式 DSL</li>
-        <li><svg class="icon" aria-hidden="true"><use href="#i-screens"/></svg>Web 与原生导出</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-screens"/></svg>多平台导出</li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-scale"/></svg>MIT / Apache-2.0</li>
       </ul>
     </div>
@@ -265,7 +265,8 @@
       <div class="start-copy">
         <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span lang="en">QUICK START</span></p>
         <h2 id="start-title">创建你的第一个游戏</h2>
-        <p>免安装直接在浏览器里打开云端编辑器，或使用本地 CLI / 桌面版。打开热重载，边改剧本边试玩，一键发布可分享的 Web 游戏。</p>
+        <p>打开云编辑器，边改剧本边试玩，再把 Web 游戏分享给朋友。本地 CLI 和桌面编辑器还可以导出原生应用。</p>
+        <p>从主分支构建 CLI 或桌面编辑器后，可以导出<a class="text-link" href="/stable/how-to/publishing.zh-CN.html#导出微信小游戏">微信小游戏工程</a>，用微信开发者工具预览。也可以导出<a class="text-link" href="/stable/how-to/publishing.zh-CN.html#导出小红书小工具">小红书小工具离线 ZIP</a>，解压后用 redapp 模拟器试玩。</p>
         <div class="start-links">
           <a class="button primary" href="https://app.dotzuki.com/" data-cloud-path="/"><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg>打开云端编辑器</a>
           <a class="text-link" href="https://app.dotzuki.com/pricing" data-cloud-path="/pricing">云服务与 AI 方案</a>

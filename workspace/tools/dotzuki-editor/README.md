@@ -404,14 +404,19 @@ canvas: walk, talk to NPCs, battle, shop, save.
   policy; 🔊/🔇 toggles mute).
 - **Restart** reloads edited files. Play samples held keys on each simulation tick, so a tap
   that starts and ends between ticks can be missed.
-- **Export Web**, **Export Native**, **Export Android**, and **Export HarmonyOS** call
-  `POST /api/export`. Each runs the corresponding `dotzuki export` command and writes to
-  `<project>/dist/<target>/`. All four targets bundle the project sources in `game.dzpk`
-  and include compiled scene assets for valid projects with DSL files.
-  The desktop editor ships the CLI, the native player, the web runner, and the Android
-  runtime. Supply the HarmonyOS runtime separately. See the
-  [publishing guide](../../docs/how-to/publishing.md) and its
-  [Chinese translation](../../docs/how-to/publishing.zh-CN.md).
+- **Export Web**, **Export Native**, **Export Android**, and **Export HarmonyOS** each write
+  a player or platform project under `<project>/dist/<target>/`. These targets bundle the
+  project sources in `game.dzpk` and include compiled scene assets for valid projects with DSL files.
+- **Export WeChat Mini Game** writes `dist/wechat-game/`. Import the directory containing
+  `project.config.json` in WeChat DevTools to preview the game.
+- **Export Xiaohongshu Mini Tool** writes `dist/xiaohongshu/game.zip`. Extract the ZIP to
+  preview the offline game with Xiaohongshu's `redapp dev` simulator.
+
+These actions call `POST /api/export` to run the matching `dotzuki export` command.
+Desktop editors packaged from `master` include the CLI and the native, web, Android, WeChat,
+and Xiaohongshu players. Supply the HarmonyOS runtime separately. See the
+[publishing guide](../../docs/how-to/publishing.md) and its
+[Chinese translation](../../docs/how-to/publishing.zh-CN.md).
 
 New projects scaffolded by the wizard include the Play activity by default.
 For existing projects, add it to `.dotzuki-editor.json` manually:
