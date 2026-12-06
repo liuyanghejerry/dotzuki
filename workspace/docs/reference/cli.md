@@ -31,6 +31,7 @@ manifest, not the CLI, defines the project layout.
 | `dotzuki run <dir>` | Boot the project and play it in a window (or headless for CI/screenshots) |
 | `dotzuki export --web <dir>` | Export the project as a static web site (player page + game pack + WASM runner) |
 | `dotzuki export --wechat-game <dir>` | Export a WeChat DevTools Mini Game project with a touch player |
+| `dotzuki export --xiaohongshu <dir>` | Write an offline [Xiaohongshu Mini Tool](./glossary.md#xiaohongshu-mini-tool) ZIP |
 | `dotzuki export --native <dir>` | Export the project as a native app directory (dotzuki-player binary + game pack) |
 | `dotzuki export --android <dir>` | Export an Android Studio project (mobile runtime + game pack) |
 | `dotzuki export --harmony <dir>` | Export a HarmonyOS DevEco Studio project (mobile runtime + game pack) |
@@ -194,6 +195,31 @@ package against 4 MiB and the main package plus subpackages against 30 MiB.
 See the [publishing guide](../how-to/publishing.md#export-a-wechat-mini-game) and
 [WeChat subpackage limits](https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html).
 
+## `dotzuki export --xiaohongshu <dir>`
+
+Writes `game.zip` with a root `index.html`, a classic JavaScript player, and local PNG files
+that carry the project's game pack and the player's initial data. The game uses Canvas 2D
+and enables audio on the first touch when the client provides Web Audio.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out <dir>` | `<project>/dist/xiaohongshu` | Directory for `game.zip` |
+| `--xiaohongshu-runtime <dir>` | `DOTZUKI_XIAOHONGSHU_RUNTIME` or source build | Prebuilt `player.js` and `memory.bin` from the same player build |
+| `--save-key <key>` | `dotzuki-save:<project name>` | Mini Tool Storage key |
+| `--lang en\|zh` | Client language (Chinese or English) | Starting language |
+| `--force` | Off | Export despite project validation diagnostics |
+
+A source build uses Rust's `wasm32-wasip1` target, Node.js, and npm. The build translates the
+mobile player to JavaScript and caches it for later exports. With a standalone CLI, supply
+the two prebuilt files from the desktop editor's `Resources/mobile/xiaohongshu` directory.
+The exporter checks the 15 MiB script, 30 MiB expanded package, and 10 MiB ZIP limits
+before replacing an existing ZIP.
+
+Saves use Mini Tool Storage on clients 9.46.0 and later. When storage is unavailable or
+the initial read fails, the player displays a notice and allows play for the session.
+See the [publishing guide](../how-to/publishing.md#export-a-xiaohongshu-mini-tool) and
+[Xiaohongshu's container documentation](https://miniapp-sandbox.xiaohongshu.com/minitool/doc).
+
 ## `dotzuki export --native <dir>`
 
 Packs the project into a **native app directory**: the game-agnostic
@@ -283,6 +309,7 @@ static library, and `game.dzpk`. See the
 
 ## Exit codes
 
+- `dotzuki export --xiaohongshu` returns `0` after writing the ZIP and `1` on an export error.
 - `dotzuki export --wechat-game` returns `0` after writing the project and `1` for a validation, runtime, size or output error.
 - `dotzuki check`: `0` = all DSL compiles (and battle section validates); `1` = diagnostics found.
 - `dotzuki run`: `0` = clean exit.

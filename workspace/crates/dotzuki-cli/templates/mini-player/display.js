@@ -1,11 +1,11 @@
 const { TouchControls } = require('./controls.js')
 const arrows = [['▶', 16, 0.76, 0], ['◀', 32, -0.76, 0], ['▲', 64, 0, -0.76], ['▼', 128, 0, 0.76]]
 
-function createDisplay() {
-  // WeChat makes the first canvas visible. Subsequent canvases are offscreen.
-  const canvas = wx.createCanvas()
+function createDisplay(host) {
+  // The host supplies the visible canvas first and an offscreen surface second.
+  const canvas = host.createCanvas()
   const ctx = canvas.getContext('2d')
-  const surface = wx.createCanvas()
+  const surface = host.createCanvas()
   const gameCtx = surface.getContext('2d')
   let width, height, area, controls, image
   let message = ''
@@ -13,7 +13,7 @@ function createDisplay() {
   let needsDraw = true
 
   function layout() {
-    const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()
+    const info = host.getWindowInfo ? host.getWindowInfo() : host.getSystemInfoSync()
     width = info.windowWidth
     height = info.windowHeight
     const ratio = info.pixelRatio || 1
@@ -22,7 +22,7 @@ function createDisplay() {
     ctx.scale(canvas.width / width, canvas.height / height)
     ctx.imageSmoothingEnabled = false
     const safe = info.safeArea || { left: 0, right: width, top: 0, bottom: height }
-    const menu = wx.getMenuButtonBoundingClientRect && wx.getMenuButtonBoundingClientRect()
+    const menu = host.getMenuButtonBoundingClientRect && host.getMenuButtonBoundingClientRect()
     const top = Math.max(safe.top, menu ? menu.bottom : 0) + 4
     const bottom = Math.min(height, safe.bottom) - 6
     const left = safe.left + 6
@@ -128,7 +128,7 @@ function createDisplay() {
   }
 
   layout()
-  wx.onWindowResize(layout)
+  host.onWindowResize(layout)
   return {
     message(text) { message = text; draw() },
     attach(game) {
@@ -143,7 +143,7 @@ function createDisplay() {
       if (frame) {
         if (!image || image.width !== frame.w || image.height !== frame.h) {
           image = gameCtx.createImageData ? gameCtx.createImageData(frame.w, frame.h)
-            : wx.createImageData(frame.w, frame.h)
+            : host.createImageData(frame.w, frame.h)
         }
         image.data.set(frame.data)
         gameCtx.putImageData(image, frame.x, frame.y)

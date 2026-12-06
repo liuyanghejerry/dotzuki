@@ -195,7 +195,7 @@ fn render_index_html(title: &str, save_key: &str, lang: &str) -> String {
         .replace("__DOTZUKI_STR_HINT__", s.hint)
 }
 
-fn html_escape(s: &str) -> String {
+pub(crate) fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

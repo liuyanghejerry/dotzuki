@@ -34,6 +34,9 @@ original form in Chinese text.
   [the i18n guide](../how-to/i18n.md).
 - **RON** — the Rusty Object Notation config format used for battle rules
   (`rules.ron`).
+- <a id="xiaohongshu-mini-tool"></a>**Xiaohongshu Mini Tool**（小红书小工具）— an offline
+  HTML game or app that runs in Xiaohongshu's Mini Tool container. Dotzuki packages a
+  JavaScript player and project data in a ZIP. See the [publishing guide](../how-to/publishing.md#export-a-xiaohongshu-mini-tool).
 
 ## Map components
 

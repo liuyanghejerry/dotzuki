@@ -66,6 +66,14 @@ describe.skipIf(process.platform === 'win32')('POST /api/export', () => {
     expect(stubArgs()).toContain(`export --wechat-game ${root()}`)
   })
 
+  it('returns the Xiaohongshu ZIP written by the CLI', async () => {
+    writeProjectConfig(root())
+    const res = await call(makeExportServer().routes, '/api/export', mockReq('POST', { target: 'xiaohongshu' }))
+    expect(res.status).toBe(200)
+    expect(res.json().out).toBe(path.join(root(), 'dist', 'xiaohongshu', 'game.zip'))
+    expect(stubArgs()).toContain(`export --xiaohongshu ${root()}`)
+  })
+
   it('answers 405 for non-POST methods', async () => {
     writeProjectConfig(root())
     const res = await call(makeExportServer().routes, '/api/export', mockReq('GET'))

@@ -1,5 +1,5 @@
 // Schedule small batches of interleaved engine PCM on the device audio clock.
-function createAudio() {
+function createAudio(host) {
   let ctx = null
   let next = 0
   let unlocked = false
@@ -16,15 +16,15 @@ function createAudio() {
     }
   }
   function resume() {
-    if (!unlocked || !visible || interrupted || typeof wx.createWebAudioContext !== 'function') return
+    if (!unlocked || !visible || interrupted || typeof host.createWebAudioContext !== 'function') return
     try {
-      if (!ctx) ctx = wx.createWebAudioContext()
+      if (!ctx) ctx = host.createWebAudioContext()
       Promise.resolve(ctx.resume()).catch(console.warn)
     } catch (error) { console.warn('Open game audio', error) }
   }
-  if (typeof wx.onAudioInterruptionBegin === 'function' && typeof wx.onAudioInterruptionEnd === 'function') {
-    wx.onAudioInterruptionBegin(() => { interrupted = true; close() })
-    wx.onAudioInterruptionEnd(() => { interrupted = false; resume() })
+  if (typeof host.onAudioInterruptionBegin === 'function' && typeof host.onAudioInterruptionEnd === 'function') {
+    host.onAudioInterruptionBegin(() => { interrupted = true; close() })
+    host.onAudioInterruptionEnd(() => { interrupted = false; resume() })
   }
   return {
     touch() { if (!ctx || ctx.state === 'suspended') { unlocked = true; resume() } },

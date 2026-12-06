@@ -1,6 +1,6 @@
 // @ts-nocheck -- route handlers use the loose dev-server types (see assets.ts)
 // ──────────────────────────────────────────────────────────────────────────
-// Game export — POST /api/export { target?: 'web' | 'native' | 'android' | 'harmony' | 'wechat-game' } shells out to
+// Game export — POST /api/export { target?: 'web' | 'native' | 'android' | 'harmony' | 'wechat-game' | 'xiaohongshu' } shells out to
 // the dotzuki CLI so the editor's export is
 // byte-identical to the command-line one: same bundle rules, same diagnostic
 // gate, same player artifacts. Nothing about bundling is reimplemented here.
@@ -22,10 +22,11 @@ import { fileURLToPath } from 'url'
 import { sendJson, sendError, readBody } from '../http'
 import { getProjectRoot, configFile } from '../projectConfig'
 
-const TARGETS = new Set(['web', 'native', 'android', 'harmony', 'wechat-game'])
+const TARGETS = new Set(['web', 'native', 'android', 'harmony', 'wechat-game', 'xiaohongshu'])
 
-/** Longest a single export may take (a cold native player build is minutes). */
+/** Source builds compile the player on the first export. */
 const EXPORT_TIMEOUT_MS = 10 * 60 * 1000
+const XIAOHONGSHU_BUILD_TIMEOUT_MS = 30 * 60 * 1000
 
 // The editor root (tools/dotzuki-editor/) — same reconstruction as
 // content.ts (DOTZUKI_EDITOR_ROOT pins it under the bundled Electron server).
@@ -76,12 +77,12 @@ export function registerExport(server: any) {
       } catch {
         return sendError(
           res,
-          'Request body must be JSON ({ "target": "web" | "native" | "android" | "harmony" | "wechat-game" })',
+          'Request body must be JSON ({ "target": "web" | "native" | "android" | "harmony" | "wechat-game" | "xiaohongshu" })',
           400,
         )
       }
       if (!TARGETS.has(target)) {
-        return sendError(res, `Unknown export target '${target}' (expected web|native|android|harmony|wechat-game)`, 400)
+        return sendError(res, `Unknown export target '${target}' (expected web|native|android|harmony|wechat-game|xiaohongshu)`, 400)
       }
 
       const cli = findDotzukiCli()
@@ -106,9 +107,11 @@ export function registerExport(server: any) {
         const library = process.env.DOTZUKI_HARMONY_MOBILE_LIB || process.env.DOTZUKI_MOBILE_LIB
         if (library) args.push('--mobile-lib', library)
       }
-      const out = path.join(root, 'dist', target)
+      const dir = path.join(root, 'dist', target)
+      const out = target === 'xiaohongshu' ? path.join(dir, 'game.zip') : dir
 
-      const result = await runCli(cli, args, root)
+      const timeout = target === 'xiaohongshu' ? XIAOHONGSHU_BUILD_TIMEOUT_MS : EXPORT_TIMEOUT_MS
+      const result = await runCli(cli, args, root, timeout)
       if (result.code !== 0) {
         return sendError(res, `dotzuki export failed (exit ${result.code}):\n${result.log}`, 500)
       }
@@ -120,7 +123,7 @@ export function registerExport(server: any) {
 }
 
 /** Spawn the CLI, capturing combined output; resolves { code, log }. */
-function runCli(cli, args, cwd) {
+function runCli(cli, args, cwd, timeout) {
   return new Promise((resolve, reject) => {
     const child = spawn(cli, args, { cwd })
     let log = ''
@@ -133,8 +136,8 @@ function runCli(cli, args, cwd) {
     child.on('error', reject)
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
-      reject(new Error(`dotzuki export timed out after ${EXPORT_TIMEOUT_MS / 60000} min`))
-    }, EXPORT_TIMEOUT_MS)
+      reject(new Error(`dotzuki export timed out after ${timeout / 60000} min`))
+    }, timeout)
     child.on('close', (code) => {
       clearTimeout(timer)
       resolve({ code, log: log.trim() })

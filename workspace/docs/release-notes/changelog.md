@@ -18,6 +18,8 @@ with a migration guide under `migration/` (created per release).
 
 ## Unreleased
 
+- Export an offline [Xiaohongshu Mini Tool](../how-to/publishing.md#export-a-xiaohongshu-mini-tool)
+  ZIP from the desktop editor or with `dotzuki export --xiaohongshu`.
 - Export a project as a WeChat Mini Game from the desktop editor or with
   `dotzuki export --wechat-game`. See the [publishing guide](../how-to/publishing.md#export-a-wechat-mini-game).
 - On iOS, Android, HarmonyOS, and WeChat Mini Game, the virtual stick follows the thumb,

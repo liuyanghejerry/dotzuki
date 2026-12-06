@@ -50,3 +50,11 @@ strum = { version = "0.26", features = ["derive"] }
 strum_macros = "0.26"
 num-derive = "0.4"
 num-traits = "0.2"
+
+# Keep the JavaScript translation of the full mobile player within the Mini Tool script limit.
+[profile.mini-tool]
+inherits = "release"
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

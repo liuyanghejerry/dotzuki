@@ -5,11 +5,13 @@ mod export_android;
 mod export_harmony;
 mod export_native;
 mod export_wechat;
+mod export_xiaohongshu;
 mod player;
 mod run;
 mod runner_pkg;
 mod scaffold;
 mod templates;
+mod wasi_runtime;
 
 // The manifest model lives in dotzuki-runner (shared with the runtime); this
 // re-export keeps `crate::manifest::…` paths in check/scaffold unchanged.
@@ -72,6 +74,12 @@ enum Commands {
         /// Export a WeChat Mini Game project for WeChat DevTools
         #[arg(long, group = "target")]
         wechat_game: bool,
+        /// Export an offline Xiaohongshu Mini Tool ZIP
+        #[arg(long, group = "target")]
+        xiaohongshu: bool,
+        /// Prebuilt JavaScript player directory for a Xiaohongshu Mini Tool
+        #[arg(long, requires = "xiaohongshu")]
+        xiaohongshu_runtime: Option<PathBuf>,
         /// Prebuilt WASI mobile runner for a WeChat Mini Game
         #[arg(long, requires = "wechat_game")]
         wechat_runtime: Option<PathBuf>,
@@ -95,14 +103,14 @@ enum Commands {
         #[arg(long, requires = "native")]
         player_bin: Option<PathBuf>,
         /// Prebuilt aarch64 mobile `libdotzuki_runner_mobile.a`
-        #[arg(long, conflicts_with_all = ["web", "native", "wechat_game"])]
+        #[arg(long, conflicts_with_all = ["web", "native", "wechat_game", "xiaohongshu"])]
         mobile_lib: Option<PathBuf>,
-        /// Storage key the web or WeChat player persists saves under
+        /// Storage key for the web, WeChat, or Xiaohongshu player
         /// (default: dotzuki-save:<title>) — hosts embedding the export pin
         /// their own key to keep existing players' saves valid
         #[arg(long, conflicts_with_all = ["native", "android", "harmony"])]
         save_key: Option<String>,
-        /// Web page UI language (default: en) or WeChat game language (default: client language)
+        /// Player language (web defaults to en, WeChat and Xiaohongshu use the client language)
         #[arg(long, value_parser = ["en", "zh"], conflicts_with_all = ["native", "android", "harmony"])]
         lang: Option<String>,
         /// Export even when DSL validation reports diagnostics
@@ -172,6 +180,8 @@ fn main() -> anyhow::Result<()> {
             harmony,
             wechat_game,
             wechat_runtime,
+            xiaohongshu,
+            xiaohongshu_runtime,
             appid,
             out,
             runner_pkg,
@@ -182,7 +192,9 @@ fn main() -> anyhow::Result<()> {
             lang,
             force,
         } => {
-            if wechat_game {
+            if xiaohongshu {
+                export_xiaohongshu::run(dir, out, xiaohongshu_runtime, save_key, lang, force)?;
+            } else if wechat_game {
                 export_wechat::run(export_wechat::WechatExport {
                     dir,
                     out,

@@ -43,6 +43,11 @@
         class="px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay disabled:opacity-50"
       >{{ exporting === 'wechat-game' ? $t('play.exporting') : $t('play.exportWechatGame') }}</button>
       <button
+        @click="exportGame('xiaohongshu')"
+        :disabled="exporting !== null"
+        class="px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay disabled:opacity-50"
+      >{{ exporting === 'xiaohongshu' ? $t('play.exporting') : $t('play.exportXiaohongshu') }}</button>
+      <button
         @click="exportGame('native')"
         :disabled="exporting !== null"
         class="px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay disabled:opacity-50"
@@ -329,13 +334,13 @@ function toggleMute() {
 }
 
 // ── Export (dotzuki export via POST /api/export) ──
-type ExportTarget = 'web' | 'native' | 'android' | 'harmony' | 'wechat-game'
+type ExportTarget = 'web' | 'native' | 'android' | 'harmony' | 'wechat-game' | 'xiaohongshu'
 const exporting = ref<ExportTarget | null>(null)
 const exportResult = ref<{ ok: boolean; message: string } | null>(null)
 
 /**
  * Toolbar: export — the server shells out to the dotzuki CLI, so the result
- * is the same artifact `dotzuki export --web|--native|--android|--harmony|--wechat-game` would write. On
+ * is the same artifact `dotzuki export --web|--native|--android|--harmony|--wechat-game|--xiaohongshu` would write. On
  * success the message carries the output path (dist/<target> in the project).
  */
 async function exportGame(target: ExportTarget) {
