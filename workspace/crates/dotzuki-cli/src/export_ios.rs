@@ -193,6 +193,18 @@ mod tests {
         assert!(out.join("Include/dotzuki_runner_mobile.h").is_file());
         assert!(out.join("Sources/DotzukiBridge.h").is_file());
         assert!(out.join("Sources/DotzukiApp.swift").is_file());
+        let swift = fs::read_to_string(out.join("Sources/DotzukiApp.swift")).unwrap();
+        for sym in [
+            "dotzuki_mobile_create",
+            "dotzuki_mobile_destroy",
+            "dotzuki_mobile_tick",
+            "dotzuki_mobile_copy_frame",
+            "dotzuki_mobile_audio_fill",
+            "dotzuki_mobile_export_save",
+            "dotzuki_mobile_frame_len",
+        ] {
+            assert!(swift.contains(sym), "DotzukiApp.swift missing {sym}");
+        }
         assert!(out.join("Sources/Info.plist").is_file());
         assert_eq!(
             fs::read(out.join("Resources/project.pack")).unwrap(),

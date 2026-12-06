@@ -18,6 +18,7 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
     private var device: MTLDevice?
     private var queue: MTLCommandQueue?
     private var texture: MTLTexture?
+    private var frameBuffer: [UInt8] = []
     private let saveKey = "dotzuki.save.__BUNDLE_ID__"
     private let audioEngine = AVAudioEngine()
     private var audioNode: AVAudioSourceNode?
@@ -45,7 +46,7 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
         pack.withUnsafeBytes { packBuf in
             saveData.withUnsafeBytes { saveBuf in
                 let packPtr = packBuf.bindMemory(to: UInt8.self).baseAddress
-                let savePtr = saveBuf.bindMemory(to: CChar.self).baseAddress
+                let savePtr = saveBuf.bindMemory(to: UInt8.self).baseAddress
                 self.runner = dotzuki_mobile_create(
                     packPtr, pack.count,
                     saveData.isEmpty ? nil : savePtr, saveData.count
@@ -61,7 +62,7 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
             var interleaved = [Float](repeating: 0, count: Int(frameCount) * 2)
             if let r = self?.runner {
                 interleaved.withUnsafeMutableBufferPointer { buf in
-                    _ = dotzuki_mobile_read_audio(r, buf.baseAddress, buf.count)
+                    _ = dotzuki_mobile_audio_fill(r, buf.baseAddress, UInt32(frameCount))
                 }
             }
             for ch in 0..<min(2, abl.count) {
@@ -91,13 +92,14 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
 
     func persistSave() {
         guard let r = runner else { return }
-        var len: Int = 0
-        if let ptr = dotzuki_mobile_export_save(r, &len), len > 0 {
-            let data = Data(bytes: ptr, count: len)
-            if let json = String(data: data, encoding: .utf8) {
-                UserDefaults.standard.set(json, forKey: saveKey)
-            }
-            dotzuki_mobile_free_string(ptr, len)
+        let needed = dotzuki_mobile_export_save(r, nil, 0)
+        guard needed > 0 else { return }
+        var buf = [UInt8](repeating: 0, count: needed)
+        let written = buf.withUnsafeMutableBufferPointer { ptr in
+            dotzuki_mobile_export_save(r, ptr.baseAddress, ptr.count)
+        }
+        if written > 0, let json = String(bytes: buf.prefix(written), encoding: .utf8) {
+            UserDefaults.standard.set(json, forKey: saveKey)
         }
     }
 
@@ -117,10 +119,19 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
               let pass = view.currentRenderPassDescriptor
         else { return }
 
-        dotzuki_mobile_step(r, inputMask)
+        _ = dotzuki_mobile_tick(r, inputMask)
         let w = Int(dotzuki_mobile_width(r))
         let h = Int(dotzuki_mobile_height(r))
-        guard w > 0, h > 0, let rgba = dotzuki_mobile_framebuffer(r) else { return }
+        let frameLen = dotzuki_mobile_frame_len(r)
+        guard w > 0, h > 0, frameLen >= w * h * 4 else { return }
+
+        if frameBuffer.count != frameLen {
+            frameBuffer = [UInt8](repeating: 0, count: frameLen)
+        }
+        let copied = frameBuffer.withUnsafeMutableBufferPointer { ptr in
+            dotzuki_mobile_copy_frame(r, ptr.baseAddress, ptr.count)
+        }
+        guard copied >= w * h * 4 else { return }
 
         if texture == nil || texture?.width != w || texture?.height != h {
             let desc = MTLTextureDescriptor.texture2DDescriptor(
@@ -129,12 +140,15 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
             desc.usage = [.shaderRead]
             texture = device.makeTexture(descriptor: desc)
         }
-        texture?.replace(
-            region: MTLRegionMake2D(0, 0, w, h),
-            mipmapLevel: 0,
-            withBytes: rgba,
-            bytesPerRow: w * 4
-        )
+        frameBuffer.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            texture?.replace(
+                region: MTLRegionMake2D(0, 0, w, h),
+                mipmapLevel: 0,
+                withBytes: base,
+                bytesPerRow: w * 4
+            )
+        }
         if let cmd = queue.makeCommandBuffer(),
            let enc = cmd.makeRenderCommandEncoder(descriptor: pass)
         {
@@ -178,17 +192,17 @@ struct DotzukiGameView: View {
                 }
                 HStack {
                     VStack(spacing: 6) {
-                        padButton("▲", bit: 1 << 2)
+                        padButton("▲", bit: 1 << 6)
                         HStack(spacing: 6) {
-                            padButton("◀", bit: 1 << 1)
-                            padButton("▼", bit: 1 << 3)
-                            padButton("▶", bit: 1 << 0)
+                            padButton("◀", bit: 1 << 5)
+                            padButton("▼", bit: 1 << 7)
+                            padButton("▶", bit: 1 << 4)
                         }
                     }
                     Spacer()
                     HStack(spacing: 12) {
-                        padButton("B", bit: 1 << 5)
-                        padButton("A", bit: 1 << 4)
+                        padButton("B", bit: 1 << 1)
+                        padButton("A", bit: 1 << 0)
                     }
                 }
                 .padding(.horizontal, 24)
