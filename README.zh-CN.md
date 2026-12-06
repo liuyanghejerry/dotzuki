@@ -22,7 +22,7 @@
 </div>
 
 > 本文是 [README.md](README.md) 的中文翻译，
-> 同步至引擎版本 v0.12.0（源文档 commit 38e455a39c8453a2c18a4283af7b343c5b586c6f）。
+> 同步至引擎版本 v0.12.0（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 dotzuki 是一个用来制作经典 Game Boy 风格 JRPG 的游戏引擎 ——
@@ -73,7 +73,7 @@ game_scene Main {
 ## 为什么是 dotzuki
 
 - **零 Rust 创作游戏** —— 一个游戏项目 = 一份 manifest + DSL 文件 + 地图 + 素材。
-  `dotzuki new` / `check` / `run` 就是全部工具链。
+  用 `dotzuki new`、`check` 和 `run` 创建、检查并运行游戏。
 - **战斗即数据** —— 回合制战斗跑在 effect-stack 引擎上；
   招式、属性克制、状态规则都在 `rules.ron` 里声明式编写。
 - **可视化编辑器** —— dotzuki-editor（Vue/Vite）自带创建向导、
@@ -82,6 +82,9 @@ game_scene Main {
   JRPG UI 组件和芯片音乐风格的音频层。
 - **天生双语** —— `@t("en", "中文")` 从第一天起就支持场景、UI 布局和主题。
 - **随处可玩** —— 原生应用壳、终端壳，以及可把游戏发布到浏览器里的 WASM 构建。
+- **导出到微信和小红书** —— 从 `master` 构建 CLI 或桌面编辑器，同一个游戏就能导出到两个平台。
+  运行 `dotzuki export --wechat-game .` 可生成[微信开发者工具可导入的小游戏工程](workspace/docs/how-to/publishing.zh-CN.md#导出微信小游戏)，
+  运行 `dotzuki export --xiaohongshu .` 可生成[小红书小工具离线 ZIP](workspace/docs/how-to/publishing.zh-CN.md#导出小红书小工具)。
 
 ## 在 Rust 项目中使用引擎
 

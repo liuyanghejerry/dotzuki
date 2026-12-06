@@ -72,7 +72,7 @@ you save.
 ## Why dotzuki
 
 - **Zero-Rust game authoring** — a game project is a manifest plus DSL files,
-  maps, and assets. `dotzuki new` / `check` / `run` is the whole toolchain.
+  maps, and assets. Use `dotzuki new`, `check`, and `run` to create and play it.
 - **Battles as data** — turn-based combat runs on an effect-stack engine;
   author moves, type charts, and status rules declaratively in `rules.ron`.
 - **Visual editor** — the dotzuki-editor (Vue/Vite) ships a Create wizard,
@@ -84,6 +84,11 @@ you save.
   and themes from day one.
 - **Play anywhere** — native app shell, terminal shell, and a WASM web build
   for shipping games in the browser.
+- **WeChat and Xiaohongshu exports** — use the CLI or desktop editor built from `master`
+  to export the same game for both platforms. Run `dotzuki export --wechat-game .` for a
+  [WeChat DevTools project](workspace/docs/how-to/publishing.md#export-a-wechat-mini-game)
+  or `dotzuki export --xiaohongshu .` for an
+  [offline Xiaohongshu Mini Tool ZIP](workspace/docs/how-to/publishing.md#export-a-xiaohongshu-mini-tool).
 
 ## Using the engine from Rust
 
