@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-46785227.js";
+            window.path_to_searchindex_js = "searchindex-5c5980cd.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-c7c2563c.js"></script>
+        <script src="toc-02921cfb.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -289,7 +289,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 </div>
 <h2 id="release-notes"><a class="header" href="#release-notes">Release notes</a></h2>
 <ul>
-<li><a href="#changelog">Changelog</a> and <a href="#migrating-to-v0120">v0.12.0 migration guide</a>.
+<li><a href="#changelog">Changelog</a> and <a href="#migrating-to-v0130">v0.13.0 migration guide</a>.
 Earlier migration guides cover <a href="#migration-guide--v05x-pre-release--v010">v0.1.0</a>,
 <a href="#migration-guide--v01x--v054">v0.5.4</a>,
 <a href="#migrating-to-v070">v0.7.0</a>,
@@ -300,8 +300,9 @@ Earlier migration guides cover <a href="#migration-guide--v05x-pre-release--v010
 <a href="#migrating-to-v090">v0.9.0</a>,
 <a href="#migrating-to-v091">v0.9.1</a>,
 <a href="#migrating-to-v0100">v0.10.0</a>,
-<a href="#migrating-to-v0101">v0.10.1</a>, and
-<a href="#migrating-to-v0110">v0.11.0</a>.</li>
+<a href="#migrating-to-v0101">v0.10.1</a>,
+<a href="#migrating-to-v0110">v0.11.0</a>, and
+<a href="#migrating-to-v0120">v0.12.0</a>.</li>
 </ul>
 <h2 id="archive"><a class="header" href="#archive">Archive</a></h2>
 <p>Historical documents, kept for context. Their links are not maintained; read
@@ -1277,7 +1278,7 @@ for the rule formats.</li>
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0 and development commit c34bf5f</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Before you start, read <a href="#game-project-spec--zero-rust-dotzuki-engine-projects">the project manifest</a>,
@@ -1293,7 +1294,7 @@ objects sidecar — <code>objects.json</code> (editor-written) with
 dialogue) and an optional <code>encounters</code> block (below)
 (the runner reads legacy <code>map.json</code> as a fallback). Walking onto a warp tile fades to
 the destination map.</p>
-<p>The development runner after v0.12.0 can draw a placed NPC from a PNG sheet.
+<p>The runner can draw a placed NPC from a PNG sheet.
 Set its <code>sprite</code> to a path relative to <code>gfxRoot</code>, such as <code>overworld/npcs/luna.png</code>.
 Each frame is 24 × 32 pixels. Column zero supplies the idle pose. Rows face down,
 up, left and right in that order. A single row works for a stationary character
@@ -3085,7 +3086,7 @@ ASCII chars per line for the best display.</li>
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -3133,7 +3134,7 @@ the pack size. See the <a href="#dotzuki-cli-reference">CLI reference</a> for th
 <tr><td><code>WasmRunner.fromPack(bytes, saveJson?)</code></td><td>Boot a <code>.dzpk</code> from a <code>Uint8Array</code> and optionally restore a save</td></tr>
 <tr><td><code>new WasmRunner(filesJson, saveJson?, language?)</code></td><td>Boot from the editor’s JSON string of base64-encoded files</td></tr>
 <tr><td><code>advance(inputBitmask)</code></td><td>Advance the simulation and audio by one frame</td></tr>
-<tr><td><code>story_prompt()</code> (development builds after v0.12.0)</td><td>Read the visible dialogue as a JSON string with <code>text</code>, or a menu with <code>choices</code> and its zero-based <code>selected</code> index. Returns <code>undefined</code> when no prompt is open.</td></tr>
+<tr><td><code>story_prompt()</code></td><td>Read the visible dialogue as a JSON string with <code>text</code>, or a menu with <code>choices</code> and its zero-based <code>selected</code> index. Returns <code>undefined</code> when no prompt is open.</td></tr>
 <tr><td><code>present(ctx, full)</code></td><td>Paint accumulated changes to a 2D canvas. Pass <code>true</code> after a resize or context restoration</td></tr>
 <tr><td><code>tick(inputBitmask)</code></td><td>Advance one frame and return a complete RGBA snapshot</td></tr>
 <tr><td><code>take_audio()</code></td><td>Drain interleaved stereo <code>f32</code> samples at 44.1 kHz</td></tr>
@@ -3142,7 +3143,7 @@ the pack size. See the <a href="#dotzuki-cli-reference">CLI reference</a> for th
 </tbody>
 </table>
 </div>
-<p>Development builds after v0.12.0 also expose controls for custom player pages.</p>
+<p>Custom player pages can also read prompts, select music, and direct the player on the map.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -3162,8 +3163,12 @@ the pack size. See the <a href="#dotzuki-cli-reference">CLI reference</a> for th
 For a host that needs a full pixel buffer, <code>tick</code> performs the simulation step itself.
 The input mask uses bits 0–7 for A, B, Select, Start, Right, Left, Up, and Down.</p>
 <h2 id="build-the-cli-for-wechat-and-xiaohongshu"><a class="header" href="#build-the-cli-for-wechat-and-xiaohongshu">Build the CLI for WeChat and Xiaohongshu</a></h2>
-<p>Use the CLI or a desktop editor built from the engine’s <code>master</code> branch for these exports.
-To install the CLI, run this command from the checkout’s <code>workspace/</code> directory.
+<p>The <a href="https://github.com/liuyanghejerry/dotzuki/releases/latest">desktop editor</a> includes
+both players. A CLI installed from crates.io can use the same files from the matching editor.
+On macOS, the resource directory is <code>Dotzuki Editor.app/Contents/Resources/</code>. On Windows,
+it is the <code>resources/</code> directory in the editor installation.</p>
+<p>To build the players locally, check out the engine tag matching your CLI version.
+Install the CLI from that checkout’s <code>workspace/</code> directory.
 Keep the checkout on disk so the CLI can build the players on the first export.</p>
 <pre><code class="language-bash">cargo install --locked --path crates/dotzuki-cli
 </code></pre>
@@ -3190,8 +3195,9 @@ Clients without Web Audio run the game silently.</li>
 <p>On a HarmonyOS phone running WeChat, the tutorial accepted touch input for dialogue, movement,
 and battle. Reopening the game restored the saved tile and victory flag. Audio resumed after
 returning from the background. <a href="https://github.com/liuyanghejerry/dotzuki/pull/136">Device test results</a></p>
-<p>The packaged editor supplies the runner. For a standalone CLI, pass its path with
-<code>--wechat-runtime</code>. The generated game ships its assets in a local code subpackage.
+<p>For the crates.io CLI, pass <code>--wechat-runtime</code> with the path to
+<code>mobile/wechat-game/dotzuki_runner_mobile.wasm</code> in the editor’s resource directory.
+The generated game ships its assets in a local code subpackage.
 See the <a href="#dotzuki-export---wechat-game-dir">CLI reference</a> for size limits.</p>
 <h2 id="export-a-xiaohongshu-mini-tool"><a class="header" href="#export-a-xiaohongshu-mini-tool">Export a Xiaohongshu Mini Tool</a></h2>
 <p>Choose <strong>Play &gt; Export Xiaohongshu Mini Tool</strong> in the desktop editor to build an
@@ -3212,7 +3218,8 @@ Storage available, close and reopen the game at a stable point to resume the sav
 <p>In the official <code>redapp dev</code> simulator, the tutorial accepted touch input for dialogue and
 battle. Restarting the Mini Tool restored the saved tile and victory flag.
 <a href="https://github.com/liuyanghejerry/dotzuki/pull/139">Simulator test results</a></p>
-<p>For package limits and the prebuilt-player option, see the
+<p>For the crates.io CLI, pass <code>--xiaohongshu-runtime</code> with the path to <code>mobile/xiaohongshu/</code>
+in the editor’s resource directory. For package limits, see the
 <a href="#dotzuki-export---xiaohongshu-dir">CLI reference</a>.</p>
 <h2 id="export-for-native-desktops-or-mobile"><a class="header" href="#export-for-native-desktops-or-mobile">Export for native desktops or mobile</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
@@ -3236,8 +3243,8 @@ battle. The runner accepts save formats 1–3. It rejects a newer format.</li>
 </ol>
 <p>For Rust games, update the <code>dotzuki-*</code> dependency versions or git tags together in
 <code>Cargo.toml</code>, then run <code>cargo update</code> and <code>cargo build</code> in your game repository.
-Consult the <a href="#migrating-to-v0120">migration guide</a> when upgrading a
-custom battle or mobile host.</p>
+Consult the <a href="#migrating-to-v0130">migration guide</a> when upgrading a
+custom runner or adopting a new export target.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="export-a-game-for-android"><a class="header" href="#export-a-game-for-android">Export a Game for Android</a></h1>
 <blockquote>
@@ -9739,7 +9746,7 @@ while <code>dotzuki new</code> emits the minimal skeleton.</li>
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -9752,7 +9759,10 @@ guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
 </ul>
-<h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
+<h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
+<p>Custom builds of <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code> that disable default features
+must enable <code>script-boa</code> to run scenes that require JavaScript.
+See the <a href="#migrating-to-v0130">migration guide</a> for runner features and player resources.</p>
 <ul>
 <li>Export an offline <a href="#export-a-xiaohongshu-mini-tool">Xiaohongshu Mini Tool</a>
 ZIP from the desktop editor or with <code>dotzuki export --xiaohongshu</code>.</li>
@@ -9761,6 +9771,9 @@ ZIP from the desktop editor or with <code>dotzuki export --xiaohongshu</code>.</
 <li>On iOS, Android, HarmonyOS, and WeChat Mini Game, the virtual stick follows the thumb,
 keeps movement active beyond the rim, and supports turns during an A/B hold.
 Slide into the other action button’s center to switch without lifting.</li>
+<li>Custom web players can read dialogue and battle choices, select music, and walk to a map tile.
+The <a href="https://dotzuki.com/#playground">homepage workshop</a> uses these controls to let visitors
+edit a village and play it in the browser.</li>
 </ul>
 <h2 id="v0120"><a class="header" href="#v0120">v0.12.0</a></h2>
 <h3 id="breaking-rust-api-change"><a class="header" href="#breaking-rust-api-change">Breaking Rust API change</a></h3>
@@ -10587,6 +10600,38 @@ snapshots can continue calling <code>dotzuki_mobile_copy_frame</code>.</p>
 hook host, start a second encounter and check that HP and volatile effects start from
 that encounter’s own state. Run an exported scene on the player you intend to ship.
 If the game uses raw JavaScript in <code>@run</code>, exercise that storyline as well.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="migrating-to-v0130"><a class="header" href="#migrating-to-v0130">Migrating to v0.13.0</a></h1>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: game authors, rust developers</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
+</ul>
+</blockquote>
+<p>Export an existing v0.12.0 game to WeChat or Xiaohongshu and configure scene support in a
+custom runner. For earlier upgrades, see the <a href="#migrating-to-v0120">v0.12.0 migration guide</a>.</p>
+<h2 id="export-an-existing-game"><a class="header" href="#export-an-existing-game">Export an existing game</a></h2>
+<p>Open the project in the <a href="https://github.com/liuyanghejerry/dotzuki/releases/tag/v0.13.0">v0.13.0 desktop editor</a>.
+It includes both players. In <strong>Play</strong>, choose the export for your platform.</p>
+<ul>
+<li><strong>Export WeChat Mini Game</strong> creates <code>dist/wechat-game/</code>. Import that directory in WeChat
+DevTools. For a phone preview, use a Mini Game AppID with preview access.</li>
+<li><strong>Export Xiaohongshu Mini Tool</strong> creates <code>dist/xiaohongshu/game.zip</code>. Extract the ZIP and open
+the directory with Xiaohongshu’s <code>redapp dev</code> simulator.</li>
+</ul>
+<p>For the crates.io CLI, run <code>cargo install dotzuki-cli --version 0.13.0 --locked</code> and
+pass the matching player from the editor. The publishing guide gives the commands and paths
+for <a href="#export-a-wechat-mini-game">WeChat</a> and
+<a href="#export-a-xiaohongshu-mini-tool">Xiaohongshu</a>.</p>
+<h2 id="update-a-custom-runner"><a class="header" href="#update-a-custom-runner">Update a custom runner</a></h2>
+<p>Update the game’s <code>dotzuki-*</code> dependencies together to <code>0.13.0</code> or git tag <code>v0.13.0</code>,
+then refresh its lockfile. With default features, <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code>
+include the Boa JavaScript fallback. If you set <code>default-features = false</code> and your game
+uses scenes that require JavaScript, add <code>script-boa</code> to that dependency’s <code>features</code>.
+The native interpreter handles structured scenes on its own. A native-only build reports
+the name of any scene that requires JavaScript when it loads the project.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="migrating-to-v091"><a class="header" href="#migrating-to-v091">Migrating to v0.9.1</a></h1>
 <blockquote>
@@ -14311,8 +14356,8 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="dotzuki-引擎--文档索引"><a class="header" href="#dotzuki-引擎--文档索引">dotzuki 引擎 — 文档索引</a></h1>
 <blockquote>
-<p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
+<p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本目录是 <strong>dotzuki 开发者文档的入口</strong>。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -14423,7 +14468,7 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 </div>
 <h2 id="发布说明"><a class="header" href="#发布说明">发布说明</a></h2>
 <ul>
-<li><a href="#变更日志">变更日志</a>和 <a href="#迁移至-v0120">v0.12.0 迁移指南</a>。
+<li><a href="#变更日志">变更日志</a>和 <a href="#迁移至-v0130">v0.13.0 迁移指南</a>。
 早期迁移指南包括 <a href="#迁移指南--v05x预发布-v010">v0.1.0</a>、
 <a href="#迁移指南--v01x--v054">v0.5.4</a>、
 <a href="#迁移到-v070">v0.7.0</a>、
@@ -14434,8 +14479,9 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <a href="#迁移至-v090">v0.9.0</a>、
 <a href="#迁移至-v091">v0.9.1</a>、
 <a href="#迁移至-v0100">v0.10.0</a>、
-<a href="#迁移至-v0101">v0.10.1</a> 和
-<a href="#迁移至-v0110">v0.11.0</a>。</li>
+<a href="#迁移至-v0101">v0.10.1</a>、
+<a href="#迁移至-v0110">v0.11.0</a> 和
+<a href="#迁移至-v0120">v0.12.0</a>。</li>
 </ul>
 <h2 id="归档"><a class="header" href="#归档">归档</a></h2>
 <p>历史文档，保留作为背景参考。其中的链接不再维护；请改读上面的现行页面。</p>
@@ -15369,7 +15415,7 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="地图"><a class="header" href="#地图">地图</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/maps.md</code> 的中文翻译，同步至 v0.12.0 及后续开发版（源文档 commit dc4f8ec1b39a471731120f32a1d4353476be906f）。
+<p>本文是 <code>how-to/maps.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>如何定义地图：Tiled JSON、tileset、<code>objects.json</code> 伴生文件、海拔与 encounters。</p>
@@ -15378,7 +15424,7 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0 及开发提交 c34bf5f</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>开始前，请先阅读<a href="#game-project-spec--zero-rust-dotzuki-engine-projects">项目清单</a>——它定义了地图目录以及
@@ -15391,7 +15437,7 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <code>signs: [{x,y,text}]</code>（面向告示牌 tile 并按 A，以分页对话的形式读出其文本），以及一
 个可选的 <code>encounters</code> 块（见下文）（旧版 <code>map.json</code> 作为后备读取）。走上 warp tile
 （传送点）会淡出切换到目标地图。</p>
-<p>v0.12.0 之后的开发版支持为地图 NPC 指定 PNG 精灵表。在 <code>sprite</code> 中填写相对于
+<p>运行器支持为地图 NPC 指定 PNG 精灵表。在 <code>sprite</code> 中填写相对于
 <code>gfxRoot</code> 的路径，如 <code>overworld/npcs/luna.png</code>。每帧为 24 × 32 像素，第一列是站立姿势。
 四行依次面向下、上、左、右。一直保持同一朝向的角色可以只提供一行。</p>
 <h3 id="再次进入地图与编辑地图"><a class="header" href="#再次进入地图与编辑地图">再次进入地图与编辑地图</a></h3>
@@ -16937,8 +16983,8 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
+<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -16946,7 +16992,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -16990,7 +17036,7 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 <tr><td><code>WasmRunner.fromPack(bytes, saveJson?)</code></td><td>从 <code>Uint8Array</code> 形式的 <code>.dzpk</code> 启动游戏，可同时恢复存档</td></tr>
 <tr><td><code>new WasmRunner(filesJson, saveJson?, language?)</code></td><td>从编辑器提供的 JSON 字符串启动，其中各文件的内容以 base64 编码</td></tr>
 <tr><td><code>advance(inputBitmask)</code></td><td>将游戏模拟和音频推进一帧</td></tr>
-<tr><td><code>story_prompt()</code>（v0.12.0 之后的开发版）</td><td>读取当前剧情提示的 JSON 字符串。对白包含 <code>text</code>，选择菜单包含 <code>choices</code> 和从零开始的 <code>selected</code> 索引。没有提示时返回 <code>undefined</code>。</td></tr>
+<tr><td><code>story_prompt()</code></td><td>读取当前剧情提示的 JSON 字符串。对白包含 <code>text</code>，选择菜单包含 <code>choices</code> 和从零开始的 <code>selected</code> 索引。没有提示时返回 <code>undefined</code>。</td></tr>
 <tr><td><code>present(ctx, full)</code></td><td>将累计变化绘制到 2D 画布。画布尺寸改变或上下文恢复后传入 <code>true</code></td></tr>
 <tr><td><code>tick(inputBitmask)</code></td><td>推进一帧并返回完整的 RGBA 快照</td></tr>
 <tr><td><code>take_audio()</code></td><td>取出交错排列的 44.1 kHz 立体声 <code>f32</code> 采样</td></tr>
@@ -16999,7 +17045,7 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 </tbody>
 </table>
 </div>
-<p>v0.12.0 之后的开发版还为自定义播放器页面提供以下方法。</p>
+<p>自定义播放器页面还可以读取提示、选择音乐，以及控制角色在地图上的移动。</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -17019,8 +17065,10 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 需要整帧像素的宿主可以使用 <code>tick</code>，该方法自身会推进模拟。
 输入掩码的第 0 至 7 位依次对应 A、B、Select、Start、右、左、上、下。</p>
 <h2 id="为微信和小红书导出构建-cli"><a class="header" href="#为微信和小红书导出构建-cli">为微信和小红书导出构建 CLI</a></h2>
-<p>导出这两种格式时，请使用从引擎 <code>master</code> 分支构建的 CLI 或桌面编辑器。
-要安装 CLI，请在引擎源码的 <code>workspace/</code> 目录运行以下命令。
+<p><a href="https://github.com/liuyanghejerry/dotzuki/releases/latest">桌面编辑器</a>自带两个平台的播放器。
+从 crates.io 安装的 CLI 也可以使用同版本编辑器的播放器文件。macOS 的资源目录是
+<code>Dotzuki Editor.app/Contents/Resources/</code>，Windows 的资源目录是编辑器安装目录下的 <code>resources/</code>。</p>
+<p>如果要在本地构建播放器，请检出与 CLI 版本对应的引擎标签，然后在源码的 <code>workspace/</code> 目录安装 CLI。
 安装后保留源码目录，供 CLI 在首次导出时构建播放器。</p>
 <pre><code class="language-bash">cargo install --locked --path crates/dotzuki-cli
 </code></pre>
@@ -17044,7 +17092,8 @@ dotzuki export --wechat-game .
 </ol>
 <p>教程游戏已在鸿蒙手机上的微信中跑通。触屏可以推进对白、移动和战斗，重新打开游戏后保留了角色位置与战斗胜利标记，
 从后台返回后也恢复了音频播放。<a href="https://github.com/liuyanghejerry/dotzuki/pull/136">真机验证记录</a></p>
-<p>打包版编辑器随附运行时。独立安装的 CLI 可用 <code>--wechat-runtime</code> 指定运行时路径。
+<p>使用 crates.io 的 CLI 时，用 <code>--wechat-runtime</code> 指定编辑器资源目录下
+<code>mobile/wechat-game/dotzuki_runner_mobile.wasm</code> 的路径。
 游戏资源随代码分包一起分发。包大小限制见 <a href="#dotzuki-export---wechat-game-dir-1">CLI 参考</a>。</p>
 <h2 id="导出小红书小工具"><a class="header" href="#导出小红书小工具">导出小红书小工具</a></h2>
 <p>在桌面编辑器中选择 <strong>试玩 &gt; 导出小红书小工具</strong>，即可生成<a href="#xiaohongshu-mini-tool">小红书小工具</a>离线包。
@@ -17062,7 +17111,8 @@ dotzuki export --xiaohongshu .
 </ol>
 <p>教程游戏已在小红书官方 <code>redapp dev</code> 模拟器中通过触控完成对话和战斗。
 重启小工具后，游戏恢复了角色位置与战斗胜利标记。<a href="https://github.com/liuyanghejerry/dotzuki/pull/139">模拟器验证记录</a></p>
-<p>包体限制和预构建播放器参数见 <a href="#dotzuki-export---xiaohongshu-dir-1">CLI 参考</a>。</p>
+<p>使用 crates.io 的 CLI 时，用 <code>--xiaohongshu-runtime</code> 指定编辑器资源目录下 <code>mobile/xiaohongshu/</code> 的路径。
+包体限制见 <a href="#dotzuki-export---xiaohongshu-dir-1">CLI 参考</a>。</p>
 <h2 id="导出桌面版或移动版"><a class="header" href="#导出桌面版或移动版">导出桌面版或移动版</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
 dist/native/game --headless --frames 120 --screenshot native.png
@@ -17083,8 +17133,8 @@ dist/native/game --headless --frames 120 --screenshot native.png
 <li>使用各目标配套的播放器或运行库重新导出，分发更新后的预编译场景数据。</li>
 </ol>
 <p>Rust 游戏应在 <code>Cargo.toml</code> 中一并更新各 <code>dotzuki-*</code> 依赖版本或 git 标签，然后在
-游戏仓库中运行 <code>cargo update</code> 和 <code>cargo build</code>。升级自定义战斗或移动端宿主时，
-请参阅<a href="#迁移至-v0120">迁移指南</a>。</p>
+游戏仓库中运行 <code>cargo update</code> 和 <code>cargo build</code>。升级自定义运行器或使用新的导出目标时，
+请参阅<a href="#迁移至-v0130">迁移指南</a>。</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="导出-android-游戏"><a class="header" href="#导出-android-游戏">导出 Android 游戏</a></h1>
 <blockquote>
@@ -22790,8 +22840,8 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
-<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
+<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -22799,7 +22849,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -22811,13 +22861,18 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 的新增与修复。</li>
 <li>文档正文不提及 “since vX.Y”——本页是版本历史的唯一所在（doc-standard §10）。</li>
 </ul>
-<h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
+<h2 id="v0130-1"><a class="header" href="#v0130-1">v0.13.0</a></h2>
+<p>禁用默认特性的 <code>dotzuki-runner</code> 和 <code>dotzuki-runner-web</code> 自定义构建，
+需要启用 <code>script-boa</code> 才能运行依赖 JavaScript 的场景。
+运行器特性与播放器资源的配置见<a href="#迁移至-v0130">迁移指南</a>。</p>
 <ul>
 <li>可通过桌面编辑器或 <code>dotzuki export --xiaohongshu</code> 导出<a href="#导出小红书小工具">小红书小工具</a>离线 ZIP。</li>
 <li>可在桌面编辑器中导出微信小游戏，也可使用 <code>dotzuki export --wechat-game</code> 导出。
 参见<a href="#导出微信小游戏">发布指南</a>。</li>
 <li>iOS、Android、HarmonyOS 和微信小游戏的摇杆帽会随拇指移动。拖出外圈仍能行走，
 按住 A/B 时也能转向。拇指滑进另一动作键的中心即可换键。</li>
+<li>自定义网页播放器可以读取对白和战斗选项、选择音乐，并让角色走到指定图块。
+<a href="https://dotzuki.com/#playground">官网的村庄编辑与试玩</a>使用这些接口，让访客在浏览器中修改村庄并进入游戏。</li>
 </ul>
 <h2 id="v0120-1"><a class="header" href="#v0120-1">v0.12.0</a></h2>
 <h3 id="rust-api-不兼容变更"><a class="header" href="#rust-api-不兼容变更">Rust API 不兼容变更</a></h3>
@@ -23617,6 +23672,40 @@ v3 JSON 存档将该字段视为可选。加载旧存档后，玩家会在入口
 <p>打开已有存档，重返一张地图，并完成一场战斗。如果游戏使用自定义钩子宿主，
 再开始一次遭遇，确认 HP 和易变状态从本次遭遇自身的状态开始。
 用计划分发的播放器运行已导出的场景。如果游戏在 <code>@run</code> 中使用原生 JavaScript 代码，也请运行对应剧情线。</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="迁移至-v0130"><a class="header" href="#迁移至-v0130">迁移至 v0.13.0</a></h1>
+<blockquote>
+<p>本文是 <code>release-notes/migration/v0.13.0.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+内容以英文源为准。</p>
+</blockquote>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: game authors, rust developers</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
+</ul>
+</blockquote>
+<p>将已有的 v0.12.0 游戏导出到微信或小红书，并为自定义运行器配置场景支持。
+从更早版本升级时，请先参阅 <a href="#迁移至-v0120">v0.12.0 迁移指南</a>。</p>
+<h2 id="导出现有游戏"><a class="header" href="#导出现有游戏">导出现有游戏</a></h2>
+<p>用 <a href="https://github.com/liuyanghejerry/dotzuki/releases/tag/v0.13.0">v0.13.0 桌面编辑器</a>打开项目。
+编辑器自带两个平台的播放器。在<strong>试玩</strong>中选择导出目标。</p>
+<ul>
+<li><strong>导出微信小游戏</strong>会生成 <code>dist/wechat-game/</code>。把这个目录导入微信开发者工具。
+真机预览需要有预览权限的小游戏 AppID。</li>
+<li><strong>导出小红书小工具</strong>会生成 <code>dist/xiaohongshu/game.zip</code>。解压 ZIP，再用小红书的
+<code>redapp dev</code> 模拟器打开解压后的目录。</li>
+</ul>
+<p>要使用 crates.io 的 CLI，运行 <code>cargo install dotzuki-cli --version 0.13.0 --locked</code>，
+然后指定同版本编辑器里的播放器。命令和资源路径见<a href="#导出微信小游戏">微信小游戏指南</a>
+和<a href="#导出小红书小工具">小红书小工具指南</a>。</p>
+<h2 id="更新自定义运行器"><a class="header" href="#更新自定义运行器">更新自定义运行器</a></h2>
+<p>将游戏的所有 <code>dotzuki-*</code> 依赖一并更新到 <code>0.13.0</code> 或 git 标签 <code>v0.13.0</code>，再更新锁文件。
+<code>dotzuki-runner</code> 和 <code>dotzuki-runner-web</code> 的默认特性包含 Boa JavaScript 运行时。
+如果设置了 <code>default-features = false</code>，且游戏包含依赖 JavaScript 的场景，请在对应依赖的
+<code>features</code> 中加入 <code>script-boa</code>。原生解释器可以独立执行结构化场景。
+仅启用原生解释器的构建会在加载项目时报告需要 JavaScript 的场景名。</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="迁移至-v091"><a class="header" href="#迁移至-v091">迁移至 v0.9.1</a></h1>
 <blockquote>

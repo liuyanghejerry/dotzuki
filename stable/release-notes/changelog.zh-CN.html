@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-46785227.js";
+            window.path_to_searchindex_js = "../searchindex-5c5980cd.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-c7c2563c.js"></script>
+        <script src="../toc-02921cfb.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
-<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
+<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -191,7 +191,7 @@
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -203,13 +203,18 @@
 的新增与修复。</li>
 <li>文档正文不提及 “since vX.Y”——本页是版本历史的唯一所在（doc-standard §10）。</li>
 </ul>
-<h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
+<h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
+<p>禁用默认特性的 <code>dotzuki-runner</code> 和 <code>dotzuki-runner-web</code> 自定义构建，
+需要启用 <code>script-boa</code> 才能运行依赖 JavaScript 的场景。
+运行器特性与播放器资源的配置见<a href="migration/v0.13.0.zh-CN.html">迁移指南</a>。</p>
 <ul>
 <li>可通过桌面编辑器或 <code>dotzuki export --xiaohongshu</code> 导出<a href="../how-to/publishing.zh-CN.html#导出小红书小工具">小红书小工具</a>离线 ZIP。</li>
 <li>可在桌面编辑器中导出微信小游戏，也可使用 <code>dotzuki export --wechat-game</code> 导出。
 参见<a href="../how-to/publishing.zh-CN.html#导出微信小游戏">发布指南</a>。</li>
 <li>iOS、Android、HarmonyOS 和微信小游戏的摇杆帽会随拇指移动。拖出外圈仍能行走，
 按住 A/B 时也能转向。拇指滑进另一动作键的中心即可换键。</li>
+<li>自定义网页播放器可以读取对白和战斗选项、选择音乐，并让角色走到指定图块。
+<a href="https://dotzuki.com/#playground">官网的村庄编辑与试玩</a>使用这些接口，让访客在浏览器中修改村庄并进入游戏。</li>
 </ul>
 <h2 id="v0120"><a class="header" href="#v0120">v0.12.0</a></h2>
 <h3 id="rust-api-不兼容变更"><a class="header" href="#rust-api-不兼容变更">Rust API 不兼容变更</a></h3>

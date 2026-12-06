@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-46785227.js";
+            window.path_to_searchindex_js = "../searchindex-5c5980cd.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-c7c2563c.js"></script>
+        <script src="../toc-02921cfb.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -199,7 +199,10 @@ guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
 </ul>
-<h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
+<h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
+<p>Custom builds of <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code> that disable default features
+must enable <code>script-boa</code> to run scenes that require JavaScript.
+See the <a href="migration/v0.13.0.html">migration guide</a> for runner features and player resources.</p>
 <ul>
 <li>Export an offline <a href="../how-to/publishing.html#export-a-xiaohongshu-mini-tool">Xiaohongshu Mini Tool</a>
 ZIP from the desktop editor or with <code>dotzuki export --xiaohongshu</code>.</li>
@@ -208,6 +211,9 @@ ZIP from the desktop editor or with <code>dotzuki export --xiaohongshu</code>.</
 <li>On iOS, Android, HarmonyOS, and WeChat Mini Game, the virtual stick follows the thumb,
 keeps movement active beyond the rim, and supports turns during an A/B hold.
 Slide into the other action button’s center to switch without lifting.</li>
+<li>Custom web players can read dialogue and battle choices, select music, and walk to a map tile.
+The <a href="https://dotzuki.com/#playground">homepage workshop</a> uses these controls to let visitors
+edit a village and play it in the browser.</li>
 </ul>
 <h2 id="v0120"><a class="header" href="#v0120">v0.12.0</a></h2>
 <h3 id="breaking-rust-api-change"><a class="header" href="#breaking-rust-api-change">Breaking Rust API change</a></h3>

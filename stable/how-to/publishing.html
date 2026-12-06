@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-46785227.js";
+            window.path_to_searchindex_js = "../searchindex-5c5980cd.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-c7c2563c.js"></script>
+        <script src="../toc-02921cfb.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -234,7 +234,7 @@ the pack size. See the <a href="../reference/cli.html">CLI reference</a> for the
 <tr><td><code>WasmRunner.fromPack(bytes, saveJson?)</code></td><td>Boot a <code>.dzpk</code> from a <code>Uint8Array</code> and optionally restore a save</td></tr>
 <tr><td><code>new WasmRunner(filesJson, saveJson?, language?)</code></td><td>Boot from the editor’s JSON string of base64-encoded files</td></tr>
 <tr><td><code>advance(inputBitmask)</code></td><td>Advance the simulation and audio by one frame</td></tr>
-<tr><td><code>story_prompt()</code> (development builds after v0.12.0)</td><td>Read the visible dialogue as a JSON string with <code>text</code>, or a menu with <code>choices</code> and its zero-based <code>selected</code> index. Returns <code>undefined</code> when no prompt is open.</td></tr>
+<tr><td><code>story_prompt()</code></td><td>Read the visible dialogue as a JSON string with <code>text</code>, or a menu with <code>choices</code> and its zero-based <code>selected</code> index. Returns <code>undefined</code> when no prompt is open.</td></tr>
 <tr><td><code>present(ctx, full)</code></td><td>Paint accumulated changes to a 2D canvas. Pass <code>true</code> after a resize or context restoration</td></tr>
 <tr><td><code>tick(inputBitmask)</code></td><td>Advance one frame and return a complete RGBA snapshot</td></tr>
 <tr><td><code>take_audio()</code></td><td>Drain interleaved stereo <code>f32</code> samples at 44.1 kHz</td></tr>
@@ -243,7 +243,7 @@ the pack size. See the <a href="../reference/cli.html">CLI reference</a> for the
 </tbody>
 </table>
 </div>
-<p>Development builds after v0.12.0 also expose controls for custom player pages.</p>
+<p>Custom player pages can also read prompts, select music, and direct the player on the map.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -263,8 +263,12 @@ the pack size. See the <a href="../reference/cli.html">CLI reference</a> for the
 For a host that needs a full pixel buffer, <code>tick</code> performs the simulation step itself.
 The input mask uses bits 0–7 for A, B, Select, Start, Right, Left, Up, and Down.</p>
 <h2 id="build-the-cli-for-wechat-and-xiaohongshu"><a class="header" href="#build-the-cli-for-wechat-and-xiaohongshu">Build the CLI for WeChat and Xiaohongshu</a></h2>
-<p>Use the CLI or a desktop editor built from the engine’s <code>master</code> branch for these exports.
-To install the CLI, run this command from the checkout’s <code>workspace/</code> directory.
+<p>The <a href="https://github.com/liuyanghejerry/dotzuki/releases/latest">desktop editor</a> includes
+both players. A CLI installed from crates.io can use the same files from the matching editor.
+On macOS, the resource directory is <code>Dotzuki Editor.app/Contents/Resources/</code>. On Windows,
+it is the <code>resources/</code> directory in the editor installation.</p>
+<p>To build the players locally, check out the engine tag matching your CLI version.
+Install the CLI from that checkout’s <code>workspace/</code> directory.
 Keep the checkout on disk so the CLI can build the players on the first export.</p>
 <pre><code class="language-bash">cargo install --locked --path crates/dotzuki-cli
 </code></pre>
@@ -291,8 +295,9 @@ Clients without Web Audio run the game silently.</li>
 <p>On a HarmonyOS phone running WeChat, the tutorial accepted touch input for dialogue, movement,
 and battle. Reopening the game restored the saved tile and victory flag. Audio resumed after
 returning from the background. <a href="https://github.com/liuyanghejerry/dotzuki/pull/136">Device test results</a></p>
-<p>The packaged editor supplies the runner. For a standalone CLI, pass its path with
-<code>--wechat-runtime</code>. The generated game ships its assets in a local code subpackage.
+<p>For the crates.io CLI, pass <code>--wechat-runtime</code> with the path to
+<code>mobile/wechat-game/dotzuki_runner_mobile.wasm</code> in the editor’s resource directory.
+The generated game ships its assets in a local code subpackage.
 See the <a href="../reference/cli.html#dotzuki-export---wechat-game-dir">CLI reference</a> for size limits.</p>
 <h2 id="export-a-xiaohongshu-mini-tool"><a class="header" href="#export-a-xiaohongshu-mini-tool">Export a Xiaohongshu Mini Tool</a></h2>
 <p>Choose <strong>Play &gt; Export Xiaohongshu Mini Tool</strong> in the desktop editor to build an
@@ -313,7 +318,8 @@ Storage available, close and reopen the game at a stable point to resume the sav
 <p>In the official <code>redapp dev</code> simulator, the tutorial accepted touch input for dialogue and
 battle. Restarting the Mini Tool restored the saved tile and victory flag.
 <a href="https://github.com/liuyanghejerry/dotzuki/pull/139">Simulator test results</a></p>
-<p>For package limits and the prebuilt-player option, see the
+<p>For the crates.io CLI, pass <code>--xiaohongshu-runtime</code> with the path to <code>mobile/xiaohongshu/</code>
+in the editor’s resource directory. For package limits, see the
 <a href="../reference/cli.html#dotzuki-export---xiaohongshu-dir">CLI reference</a>.</p>
 <h2 id="export-for-native-desktops-or-mobile"><a class="header" href="#export-for-native-desktops-or-mobile">Export for native desktops or mobile</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native
@@ -337,8 +343,8 @@ battle. The runner accepts save formats 1–3. It rejects a newer format.</li>
 </ol>
 <p>For Rust games, update the <code>dotzuki-*</code> dependency versions or git tags together in
 <code>Cargo.toml</code>, then run <code>cargo update</code> and <code>cargo build</code> in your game repository.
-Consult the <a href="../release-notes/migration/v0.12.0.html">migration guide</a> when upgrading a
-custom battle or mobile host.</p>
+Consult the <a href="../release-notes/migration/v0.13.0.html">migration guide</a> when upgrading a
+custom runner or adopting a new export target.</p>
 
                     </main>
 
