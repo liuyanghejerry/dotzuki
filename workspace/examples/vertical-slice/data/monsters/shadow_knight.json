@@ -1,0 +1,12 @@
+{
+  "id": "shadow_knight",
+  "name": "Shadow Knight",
+  "hp": 110,
+  "atk": 16,
+  "def": 12,
+  "spd": 12,
+  "mp": 30,
+  "element": "fire",
+  "exp": 45,
+  "skills": ["slash", "fire-bolt"]
+}

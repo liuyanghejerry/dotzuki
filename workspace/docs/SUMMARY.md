@@ -23,6 +23,7 @@
 - [Publishing & Upgrading](how-to/publishing.md)
 - [Exporting to Android](how-to/export-android.md)
 - [Exporting to HarmonyOS](how-to/export-harmonyos.md)
+- [Exporting to iOS](how-to/export-ios.md)
 
 # Reference
 
@@ -113,6 +114,7 @@ archive pages stay English-only (doc-standard §5).
 - [发布与升级指南](how-to/publishing.zh-CN.md)
 - [导出 Android 游戏](how-to/export-android.zh-CN.md)
 - [导出鸿蒙游戏](how-to/export-harmonyos.zh-CN.md)
+- [导出 iOS 游戏](how-to/export-ios.zh-CN.md)
 - [项目清单](reference/project-manifest.zh-CN.md)
 - [战斗规则](reference/battle-rules.zh-CN.md)
 - [音频命令](reference/audio-commands.zh-CN.md)

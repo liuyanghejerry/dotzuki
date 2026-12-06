@@ -1,0 +1,11 @@
+{
+  "id": "bryn",
+  "name": "Bryn",
+  "hp": 85,
+  "atk": 14,
+  "def": 13,
+  "spd": 11,
+  "mp": 25,
+  "element": "fire",
+  "skills": ["slash", "fire-bolt"]
+}

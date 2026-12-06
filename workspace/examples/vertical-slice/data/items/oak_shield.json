@@ -1,0 +1,8 @@
+{
+  "id": "oak_shield",
+  "name": "Oak Shield",
+  "equipSlot": "body",
+  "defBonus": 5,
+  "price": 50,
+  "effect": "DEF +5"
+}

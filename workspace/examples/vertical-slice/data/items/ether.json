@@ -1,0 +1,7 @@
+{
+  "id": "ether",
+  "name": "Ether",
+  "healMp": 15,
+  "price": 30,
+  "effect": "Restores 15 MP"
+}
