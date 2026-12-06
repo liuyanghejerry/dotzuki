@@ -26,7 +26,7 @@ cargo build --release -p dotzuki-runner-mobile --target aarch64-apple-ios
 ```
 
 产物为 `target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a`，面向 arm64
-iOS 真机。如果要在 Apple Silicon 的 iOS 模拟器上运行，请改用并构建
+iOS 真机。如果要在 Apple Silicon 的 iOS 模拟器上运行，请添加并构建
 `aarch64-apple-ios-sim` 目标。
 
 ## 2. 导出 Xcode 工程

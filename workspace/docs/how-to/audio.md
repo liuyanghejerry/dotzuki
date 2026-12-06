@@ -118,8 +118,8 @@ volume/pan/fade, BGM/SFX mixing buses, and per-bus DSP (lowpass, reverb).
 without extra setup. Custom Rust hosts that depend on `dotzuki-runner` or
 `dotzuki-runner-web` with `default-features = false` opt in by enabling
 `modern-audio` (`dotzuki-web` also exposes a `modern-audio` feature); when
-disabled, file-track commands stay silent no-ops and no decoder dependency is
-built.
+disabled, file-track commands stay silent no-ops and Cargo skips the decoder
+dependencies.
 
 ### Layout
 
