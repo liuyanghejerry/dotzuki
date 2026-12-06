@@ -1,7 +1,7 @@
 # 发布与升级游戏
 
 > 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
+>（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
@@ -84,10 +84,20 @@ v0.12.0 之后的开发版还为自定义播放器页面提供以下方法。
 需要整帧像素的宿主可以使用 `tick`，该方法自身会推进模拟。
 输入掩码的第 0 至 7 位依次对应 A、B、Select、Start、右、左、上、下。
 
+## 为微信和小红书导出构建 CLI
+
+导出这两种格式时，请使用从引擎 `master` 分支构建的 CLI 或桌面编辑器。
+要安装 CLI，请在引擎源码的 `workspace/` 目录运行以下命令。
+安装后保留源码目录，供 CLI 在首次导出时构建播放器。
+
+```bash
+cargo install --locked --path crates/dotzuki-cli
+```
+
 ## 导出微信小游戏
 
 在桌面编辑器中选择 **试玩 > 导出微信小游戏**。
-从引擎源码使用 CLI 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。
+使用[从源码构建的 CLI](#为微信和小红书导出构建-cli) 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。
 
 ```bash
 rustup target add wasm32-wasip1
@@ -102,8 +112,11 @@ dotzuki export --wechat-game .
    在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。
 3. 真机预览时，加上 `--appid <你的小游戏AppID>` 重新导出，在开发者工具里点**预览**。
    也可以使用[微信小游戏测试号](https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html)。
-   在面向的各个平台（iOS、Android 或鸿蒙）检查冷启动、触控和读档。若客户端支持 Web Audio，还需检查声音中断后能否恢复播放。
-   缺少 Web Audio 的客户端会静音运行。向同一目录重新导出会保留 AppID 和开发者工具设置。
+   向同一目录重新导出会保留 AppID 和开发者工具设置。若客户端支持 Web Audio，切到后台再返回，检查声音能否恢复播放。
+   缺少 Web Audio 的客户端会静音运行。
+
+教程游戏已在鸿蒙手机上的微信中跑通。触屏可以推进对白、移动和战斗，重新打开游戏后保留了角色位置与战斗胜利标记，
+从后台返回后也恢复了音频播放。[真机验证记录](https://github.com/liuyanghejerry/dotzuki/pull/136)
 
 打包版编辑器随附运行时。独立安装的 CLI 可用 `--wechat-runtime` 指定运行时路径。
 游戏资源随代码分包一起分发。包大小限制见 [CLI 参考](../reference/cli.zh-CN.md#dotzuki-export---wechat-game-dir)。
@@ -111,7 +124,7 @@ dotzuki export --wechat-game .
 ## 导出小红书小工具
 
 在桌面编辑器中选择 **试玩 > 导出小红书小工具**，即可生成[小红书小工具](../reference/glossary.md#xiaohongshu-mini-tool)离线包。
-编辑器自带播放器。从源码导出时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
+编辑器自带播放器。使用[从源码构建的 CLI](#为微信和小红书导出构建-cli) 时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
 首次导出会下载指定版本的构建工具，生成的 JavaScript 播放器可用于后续导出。
 
 ```bash
@@ -124,6 +137,9 @@ dotzuki export --xiaohongshu .
    运行 `redapp dev --dir <解压目录>`，打开命令输出的本地地址。
 3. 点 **A** 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
    请在可存档的位置关闭游戏，重新打开即可从该位置继续。
+
+教程游戏已在小红书官方 `redapp dev` 模拟器中通过触控完成对话和战斗。
+重启小工具后，游戏恢复了角色位置与战斗胜利标记。[模拟器验证记录](https://github.com/liuyanghejerry/dotzuki/pull/139)
 
 包体限制和预构建播放器参数见 [CLI 参考](../reference/cli.zh-CN.md#dotzuki-export---xiaohongshu-dir)。
 

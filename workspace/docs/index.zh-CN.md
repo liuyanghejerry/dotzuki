@@ -1,7 +1,7 @@
 # dotzuki 引擎 — 文档索引
 
 > 本文是 `index.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+>（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 本目录是 **dotzuki 开发者文档的入口**。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -22,7 +22,8 @@
 | 制作**音频**（`data/audio/*.json` 音轨） | 格式见 [`how-to/audio.md`](./how-to/audio.md)，22 个命令见 [`reference/audio-commands.md`](./reference/audio-commands.md) |
 | 编写**双语文本** | [`how-to/i18n.md`](./how-to/i18n.md) —— `game.lang()` / `game.t()` / `@t` |
 | 在终端中运行 / 自动化项目 | [`reference/cli.md`](./reference/cli.md) —— `dotzuki new` / `check` / `run` 及所有 flag |
-| 发布 / 部署 / 升级 | [`how-to/publishing.md`](./how-to/publishing.md) —— 项目交付、无头模式 CI、WASM 网页试玩、引擎升级、存档兼容 |
+| 将游戏导出到微信或小红书 | [导出微信小游戏工程](./how-to/publishing.zh-CN.md#导出微信小游戏)，用微信开发者工具预览，或[导出小红书小工具](./how-to/publishing.zh-CN.md#导出小红书小工具)的离线 ZIP |
+| 发布 / 部署 / 升级 | [发布与升级游戏](./how-to/publishing.zh-CN.md) —— 项目交付、无头模式 CI、WASM 网页试玩、引擎升级、存档兼容 |
 | 扩展引擎的 **Rust 开发者** | 当前架构见 [`explanation/architecture.md`](./explanation/architecture.md)，crate map 与 docs.rs 链接见 [`reference/rustdoc.md`](./reference/rustdoc.md)，`GameData` trait 见 [`explanation/game-data.md`](./explanation/game-data.md)；引擎各系统（商店、联机、调试服务器、音频运行时、资源管理器、游戏外壳）在 `reference/` 下各有专页 |
 | 查询术语 | [`reference/glossary.md`](./reference/glossary.md) —— 权威术语表 |
 
@@ -48,7 +49,7 @@
 | [`how-to/audio.md`](./how-to/audio.md) | `TrackDef` JSON 音轨、通道、场景播放、编写要点 |
 | [`how-to/assets.md`](./how-to/assets.md) | 素材管线：tileset、共享 tile 库、2bpp 转换、字体 |
 | [`how-to/i18n.md`](./how-to/i18n.md) | 双语文本：`game` i18n API 与 `@t` 语法 |
-| [`how-to/publishing.md`](./how-to/publishing.md) | 发布项目、无头模式冒烟测试、WASM 网页试玩、引擎升级 |
+| [发布与升级游戏](./how-to/publishing.zh-CN.md) | 项目交付、无头模式冒烟测试、网页与原生导出、微信小游戏、小红书小工具及引擎升级 |
 | [`how-to/export-android.zh-CN.md`](./how-to/export-android.zh-CN.md) | 构建移动运行时并导出 Android Studio 工程 |
 | [`how-to/export-harmonyos.zh-CN.md`](./how-to/export-harmonyos.zh-CN.md) | 构建移动运行时并导出 DevEco Studio 工程 |
 
