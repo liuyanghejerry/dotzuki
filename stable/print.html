@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-87f39238.js";
+            window.path_to_searchindex_js = "searchindex-46785227.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-c7c2563c.js"></script>
@@ -200,6 +200,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 <tr><td>Authoring <strong>audio</strong> (<code>data/audio/*.json</code> tracks)</td><td><a href="#audio-authoring-guide"><code>how-to/audio.md</code></a> for the format, <a href="#audio-command-reference"><code>reference/audio-commands.md</code></a> for the 22 commands</td></tr>
 <tr><td>Writing <strong>bilingual text</strong></td><td><a href="#i18n-guide"><code>how-to/i18n.md</code></a> — <code>game.lang()</code> / <code>game.t()</code> / <code>@t</code></td></tr>
 <tr><td>Running / automating projects from the terminal</td><td><a href="#dotzuki-cli-reference"><code>reference/cli.md</code></a> — <code>dotzuki new</code> / <code>check</code> / <code>run</code> and every flag</td></tr>
+<tr><td>Taking a game to WeChat or Xiaohongshu</td><td><a href="#export-a-wechat-mini-game">Export a WeChat Mini Game</a> for WeChat DevTools or <a href="#export-a-xiaohongshu-mini-tool">export a Xiaohongshu Mini Tool</a> as an offline ZIP</td></tr>
 <tr><td>Shipping / deploying / upgrading</td><td><a href="#publishing-and-upgrading-a-game"><code>how-to/publishing.md</code></a> — project delivery, headless CI, WASM web play, engine upgrades, save compatibility</td></tr>
 <tr><td><strong>Rust developer</strong> extending the engine</td><td><a href="#architecture-overview"><code>explanation/architecture.md</code></a> for the current architecture, <a href="#rust-api-portal"><code>reference/rustdoc.md</code></a> for the crate map + docs.rs links, <a href="#gamedata-the-provider-pattern"><code>explanation/game-data.md</code></a> for the <code>GameData</code> trait; engine systems (shops, link play, debug server, audio runtime, resource manager, game shell) have their own pages under <code>reference/</code></td></tr>
 <tr><td>Looking up a term</td><td><a href="#glossary"><code>reference/glossary.md</code></a> — the authoritative term list</td></tr>
@@ -236,7 +237,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 <tr><td><a href="#audio-authoring-guide"><code>how-to/audio.md</code></a></td><td><code>TrackDef</code> JSON tracks, channels, scene playback, authoring notes</td></tr>
 <tr><td><a href="#assets"><code>how-to/assets.md</code></a></td><td>Asset pipeline: tilesets, the shared tile library, 2bpp conversion, fonts</td></tr>
 <tr><td><a href="#i18n-guide"><code>how-to/i18n.md</code></a></td><td>Bilingual text: the <code>game</code> i18n API and <code>@t</code> syntax</td></tr>
-<tr><td><a href="#publishing-and-upgrading-a-game"><code>how-to/publishing.md</code></a></td><td>Shipping a project, headless smoke tests, WASM web play, engine upgrades</td></tr>
+<tr><td><a href="#publishing-and-upgrading-a-game"><code>how-to/publishing.md</code></a></td><td>Project delivery, headless smoke tests, web and native exports, WeChat Mini Games, Xiaohongshu Mini Tools, and engine upgrades</td></tr>
 <tr><td><a href="#export-a-game-for-android"><code>how-to/export-android.md</code></a></td><td>Building the mobile runtime and exporting an Android Studio project</td></tr>
 <tr><td><a href="#export-a-game-for-harmonyos"><code>how-to/export-harmonyos.md</code></a></td><td>Building the mobile runtime and exporting a DevEco Studio project</td></tr>
 </tbody>
@@ -3160,10 +3161,16 @@ the pack size. See the <a href="#dotzuki-cli-reference">CLI reference</a> for th
 <p>Call <code>advance</code> for each simulation tick, then call <code>present</code> once on the retained canvas.
 For a host that needs a full pixel buffer, <code>tick</code> performs the simulation step itself.
 The input mask uses bits 0–7 for A, B, Select, Start, Right, Left, Up, and Down.</p>
+<h2 id="build-the-cli-for-wechat-and-xiaohongshu"><a class="header" href="#build-the-cli-for-wechat-and-xiaohongshu">Build the CLI for WeChat and Xiaohongshu</a></h2>
+<p>Use the CLI or a desktop editor built from the engine’s <code>master</code> branch for these exports.
+To install the CLI, run this command from the checkout’s <code>workspace/</code> directory.
+Keep the checkout on disk so the CLI can build the players on the first export.</p>
+<pre><code class="language-bash">cargo install --locked --path crates/dotzuki-cli
+</code></pre>
 <h2 id="export-a-wechat-mini-game"><a class="header" href="#export-a-wechat-mini-game">Export a WeChat Mini Game</a></h2>
 <p>Choose <strong>Play &gt; Export WeChat Mini Game</strong> in the desktop editor.
-From a source checkout, install the Rust target once and
-run the same export from your game directory.</p>
+With the <a href="#build-the-cli-for-wechat-and-xiaohongshu">CLI built from source</a>,
+install the Rust target once and run the export from your game directory.</p>
 <pre><code class="language-bash">rustup target add wasm32-wasip1
 dotzuki export --wechat-game .
 </code></pre>
@@ -3176,18 +3183,21 @@ center of the other button to switch. On clients with Web Audio, the first touch
 Reach a stable point, switch away, then reopen the game to check the saved position and progress.</li>
 <li>For device preview, export again with <code>--appid &lt;your-mini-game-appid&gt;</code> and use
 <strong>Preview</strong> in DevTools. You can use a <a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">WeChat Mini Game test account</a>.
-On each target platform (iOS, Android, or HarmonyOS), check cold launch, touch, and save
-restoration. On clients with Web Audio, also check that playback resumes after an
-interruption. Clients without Web Audio run the game silently. Re-exporting into the
-same directory preserves the AppID and DevTools settings.</li>
+Re-exporting into the same directory preserves the AppID and DevTools settings.
+On clients with Web Audio, switch away and return to check that playback resumes.
+Clients without Web Audio run the game silently.</li>
 </ol>
+<p>On a HarmonyOS phone running WeChat, the tutorial accepted touch input for dialogue, movement,
+and battle. Reopening the game restored the saved tile and victory flag. Audio resumed after
+returning from the background. <a href="https://github.com/liuyanghejerry/dotzuki/pull/136">Device test results</a></p>
 <p>The packaged editor supplies the runner. For a standalone CLI, pass its path with
 <code>--wechat-runtime</code>. The generated game ships its assets in a local code subpackage.
 See the <a href="#dotzuki-export---wechat-game-dir">CLI reference</a> for size limits.</p>
 <h2 id="export-a-xiaohongshu-mini-tool"><a class="header" href="#export-a-xiaohongshu-mini-tool">Export a Xiaohongshu Mini Tool</a></h2>
 <p>Choose <strong>Play &gt; Export Xiaohongshu Mini Tool</strong> in the desktop editor to build an
 <a href="#xiaohongshu-mini-tool">offline Mini Tool</a>. The editor supplies the player.
-From a source checkout, install Node.js with npm and run the following from the game directory.
+With the <a href="#build-the-cli-for-wechat-and-xiaohongshu">CLI built from source</a>, install Node.js
+and npm, then run the following from the game directory.
 The first export downloads the pinned build tools and prepares a reusable JavaScript player.</p>
 <pre><code class="language-bash">rustup target add wasm32-wasip1
 dotzuki export --xiaohongshu .
@@ -3199,6 +3209,9 @@ Run <code>redapp dev --dir &lt;extracted-directory&gt;</code> and open the local
 <li>Tap <strong>A</strong> to advance dialogue, then use the stick or tap a map tile to move. With Mini Tool
 Storage available, close and reopen the game at a stable point to resume the saved position.</li>
 </ol>
+<p>In the official <code>redapp dev</code> simulator, the tutorial accepted touch input for dialogue and
+battle. Restarting the Mini Tool restored the saved tile and victory flag.
+<a href="https://github.com/liuyanghejerry/dotzuki/pull/139">Simulator test results</a></p>
 <p>For package limits and the prebuilt-player option, see the
 <a href="#dotzuki-export---xiaohongshu-dir">CLI reference</a>.</p>
 <h2 id="export-for-native-desktops-or-mobile"><a class="header" href="#export-for-native-desktops-or-mobile">Export for native desktops or mobile</a></h2>
@@ -14299,7 +14312,7 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <h1 id="dotzuki-引擎--文档索引"><a class="header" href="#dotzuki-引擎--文档索引">dotzuki 引擎 — 文档索引</a></h1>
 <blockquote>
 <p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本目录是 <strong>dotzuki 开发者文档的入口</strong>。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -14321,7 +14334,8 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <tr><td>制作<strong>音频</strong>（<code>data/audio/*.json</code> 音轨）</td><td>格式见 <a href="#audio-authoring-guide"><code>how-to/audio.md</code></a>，22 个命令见 <a href="#audio-command-reference"><code>reference/audio-commands.md</code></a></td></tr>
 <tr><td>编写<strong>双语文本</strong></td><td><a href="#i18n-guide"><code>how-to/i18n.md</code></a> —— <code>game.lang()</code> / <code>game.t()</code> / <code>@t</code></td></tr>
 <tr><td>在终端中运行 / 自动化项目</td><td><a href="#dotzuki-cli-reference"><code>reference/cli.md</code></a> —— <code>dotzuki new</code> / <code>check</code> / <code>run</code> 及所有 flag</td></tr>
-<tr><td>发布 / 部署 / 升级</td><td><a href="#publishing-and-upgrading-a-game"><code>how-to/publishing.md</code></a> —— 项目交付、无头模式 CI、WASM 网页试玩、引擎升级、存档兼容</td></tr>
+<tr><td>将游戏导出到微信或小红书</td><td><a href="#导出微信小游戏">导出微信小游戏工程</a>，用微信开发者工具预览，或<a href="#导出小红书小工具">导出小红书小工具</a>的离线 ZIP</td></tr>
+<tr><td>发布 / 部署 / 升级</td><td><a href="#发布与升级游戏">发布与升级游戏</a> —— 项目交付、无头模式 CI、WASM 网页试玩、引擎升级、存档兼容</td></tr>
 <tr><td>扩展引擎的 <strong>Rust 开发者</strong></td><td>当前架构见 <a href="#architecture-overview"><code>explanation/architecture.md</code></a>，crate map 与 docs.rs 链接见 <a href="#rust-api-portal"><code>reference/rustdoc.md</code></a>，<code>GameData</code> trait 见 <a href="#gamedata-the-provider-pattern"><code>explanation/game-data.md</code></a>；引擎各系统（商店、联机、调试服务器、音频运行时、资源管理器、游戏外壳）在 <code>reference/</code> 下各有专页</td></tr>
 <tr><td>查询术语</td><td><a href="#glossary"><code>reference/glossary.md</code></a> —— 权威术语表</td></tr>
 </tbody>
@@ -14357,7 +14371,7 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <tr><td><a href="#audio-authoring-guide"><code>how-to/audio.md</code></a></td><td><code>TrackDef</code> JSON 音轨、通道、场景播放、编写要点</td></tr>
 <tr><td><a href="#assets"><code>how-to/assets.md</code></a></td><td>素材管线：tileset、共享 tile 库、2bpp 转换、字体</td></tr>
 <tr><td><a href="#i18n-guide"><code>how-to/i18n.md</code></a></td><td>双语文本：<code>game</code> i18n API 与 <code>@t</code> 语法</td></tr>
-<tr><td><a href="#publishing-and-upgrading-a-game"><code>how-to/publishing.md</code></a></td><td>发布项目、无头模式冒烟测试、WASM 网页试玩、引擎升级</td></tr>
+<tr><td><a href="#发布与升级游戏">发布与升级游戏</a></td><td>项目交付、无头模式冒烟测试、网页与原生导出、微信小游戏、小红书小工具及引擎升级</td></tr>
 <tr><td><a href="#导出-android-游戏"><code>how-to/export-android.zh-CN.md</code></a></td><td>构建移动运行时并导出 Android Studio 工程</td></tr>
 <tr><td><a href="#导出鸿蒙游戏"><code>how-to/export-harmonyos.zh-CN.md</code></a></td><td>构建移动运行时并导出 DevEco Studio 工程</td></tr>
 </tbody>
@@ -16924,7 +16938,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
+（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -17004,9 +17018,15 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 <p>每个模拟步调用一次 <code>advance</code>，之后在保留上次绘制内容的画布上调用一次 <code>present</code>。
 需要整帧像素的宿主可以使用 <code>tick</code>，该方法自身会推进模拟。
 输入掩码的第 0 至 7 位依次对应 A、B、Select、Start、右、左、上、下。</p>
+<h2 id="为微信和小红书导出构建-cli"><a class="header" href="#为微信和小红书导出构建-cli">为微信和小红书导出构建 CLI</a></h2>
+<p>导出这两种格式时，请使用从引擎 <code>master</code> 分支构建的 CLI 或桌面编辑器。
+要安装 CLI，请在引擎源码的 <code>workspace/</code> 目录运行以下命令。
+安装后保留源码目录，供 CLI 在首次导出时构建播放器。</p>
+<pre><code class="language-bash">cargo install --locked --path crates/dotzuki-cli
+</code></pre>
 <h2 id="导出微信小游戏"><a class="header" href="#导出微信小游戏">导出微信小游戏</a></h2>
 <p>在桌面编辑器中选择 <strong>试玩 &gt; 导出微信小游戏</strong>。
-从引擎源码使用 CLI 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。</p>
+使用<a href="#为微信和小红书导出构建-cli">从源码构建的 CLI</a> 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。</p>
 <pre><code class="language-bash">rustup target add wasm32-wasip1
 dotzuki export --wechat-game .
 </code></pre>
@@ -17019,14 +17039,16 @@ dotzuki export --wechat-game .
 在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。</li>
 <li>真机预览时，加上 <code>--appid &lt;你的小游戏AppID&gt;</code> 重新导出，在开发者工具里点<strong>预览</strong>。
 也可以使用<a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">微信小游戏测试号</a>。
-在面向的各个平台（iOS、Android 或鸿蒙）检查冷启动、触控和读档。若客户端支持 Web Audio，还需检查声音中断后能否恢复播放。
-缺少 Web Audio 的客户端会静音运行。向同一目录重新导出会保留 AppID 和开发者工具设置。</li>
+向同一目录重新导出会保留 AppID 和开发者工具设置。若客户端支持 Web Audio，切到后台再返回，检查声音能否恢复播放。
+缺少 Web Audio 的客户端会静音运行。</li>
 </ol>
+<p>教程游戏已在鸿蒙手机上的微信中跑通。触屏可以推进对白、移动和战斗，重新打开游戏后保留了角色位置与战斗胜利标记，
+从后台返回后也恢复了音频播放。<a href="https://github.com/liuyanghejerry/dotzuki/pull/136">真机验证记录</a></p>
 <p>打包版编辑器随附运行时。独立安装的 CLI 可用 <code>--wechat-runtime</code> 指定运行时路径。
 游戏资源随代码分包一起分发。包大小限制见 <a href="#dotzuki-export---wechat-game-dir-1">CLI 参考</a>。</p>
 <h2 id="导出小红书小工具"><a class="header" href="#导出小红书小工具">导出小红书小工具</a></h2>
 <p>在桌面编辑器中选择 <strong>试玩 &gt; 导出小红书小工具</strong>，即可生成<a href="#xiaohongshu-mini-tool">小红书小工具</a>离线包。
-编辑器自带播放器。从源码导出时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
+编辑器自带播放器。使用<a href="#为微信和小红书导出构建-cli">从源码构建的 CLI</a> 时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
 首次导出会下载指定版本的构建工具，生成的 JavaScript 播放器可用于后续导出。</p>
 <pre><code class="language-bash">rustup target add wasm32-wasip1
 dotzuki export --xiaohongshu .
@@ -17038,6 +17060,8 @@ dotzuki export --xiaohongshu .
 <li>点 <strong>A</strong> 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
 请在可存档的位置关闭游戏，重新打开即可从该位置继续。</li>
 </ol>
+<p>教程游戏已在小红书官方 <code>redapp dev</code> 模拟器中通过触控完成对话和战斗。
+重启小工具后，游戏恢复了角色位置与战斗胜利标记。<a href="https://github.com/liuyanghejerry/dotzuki/pull/139">模拟器验证记录</a></p>
 <p>包体限制和预构建播放器参数见 <a href="#dotzuki-export---xiaohongshu-dir-1">CLI 参考</a>。</p>
 <h2 id="导出桌面版或移动版"><a class="header" href="#导出桌面版或移动版">导出桌面版或移动版</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native

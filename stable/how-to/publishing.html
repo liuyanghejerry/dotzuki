@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-87f39238.js";
+            window.path_to_searchindex_js = "../searchindex-46785227.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -262,10 +262,16 @@ the pack size. See the <a href="../reference/cli.html">CLI reference</a> for the
 <p>Call <code>advance</code> for each simulation tick, then call <code>present</code> once on the retained canvas.
 For a host that needs a full pixel buffer, <code>tick</code> performs the simulation step itself.
 The input mask uses bits 0–7 for A, B, Select, Start, Right, Left, Up, and Down.</p>
+<h2 id="build-the-cli-for-wechat-and-xiaohongshu"><a class="header" href="#build-the-cli-for-wechat-and-xiaohongshu">Build the CLI for WeChat and Xiaohongshu</a></h2>
+<p>Use the CLI or a desktop editor built from the engine’s <code>master</code> branch for these exports.
+To install the CLI, run this command from the checkout’s <code>workspace/</code> directory.
+Keep the checkout on disk so the CLI can build the players on the first export.</p>
+<pre><code class="language-bash">cargo install --locked --path crates/dotzuki-cli
+</code></pre>
 <h2 id="export-a-wechat-mini-game"><a class="header" href="#export-a-wechat-mini-game">Export a WeChat Mini Game</a></h2>
 <p>Choose <strong>Play &gt; Export WeChat Mini Game</strong> in the desktop editor.
-From a source checkout, install the Rust target once and
-run the same export from your game directory.</p>
+With the <a href="#build-the-cli-for-wechat-and-xiaohongshu">CLI built from source</a>,
+install the Rust target once and run the export from your game directory.</p>
 <pre><code class="language-bash">rustup target add wasm32-wasip1
 dotzuki export --wechat-game .
 </code></pre>
@@ -278,18 +284,21 @@ center of the other button to switch. On clients with Web Audio, the first touch
 Reach a stable point, switch away, then reopen the game to check the saved position and progress.</li>
 <li>For device preview, export again with <code>--appid &lt;your-mini-game-appid&gt;</code> and use
 <strong>Preview</strong> in DevTools. You can use a <a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">WeChat Mini Game test account</a>.
-On each target platform (iOS, Android, or HarmonyOS), check cold launch, touch, and save
-restoration. On clients with Web Audio, also check that playback resumes after an
-interruption. Clients without Web Audio run the game silently. Re-exporting into the
-same directory preserves the AppID and DevTools settings.</li>
+Re-exporting into the same directory preserves the AppID and DevTools settings.
+On clients with Web Audio, switch away and return to check that playback resumes.
+Clients without Web Audio run the game silently.</li>
 </ol>
+<p>On a HarmonyOS phone running WeChat, the tutorial accepted touch input for dialogue, movement,
+and battle. Reopening the game restored the saved tile and victory flag. Audio resumed after
+returning from the background. <a href="https://github.com/liuyanghejerry/dotzuki/pull/136">Device test results</a></p>
 <p>The packaged editor supplies the runner. For a standalone CLI, pass its path with
 <code>--wechat-runtime</code>. The generated game ships its assets in a local code subpackage.
 See the <a href="../reference/cli.html#dotzuki-export---wechat-game-dir">CLI reference</a> for size limits.</p>
 <h2 id="export-a-xiaohongshu-mini-tool"><a class="header" href="#export-a-xiaohongshu-mini-tool">Export a Xiaohongshu Mini Tool</a></h2>
 <p>Choose <strong>Play &gt; Export Xiaohongshu Mini Tool</strong> in the desktop editor to build an
 <a href="../reference/glossary.html#xiaohongshu-mini-tool">offline Mini Tool</a>. The editor supplies the player.
-From a source checkout, install Node.js with npm and run the following from the game directory.
+With the <a href="#build-the-cli-for-wechat-and-xiaohongshu">CLI built from source</a>, install Node.js
+and npm, then run the following from the game directory.
 The first export downloads the pinned build tools and prepares a reusable JavaScript player.</p>
 <pre><code class="language-bash">rustup target add wasm32-wasip1
 dotzuki export --xiaohongshu .
@@ -301,6 +310,9 @@ Run <code>redapp dev --dir &lt;extracted-directory&gt;</code> and open the local
 <li>Tap <strong>A</strong> to advance dialogue, then use the stick or tap a map tile to move. With Mini Tool
 Storage available, close and reopen the game at a stable point to resume the saved position.</li>
 </ol>
+<p>In the official <code>redapp dev</code> simulator, the tutorial accepted touch input for dialogue and
+battle. Restarting the Mini Tool restored the saved tile and victory flag.
+<a href="https://github.com/liuyanghejerry/dotzuki/pull/139">Simulator test results</a></p>
 <p>For package limits and the prebuilt-player option, see the
 <a href="../reference/cli.html#dotzuki-export---xiaohongshu-dir">CLI reference</a>.</p>
 <h2 id="export-for-native-desktops-or-mobile"><a class="header" href="#export-for-native-desktops-or-mobile">Export for native desktops or mobile</a></h2>

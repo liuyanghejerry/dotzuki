@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-87f39238.js";
+            window.path_to_searchindex_js = "../searchindex-46785227.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c7c2563c.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 6c022404ac6dd03b9f4abaed8032771e8c686c86）。
+（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -263,9 +263,15 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 <p>每个模拟步调用一次 <code>advance</code>，之后在保留上次绘制内容的画布上调用一次 <code>present</code>。
 需要整帧像素的宿主可以使用 <code>tick</code>，该方法自身会推进模拟。
 输入掩码的第 0 至 7 位依次对应 A、B、Select、Start、右、左、上、下。</p>
+<h2 id="为微信和小红书导出构建-cli"><a class="header" href="#为微信和小红书导出构建-cli">为微信和小红书导出构建 CLI</a></h2>
+<p>导出这两种格式时，请使用从引擎 <code>master</code> 分支构建的 CLI 或桌面编辑器。
+要安装 CLI，请在引擎源码的 <code>workspace/</code> 目录运行以下命令。
+安装后保留源码目录，供 CLI 在首次导出时构建播放器。</p>
+<pre><code class="language-bash">cargo install --locked --path crates/dotzuki-cli
+</code></pre>
 <h2 id="导出微信小游戏"><a class="header" href="#导出微信小游戏">导出微信小游戏</a></h2>
 <p>在桌面编辑器中选择 <strong>试玩 &gt; 导出微信小游戏</strong>。
-从引擎源码使用 CLI 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。</p>
+使用<a href="#为微信和小红书导出构建-cli">从源码构建的 CLI</a> 时，首次安装 Rust 目标，然后在游戏目录运行导出命令。</p>
 <pre><code class="language-bash">rustup target add wasm32-wasip1
 dotzuki export --wechat-game .
 </code></pre>
@@ -278,14 +284,16 @@ dotzuki export --wechat-game .
 在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。</li>
 <li>真机预览时，加上 <code>--appid &lt;你的小游戏AppID&gt;</code> 重新导出，在开发者工具里点<strong>预览</strong>。
 也可以使用<a href="https://developers.weixin.qq.com/miniprogram/dev/devtools/sandbox.html">微信小游戏测试号</a>。
-在面向的各个平台（iOS、Android 或鸿蒙）检查冷启动、触控和读档。若客户端支持 Web Audio，还需检查声音中断后能否恢复播放。
-缺少 Web Audio 的客户端会静音运行。向同一目录重新导出会保留 AppID 和开发者工具设置。</li>
+向同一目录重新导出会保留 AppID 和开发者工具设置。若客户端支持 Web Audio，切到后台再返回，检查声音能否恢复播放。
+缺少 Web Audio 的客户端会静音运行。</li>
 </ol>
+<p>教程游戏已在鸿蒙手机上的微信中跑通。触屏可以推进对白、移动和战斗，重新打开游戏后保留了角色位置与战斗胜利标记，
+从后台返回后也恢复了音频播放。<a href="https://github.com/liuyanghejerry/dotzuki/pull/136">真机验证记录</a></p>
 <p>打包版编辑器随附运行时。独立安装的 CLI 可用 <code>--wechat-runtime</code> 指定运行时路径。
 游戏资源随代码分包一起分发。包大小限制见 <a href="../reference/cli.zh-CN.html#dotzuki-export---wechat-game-dir">CLI 参考</a>。</p>
 <h2 id="导出小红书小工具"><a class="header" href="#导出小红书小工具">导出小红书小工具</a></h2>
 <p>在桌面编辑器中选择 <strong>试玩 &gt; 导出小红书小工具</strong>，即可生成<a href="../reference/glossary.html#xiaohongshu-mini-tool">小红书小工具</a>离线包。
-编辑器自带播放器。从源码导出时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
+编辑器自带播放器。使用<a href="#为微信和小红书导出构建-cli">从源码构建的 CLI</a> 时，请安装 Node.js 和 npm，并在游戏目录运行以下命令。
 首次导出会下载指定版本的构建工具，生成的 JavaScript 播放器可用于后续导出。</p>
 <pre><code class="language-bash">rustup target add wasm32-wasip1
 dotzuki export --xiaohongshu .
@@ -297,6 +305,8 @@ dotzuki export --xiaohongshu .
 <li>点 <strong>A</strong> 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
 请在可存档的位置关闭游戏，重新打开即可从该位置继续。</li>
 </ol>
+<p>教程游戏已在小红书官方 <code>redapp dev</code> 模拟器中通过触控完成对话和战斗。
+重启小工具后，游戏恢复了角色位置与战斗胜利标记。<a href="https://github.com/liuyanghejerry/dotzuki/pull/139">模拟器验证记录</a></p>
 <p>包体限制和预构建播放器参数见 <a href="../reference/cli.zh-CN.html#dotzuki-export---xiaohongshu-dir">CLI 参考</a>。</p>
 <h2 id="导出桌面版或移动版"><a class="header" href="#导出桌面版或移动版">导出桌面版或移动版</a></h2>
 <pre><code class="language-bash">dotzuki export --native . --out dist/native

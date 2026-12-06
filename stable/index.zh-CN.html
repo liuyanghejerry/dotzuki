@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-87f39238.js";
+            window.path_to_searchindex_js = "searchindex-46785227.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-c7c2563c.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="dotzuki-引擎--文档索引"><a class="header" href="#dotzuki-引擎--文档索引">dotzuki 引擎 — 文档索引</a></h1>
 <blockquote>
 <p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+（源文档 commit 27fab0020833ea14351ea4ea36166f938bb39fce）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本目录是 <strong>dotzuki 开发者文档的入口</strong>。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -205,7 +205,8 @@
 <tr><td>制作<strong>音频</strong>（<code>data/audio/*.json</code> 音轨）</td><td>格式见 <a href="./how-to/audio.html"><code>how-to/audio.md</code></a>，22 个命令见 <a href="./reference/audio-commands.html"><code>reference/audio-commands.md</code></a></td></tr>
 <tr><td>编写<strong>双语文本</strong></td><td><a href="./how-to/i18n.html"><code>how-to/i18n.md</code></a> —— <code>game.lang()</code> / <code>game.t()</code> / <code>@t</code></td></tr>
 <tr><td>在终端中运行 / 自动化项目</td><td><a href="./reference/cli.html"><code>reference/cli.md</code></a> —— <code>dotzuki new</code> / <code>check</code> / <code>run</code> 及所有 flag</td></tr>
-<tr><td>发布 / 部署 / 升级</td><td><a href="./how-to/publishing.html"><code>how-to/publishing.md</code></a> —— 项目交付、无头模式 CI、WASM 网页试玩、引擎升级、存档兼容</td></tr>
+<tr><td>将游戏导出到微信或小红书</td><td><a href="./how-to/publishing.zh-CN.html#导出微信小游戏">导出微信小游戏工程</a>，用微信开发者工具预览，或<a href="./how-to/publishing.zh-CN.html#导出小红书小工具">导出小红书小工具</a>的离线 ZIP</td></tr>
+<tr><td>发布 / 部署 / 升级</td><td><a href="./how-to/publishing.zh-CN.html">发布与升级游戏</a> —— 项目交付、无头模式 CI、WASM 网页试玩、引擎升级、存档兼容</td></tr>
 <tr><td>扩展引擎的 <strong>Rust 开发者</strong></td><td>当前架构见 <a href="./explanation/architecture.html"><code>explanation/architecture.md</code></a>，crate map 与 docs.rs 链接见 <a href="./reference/rustdoc.html"><code>reference/rustdoc.md</code></a>，<code>GameData</code> trait 见 <a href="./explanation/game-data.html"><code>explanation/game-data.md</code></a>；引擎各系统（商店、联机、调试服务器、音频运行时、资源管理器、游戏外壳）在 <code>reference/</code> 下各有专页</td></tr>
 <tr><td>查询术语</td><td><a href="./reference/glossary.html"><code>reference/glossary.md</code></a> —— 权威术语表</td></tr>
 </tbody>
@@ -241,7 +242,7 @@
 <tr><td><a href="./how-to/audio.html"><code>how-to/audio.md</code></a></td><td><code>TrackDef</code> JSON 音轨、通道、场景播放、编写要点</td></tr>
 <tr><td><a href="./how-to/assets.html"><code>how-to/assets.md</code></a></td><td>素材管线：tileset、共享 tile 库、2bpp 转换、字体</td></tr>
 <tr><td><a href="./how-to/i18n.html"><code>how-to/i18n.md</code></a></td><td>双语文本：<code>game</code> i18n API 与 <code>@t</code> 语法</td></tr>
-<tr><td><a href="./how-to/publishing.html"><code>how-to/publishing.md</code></a></td><td>发布项目、无头模式冒烟测试、WASM 网页试玩、引擎升级</td></tr>
+<tr><td><a href="./how-to/publishing.zh-CN.html">发布与升级游戏</a></td><td>项目交付、无头模式冒烟测试、网页与原生导出、微信小游戏、小红书小工具及引擎升级</td></tr>
 <tr><td><a href="./how-to/export-android.zh-CN.html"><code>how-to/export-android.zh-CN.md</code></a></td><td>构建移动运行时并导出 Android Studio 工程</td></tr>
 <tr><td><a href="./how-to/export-harmonyos.zh-CN.html"><code>how-to/export-harmonyos.zh-CN.md</code></a></td><td>构建移动运行时并导出 DevEco Studio 工程</td></tr>
 </tbody>
