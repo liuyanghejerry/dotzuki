@@ -11,8 +11,52 @@
 use core::cell::RefCell;
 
 use dotzuki_engine::battle::stack::{EffectId, Event, RelayVar};
+use dotzuki_engine::battle::BattlerRef;
 
 use crate::model::Op;
+
+/// One deferred `TryBoost` sub-event emitted by [`Op::QueueTryBoost`] for the
+/// outer driver to dispatch through the target's `Event::TryBoost` handlers
+/// (Phase 2 nested-veto cascade).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingBoost {
+    pub target: BattlerRef,
+    pub source: BattlerRef,
+    pub stat_index: usize,
+    pub stages: i8,
+}
+
+#[cfg(not(target_os = "none"))]
+thread_local! {
+    static PENDING_BOOSTS: RefCell<Vec<PendingBoost>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(target_os = "none")]
+static mut PENDING_BOOSTS: Vec<PendingBoost> = Vec::new();
+
+/// Enqueue a deferred `TryBoost` sub-event from inside a rule handler.
+#[cfg_attr(target_os = "none", allow(unsafe_code, static_mut_refs))]
+pub fn queue_pending_boost(boost: PendingBoost) {
+    #[cfg(not(target_os = "none"))]
+    PENDING_BOOSTS.with(|q| q.borrow_mut().push(boost));
+    #[cfg(target_os = "none")]
+    unsafe {
+        PENDING_BOOSTS.push(boost);
+    }
+}
+
+/// Drain all deferred `TryBoost` sub-events queued during the last dispatch.
+#[cfg_attr(target_os = "none", allow(unsafe_code, static_mut_refs))]
+pub fn drain_pending_boosts() -> Vec<PendingBoost> {
+    #[cfg(not(target_os = "none"))]
+    {
+        PENDING_BOOSTS.with(|q| core::mem::take(&mut *q.borrow_mut()))
+    }
+    #[cfg(target_os = "none")]
+    unsafe {
+        core::mem::take(&mut PENDING_BOOSTS)
+    }
+}
 
 /// One recorded interpreter step (doc 11 §5).
 #[derive(Debug, Clone, PartialEq)]

@@ -402,6 +402,40 @@ fn apply_op<P: RulesProvider>(
             ctx.battler_mut(who).status = None;
             OpOutcome::Unchanged
         }
+        Op::SetCounter {
+            target: sel,
+            key,
+            value,
+        } => {
+            let who = resolve(*sel, target, source);
+            ctx.battler_mut(who).set_counter(key.clone(), *value);
+            OpOutcome::Unchanged
+        }
+        Op::AddCounter {
+            target: sel,
+            key,
+            delta,
+        } => {
+            let who = resolve(*sel, target, source);
+            ctx.battler_mut(who).add_counter(key.clone(), *delta);
+            OpOutcome::Unchanged
+        }
+        Op::QueueTryBoost {
+            target: sel,
+            stat,
+            stages,
+        } => {
+            if let Some(stat_index) = host_stat_index::<P>(stat) {
+                let who = resolve(*sel, target, source);
+                trace::queue_pending_boost(trace::PendingBoost {
+                    target: who,
+                    source,
+                    stat_index,
+                    stages: *stages,
+                });
+            }
+            OpOutcome::Unchanged
+        }
     }
 }
 
@@ -568,6 +602,8 @@ fn pred_holds<P: RulesProvider>(
             Some(idx) => bindings.has_status(ctx.battler(source), idx),
             None => false,
         },
+        Predicate::CounterGE { key, value } => ctx.battler(target).counter(key) >= *value,
+        Predicate::CounterEQ { key, value } => ctx.battler(target).counter(key) == *value,
     }
 }
 

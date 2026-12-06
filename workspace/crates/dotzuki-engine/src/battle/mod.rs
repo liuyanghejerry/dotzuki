@@ -740,6 +740,9 @@ pub struct BattlerState<P: BattleProvider + ?Sized> {
     /// engine never interprets a resource's *meaning* (it is not "MP" to the
     /// engine). See [`ResourcePool`].
     pub resources: ResourcePool,
+    /// Generic keyed integer counters for data-driven battle rules (Phase 2:
+    /// Bide/Counter/Substitute HP/Stockpile without custom Rust state enums).
+    pub counters: alloc::collections::BTreeMap<alloc::string::String, i32>,
 }
 
 impl<P: BattleProvider + ?Sized> BattlerState<P> {
@@ -761,7 +764,30 @@ impl<P: BattleProvider + ?Sized> BattlerState<P> {
             status: None,
             moves,
             resources: ResourcePool::new(),
+            counters: alloc::collections::BTreeMap::new(),
         }
+    }
+
+    /// Read a named counter slot (defaults to `0` when absent).
+    pub fn counter(&self, key: &str) -> i32 {
+        self.counters.get(key).copied().unwrap_or(0)
+    }
+
+    /// Write a named counter slot (`0` removes the entry to keep the map small).
+    pub fn set_counter(&mut self, key: impl Into<alloc::string::String>, value: i32) {
+        if value == 0 {
+            self.counters.remove(&key.into());
+        } else {
+            self.counters.insert(key.into(), value);
+        }
+    }
+
+    /// Add `delta` to a named counter slot, returning the updated value.
+    pub fn add_counter(&mut self, key: impl Into<alloc::string::String>, delta: i32) -> i32 {
+        let key = key.into();
+        let next = self.counter(&key).saturating_add(delta);
+        self.set_counter(key, next);
+        next
     }
 
     /// Builder: set the battler's [`level`](Self::level).
@@ -828,6 +854,7 @@ impl<P: BattleProvider + ?Sized> Clone for BattlerState<P> {
             status: self.status.clone(),
             moves: self.moves.clone(),
             resources: self.resources.clone(),
+            counters: self.counters.clone(),
         }
     }
 }

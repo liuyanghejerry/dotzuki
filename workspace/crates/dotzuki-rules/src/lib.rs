@@ -101,7 +101,10 @@ pub use model::{
 };
 pub use registry::{CompiledHook, CompiledRuleset, ResolverKind, RulesHost, RulesProvider};
 pub use source::RuleSource;
-pub use trace::{enable_trace, take_trace, TraceEvent, TraceSink};
+pub use trace::{
+    drain_pending_boosts, enable_trace, queue_pending_boost, take_trace, PendingBoost, TraceEvent,
+    TraceSink,
+};
 
 #[cfg(test)]
 mod tests;
