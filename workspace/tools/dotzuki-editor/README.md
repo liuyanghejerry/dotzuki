@@ -413,7 +413,7 @@ canvas: walk, talk to NPCs, battle, shop, save.
   preview the offline game with Xiaohongshu's `redapp dev` simulator.
 
 These actions call `POST /api/export` to run the matching `dotzuki export` command.
-Desktop editors packaged from `master` include the CLI and the native, web, Android, WeChat,
+The desktop editor includes the CLI and the native, web, Android, WeChat,
 and Xiaohongshu players. Supply the HarmonyOS runtime separately. See the
 [publishing guide](../../docs/how-to/publishing.md) and its
 [Chinese translation](../../docs/how-to/publishing.zh-CN.md).
