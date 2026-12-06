@@ -25,6 +25,31 @@ use crate::layout_engine::types::{
 /// * `ctx` — Data context for resolving template variables.
 /// * `_render_ctx` — Shared rendering state (fonts, tilesets, theme).
 /// * `painter` — Drawing backend.
+/// Resolve a `"true"` / `"{binding}"` interactive-state expression against `ctx`.
+fn state_flag_active(expr: Option<&str>, ctx: &DataContext) -> bool {
+    let Some(raw) = expr else {
+        return false;
+    };
+    let resolved = ctx.resolve(raw);
+    let trimmed = resolved.trim();
+    !trimmed.is_empty()
+        && !trimmed.eq_ignore_ascii_case("false")
+        && trimmed != "0"
+        && trimmed != raw
+        || raw.trim().eq_ignore_ascii_case("true")
+        || raw.trim() == "1"
+}
+
+fn effective_text_color(params: &TextParams, ctx: &DataContext, default: Rgba) -> Rgba {
+    if state_flag_active(params.disabled.as_deref(), ctx) {
+        return parse_color(params.disabled_color.as_deref().unwrap_or("#888888"));
+    }
+    if state_flag_active(params.focused.as_deref(), ctx) {
+        return parse_color(params.focused_color.as_deref().unwrap_or("#FFD700"));
+    }
+    params.color.as_deref().map(parse_color).unwrap_or(default)
+}
+
 pub fn render_text(
     element: &LayoutElement,
     params: &TextParams,
@@ -54,13 +79,12 @@ pub fn render_text(
     let theme = render_ctx.theme;
     if !wrap {
         let proportional = theme.proportional(painter.supports_proportional());
-        let color = params.color.as_deref().map(parse_color).unwrap_or_else(|| {
-            if proportional {
-                theme.ink_color()
-            } else {
-                Rgba::INK_BLACK
-            }
-        });
+        let default_color = if proportional {
+            theme.ink_color()
+        } else {
+            Rgba::INK_BLACK
+        };
+        let color = effective_text_color(params, ctx, default_color);
         render_unwrapped_text(
             &resolved_text,
             dotzuki_engine::render::TileRect::new(base_tx, base_ty, tile_width, tile_height),
@@ -74,11 +98,7 @@ pub fn render_text(
         return Ok(());
     }
     if theme.proportional(painter.supports_proportional()) {
-        let color = params
-            .color
-            .as_deref()
-            .map(parse_color)
-            .unwrap_or_else(|| theme.ink_color());
+        let color = effective_text_color(params, ctx, theme.ink_color());
         let base_px = base_tx * 8;
         let base_py = base_ty * 8;
         let width_px = tile_width * 8;
@@ -471,6 +491,10 @@ mod tests {
                 wrap: None,
                 line_spacing: None,
                 scale: None,
+                focused: None,
+                disabled: None,
+                focused_color: None,
+                disabled_color: None,
             }),
         }
     }

@@ -1,3 +1,11 @@
+//! Generic JRPG UI widget library built on [`dotzuki_engine::render::Painter`].
+//!
+//! Provides tile-grid and proportional-font widgets for classic JRPG screens
+//! (dialogue boxes, flexible menus, bags, shops, party lists, battle menus,
+//! save slots, stats screens, and naming screens) together with
+//! [`FrameBufferPainter`], which renders directly onto a
+//! [`dotzuki_renderer::FrameBuffer`].
+
 // no_std port (GBA / thumbv4t): see dotzuki-engine's header for the pattern.
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", feature(prelude_import))]
@@ -26,6 +34,7 @@ mod alloc_prelude {
 #[allow(unused_imports)]
 use alloc_prelude::*;
 
+/// Built-in JRPG UI widgets rendered through [`Painter`].
 pub mod widgets;
 
 use dotzuki_engine::hash::HashMap;
@@ -36,12 +45,15 @@ use dotzuki_renderer::FrameBuffer;
 pub use dotzuki_engine::menu::{BorderStyle, CursorStyle, EdgeInsets, MenuConfig};
 pub use dotzuki_engine::render::{Frame, Painter, Rgba, TilePos, TileRect, Ui};
 
+/// [`Painter`] implementation that draws tiles, borders, and CJK/ASCII text
+/// directly onto a [`FrameBuffer`].
 pub struct FrameBufferPainter<'fb> {
     fb: &'fb mut FrameBuffer,
     custom_tiles: HashMap<u8, &'static str>,
 }
 
 impl<'fb> FrameBufferPainter<'fb> {
+    /// Wrap a mutable [`FrameBuffer`] for immediate-mode widget drawing.
     pub fn new(fb: &'fb mut FrameBuffer) -> Self {
         Self {
             fb,

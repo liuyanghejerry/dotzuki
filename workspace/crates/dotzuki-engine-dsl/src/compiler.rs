@@ -511,6 +511,228 @@ pub fn compile_dirs(dirs: &[&Path], dsl_out_dir: Option<&Path>) -> CompileReport
     report
 }
 
+/// Extract top-level `@import "path.scene"` lines from a `.scene` source,
+/// returning `(import_paths, stripped_source)` with line numbers preserved.
+fn strip_scene_imports(source: &str) -> (Vec<String>, String) {
+    let mut imports = Vec::new();
+    let mut out = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("@import") {
+            let rest = rest.trim();
+            if let Some(inner) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                imports.push(inner.to_string());
+                if line.ends_with('\n') {
+                    out.push('\n');
+                }
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    (imports, out)
+}
+
+/// Resolve an `@import "rel"` path relative to `importer_path` against `sources`.
+fn resolve_import_path<'a>(
+    importer_path: &str,
+    import_rel: &str,
+    sources: &std::collections::HashMap<&'a str, &'a str>,
+) -> Option<&'a str> {
+    let importer_norm = importer_path.replace('\\', "/");
+    let base_dir = importer_norm
+        .rsplit_once('/')
+        .map(|(dir, _)| dir)
+        .unwrap_or("");
+    let mut parts: Vec<&str> = if base_dir.is_empty() {
+        Vec::new()
+    } else {
+        base_dir.split('/').collect()
+    };
+    let import_norm = import_rel.replace('\\', "/");
+    for seg in import_norm.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    let joined = parts.join("/");
+    if let Some((&k, _)) = sources.get_key_value(joined.as_str()) {
+        return Some(k);
+    }
+    let suffix = format!("/{}", import_rel.trim_start_matches("./").replace('\\', "/"));
+    sources
+        .keys()
+        .copied()
+        .find(|k| k.replace('\\', "/") == joined || k.replace('\\', "/").ends_with(&suffix))
+}
+
+fn parse_scene_with_imports(
+    source: &str,
+    file_path: &str,
+    sources: &std::collections::HashMap<&str, &str>,
+    visiting: &mut std::collections::HashSet<String>,
+) -> Result<ast::GameScene, String> {
+    let (imports, stripped) = strip_scene_imports(source);
+    let tokens = lexer::Lexer::new(&stripped, file_path)
+        .tokenize()
+        .map_err(|errors| {
+            let msgs: Vec<String> = errors
+                .iter()
+                .map(|e| format!("{}:{}: {}", e.line, e.col, e.message))
+                .collect();
+            msgs.join("; ")
+        })?;
+    let (doc, parse_errors, semantic_errors) = parser::parse_and_validate(tokens, &stripped);
+    if !parse_errors.is_empty() {
+        let msgs: Vec<String> = parse_errors.iter().map(|e| e.to_string()).collect();
+        return Err(msgs.join("; "));
+    }
+    if !semantic_errors.is_empty() {
+        let msgs: Vec<String> = semantic_errors.iter().map(|e| e.to_string()).collect();
+        return Err(msgs.join("; "));
+    }
+    let doc = doc.ok_or_else(|| "parser returned no document".to_string())?;
+    let ast::Document::Scene(mut scene) = doc else {
+        return Err(format!("expected game_scene in {file_path}"));
+    };
+    if imports.is_empty() {
+        return Ok(scene);
+    }
+    visiting.insert(file_path.to_string());
+    let mut imported_vars: Vec<ast::VariableDecl> = Vec::new();
+    let mut imported_stories: Vec<ast::Storyline> = Vec::new();
+    for rel in imports {
+        let target_path = resolve_import_path(file_path, &rel, sources)
+            .ok_or_else(|| format!("@import \"{rel}\" not found (from {file_path})"))?;
+        if visiting.contains(target_path) {
+            return Err(format!("circular @import \"{rel}\" (from {file_path})"));
+        }
+        let target_src = sources[target_path];
+        let imported = parse_scene_with_imports(target_src, target_path, sources, visiting)?;
+        if let Some(vars) = imported.variables {
+            imported_vars.extend(vars.decls);
+        }
+        imported_stories.extend(imported.storylines);
+    }
+    visiting.remove(file_path);
+
+    if !imported_vars.is_empty() {
+        let existing: std::collections::HashSet<String> = scene
+            .variables
+            .as_ref()
+            .map(|v| v.decls.iter().map(|d| d.name.clone()).collect())
+            .unwrap_or_default();
+        let mut merged: Vec<ast::VariableDecl> = imported_vars
+            .into_iter()
+            .filter(|d| !existing.contains(&d.name))
+            .collect();
+        if let Some(mut local) = scene.variables.take() {
+            merged.extend(local.decls);
+            local.decls = merged;
+            scene.variables = Some(local);
+        } else {
+            scene.variables = Some(ast::VariablesBlock {
+                decls: merged,
+                span: scene.span.clone(),
+            });
+        }
+    }
+    if !imported_stories.is_empty() {
+        let existing: std::collections::HashSet<String> = scene
+            .storylines
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        for story in imported_stories {
+            if !existing.contains(&story.name) {
+                scene.storylines.push(story);
+            }
+        }
+    }
+    Ok(scene)
+}
+
+fn compile_scene_with_imports(
+    source: &str,
+    file_path: &str,
+    sources: &std::collections::HashMap<&str, &str>,
+    out_dir: Option<&Path>,
+    component_prelude: &[ast::ComponentDecl],
+    on_scene: &mut impl FnMut(ast::GameScene),
+) -> Result<CompileOutput, String> {
+    if !source.contains("@import") {
+        return compile_dsl_file_opt_with_components(
+            "scene",
+            source,
+            file_path,
+            out_dir,
+            component_prelude,
+            on_scene,
+        );
+    }
+    let mut visiting = std::collections::HashSet::new();
+    let scene = parse_scene_with_imports(source, file_path, sources, &mut visiting)?;
+    let name = scene.name.clone();
+    let mut sm = sourcemap::SourceMapBuilder::new(file_path, &format!("{}.js", name));
+    let mut js = String::new();
+    js.push_str("// @generated by dotzuki-engine-dsl — do not edit.\n");
+    js.push_str(&format!("// Source: {}\n\n", file_path));
+    if let Some(ref vars) = scene.variables {
+        let vars_js = js_variables::compile_variables(vars, &mut sm);
+        if !vars_js.is_empty() {
+            js.push_str(&vars_js);
+            js.push('\n');
+        }
+    }
+    let mut routes = Vec::new();
+    let module_vars: Vec<String> = scene
+        .variables
+        .as_ref()
+        .map(|v| v.decls.iter().map(|d| d.name.clone()).collect())
+        .unwrap_or_default();
+    for storyline in &scene.storylines {
+        let sb = ast::StorylineBlock {
+            statements: storyline.statements.clone(),
+            span: storyline.span.clone(),
+        };
+        let story_js =
+            js_storyline::compile_storyline_with_vars(&storyline.name, &sb, &mut sm, &module_vars);
+        js.push_str(&story_js);
+        js.push('\n');
+        for trigger in &storyline.triggers {
+            routes.push(RouteEntry {
+                map: trigger.map.clone(),
+                npc: trigger.npc.clone(),
+                on_enter: trigger.on_enter,
+                storyline: storyline.name.clone(),
+                after: trigger.after.clone(),
+            });
+        }
+    }
+    if let Some(ref onload) = scene.on_load {
+        let onload_js = js_storyline::compile_onload(&name, onload, &mut sm);
+        js.push_str(&onload_js);
+        js.push('\n');
+    }
+    js.push_str(&sm.finalize());
+    js.push('\n');
+    if let Some(out_dir) = out_dir {
+        let js_path = out_dir.join(format!("{}.js", name));
+        write_if_changed(&js_path, &js);
+    }
+    on_scene(scene);
+    Ok(CompileOutput::Scene {
+        name,
+        js,
+        routes,
+        source_path: file_path.to_string(),
+    })
+}
+
 /// Compile an in-memory set of DSL files into a `CompileReport`.
 ///
 /// `files` is a list of `(extension, path, content)` triples; `path` is used
@@ -563,20 +785,40 @@ pub fn compile_files_with_scene_asts(
         }
     }
 
+    // Pre-pass: index raw `.scene` sources by path so `@import "rel.scene"`
+    // directives can merge shared `@variables` and `@storylines` across files.
+    let scene_sources: std::collections::HashMap<&str, &str> = files
+        .iter()
+        .filter(|(ext, _, _)| ext == "scene")
+        .map(|(_, p, c)| (p.as_str(), c.as_str()))
+        .collect();
+
     for (ext, path_str, content) in &files {
         let seed: &[ast::ComponentDecl] = if prelude_files.contains(path_str.as_str()) {
             &[]
         } else {
             &component_prelude
         };
-        match compile_dsl_file_opt_with_components(
-            ext,
-            content,
-            path_str,
-            dsl_out_dir,
-            seed,
-            &mut on_scene,
-        ) {
+        let compiled = if ext == "scene" {
+            compile_scene_with_imports(
+                content,
+                path_str,
+                &scene_sources,
+                dsl_out_dir,
+                seed,
+                &mut on_scene,
+            )
+        } else {
+            compile_dsl_file_opt_with_components(
+                ext,
+                content,
+                path_str,
+                dsl_out_dir,
+                seed,
+                &mut on_scene,
+            )
+        };
+        match compiled {
             Ok(CompileOutput::Scene {
                 name,
                 js,

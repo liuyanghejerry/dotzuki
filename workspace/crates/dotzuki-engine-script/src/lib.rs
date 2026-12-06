@@ -132,6 +132,8 @@ pub use command::{CommandResult, ScriptCommand};
 pub use config::MapScriptConfig;
 pub use cutscene::CutsceneManager;
 #[cfg(feature = "script-boa")]
+pub use boa_engine::{JsString, JsValue};
+#[cfg(feature = "script-boa")]
 pub use engine::{BridgeView, ScriptEngine, ScriptEngineError};
 #[cfg(not(target_os = "none"))]
 pub use loader::{ScriptLoader, ScriptLoaderError};
