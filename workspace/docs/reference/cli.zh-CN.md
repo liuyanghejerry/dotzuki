@@ -1,7 +1,7 @@
 # dotzuki CLI 参考
 
 > 本文是 `reference/cli.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit a79b0f89803c1c08ba216f3e6c51057917cbdc25）。
+>（源文档 commit 673dbe526fd72ef63e9573ae9e96ae410f93f287）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, CI
