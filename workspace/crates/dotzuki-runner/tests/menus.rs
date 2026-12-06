@@ -441,8 +441,10 @@ fn save_from_menu_writes_a_resumable_file() {
 
     press(&mut game, GbButton::Start);
     press(&mut game, GbButton::Down);
-    press(&mut game, GbButton::Down); // Save
+    press(&mut game, GbButton::Down); // Save → opens 3-slot picker
     press_a(&mut game);
+    assert_eq!(game.menu_lines().expect("slot picker").len(), 3);
+    press_a(&mut game); // confirm Slot 1
     assert_eq!(
         game.menu_lines().expect("save confirmation"),
         vec!["Game saved.".to_string()]
@@ -485,7 +487,8 @@ fn external_save_host_prevents_menu_disk_write() {
     press(&mut game, GbButton::Start);
     press(&mut game, GbButton::Down);
     press(&mut game, GbButton::Down);
-    press_a(&mut game);
+    press_a(&mut game); // open slot picker
+    press_a(&mut game); // confirm Slot 1
 
     assert!(!save_file.exists());
     assert!(game.export_save().is_some());

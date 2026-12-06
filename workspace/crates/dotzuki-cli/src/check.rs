@@ -190,7 +190,7 @@ fn battle_diagnostics(manifest: &Manifest, root: &Path) -> Vec<String> {
         );
     }
 
-    // The item heal field must exist in the items table schema.
+    // The item fields must exist in the items table schema when configured.
     if let (Some(item_cfg), Some(table)) = (&battle.items, &items) {
         require_field(
             &mut diags,
@@ -199,6 +199,15 @@ fn battle_diagnostics(manifest: &Manifest, root: &Path) -> Vec<String> {
             table,
             "items",
         );
+        for (label, opt_field) in [
+            ("battle.items.mpField", &item_cfg.mp_field),
+            ("battle.items.reviveField", &item_cfg.revive_field),
+            ("battle.items.cureField", &item_cfg.cure_field),
+        ] {
+            if let Some(field) = opt_field {
+                require_field(&mut diags, label, field.as_str(), table, "items");
+            }
+        }
     }
 
     // The encounters table schema must declare the `enemies` list field

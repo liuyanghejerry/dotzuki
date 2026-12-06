@@ -58,7 +58,16 @@ impl RunnerGame {
             navigation_failure: None,
             player_sprite,
             npc_sprites: HashMap::new(),
+            npc_states: Vec::new(),
+            object_states: HashMap::new(),
+            player_emotion: None,
+            mounted_ui: Vec::new(),
+            link_room: None,
+            link_session: None,
             flags: Rc::default(),
+            vars: HashMap::new(),
+            play_time_base_secs: 0,
+            active_save_slot: 0,
             lang,
             mode: Mode::Idle,
             transition: None,
@@ -80,8 +89,10 @@ impl RunnerGame {
             external_saves: opts.external_saves,
             rng_script: opts.rng_script.clone(),
             party_state: None,
+            party_roster: None,
             inventory: None,
             money: start_money,
+            joy_ignore: 0,
             pending_whiteout: false,
             heal_point: None,
             pending_weather: None,
@@ -133,13 +144,15 @@ impl RunnerGame {
                 }
             }
         }
+        self.npc_states = Self::init_npc_states(&map);
+        self.player_emotion = None;
         self.map = Some(map);
     }
 
     /// Load `map_id` as the first map, spawning at its centre.
     fn boot_map(&mut self, map_id: &str) -> Result<()> {
         let map = self.project.load_map(map_id)?;
-        let spawn = find_spawn(&map);
+        let spawn = find_spawn_with_states(&map, &self.object_states);
         let tile = map.tile_size().0 as i32;
         self.camera.clamp_to_bounds(Rect::new(
             0.0,
@@ -174,10 +187,11 @@ impl RunnerGame {
     }
 
     fn place_on_map(&mut self, map: RuntimeMap, spawn: (i32, i32), facing: Direction, level: u8) {
-        let (spawn, level) = if map.is_blocked_at(level, spawn.0, spawn.1)
-            || map.objects().npcs.iter().any(|n| (n.x, n.y) == spawn)
-        {
-            let fallback = find_spawn(&map);
+        let npc_occupied = map.objects().npcs.iter().any(|n| {
+            Self::npc_visible_in(map.id(), n, &self.object_states) && (n.x, n.y) == spawn
+        });
+        let (spawn, level) = if map.is_blocked_at(level, spawn.0, spawn.1) || npc_occupied {
+            let fallback = find_spawn_with_states(&map, &self.object_states);
             log::warn!(
                 "map {}: tile {spawn:?} on level {level} is blocked, using {fallback:?}",
                 map.id()
@@ -225,7 +239,12 @@ impl RunnerGame {
         };
         self.cancel_navigation();
         Rc::make_mut(&mut self.flags).extend(save.flags);
+        self.vars = save.vars;
+        self.play_time_base_secs = save.play_time_secs;
+        self.frame_count = 0;
         self.heal_point = save.heal_point;
+        self.party_roster = save.party_roster;
+        self.object_states = save.object_states;
         // v2 fields: a v1 save (or a v2 save that never battled) has neither —
         // the first battle then starts from the records / starting counts.
         if let Some(party) = save.party {
@@ -239,6 +258,7 @@ impl RunnerGame {
                         status: m.status,
                         level: m.level,
                         exp: m.exp,
+                        equipment: m.equipment,
                     })
                     .collect(),
             );
@@ -281,22 +301,119 @@ impl RunnerGame {
     ///
     /// [`export_save`]: Self::export_save
     pub(crate) fn write_save_now(&self) {
+        self.write_save_slot(self.active_save_slot);
+    }
+
+    /// Write the current state to save slot `slot` (`0..SAVE_SLOTS`).
+    pub(crate) fn write_save_slot(&self, slot: usize) {
         if self.external_saves {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let save = self.current_save();
-            match save.write(&self.save_path) {
-                Ok(()) => log::info!("save: wrote {}", self.save_path.display()),
+            let path = crate::save::slot_path(&self.save_path, slot);
+            match save.write_slot(&self.save_path, slot) {
+                Ok(()) => log::info!("save: wrote slot {} ({})", slot + 1, path.display()),
                 Err(e) => {
-                    log::warn!("save: write to {} failed: {e:#}", self.save_path.display())
+                    log::warn!(
+                        "save: write slot {} ({}) failed: {e:#}",
+                        slot + 1,
+                        path.display()
+                    )
                 }
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = &self.save_path; // disk saves are native-only
+            let _ = (&self.save_path, slot); // disk saves are native-only
+        }
+    }
+
+    /// Read persistent variable `name`.
+    pub fn var(&self, name: &str) -> Option<&SaveVar> {
+        self.vars.get(name)
+    }
+
+    /// Set persistent variable `name`.
+    pub fn set_var(&mut self, name: impl Into<String>, value: SaveVar) {
+        self.vars.insert(name.into(), value);
+    }
+
+    /// Total elapsed play time in seconds (loaded base + current session frames).
+    pub fn play_time_secs(&self) -> u32 {
+        self.play_time_base_secs
+            .saturating_add((self.frame_count / 60) as u32)
+    }
+
+    /// Attach a concrete Link Play transport session (TCP, BroadcastChannel,
+    /// or local in-memory pair) to this runner.
+    pub fn attach_link_session(&mut self, session: crate::link::RunnerLinkSession) {
+        self.link_room = Some(session.room().to_string());
+        self.link_session = Some(session);
+    }
+
+    /// Currently active Link Play room id, if any.
+    pub fn link_room(&self) -> Option<&str> {
+        self.link_room.as_deref()
+    }
+
+    /// Mutable handle to the attached Link Play session, if any.
+    pub fn link_session_mut(&mut self) -> Option<&mut crate::link::RunnerLinkSession> {
+        self.link_session.as_mut()
+    }
+
+    /// Inspect metadata for all built-in save slots (`0..SAVE_SLOTS`).
+    pub fn save_slots(&self) -> Vec<SaveSlotMeta> {
+        (0..SAVE_SLOTS)
+            .map(|slot| {
+                #[cfg(not(target_arch = "wasm32"))]
+                let loaded = if self.external_saves {
+                    None
+                } else {
+                    GameSave::load_slot(&self.save_path, slot)
+                };
+                #[cfg(target_arch = "wasm32")]
+                let loaded: Option<GameSave> = None;
+                GameSave::slot_meta(slot, loaded.as_ref())
+            })
+            .collect()
+    }
+
+    /// Save the current game state into `slot` (`0..SAVE_SLOTS`) and remember
+    /// `slot` as the active save slot.
+    pub fn save_to_slot(&mut self, slot: usize) {
+        let slot = slot % SAVE_SLOTS;
+        self.active_save_slot = slot;
+        self.write_save_slot(slot);
+    }
+
+    /// Load save slot `slot` (`0..SAVE_SLOTS`) into the running game. Returns
+    /// `true` when the slot existed and resumed cleanly.
+    pub fn load_from_slot(&mut self, slot: usize) -> bool {
+        let slot = slot % SAVE_SLOTS;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.external_saves {
+                return false;
+            }
+            let Some(save) = GameSave::load_slot(&self.save_path, slot) else {
+                return false;
+            };
+            self.active_save_slot = slot;
+            self.flags = Rc::default();
+            self.party_state = None;
+            self.inventory = None;
+            self.pending_scenes.clear();
+            self.opening_dispatch_pending = false;
+            self.pending_whiteout = false;
+            self.pending_weather = None;
+            self.resume_from(save)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = slot;
+            false
         }
     }
 
@@ -330,24 +447,34 @@ impl RunnerGame {
                         status: m.status.clone(),
                         level: m.level,
                         exp: m.exp,
+                        equipment: m.equipment.clone(),
                     })
                     .collect()
             }),
             inventory: self.inventory.clone(),
             money: Some(self.money),
+            party_roster: self.party_roster.clone(),
+            object_states: self.object_states.clone(),
+            vars: self.vars.clone(),
+            play_time_secs: self.play_time_secs(),
         }
     }
 
     /// Serialize the current state as save JSON — the persistence bridge for
     /// the WASM shell (localStorage). Returns `None` while the game is in a
     /// transient state that cannot round-trip (a scene engine suspended on
-    /// text/choice/delay/battle/shop, or a warp transition mid-flight);
+    /// text/choice/delay/battle/shop/cutscene, or a warp transition mid-flight);
     /// stable states (overworld, menu, whiteout, idle) always export.
     pub fn export_save(&self) -> Option<String> {
         if self.transition.is_some()
             || matches!(
                 self.mode,
-                Mode::Text(_) | Mode::Choice(_) | Mode::Delay(_) | Mode::Battle(_) | Mode::Shop(_)
+                Mode::Text(_)
+                    | Mode::Choice(_)
+                    | Mode::Delay(_)
+                    | Mode::Cutscene(_)
+                    | Mode::Battle(_)
+                    | Mode::Shop(_)
             )
         {
             return None;
@@ -458,17 +585,26 @@ impl RunnerGame {
             .cloned()
     }
 
-    /// Activate a fresh scene with the current flags, language and player tile.
+    /// Activate a fresh scene with the current flags, language, player tile,
+    /// and live inventory/money/party query state.
     fn activate(&mut self, scene: &str, storyline: &str) -> bool {
         let (x, y) = self.actor.tile();
         let position = (x.clamp(0, 255) as u8, y.clamp(0, 255) as u8);
-        match SceneVm::start(
+        let query = SceneQueryState {
+            money: self.money,
+            inventory: self.current_inventory(),
+            party_ids: self.active_party_ids(),
+            vars: self.vars.clone(),
+            link_connected: self.link_room.is_some(),
+        };
+        match SceneVm::start_with_state(
             &self.project,
             scene,
             storyline,
             &self.flags,
             &self.lang,
             position,
+            query,
         ) {
             Ok((engine, cmd)) => {
                 log::info!("activate {scene}::{storyline}");
@@ -628,6 +764,442 @@ impl RunnerGame {
                     self.mode = Mode::Shop(Box::new(ShopState::new(engine, items)));
                     return;
                 }
+                Some(ScriptCommand::GiveItem { item_id, quantity }) => {
+                    self.ensure_inventory();
+                    let inv = self.inventory.get_or_insert_with(HashMap::new);
+                    let entry = inv.entry(item_id.clone()).or_insert(0);
+                    *entry = entry.saturating_add(u32::from(quantity));
+                    let count = *entry;
+                    engine.set_item_count(&item_id, count);
+                    cmd = self.signal(&mut engine, CommandResult::Bool(true));
+                }
+                Some(ScriptCommand::TakeItem { item_id, quantity }) => {
+                    self.ensure_inventory();
+                    let need = u32::from(quantity);
+                    let inv = self.inventory.get_or_insert_with(HashMap::new);
+                    let have = inv.get(&item_id).copied().unwrap_or(0);
+                    let taken = if have >= need {
+                        let left = have - need;
+                        if left == 0 {
+                            inv.remove(&item_id);
+                        } else {
+                            inv.insert(item_id.clone(), left);
+                        }
+                        engine.set_item_count(&item_id, left);
+                        true
+                    } else {
+                        false
+                    };
+                    cmd = self.signal(&mut engine, CommandResult::Bool(taken));
+                }
+                Some(ScriptCommand::GiveMoney { amount }) => {
+                    self.money = self.money.saturating_add(amount);
+                    engine.set_money(self.money);
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::TakeMoney { amount }) => {
+                    let ok = if self.money >= amount {
+                        self.money -= amount;
+                        engine.set_money(self.money);
+                        true
+                    } else {
+                        false
+                    };
+                    cmd = self.signal(&mut engine, CommandResult::Bool(ok));
+                }
+                Some(ScriptCommand::GiveMonster { species, level }) => {
+                    let added = self.join_party(&species, level);
+                    engine.set_party(&self.active_party_ids());
+                    cmd = self.signal(&mut engine, CommandResult::Bool(added));
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "leaveParty" => {
+                    let id = args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let removed = self.leave_party(&id);
+                    engine.set_party(&self.active_party_ids());
+                    cmd = self.signal(&mut engine, CommandResult::Bool(removed));
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "setVar" => {
+                    let key = args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    if !key.is_empty() {
+                        let val = match args.get(1) {
+                            Some(serde_json::Value::Number(n)) => {
+                                SaveVar::Number(n.as_f64().unwrap_or(0.0))
+                            }
+                            Some(serde_json::Value::String(s)) => SaveVar::Text(s.clone()),
+                            Some(serde_json::Value::Bool(b)) => {
+                                SaveVar::Number(if *b { 1.0 } else { 0.0 })
+                            }
+                            _ => SaveVar::Text(String::new()),
+                        };
+                        engine.set_var(&key, &val);
+                        self.vars.insert(key, val);
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "addVar" => {
+                    let key = args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let delta = args.get(1).and_then(|v| v.as_f64()).unwrap_or(1.0);
+                    let next = self
+                        .vars
+                        .get(&key)
+                        .and_then(SaveVar::as_number)
+                        .unwrap_or(0.0)
+                        + delta;
+                    if !key.is_empty() {
+                        let val = SaveVar::Number(next);
+                        engine.set_var(&key, &val);
+                        self.vars.insert(key, val);
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Number(next));
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "equipItem" => {
+                    let member_id = args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let item_id = args
+                        .get(1)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let ok = self.equip_item(&member_id, &item_id);
+                    if ok {
+                        let left = self
+                            .inventory
+                            .as_ref()
+                            .and_then(|i| i.get(&item_id))
+                            .copied()
+                            .unwrap_or(0);
+                        engine.set_item_count(&item_id, left);
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Bool(ok));
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "unequipSlot" => {
+                    let member_id = args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let slot = args
+                        .get(1)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let removed = self.unequip_slot(&member_id, &slot);
+                    if let Some(ref item_id) = removed {
+                        let count = self
+                            .inventory
+                            .as_ref()
+                            .and_then(|i| i.get(item_id))
+                            .copied()
+                            .unwrap_or(0);
+                        engine.set_item_count(item_id, count);
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Bool(removed.is_some()));
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "openLinkRoom" => {
+                    let room = args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("default")
+                        .to_string();
+                    self.link_room = Some(room.clone());
+                    let party_ids = self.active_party_ids();
+                    if let Some(session) = &mut self.link_session {
+                        let _ = session.send(crate::link::RunnerLinkMessage::Hello {
+                            room,
+                            player_name: self.project.manifest().name.clone(),
+                            party_ids,
+                        });
+                    }
+                    engine.set_link_connected(true);
+                    cmd = self.signal(&mut engine, CommandResult::Bool(true));
+                }
+                Some(ScriptCommand::Custom { ref name, .. }) if name == "closeLinkRoom" => {
+                    self.link_room = None;
+                    self.link_session = None;
+                    engine.set_link_connected(false);
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "delVar" => {
+                    let key = args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    if !key.is_empty() {
+                        self.vars.remove(&key);
+                        engine.del_var(&key);
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::ShowObject { object_index }) => {
+                    self.set_object_visible_by_index(object_index, true);
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::HideObject { object_index }) => {
+                    self.set_object_visible_by_index(object_index, false);
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::ShowObjectByName { toggle_id }) => {
+                    self.set_object_visible_by_name(&toggle_id, true);
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::HideObjectByName { toggle_id }) => {
+                    self.set_object_visible_by_name(&toggle_id, false);
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::FaceNpc { npc_id, direction }) => {
+                    if let Some(idx) = self.find_npc_index(&npc_id) {
+                        if let Some(state) = self.npc_states.get_mut(idx) {
+                            state.actor.set_facing(parse_facing(&direction));
+                            self.retained.invalidate();
+                        }
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::FacePlayer { direction }) => {
+                    self.actor.set_facing(parse_facing(&direction));
+                    self.retained.invalidate();
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::SetNpcPosition { npc_id, x, y }) => {
+                    if let Some(idx) = self.find_npc_index(&npc_id) {
+                        if let Some(state) = self.npc_states.get_mut(idx) {
+                            let facing = state.actor.facing();
+                            state.walk_steps.clear();
+                            state.actor.place(i32::from(x), i32::from(y), facing);
+                            self.retained.invalidate();
+                        }
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::SetNpcFrame { npc_id, frame }) => {
+                    if let Some(idx) = self.find_npc_index(&npc_id) {
+                        if let Some(state) = self.npc_states.get_mut(idx) {
+                            state.frame_override = Some(frame);
+                            self.retained.invalidate();
+                        }
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::MovePlayer { path }) => {
+                    let steps = waypoint_steps(self.actor.tile(), &path);
+                    if steps.is_empty() {
+                        cmd = self.signal(&mut engine, CommandResult::Void);
+                    } else {
+                        self.mode = Mode::Cutscene(CutsceneState {
+                            engine,
+                            kind: CutsceneKind::PlayerWalk { steps },
+                        });
+                        return;
+                    }
+                }
+                Some(ScriptCommand::MovePlayerRelative { steps }) => {
+                    let queue = relative_delta_steps(&steps);
+                    if queue.is_empty() {
+                        cmd = self.signal(&mut engine, CommandResult::Void);
+                    } else {
+                        self.mode = Mode::Cutscene(CutsceneState {
+                            engine,
+                            kind: CutsceneKind::PlayerWalk { steps: queue },
+                        });
+                        return;
+                    }
+                }
+                Some(ScriptCommand::MovePlayerTo { x, y }) => {
+                    let steps = self.shortest_or_manhattan_steps(
+                        self.actor.tile(),
+                        (i32::from(x), i32::from(y)),
+                        None,
+                    );
+                    if steps.is_empty() {
+                        cmd = self.signal(&mut engine, CommandResult::Void);
+                    } else {
+                        self.mode = Mode::Cutscene(CutsceneState {
+                            engine,
+                            kind: CutsceneKind::PlayerWalk { steps },
+                        });
+                        return;
+                    }
+                }
+                Some(ScriptCommand::MoveNpc { npc_id, path }) => {
+                    if let Some(idx) = self.find_npc_index(&npc_id) {
+                        let origin = self
+                            .npc_states
+                            .get(idx)
+                            .map_or((0, 0), |s| s.actor.tile());
+                        let steps = waypoint_steps(origin, &path);
+                        if !steps.is_empty() {
+                            self.queue_npc_steps(idx, steps);
+                            self.mode = Mode::Cutscene(CutsceneState {
+                                engine,
+                                kind: CutsceneKind::NpcWalk { npc_index: idx },
+                            });
+                            return;
+                        }
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::StartNpcMove { npc_id, path }) => {
+                    if let Some(idx) = self.find_npc_index(&npc_id) {
+                        let origin = self
+                            .npc_states
+                            .get(idx)
+                            .map_or((0, 0), |s| s.actor.tile());
+                        let steps = waypoint_steps(origin, &path);
+                        if !steps.is_empty() {
+                            self.queue_npc_steps(idx, steps);
+                        }
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::MoveNpcTo { npc_id, x, y }) => {
+                    if let Some(idx) = self.find_npc_index(&npc_id) {
+                        let origin = self
+                            .npc_states
+                            .get(idx)
+                            .map_or((0, 0), |s| s.actor.tile());
+                        let steps = self.shortest_or_manhattan_steps(
+                            origin,
+                            (i32::from(x), i32::from(y)),
+                            Some(idx),
+                        );
+                        if !steps.is_empty() {
+                            self.queue_npc_steps(idx, steps);
+                            self.mode = Mode::Cutscene(CutsceneState {
+                                engine,
+                                kind: CutsceneKind::NpcWalk { npc_index: idx },
+                            });
+                            return;
+                        }
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::StartNpcMoveTo { npc_id, x, y }) => {
+                    if let Some(idx) = self.find_npc_index(&npc_id) {
+                        let origin = self
+                            .npc_states
+                            .get(idx)
+                            .map_or((0, 0), |s| s.actor.tile());
+                        let steps = self.shortest_or_manhattan_steps(
+                            origin,
+                            (i32::from(x), i32::from(y)),
+                            Some(idx),
+                        );
+                        if !steps.is_empty() {
+                            self.queue_npc_steps(idx, steps);
+                        }
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::AwaitNpcMove { npc_id }) => {
+                    if let Some(idx) = self.find_npc_index(&npc_id) {
+                        if self.npc_states.get(idx).is_some_and(NpcLiveState::is_busy) {
+                            self.mode = Mode::Cutscene(CutsceneState {
+                                engine,
+                                kind: CutsceneKind::NpcWalk { npc_index: idx },
+                            });
+                            return;
+                        }
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::FollowNpc {
+                    npc_id,
+                    target_x,
+                    target_y,
+                }) => {
+                    if let Some(idx) = self.find_npc_index(&npc_id) {
+                        let npc_origin = self
+                            .npc_states
+                            .get(idx)
+                            .map_or((0, 0), |s| s.actor.tile());
+                        let npc_steps = self.shortest_or_manhattan_steps(
+                            npc_origin,
+                            (i32::from(target_x), i32::from(target_y)),
+                            Some(idx),
+                        );
+                        let mut player_steps = self.shortest_or_manhattan_steps(
+                            self.actor.tile(),
+                            npc_origin,
+                            Some(idx),
+                        );
+                        // Trail one tile behind the NPC along its path.
+                        for step in npc_steps.iter().take(npc_steps.len().saturating_sub(1)) {
+                            player_steps.push_back(*step);
+                        }
+                        if !npc_steps.is_empty() || !player_steps.is_empty() {
+                            self.queue_npc_steps(idx, npc_steps);
+                            self.mode = Mode::Cutscene(CutsceneState {
+                                engine,
+                                kind: CutsceneKind::Follow {
+                                    npc_index: idx,
+                                    player_steps,
+                                },
+                            });
+                            return;
+                        }
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::ShowEmotionBubble { npc_id, emotion }) => {
+                    let is_player = npc_id.is_empty() || npc_id.eq_ignore_ascii_case("player");
+                    if is_player {
+                        self.player_emotion = Some((emotion, EMOTION_FRAMES));
+                    } else if let Some(idx) = self.find_npc_index(&npc_id) {
+                        if let Some(state) = self.npc_states.get_mut(idx) {
+                            state.emotion = Some((emotion, EMOTION_FRAMES));
+                        }
+                    }
+                    self.retained.invalidate();
+                    self.mode = Mode::Cutscene(CutsceneState {
+                        engine,
+                        kind: CutsceneKind::Emotion {
+                            frames_left: EMOTION_FRAMES,
+                        },
+                    });
+                    return;
+                }
+                Some(ScriptCommand::ShowScene {
+                    scene_name,
+                    layout_json,
+                }) => {
+                    self.show_ui_screen(&scene_name, layout_json.as_deref());
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::HideScene { scene_name }) => {
+                    self.hide_ui_screen(&scene_name);
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::UpdateUI {
+                    scene_name,
+                    data_json,
+                }) => {
+                    self.update_ui_screen(&scene_name, &data_json);
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::SetJoyIgnore { mask }) => {
+                    self.joy_ignore = mask;
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::ClearJoyIgnore) => {
+                    self.joy_ignore = 0;
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
                 Some(other) => {
                     // An unimplemented command must never deadlock the VM.
                     log::warn!(
@@ -699,12 +1271,14 @@ impl RunnerGame {
                 Box::new(XorshiftRng::seed(seed))
             }
         };
+        let roster = self.active_party_roster().map(|r| r.to_vec());
         match BattleSetup::from_project(&self.project).and_then(|setup| {
-            setup.start_with(
+            setup.start_with_roster(
                 enemy_id,
                 rng,
                 self.party_state.as_deref(),
                 self.inventory.as_ref(),
+                roster.as_deref(),
             )
         }) {
             Ok(mut battle) => {
@@ -906,6 +1480,7 @@ impl RunnerGame {
         if self.flash > 0 {
             self.flash -= 1;
         }
+        self.tick_npc_actors();
 
         // A warp fade owns the frame: input is frozen while the map switches.
         if self.transition.is_some() {
@@ -981,13 +1556,27 @@ impl RunnerGame {
                     self.mode = Mode::Delay(state);
                 }
             }
+            Mode::Cutscene(state) => self.update_cutscene(state),
             Mode::Battle(mut state) => {
                 state.battle.update(input);
                 if let Some(outcome) = state.battle.outcome() {
-                    // Battle over: harvest the persistent party state and
-                    // inventory (win, lose AND run), then resume the
-                    // suspended scene with the result.
-                    self.party_state = Some(state.battle.party_state());
+                    // Battle over: merge the updated active-party state back
+                    // (preserving benched/left members) and inventory (win,
+                    // lose AND run), then resume the suspended scene.
+                    let updated = state.battle.party_state();
+                    match &mut self.party_state {
+                        Some(existing) => {
+                            for member in updated {
+                                if let Some(slot) = existing.iter_mut().find(|m| m.id == member.id)
+                                {
+                                    *slot = member;
+                                } else {
+                                    existing.push(member);
+                                }
+                            }
+                        }
+                        None => self.party_state = Some(updated),
+                    }
                     self.inventory = Some(state.battle.inventory().clone());
                     let result = match outcome {
                         BattleOutcome::Win => "win",
@@ -1093,12 +1682,22 @@ impl RunnerGame {
         if self.map.is_none() {
             return;
         }
+        if self.joy_ignore == u8::MAX {
+            return;
+        }
         if input.is_just_pressed(GbButton::Start) {
             self.mode = Mode::Menu(MenuState::new());
             return;
         }
         if input.is_just_pressed(GbButton::A) {
             if let Some(npc_index) = self.faced_npc_index() {
+                if let Some(state) = self.npc_states.get_mut(npc_index) {
+                    let npc_tile = state.actor.tile();
+                    state
+                        .actor
+                        .set_facing(direction_toward(npc_tile, self.actor.tile()));
+                    self.retained.invalidate();
+                }
                 self.talk_to(npc_index);
                 return;
             }
@@ -1116,7 +1715,11 @@ impl RunnerGame {
         self.actor.set_running(input.is_held(GbButton::B));
         let step = {
             let map = self.map.as_ref().expect("checked above");
-            let view = CollisionView { map };
+            let view = CollisionView {
+                map,
+                npc_states: &self.npc_states,
+                object_states: &self.object_states,
+            };
             self.actor.update(held, &view)
         };
         if let Some((tx, ty)) = step {
@@ -1249,13 +1852,13 @@ impl RunnerGame {
         }
     }
 
-    /// The index of the NPC on the tile the player faces, if any.
+    /// The index of the visible NPC on the tile the player faces, if any.
     fn faced_npc_index(&self) -> Option<usize> {
         let map = self.map.as_ref()?;
         let (dx, dy) = direction_delta(self.actor.facing());
         let (tx, ty) = self.actor.tile();
         let faced = (tx + dx, ty + dy);
-        map.objects().npcs.iter().position(|n| (n.x, n.y) == faced)
+        (0..map.objects().npcs.len()).find(|&i| self.npc_tile(i) == Some(faced))
     }
 
     /// The index of the sign on the tile the player faces, if any.
@@ -1374,8 +1977,9 @@ impl RunnerGame {
         if let Err(e) = map.render_filtered(fb, camera, origin, size, |l| l <= level) {
             log::warn!("map render: {e:#}");
         }
-        self.draw_npcs(fb, cx, cy);
+        self.draw_live_npcs(fb, cx, cy);
         self.draw_player(fb, cx, cy);
+        self.draw_player_emotion(fb, cx, cy);
         if let Err(e) = map.render_filtered(fb, camera, origin, size, |l| l > level) {
             log::warn!("map render: {e:#}");
         }
@@ -1390,6 +1994,7 @@ impl RunnerGame {
     }
 
     fn draw_overlay(&self, fb: &mut FrameBuffer, retain: bool) -> Option<list::ListCursor> {
+        self.draw_mounted_ui(fb);
         let mut cursor = None;
         match &self.mode {
             Mode::Text(state) => {
@@ -1441,37 +2046,6 @@ impl RunnerGame {
             }
         }
         cursor
-    }
-
-    /// Draw an NPC's idle frame, falling back to its two-tone palette when no sheet is supplied.
-    fn draw_npcs(&self, fb: &mut FrameBuffer, cam_x: i32, cam_y: i32) {
-        let Some(map) = &self.map else {
-            return;
-        };
-        let tile = map.tile_size().0 as i32;
-        for npc in &map.objects().npcs {
-            let facing = parse_facing(&npc.facing);
-            if let Some(sheet) = self.npc_sprites.get(&npc.sprite) {
-                let row = match facing {
-                    Direction::Down => 0,
-                    Direction::Up => 1,
-                    Direction::Left => 2,
-                    Direction::Right => 3,
-                };
-                let row = if row < sheet.rows { row } else { 0 };
-                sheet.draw_on_tile(fb, row, 0, npc.x * tile - cam_x, npc.y * tile - cam_y, tile);
-                continue;
-            }
-            let colors = npc_palette(npc.id);
-            draw_person(
-                fb,
-                npc.x * tile - cam_x,
-                npc.y * tile - cam_y,
-                tile,
-                facing,
-                &colors,
-            );
-        }
     }
 
     fn draw_player(&self, fb: &mut FrameBuffer, cam_x: i32, cam_y: i32) {

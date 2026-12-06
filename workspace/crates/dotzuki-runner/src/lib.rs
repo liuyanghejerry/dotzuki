@@ -43,6 +43,7 @@
 
 pub mod audio;
 pub mod battle;
+pub mod link;
 pub mod bundle;
 mod compiled_scenes;
 pub mod game;

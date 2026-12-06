@@ -1,4 +1,5 @@
 //! Scene activation shared by the native and JavaScript backends.
+use crate::save::SaveVar;
 use crate::LoadedProject;
 use dotzuki_engine_dsl::ast::{Expression, GameScene, StoryStmt, VariableDecl};
 use dotzuki_engine_dsl::core_host::{
@@ -71,21 +72,54 @@ impl<F> NativeScene<F> {
     }
 }
 
+const RUNNER_SYNC_FUNCTIONS: &[&str] = &[
+    "hasItem",
+    "itemCount",
+    "getMoney",
+    "inParty",
+    "partySize",
+    "getVar",
+    "getNumVar",
+    "getStrVar",
+    "isLinkConnected",
+];
+
+const RUNNER_ASYNC_FUNCTIONS: &[&str] = &[
+    "startBattle",
+    "startWildBattle",
+    "setWeather",
+    "clearWeather",
+    "giveItem",
+    "takeItem",
+    "giveMoney",
+    "takeMoney",
+    "giveMonster",
+    "joinParty",
+    "leaveParty",
+    "setVar",
+    "addVar",
+    "delVar",
+    "equipItem",
+    "unequipSlot",
+    "openLinkRoom",
+    "closeLinkRoom",
+];
+
 fn native_call(name: &str, args: &[Expression]) -> bool {
     if CORE_ASYNC_FUNCTIONS.contains(&name) {
-        // Boa coerces inputs (e.g. delay("2")); the generic AST host validates
-        // them strictly. Only switch when both accept the structured arguments.
-        let Some(values) = args.iter().map(literal_value).collect::<Option<Vec<_>>>() else {
-            return false;
-        };
-        return dispatch_core_async(name, &values).is_ok();
+        // When all arguments are literals, validate them eagerly so mismatched
+        // types (e.g. delay("2")) keep their Boa coercion fallback; when an
+        // argument is a runtime expression/variable, accept it in the native
+        // AST interpreter as long as every argument expression itself is native.
+        if let Some(values) = args.iter().map(literal_value).collect::<Option<Vec<_>>>() {
+            return dispatch_core_async(name, &values).is_ok();
+        }
+        return true;
     }
     name != "getPlayerPosition"
         && (is_core_function(name)
-            || matches!(
-                name,
-                "startBattle" | "startWildBattle" | "setWeather" | "clearWeather"
-            ))
+            || RUNNER_SYNC_FUNCTIONS.contains(&name)
+            || RUNNER_ASYNC_FUNCTIONS.contains(&name))
 }
 
 fn literal_value(expr: &Expression) -> Option<Value> {
@@ -108,7 +142,8 @@ fn native_expression(expr: &Expression, synchronous: bool) -> bool {
             native_call(callee, args)
                 && (!synchronous
                     || (callee != "showRandomText"
-                        && CORE_STATEFUL_FUNCTIONS.contains(&callee.as_str())))
+                        && (CORE_STATEFUL_FUNCTIONS.contains(&callee.as_str())
+                            || RUNNER_SYNC_FUNCTIONS.contains(&callee.as_str()))))
                 && args.iter().all(|e| native_expression(e, true))
         }
         ObjectLit(_) => false,
@@ -156,11 +191,21 @@ fn native_block(body: &[StoryStmt]) -> bool {
     })
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct SceneQueryState {
+    pub money: u32,
+    pub inventory: HashMap<String, u32>,
+    pub party_ids: Vec<String>,
+    pub vars: HashMap<String, SaveVar>,
+    pub link_connected: bool,
+}
+
 pub(crate) struct RunnerHost {
     flags: SceneFlags,
     lang: String,
     position: (u8, u8),
     rng: dotzuki_engine_script::ScriptRng,
+    query: SceneQueryState,
 }
 
 impl ScriptHost for RunnerHost {
@@ -206,6 +251,58 @@ impl ScriptHost for RunnerHost {
                     Value::Undefined
                 }
             }
+            "hasItem" => {
+                let id = first();
+                let need = args
+                    .get(1)
+                    .map_or(1u32, |v| v.to_number().max(0.0) as u32)
+                    .max(1);
+                Value::Bool(self.query.inventory.get(&id).copied().unwrap_or(0) >= need)
+            }
+            "itemCount" => {
+                let id = first();
+                Value::Number(f64::from(
+                    self.query.inventory.get(&id).copied().unwrap_or(0),
+                ))
+            }
+            "getMoney" => Value::Number(f64::from(self.query.money)),
+            "inParty" => {
+                let id = first();
+                Value::Bool(self.query.party_ids.iter().any(|m| m == &id))
+            }
+            "partySize" => Value::Number(self.query.party_ids.len() as f64),
+            "getVar" => {
+                let key = first();
+                match self.query.vars.get(&key) {
+                    Some(SaveVar::Number(n)) => Value::Number(*n),
+                    Some(SaveVar::Text(s)) => Value::Text(s.clone()),
+                    None => args.get(1).cloned().unwrap_or(Value::Undefined),
+                }
+            }
+            "getNumVar" => {
+                let key = first();
+                let default = args.get(1).map_or(0.0, Value::to_number);
+                let val = self
+                    .query
+                    .vars
+                    .get(&key)
+                    .and_then(SaveVar::as_number)
+                    .unwrap_or(default);
+                Value::Number(val)
+            }
+            "getStrVar" => {
+                let key = first();
+                let default = args.get(1).map(Value::to_text).unwrap_or_default();
+                let val = self
+                    .query
+                    .vars
+                    .get(&key)
+                    .and_then(SaveVar::as_text)
+                    .map(str::to_owned)
+                    .unwrap_or(default);
+                Value::Text(val)
+            }
+            "isLinkConnected" => Value::Bool(self.query.link_connected),
             _ => {
                 let cmd = match name {
                     "startBattle" => ScriptCommand::StartBattle {
@@ -213,12 +310,95 @@ impl ScriptHost for RunnerHost {
                     },
                     "startWildBattle" => ScriptCommand::StartWildBattle {
                         species: first(),
-                        level: args.get(1).map_or(1, |v| v.to_number() as u8),
+                        level: args.get(1).map_or(0, |v| v.to_number().clamp(0.0, 255.0) as u8),
                     },
                     "setWeather" => ScriptCommand::SetWeather {
                         weather: Some(first()),
                     },
                     "clearWeather" => ScriptCommand::SetWeather { weather: None },
+                    "giveItem" => ScriptCommand::GiveItem {
+                        item_id: first(),
+                        quantity: args
+                            .get(1)
+                            .map_or(1, |v| v.to_number().clamp(0.0, 255.0) as u8),
+                    },
+                    "takeItem" => ScriptCommand::TakeItem {
+                        item_id: first(),
+                        quantity: args
+                            .get(1)
+                            .map_or(1, |v| v.to_number().clamp(0.0, 255.0) as u8),
+                    },
+                    "giveMoney" => ScriptCommand::GiveMoney {
+                        amount: args
+                            .first()
+                            .map_or(0, |v| v.to_number().clamp(0.0, u32::MAX as f64) as u32),
+                    },
+                    "takeMoney" => ScriptCommand::TakeMoney {
+                        amount: args
+                            .first()
+                            .map_or(0, |v| v.to_number().clamp(0.0, u32::MAX as f64) as u32),
+                    },
+                    "giveMonster" | "joinParty" => ScriptCommand::GiveMonster {
+                        species: first(),
+                        level: args
+                            .get(1)
+                            .map_or(0, |v| v.to_number().clamp(0.0, 255.0) as u8),
+                    },
+                    "leaveParty" => ScriptCommand::Custom {
+                        name: "leaveParty".to_string(),
+                        args: vec![serde_json::Value::String(first())],
+                    },
+                    "setVar" => {
+                        let key = first();
+                        let val = match args.get(1) {
+                            Some(Value::Number(n)) => serde_json::json!(*n),
+                            Some(Value::Bool(b)) => serde_json::json!(if *b { 1.0 } else { 0.0 }),
+                            Some(other) => serde_json::Value::String(other.to_text()),
+                            None => serde_json::Value::String(String::new()),
+                        };
+                        ScriptCommand::Custom {
+                            name: "setVar".to_string(),
+                            args: vec![serde_json::Value::String(key), val],
+                        }
+                    }
+                    "addVar" => {
+                        let key = first();
+                        let delta = args.get(1).map_or(1.0, Value::to_number);
+                        ScriptCommand::Custom {
+                            name: "addVar".to_string(),
+                            args: vec![serde_json::Value::String(key), serde_json::json!(delta)],
+                        }
+                    }
+                    "delVar" => ScriptCommand::Custom {
+                        name: "delVar".to_string(),
+                        args: vec![serde_json::Value::String(first())],
+                    },
+                    "equipItem" => ScriptCommand::Custom {
+                        name: "equipItem".to_string(),
+                        args: vec![
+                            serde_json::Value::String(first()),
+                            serde_json::Value::String(
+                                args.get(1).map(Value::to_text).unwrap_or_default(),
+                            ),
+                        ],
+                    },
+                    "unequipSlot" => ScriptCommand::Custom {
+                        name: "unequipSlot".to_string(),
+                        args: vec![
+                            serde_json::Value::String(first()),
+                            serde_json::Value::String(
+                                args.get(1).map(Value::to_text).unwrap_or_default(),
+                            ),
+                        ],
+                    },
+                    "openLinkRoom" => ScriptCommand::Custom {
+                        name: "openLinkRoom".to_string(),
+                        args: vec![serde_json::Value::String(first())],
+                    },
+                    "closeLinkRoom" => ScriptCommand::Custom {
+                        name: "closeLinkRoom".to_string(),
+                        args: Vec::new(),
+                    },
                     _ => return Err(format!("unknown runner call {name}")),
                 };
                 return Ok(HostCall::Command(cmd));
@@ -235,6 +415,7 @@ pub(crate) enum SceneVm {
 }
 
 impl SceneVm {
+    #[allow(dead_code)]
     pub(crate) fn start(
         project: &LoadedProject,
         scene: &str,
@@ -242,6 +423,26 @@ impl SceneVm {
         flags: &Rc<HashMap<String, bool>>,
         lang: &str,
         position: (u8, u8),
+    ) -> Result<(Self, Option<ScriptCommand>), String> {
+        Self::start_with_state(
+            project,
+            scene,
+            function,
+            flags,
+            lang,
+            position,
+            SceneQueryState::default(),
+        )
+    }
+
+    pub(crate) fn start_with_state(
+        project: &LoadedProject,
+        scene: &str,
+        function: &str,
+        flags: &Rc<HashMap<String, bool>>,
+        lang: &str,
+        position: (u8, u8),
+        query: SceneQueryState,
     ) -> Result<(Self, Option<ScriptCommand>), String> {
         if let Some(native) = project.native_scenes.get(scene) {
             let body = native
@@ -255,6 +456,7 @@ impl SceneVm {
                 lang: lang.to_owned(),
                 position,
                 rng: Default::default(),
+                query,
             };
             let mut vm = Interpreter::new(host);
             vm.load_scene_function(body, &native.variables)?;
@@ -274,6 +476,28 @@ impl SceneVm {
             vm.set_flag_snapshot(Rc::clone(flags));
             vm.set_lang(lang);
             vm.set_player_position(position.0, position.1);
+            vm.seed_number("__money", f64::from(query.money));
+            vm.seed_number("__party_size", query.party_ids.len() as f64);
+            vm.seed_number(
+                "__link_connected",
+                if query.link_connected { 1.0 } else { 0.0 },
+            );
+            vm.seed_set("__party", &query.party_ids);
+            for (id, count) in &query.inventory {
+                vm.seed_number(&format!("__item:{id}"), f64::from(*count));
+            }
+            for (k, v) in &query.vars {
+                match v {
+                    SaveVar::Number(n) => {
+                        vm.seed_text(&format!("__var_k:{k}"), "n");
+                        vm.seed_number(&format!("__var_n:{k}"), *n);
+                    }
+                    SaveVar::Text(s) => {
+                        vm.seed_text(&format!("__var_k:{k}"), "s");
+                        vm.seed_text(&format!("__var_s:{k}"), s);
+                    }
+                }
+            }
             vm.load_script(js).map_err(|e| e.to_string())?;
             if !vm.has_function(function) {
                 return Err(format!("missing function {function}"));
@@ -306,6 +530,81 @@ impl SceneVm {
         }
     }
 
+    pub(crate) fn set_item_count(&mut self, id: &str, count: u32) {
+        match self {
+            Self::Native(vm) => {
+                if count == 0 {
+                    vm.host_mut().query.inventory.remove(id);
+                } else {
+                    vm.host_mut().query.inventory.insert(id.to_owned(), count);
+                }
+            }
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => vm.seed_number(&format!("__item:{id}"), f64::from(count)),
+        }
+    }
+
+    pub(crate) fn set_money(&mut self, money: u32) {
+        match self {
+            Self::Native(vm) => vm.host_mut().query.money = money,
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => vm.seed_number("__money", f64::from(money)),
+        }
+    }
+
+    pub(crate) fn set_party(&mut self, party_ids: &[String]) {
+        match self {
+            Self::Native(vm) => vm.host_mut().query.party_ids = party_ids.to_vec(),
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => {
+                vm.seed_number("__party_size", party_ids.len() as f64);
+                vm.seed_set("__party", party_ids);
+            }
+        }
+    }
+
+    pub(crate) fn set_var(&mut self, key: &str, value: &SaveVar) {
+        match self {
+            Self::Native(vm) => {
+                vm.host_mut()
+                    .query
+                    .vars
+                    .insert(key.to_owned(), value.clone());
+            }
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => match value {
+                SaveVar::Number(n) => {
+                    vm.seed_text(&format!("__var_k:{key}"), "n");
+                    vm.seed_number(&format!("__var_n:{key}"), *n);
+                }
+                SaveVar::Text(s) => {
+                    vm.seed_text(&format!("__var_k:{key}"), "s");
+                    vm.seed_text(&format!("__var_s:{key}"), s);
+                }
+            },
+        }
+    }
+
+    pub(crate) fn del_var(&mut self, key: &str) {
+        match self {
+            Self::Native(vm) => {
+                vm.host_mut().query.vars.remove(key);
+            }
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => {
+                vm.seed_text(&format!("__var_k:{key}"), "");
+            }
+        }
+    }
+
+    pub(crate) fn set_link_connected(&mut self, connected: bool) {
+        match self {
+            Self::Native(vm) => vm.host_mut().query.link_connected = connected,
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => vm.seed_number("__link_connected", if connected { 1.0 } else { 0.0 }),
+        }
+    }
+
     pub(crate) fn into_flag_changes(self) -> HashMap<String, bool> {
         match self {
             Self::Native(mut vm) => std::mem::take(&mut vm.host_mut().flags).into_changes(),
@@ -331,8 +630,8 @@ fn boa_engine() -> ScriptEngine {
             None => String::new(),
         };
         let level = match args.get(1) {
-            Some(v) => v.to_number(ctx)? as u8,
-            None => 1,
+            Some(v) => v.to_number(ctx)?.clamp(0.0, 255.0) as u8,
+            None => 0,
         };
         Ok(ScriptCommand::StartWildBattle { species, level })
     });
@@ -350,6 +649,242 @@ fn boa_engine() -> ScriptEngine {
     });
     engine.register_async_fn("clearWeather", |_args, _ctx| {
         Ok(ScriptCommand::SetWeather { weather: None })
+    });
+    engine.register_async_fn("giveItem", |args, ctx| {
+        let item_id = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        let quantity = match args.get(1) {
+            Some(v) => v.to_number(ctx)?.clamp(0.0, 255.0) as u8,
+            None => 1,
+        };
+        Ok(ScriptCommand::GiveItem { item_id, quantity })
+    });
+    engine.register_async_fn("takeItem", |args, ctx| {
+        let item_id = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        let quantity = match args.get(1) {
+            Some(v) => v.to_number(ctx)?.clamp(0.0, 255.0) as u8,
+            None => 1,
+        };
+        Ok(ScriptCommand::TakeItem { item_id, quantity })
+    });
+    engine.register_async_fn("giveMoney", |args, ctx| {
+        let amount = match args.first() {
+            Some(v) => v.to_number(ctx)?.clamp(0.0, u32::MAX as f64) as u32,
+            None => 0,
+        };
+        Ok(ScriptCommand::GiveMoney { amount })
+    });
+    engine.register_async_fn("takeMoney", |args, ctx| {
+        let amount = match args.first() {
+            Some(v) => v.to_number(ctx)?.clamp(0.0, u32::MAX as f64) as u32,
+            None => 0,
+        };
+        Ok(ScriptCommand::TakeMoney { amount })
+    });
+    for verb in ["giveMonster", "joinParty"] {
+        engine.register_async_fn(verb, |args, ctx| {
+            let species = match args.first() {
+                Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+                None => String::new(),
+            };
+            let level = match args.get(1) {
+                Some(v) => v.to_number(ctx)?.clamp(0.0, 255.0) as u8,
+                None => 0,
+            };
+            Ok(ScriptCommand::GiveMonster { species, level })
+        });
+    }
+    engine.register_async_fn("leaveParty", |args, ctx| {
+        let id = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        Ok(ScriptCommand::Custom {
+            name: "leaveParty".to_string(),
+            args: vec![serde_json::Value::String(id)],
+        })
+    });
+    engine.register_sync_fn("hasItem", |args, ctx, view| {
+        let id = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        let need = match args.get(1) {
+            Some(v) => (v.to_number(ctx)?.max(0.0) as u32).max(1),
+            None => 1,
+        };
+        let have = view.number(&format!("__item:{id}")) as u32;
+        Ok((have >= need).into())
+    });
+    engine.register_sync_fn("itemCount", |args, ctx, view| {
+        let id = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        Ok(view.number(&format!("__item:{id}")).into())
+    });
+    engine.register_sync_fn("getMoney", |_args, _ctx, view| {
+        Ok(view.number("__money").into())
+    });
+    engine.register_sync_fn("inParty", |args, ctx, view| {
+        let id = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        Ok(view.set_contains("__party", &id).into())
+    });
+    engine.register_sync_fn("partySize", |_args, _ctx, view| {
+        Ok(view.number("__party_size").into())
+    });
+    engine.register_async_fn("setVar", |args, ctx| {
+        let key = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        let val = match args.get(1) {
+            Some(v) if v.is_number() => serde_json::json!(v.to_number(ctx)?),
+            Some(v) if v.is_boolean() => {
+                serde_json::json!(if v.to_boolean() { 1.0 } else { 0.0 })
+            }
+            Some(v) => serde_json::Value::String(v.to_string(ctx)?.to_std_string_lossy()),
+            None => serde_json::Value::String(String::new()),
+        };
+        Ok(ScriptCommand::Custom {
+            name: "setVar".to_string(),
+            args: vec![serde_json::Value::String(key), val],
+        })
+    });
+    engine.register_async_fn("addVar", |args, ctx| {
+        let key = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        let delta = match args.get(1) {
+            Some(v) => v.to_number(ctx)?,
+            None => 1.0,
+        };
+        Ok(ScriptCommand::Custom {
+            name: "addVar".to_string(),
+            args: vec![serde_json::Value::String(key), serde_json::json!(delta)],
+        })
+    });
+    engine.register_async_fn("delVar", |args, ctx| {
+        let key = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        Ok(ScriptCommand::Custom {
+            name: "delVar".to_string(),
+            args: vec![serde_json::Value::String(key)],
+        })
+    });
+    engine.register_async_fn("equipItem", |args, ctx| {
+        let member = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        let item = match args.get(1) {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        Ok(ScriptCommand::Custom {
+            name: "equipItem".to_string(),
+            args: vec![
+                serde_json::Value::String(member),
+                serde_json::Value::String(item),
+            ],
+        })
+    });
+    engine.register_async_fn("unequipSlot", |args, ctx| {
+        let member = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        let slot = match args.get(1) {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        Ok(ScriptCommand::Custom {
+            name: "unequipSlot".to_string(),
+            args: vec![
+                serde_json::Value::String(member),
+                serde_json::Value::String(slot),
+            ],
+        })
+    });
+    engine.register_async_fn("openLinkRoom", |args, ctx| {
+        let room = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        Ok(ScriptCommand::Custom {
+            name: "openLinkRoom".to_string(),
+            args: vec![serde_json::Value::String(room)],
+        })
+    });
+    engine.register_async_fn("closeLinkRoom", |_args, _ctx| {
+        Ok(ScriptCommand::Custom {
+            name: "closeLinkRoom".to_string(),
+            args: Vec::new(),
+        })
+    });
+    engine.register_sync_fn("isLinkConnected", |_args, _ctx, view| {
+        Ok((view.number("__link_connected") > 0.5).into())
+    });
+    engine.register_sync_fn("getVar", |args, ctx, view| {
+        let key = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        match view.text(&format!("__var_k:{key}")).as_str() {
+            "n" => Ok(view.number(&format!("__var_n:{key}")).into()),
+            "s" => Ok(dotzuki_engine_script::JsValue::from(
+                dotzuki_engine_script::JsString::from(view.text(&format!("__var_s:{key}")).as_str()),
+            )),
+            _ => Ok(args
+                .get(1)
+                .cloned()
+                .unwrap_or(dotzuki_engine_script::JsValue::undefined())),
+        }
+    });
+    engine.register_sync_fn("getNumVar", |args, ctx, view| {
+        let key = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        let default = match args.get(1) {
+            Some(v) => v.to_number(ctx)?,
+            None => 0.0,
+        };
+        if view.text(&format!("__var_k:{key}")) == "n" {
+            Ok(view.number(&format!("__var_n:{key}")).into())
+        } else {
+            Ok(default.into())
+        }
+    });
+    engine.register_sync_fn("getStrVar", |args, ctx, view| {
+        let key = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        if view.text(&format!("__var_k:{key}")) == "s" {
+            Ok(dotzuki_engine_script::JsValue::from(
+                dotzuki_engine_script::JsString::from(view.text(&format!("__var_s:{key}")).as_str()),
+            ))
+        } else {
+            let default = match args.get(1) {
+                Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+                None => String::new(),
+            };
+            Ok(dotzuki_engine_script::JsValue::from(
+                dotzuki_engine_script::JsString::from(default.as_str()),
+            ))
+        }
     });
     engine
 }

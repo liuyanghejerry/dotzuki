@@ -31,6 +31,8 @@ enum Panel {
     Party,
     Bag,
     Target,
+    Equip,
+    SaveSlots,
     Note,
     Shop,
     Battle,
@@ -155,11 +157,16 @@ impl VisualState<'_> {
 
 impl RunnerGame {
     fn visual_state(&self) -> Option<VisualState<'_>> {
-        if self.transition.is_some() || self.flash > 0 {
+        if self.transition.is_some()
+            || self.flash > 0
+            || self.has_dynamic_overworld_fx()
+            || !self.mounted_ui.is_empty()
+        {
             return None;
         }
         let overlay = match &self.mode {
             Mode::Overworld | Mode::Delay(_) => Overlay::None,
+            Mode::Cutscene(_) => return None,
             Mode::Text(s) => Overlay::Text(Cow::Borrowed(
                 s.pages.front().map(String::as_str).unwrap_or(""),
             )),
@@ -174,6 +181,8 @@ impl RunnerGame {
                     menu::MenuView::Party => Panel::Party,
                     menu::MenuView::Bag => Panel::Bag,
                     menu::MenuView::BagTarget { .. } => Panel::Target,
+                    menu::MenuView::Equip { .. } => Panel::Equip,
+                    menu::MenuView::SaveSlots { .. } => Panel::SaveSlots,
                     menu::MenuView::Note { .. } => Panel::Note,
                     menu::MenuView::Root => unreachable!(),
                 },

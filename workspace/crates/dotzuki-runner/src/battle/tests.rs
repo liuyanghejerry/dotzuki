@@ -52,6 +52,7 @@ fn combatant(
         mp,
         max_mp: mp,
         skills,
+        equipment: HashMap::new(),
         status: None,
         ability: None,
         held_item: None,
@@ -784,6 +785,10 @@ fn potion() -> BattleItem {
         id: "potion".to_string(),
         name: "Potion".to_string(),
         heal: 50,
+        heal_mp: 0,
+        revive: false,
+        revive_hp: 0,
+        cure_status: None,
     }
 }
 

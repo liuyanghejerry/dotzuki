@@ -73,7 +73,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::scene::SceneVm;
+use crate::scene::{SceneQueryState, SceneVm};
 use anyhow::{Context, Result};
 use dotzuki_engine::camera::{Camera, Rect, Vec2};
 use dotzuki_engine::menu::MenuConfig;
@@ -96,17 +96,25 @@ use crate::manifest::DEFAULT_START_MONEY;
 use crate::map::RuntimeMap;
 use crate::project::LoadedProject;
 use crate::save::{
-    GameSave, HealPoint, PartyMemberSave, PlayerSave, DEFAULT_SAVE_FILE, SAVE_VERSION,
+    GameSave, HealPoint, PartyMemberSave, PlayerSave, SaveSlotMeta, SaveVar, DEFAULT_SAVE_FILE,
+    SAVE_SLOTS, SAVE_VERSION,
 };
 use crate::vfs::join_path;
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
 use crate::watch::ProjectWatcher;
 
+mod cutscene;
 pub(crate) mod list;
 mod menu;
 mod retained;
+mod ui_overlay;
+use cutscene::{
+    direction_toward, relative_delta_steps, waypoint_steps, CutsceneKind, CutsceneState,
+    NpcLiveState, EMOTION_FRAMES,
+};
 use menu::{MenuState, ShopState, WhiteoutState};
 use retained::RetainedDraw;
+use ui_overlay::MountedUiScreen;
 
 /// Logical framebuffer width (window mode and headless rendering).
 pub const SCREEN_W: i32 = 320;
@@ -213,6 +221,8 @@ enum Mode {
     Choice(ChoiceState),
     /// A scene-imposed delay is counting down.
     Delay(DelayState),
+    /// A scripted walk or overhead emotion bubble is playing out.
+    Cutscene(CutsceneState),
     /// A battle is running (the scene is suspended). Boxed: the battle is
     /// by far the largest mode payload.
     Battle(Box<BattleState>),
@@ -257,15 +267,26 @@ impl WarpTransition {
 }
 
 /// Walkability view the [`OverworldActor`] queries: map collision unioned
-/// with the current NPC tiles (the player stops in front of NPCs).
+/// with the current visible NPC tiles (the player stops in front of NPCs).
 struct CollisionView<'a> {
     map: &'a RuntimeMap,
+    npc_states: &'a [NpcLiveState],
+    object_states: &'a HashMap<String, bool>,
 }
 
 impl CollisionView<'_> {
-    /// Any NPC standing on `(x, y)`?
+    /// Any visible NPC standing on `(x, y)`?
     fn npc_blocks(&self, x: i32, y: i32) -> bool {
-        self.map.objects().npcs.iter().any(|n| (n.x, n.y) == (x, y))
+        self.map.objects().npcs.iter().enumerate().any(|(i, n)| {
+            if !RunnerGame::npc_visible_in(self.map.id(), n, self.object_states) {
+                return false;
+            }
+            let pos = self
+                .npc_states
+                .get(i)
+                .map_or((n.x, n.y), |s| s.actor.tile());
+            pos == (x, y)
+        })
     }
 }
 
@@ -284,6 +305,8 @@ impl OverworldCollision for CollisionView<'_> {
 /// Navigation uses the same destination collision and post-step stairs as walking.
 struct NavigationView<'a> {
     map: &'a RuntimeMap,
+    npc_states: &'a [NpcLiveState],
+    object_states: &'a HashMap<String, bool>,
     start: NavNode,
 }
 
@@ -302,7 +325,12 @@ impl NavigationWorld for NavigationView<'_> {
         }
         let (dx, dy) = direction_delta(direction);
         let (x, y) = (from.x.checked_add(dx)?, from.y.checked_add(dy)?);
-        if (CollisionView { map: self.map }).is_blocked_at(from.level, x, y) {
+        let collision = CollisionView {
+            map: self.map,
+            npc_states: self.npc_states,
+            object_states: self.object_states,
+        };
+        if collision.is_blocked_at(from.level, x, y) {
             return None;
         }
         Some(NavNode {
@@ -343,8 +371,26 @@ pub struct RunnerGame {
     player_sprite: Option<WalkSprite>,
     /// Idle sheets referenced by the NPCs on the current map.
     npc_sprites: HashMap<String, WalkSprite>,
+    /// Live runtime actors, walk paths, and emotion bubbles for current-map NPCs.
+    npc_states: Vec<NpcLiveState>,
+    /// Persistent map-object visibility overrides (`showObject` / `hideObject`).
+    object_states: HashMap<String, bool>,
+    /// Optional overhead emotion bubble on the player (`showEmotionBubble("player", ...)`).
+    player_emotion: Option<(String, u16)>,
+    /// Mounted custom `.gui` overlay screens (`showScene` / `hideScene` / `updateUI`).
+    mounted_ui: Vec<MountedUiScreen>,
+    /// Active declarative Link Play room id (`openLinkRoom` / `closeLinkRoom`).
+    link_room: Option<String>,
+    /// Optional host-attached Link Play transport session.
+    link_session: Option<crate::link::RunnerLinkSession>,
     /// Persistent story flags (cross-scene truth).
     flags: Rc<HashMap<String, bool>>,
+    /// Persistent typed cross-scene variables (`Number` or `Text`).
+    vars: HashMap<String, SaveVar>,
+    /// Accumulated play time in seconds from any loaded save.
+    play_time_base_secs: u32,
+    /// Currently selected save slot (`0..SAVE_SLOTS`, 0 = primary `save_path`).
+    active_save_slot: usize,
     lang: String,
     mode: Mode,
     /// In-progress overworld warp fade (owns input while active).
@@ -388,12 +434,16 @@ pub struct RunnerGame {
     /// restored from a save. `None` until the first battle (or a save
     /// carrying it) — the next battle then starts from the records.
     party_state: Option<Vec<PartyMemberState>>,
+    /// Ordered active party member ids when customized via `joinParty`/`leaveParty`.
+    party_roster: Option<Vec<String>>,
     /// The persistent battle inventory (v2-b), same lifecycle as
     /// `party_state`; `None` ⇒ the manifest's `items.starting` counts.
     inventory: Option<HashMap<String, u32>>,
     /// The player's money (v3): initialized from the manifest's
     /// `shop.startMoney` (default 100) on a fresh boot, carried in the save.
     money: u32,
+    /// Button bitmask ignored in overworld input (`setJoyIgnore` / `clearJoyIgnore`).
+    joy_ignore: u8,
     /// A lost battle arms the game-over whiteout, triggered when the scene
     /// that received `"lose"` finishes into the overworld/idle (its post-lose
     /// text plays first). Cleared when a battle is won instead.
@@ -508,11 +558,23 @@ fn watch_dirs(project: &LoadedProject) -> Vec<PathBuf> {
 }
 
 /// First free tile scanning outward (Chebyshev rings) from the map centre.
-/// "Free" = not map-solid and not NPC-occupied.
+/// "Free" = not map-solid and not occupied by an NPC.
 fn find_spawn(map: &RuntimeMap) -> (i32, i32) {
+    find_spawn_with_states(map, &HashMap::new())
+}
+
+/// First free tile scanning outward (Chebyshev rings) from the map centre.
+/// "Free" = not map-solid and not occupied by a visible NPC.
+fn find_spawn_with_states(
+    map: &RuntimeMap,
+    object_states: &HashMap<String, bool>,
+) -> (i32, i32) {
     let (cx, cy) = (map.width() as i32 / 2, map.height() as i32 / 2);
     let free = |x: i32, y: i32| {
-        !map.is_blocked(x, y) && !map.objects().npcs.iter().any(|n| (n.x, n.y) == (x, y))
+        !map.is_blocked(x, y)
+            && !map.objects().npcs.iter().any(|n| {
+                RunnerGame::npc_visible_in(map.id(), n, object_states) && (n.x, n.y) == (x, y)
+            })
     };
     let max_r = (map.width().max(map.height()) as i32) + 1;
     for r in 0..max_r {

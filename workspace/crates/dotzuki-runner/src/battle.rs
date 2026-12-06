@@ -538,6 +538,8 @@ pub struct Combatant {
     pub max_mp: u32,
     /// Move list (never empty: falls back to the built-in Attack).
     pub skills: Vec<Skill>,
+    /// Equipped item ids keyed by slot id (carried through battle into save).
+    pub equipment: HashMap<String, String>,
     /// The persistent non-volatile status (a `kind: Status` RON record id),
     /// carried between battles by the party state (v2-b).
     pub status: Option<String>,
@@ -603,10 +605,184 @@ pub struct PartyMemberState {
     pub level: u8,
     /// EXP progress toward the next level (v2-c).
     pub exp: u32,
+    /// Equipped item ids keyed by slot id (`slot` → `item_id`).
+    pub equipment: HashMap<String, String>,
 }
 
-/// A battle-usable item: a record of the items table whose heal field holds
-/// a positive number. Free-text `effect` fields are display-only.
+/// Stat deltas and optional passive `rules.ron` effect granted by an equippable item.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EquipBonuses {
+    pub hp: i32,
+    pub mp: i32,
+    pub attack: i32,
+    pub defense: i32,
+    pub speed: i32,
+    pub effect: Option<String>,
+}
+
+impl EquipBonuses {
+    /// Accumulate another item's bonuses into `self`.
+    pub fn add(&mut self, other: &Self) {
+        self.hp = self.hp.saturating_add(other.hp);
+        self.mp = self.mp.saturating_add(other.mp);
+        self.attack = self.attack.saturating_add(other.attack);
+        self.defense = self.defense.saturating_add(other.defense);
+        self.speed = self.speed.saturating_add(other.speed);
+        if self.effect.is_none() {
+            self.effect = other.effect.clone();
+        }
+    }
+}
+
+fn signed_stat(val: &serde_json::Value, keys: &[&str]) -> i32 {
+    for &k in keys {
+        if let Some(v) = val.get(k) {
+            if let Some(i) = v.as_i64() {
+                return i.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+            }
+            if let Some(f) = v.as_f64() {
+                return f.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+            }
+        }
+    }
+    0
+}
+
+/// Parse equipment slot + stat bonuses from an item record (`None` if not equippable).
+pub fn parse_equip_item(
+    record: &serde_json::Value,
+    slot_field: &str,
+    effect_field: &str,
+) -> Option<(String, EquipBonuses)> {
+    let slot = record
+        .get(slot_field)
+        .or_else(|| record.get("slot"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_ascii_lowercase();
+    let nested = record.get("bonuses");
+    let read = |top: &[&str], sub: &[&str]| -> i32 {
+        let direct = signed_stat(record, top);
+        if direct != 0 {
+            direct
+        } else {
+            nested.map_or(0, |b| signed_stat(b, sub))
+        }
+    };
+    let effect = record
+        .get(effect_field)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some((
+        slot,
+        EquipBonuses {
+            hp: read(&["hpBonus", "bonusHp"], &["hp", "maxHp"]),
+            mp: read(&["mpBonus", "bonusMp"], &["mp", "maxMp"]),
+            attack: read(&["atkBonus", "attackBonus", "bonusAtk"], &["atk", "attack"]),
+            defense: read(
+                &["defBonus", "defenseBonus", "bonusDef"],
+                &["def", "defense"],
+            ),
+            speed: read(&["spdBonus", "speedBonus", "bonusSpd"], &["spd", "speed"]),
+            effect,
+        },
+    ))
+}
+
+/// Apply signed equipment bonus to a positive base stat (clamped to >= `floor`).
+pub fn apply_stat_bonus(base: u32, delta: i32, floor: u32) -> u32 {
+    if delta >= 0 {
+        base.saturating_add(delta as u32).max(floor)
+    } else {
+        base.saturating_sub(delta.unsigned_abs()).max(floor)
+    }
+}
+
+/// Which non-volatile status(es) an item cures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CureTarget {
+    /// Cures any persistent status (`"all"`, `"*"`, or `true`).
+    All,
+    /// Cures any status whose record id matches (case-insensitively).
+    Statuses(Vec<String>),
+}
+
+impl CureTarget {
+    /// Whether this cure removes `status` (`None` is never matched).
+    pub fn matches(&self, status: Option<&str>) -> bool {
+        let Some(status) = status else {
+            return false;
+        };
+        match self {
+            Self::All => true,
+            Self::Statuses(list) => list.iter().any(|s| s.eq_ignore_ascii_case(status)),
+        }
+    }
+}
+
+/// Parse an item record's status-cure field (`true` / `"all"` / `"*"` / status
+/// id / array of status ids).
+pub fn parse_cure_target(record: &serde_json::Value, field: &str) -> Option<CureTarget> {
+    match record.get(field)? {
+        serde_json::Value::Bool(true) => Some(CureTarget::All),
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else if trimmed.eq_ignore_ascii_case("all") || trimmed == "*" {
+                Some(CureTarget::All)
+            } else {
+                Some(CureTarget::Statuses(vec![trimmed.to_string()]))
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            let list: Vec<String> = arr
+                .iter()
+                .filter_map(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            if list.is_empty() {
+                None
+            } else if list.iter().any(|s| s.eq_ignore_ascii_case("all") || s == "*") {
+                Some(CureTarget::All)
+            } else {
+                Some(CureTarget::Statuses(list))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Parse an item record's revive field: `true` revives with `heal` (or 50% max
+/// HP when `heal == 0`, encoded as `revive_hp = 0`); a positive integer revives
+/// with that exact HP cap.
+pub fn parse_revive(record: &serde_json::Value, field: &str, heal: u32) -> (bool, u32) {
+    match record.get(field) {
+        Some(serde_json::Value::Bool(true)) => (true, heal),
+        Some(serde_json::Value::Number(n)) => {
+            let hp = n
+                .as_u64()
+                .or_else(|| n.as_f64().map(|f| f.max(0.0) as u64))
+                .unwrap_or(0)
+                .min(u32::MAX as u64) as u32;
+            if hp > 0 {
+                (true, hp)
+            } else {
+                (false, 0)
+            }
+        }
+        _ => (false, 0),
+    }
+}
+
+/// A battle-usable item: a record of the items table with a positive HP heal,
+/// MP restore, revive flag, or status cure. Free-text `effect` fields are
+/// display-only.
 #[derive(Debug, Clone)]
 pub struct BattleItem {
     /// Record id.
@@ -615,6 +791,21 @@ pub struct BattleItem {
     pub name: String,
     /// HP restored on use (capped at max).
     pub heal: u32,
+    /// MP/resource restored on use (capped at max).
+    pub heal_mp: u32,
+    /// Whether this item revives a fainted ally (`hp == 0`).
+    pub revive: bool,
+    /// HP restored when reviving (`0` = `max(1, max_hp / 2)`).
+    pub revive_hp: u32,
+    /// Status(es) cured on use, if any.
+    pub cure_status: Option<CureTarget>,
+}
+
+impl BattleItem {
+    /// Whether this item has at least one mechanical effect.
+    pub fn is_usable(&self) -> bool {
+        self.heal > 0 || self.heal_mp > 0 || self.revive || self.cure_status.is_some()
+    }
 }
 
 // ── setup (manifest + rules resolution) ─────────────────────────────────────
@@ -693,8 +884,14 @@ impl LevelsSetup {
 struct ItemsSetup {
     /// Records directory of the items table (project-relative POSIX path).
     dir: String,
-    /// The record field holding the heal amount (usability gate).
+    /// The record field holding the heal amount.
     heal_field: String,
+    /// The record field holding the MP restore amount.
+    mp_field: String,
+    /// The record field marking revive items.
+    revive_field: String,
+    /// The record field naming cured statuses.
+    cure_field: String,
     /// The starting inventory (record id → count).
     starting: HashMap<String, u32>,
 }
@@ -774,6 +971,18 @@ impl BattleSetup {
                     )
                 })?,
                 heal_field: items.heal_field.clone(),
+                mp_field: items
+                    .mp_field
+                    .clone()
+                    .unwrap_or_else(|| crate::manifest::DEFAULT_MP_FIELD.to_string()),
+                revive_field: items
+                    .revive_field
+                    .clone()
+                    .unwrap_or_else(|| crate::manifest::DEFAULT_REVIVE_FIELD.to_string()),
+                cure_field: items
+                    .cure_field
+                    .clone()
+                    .unwrap_or_else(|| crate::manifest::DEFAULT_CURE_FIELD.to_string()),
                 starting: items.starting.clone(),
             }),
             None => None,
@@ -903,9 +1112,29 @@ impl BattleSetup {
         party_state: Option<&[PartyMemberState]>,
         inventory: Option<&HashMap<String, u32>>,
     ) -> Result<Battle> {
-        let ids = self.records.ids(&self.party_dir);
+        self.start_with_roster(enemy_id, rng, party_state, inventory, None)
+    }
+
+    /// Build a battle using `roster` when `Some` (ordered active party member
+    /// ids), or all records of the party table when `None`.
+    pub fn start_with_roster(
+        &self,
+        enemy_id: &str,
+        rng: Box<dyn BattleRng>,
+        party_state: Option<&[PartyMemberState]>,
+        inventory: Option<&HashMap<String, u32>>,
+        roster: Option<&[String]>,
+    ) -> Result<Battle> {
+        let table_ids;
+        let ids: &[String] = match roster {
+            Some(custom) => custom,
+            None => {
+                table_ids = self.records.ids(&self.party_dir);
+                &table_ids
+            }
+        };
         if ids.is_empty() {
-            anyhow::bail!("party table {} has no records", self.party_dir);
+            anyhow::bail!("party table {} has no active members", self.party_dir);
         }
         let mut party = Vec::with_capacity(ids.len());
         for id in ids.iter() {
@@ -918,6 +1147,18 @@ impl BattleSetup {
                     c.level = state.level.max(1);
                     c.exp = state.exp;
                     c.recompute_stats(levels);
+                }
+                if !state.equipment.is_empty() {
+                    c.equipment = state.equipment.clone();
+                    let bonuses = self.equipment_bonuses(&c.equipment);
+                    c.max_hp = apply_stat_bonus(c.max_hp, bonuses.hp, 1);
+                    c.max_mp = apply_stat_bonus(c.max_mp, bonuses.mp, 0);
+                    c.attack = apply_stat_bonus(c.attack, bonuses.attack, 1);
+                    c.defense = apply_stat_bonus(c.defense, bonuses.defense, 1);
+                    c.speed = apply_stat_bonus(c.speed, bonuses.speed, 1);
+                    if c.held_item.is_none() {
+                        c.held_item = bonuses.effect;
+                    }
                 }
                 c.hp = state.hp.min(c.max_hp);
                 c.mp = state.mp.min(c.max_mp);
@@ -1058,9 +1299,9 @@ impl BattleSetup {
         }))
     }
 
-    /// The battle-usable items: every record of the items table whose heal
-    /// field holds a positive number (sorted by record id). Empty when the
-    /// manifest has no `items` block.
+    /// The battle-usable items: every record of the items table with a
+    /// positive heal, MP restore, revive flag, or status cure (sorted by id).
+    /// Empty when the manifest has no `items` block.
     fn load_items(&self) -> Vec<BattleItem> {
         let Some(items) = &self.items else {
             return Vec::new();
@@ -1075,12 +1316,20 @@ impl BattleSetup {
                 }
             };
             let heal = get_num(&record, &items.heal_field).unwrap_or(0);
-            if heal > 0 {
-                out.push(BattleItem {
-                    name: get_str(&record, "name").unwrap_or(&id).to_string(),
-                    id: id.clone(),
-                    heal,
-                });
+            let heal_mp = get_num(&record, &items.mp_field).unwrap_or(0);
+            let (revive, revive_hp) = parse_revive(&record, &items.revive_field, heal);
+            let cure_status = parse_cure_target(&record, &items.cure_field);
+            let item = BattleItem {
+                name: get_str(&record, "name").unwrap_or(&id).to_string(),
+                id: id.clone(),
+                heal,
+                heal_mp,
+                revive,
+                revive_hp,
+                cure_status,
+            };
+            if item.is_usable() {
+                out.push(item);
             }
         }
         out
@@ -1142,10 +1391,33 @@ impl BattleSetup {
             mp,
             max_mp: mp,
             skills: self.load_skills(&record),
+            equipment: HashMap::new(),
             status: None,
             ability: get_str(&record, "ability").map(str::to_string),
             held_item: get_str(&record, "heldItem").map(str::to_string),
         })
+    }
+
+    /// Sum stat bonuses and passive effect from a member's equipped items.
+    fn equipment_bonuses(&self, equipment: &HashMap<String, String>) -> EquipBonuses {
+        let mut total = EquipBonuses::default();
+        let Some(items) = &self.items else {
+            return total;
+        };
+        let slot_field = crate::manifest::DEFAULT_EQUIP_SLOT_FIELD;
+        let effect_field = crate::manifest::DEFAULT_EQUIP_EFFECT_FIELD;
+        let mut slots: Vec<&String> = equipment.keys().collect();
+        slots.sort();
+        for slot in slots {
+            if let Some(item_id) = equipment.get(slot) {
+                if let Ok(rec) = self.records.read(&items.dir, item_id) {
+                    if let Some((_, bonuses)) = parse_equip_item(&rec, slot_field, effect_field) {
+                        total.add(&bonuses);
+                    }
+                }
+            }
+        }
+        total
     }
 
     /// A combatant's move list: the configured skills field (an array of
@@ -1266,6 +1538,7 @@ enum RoundAction {
     EnemyChoice,
     Switch(usize),
     Item(BattleItem),
+    TargetedItem(BattleItem, usize),
     Run,
 }
 
@@ -1293,6 +1566,10 @@ enum Phase {
     Party,
     /// The item list (B backs out; using one consumes the player's turn).
     Items,
+    /// Picking a fainted party member for a revive item.
+    ItemTarget {
+        item_idx: usize,
+    },
     /// Forced replacement after a faint (no backing out; the pick is free).
     ForcedSwitch,
     /// Narration lines are showing; A advances, `after` runs when drained.
@@ -1374,12 +1651,33 @@ include!("battle/runtime.rs");
 
 /// The enemy AI's skill pick: highest-power affordable (ties → earliest in
 /// the list); with no affordable skill, the built-in Attack.
-fn ai_pick(combatant: &Combatant) -> Skill {
+/// Tactical enemy skill selection: heals below 40% HP when an affordable
+/// `Heal` skill exists; otherwise maximizes type-chart-weighted power against
+/// `target` (preserving exact highest-power order for untyped skills).
+fn ai_pick(combatant: &Combatant, target: &Combatant, chart: &TypeChart) -> Skill {
+    let low_hp = combatant.max_hp > 0 && combatant.hp * 100 < combatant.max_hp * 40;
+    if low_hp {
+        if let Some(heal) = combatant
+            .skills
+            .iter()
+            .filter(|s| s.cost <= combatant.mp && s.category == SkillCategory::Heal)
+            .max_by_key(|s| s.power)
+        {
+            return heal.clone();
+        }
+    }
     combatant
         .skills
         .iter()
         .filter(|s| s.cost <= combatant.mp)
-        .max_by_key(|s| s.power)
+        .max_by_key(|s| match s.category {
+            SkillCategory::Damage => {
+                let (num, den) = chart.mult(s.element.as_deref(), target.element.as_deref());
+                (u64::from(s.power) * u64::from(num)) / u64::from(den.max(1))
+            }
+            SkillCategory::Heal => 0,
+            SkillCategory::Buff | SkillCategory::Debuff => u64::from(s.power),
+        })
         .cloned()
         .unwrap_or_else(basic_attack)
 }
