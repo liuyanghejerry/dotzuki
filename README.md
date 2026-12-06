@@ -84,8 +84,8 @@ you save.
   and themes from day one.
 - **Play anywhere** — native app shell, terminal shell, and a WASM web build
   for shipping games in the browser.
-- **WeChat and Xiaohongshu exports** — use the CLI or desktop editor built from `master`
-  to export the same game for both platforms. Run `dotzuki export --wechat-game .` for a
+- **WeChat and Xiaohongshu exports** — the desktop editor includes both players.
+  With the matching players configured for the CLI, run `dotzuki export --wechat-game .` for a
   [WeChat DevTools project](workspace/docs/how-to/publishing.md#export-a-wechat-mini-game)
   or `dotzuki export --xiaohongshu .` for an
   [offline Xiaohongshu Mini Tool ZIP](workspace/docs/how-to/publishing.md#export-a-xiaohongshu-mini-tool).
@@ -96,19 +96,19 @@ All `dotzuki-*` crates are on crates.io:
 
 ```toml
 [dependencies]
-dotzuki-engine = "0.12"
-dotzuki-engine-dsl = "0.12"
+dotzuki-engine = "0.13"
+dotzuki-engine-dsl = "0.13"
 ```
 
 Or pin a git tag — every crate is resolvable from this one repository:
 
 ```toml
 [dependencies]
-dotzuki-engine = { git = "https://github.com/liuyanghejerry/dotzuki", tag = "v0.12.0" }
+dotzuki-engine = { git = "https://github.com/liuyanghejerry/dotzuki", tag = "v0.13.0" }
 ```
 
 When updating an existing game, follow the
-[migration guide](workspace/docs/release-notes/migration/v0.12.0.md).
+[migration guide](workspace/docs/release-notes/migration/v0.13.0.md).
 
 The engine is trait-driven and game-agnostic: game data arrives through the
 `GameData` trait, so no game content lives in the engine. See

@@ -3,7 +3,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 Distribute a zero-Rust project as an editable directory or export it with a player.
 Before you start, check the [project manifest](../reference/project-manifest.md) and
@@ -62,14 +62,14 @@ For a custom player page, use the generated `index.html` as a working example.
 | `WasmRunner.fromPack(bytes, saveJson?)` | Boot a `.dzpk` from a `Uint8Array` and optionally restore a save |
 | `new WasmRunner(filesJson, saveJson?, language?)` | Boot from the editor's JSON string of base64-encoded files |
 | `advance(inputBitmask)` | Advance the simulation and audio by one frame |
-| `story_prompt()` (development builds after v0.12.0) | Read the visible dialogue as a JSON string with `text`, or a menu with `choices` and its zero-based `selected` index. Returns `undefined` when no prompt is open. |
+| `story_prompt()` | Read the visible dialogue as a JSON string with `text`, or a menu with `choices` and its zero-based `selected` index. Returns `undefined` when no prompt is open. |
 | `present(ctx, full)` | Paint accumulated changes to a 2D canvas. Pass `true` after a resize or context restoration |
 | `tick(inputBitmask)` | Advance one frame and return a complete RGBA snapshot |
 | `take_audio()` | Drain interleaved stereo `f32` samples at 44.1 kHz |
 | `width()` / `height()` | Read the framebuffer dimensions (320 × 240) |
 | `export_save()` / `import_save(json)` | Export the current save when available or restore a saved game |
 
-Development builds after v0.12.0 also expose controls for custom player pages.
+Custom player pages can also read prompts, select music, and direct the player on the map.
 
 | `WasmRunner` method | Purpose |
 |---|---|
@@ -86,8 +86,13 @@ The input mask uses bits 0–7 for A, B, Select, Start, Right, Left, Up, and Dow
 
 ## Build the CLI for WeChat and Xiaohongshu
 
-Use the CLI or a desktop editor built from the engine's `master` branch for these exports.
-To install the CLI, run this command from the checkout's `workspace/` directory.
+The [desktop editor](https://github.com/liuyanghejerry/dotzuki/releases/latest) includes
+both players. A CLI installed from crates.io can use the same files from the matching editor.
+On macOS, the resource directory is `Dotzuki Editor.app/Contents/Resources/`. On Windows,
+it is the `resources/` directory in the editor installation.
+
+To build the players locally, check out the engine tag matching your CLI version.
+Install the CLI from that checkout's `workspace/` directory.
 Keep the checkout on disk so the CLI can build the players on the first export.
 
 ```bash
@@ -121,8 +126,9 @@ On a HarmonyOS phone running WeChat, the tutorial accepted touch input for dialo
 and battle. Reopening the game restored the saved tile and victory flag. Audio resumed after
 returning from the background. [Device test results](https://github.com/liuyanghejerry/dotzuki/pull/136)
 
-The packaged editor supplies the runner. For a standalone CLI, pass its path with
-`--wechat-runtime`. The generated game ships its assets in a local code subpackage.
+For the crates.io CLI, pass `--wechat-runtime` with the path to
+`mobile/wechat-game/dotzuki_runner_mobile.wasm` in the editor's resource directory.
+The generated game ships its assets in a local code subpackage.
 See the [CLI reference](../reference/cli.md#dotzuki-export---wechat-game-dir) for size limits.
 
 ## Export a Xiaohongshu Mini Tool
@@ -148,7 +154,8 @@ In the official `redapp dev` simulator, the tutorial accepted touch input for di
 battle. Restarting the Mini Tool restored the saved tile and victory flag.
 [Simulator test results](https://github.com/liuyanghejerry/dotzuki/pull/139)
 
-For package limits and the prebuilt-player option, see the
+For the crates.io CLI, pass `--xiaohongshu-runtime` with the path to `mobile/xiaohongshu/`
+in the editor's resource directory. For package limits, see the
 [CLI reference](../reference/cli.md#dotzuki-export---xiaohongshu-dir).
 
 ## Export for native desktops or mobile
@@ -178,5 +185,5 @@ in the desktop editor uses the bundled player. For mobile exports, follow the
 
 For Rust games, update the `dotzuki-*` dependency versions or git tags together in
 `Cargo.toml`, then run `cargo update` and `cargo build` in your game repository.
-Consult the [migration guide](../release-notes/migration/v0.12.0.md) when upgrading a
-custom battle or mobile host.
+Consult the [migration guide](../release-notes/migration/v0.13.0.md) when upgrading a
+custom runner or adopting a new export target.

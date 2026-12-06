@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 Engine version history. Version numbers follow the workspace version
 (`workspace/Cargo.toml`, shared by every `dotzuki-*` crate); each release ships
@@ -16,7 +16,11 @@ with a migration guide under `migration/` (created per release).
 - Doc bodies do not mention "since vX.Y" — this page is the single place for
   version history (doc-standard §10).
 
-## Unreleased
+## v0.13.0
+
+Custom builds of `dotzuki-runner` and `dotzuki-runner-web` that disable default features
+must enable `script-boa` to run scenes that require JavaScript.
+See the [migration guide](migration/v0.13.0.md) for runner features and player resources.
 
 - Export an offline [Xiaohongshu Mini Tool](../how-to/publishing.md#export-a-xiaohongshu-mini-tool)
   ZIP from the desktop editor or with `dotzuki export --xiaohongshu`.
@@ -25,6 +29,9 @@ with a migration guide under `migration/` (created per release).
 - On iOS, Android, HarmonyOS, and WeChat Mini Game, the virtual stick follows the thumb,
   keeps movement active beyond the rim, and supports turns during an A/B hold.
   Slide into the other action button's center to switch without lifting.
+- Custom web players can read dialogue and battle choices, select music, and walk to a map tile.
+  The [homepage workshop](https://dotzuki.com/#playground) uses these controls to let visitors
+  edit a village and play it in the browser.
 
 ## v0.12.0
 
