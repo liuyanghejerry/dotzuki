@@ -480,11 +480,7 @@ pub struct MemberInfo {
 /// the persistent state, else the record's `levelField`, default 1) — and
 /// current HP/MP/status from `state` (full when no battle/save produced one
 /// yet). Empty when the project has no battle section / party table.
-pub fn party_info(project: &LoadedProject, state: Option<&[PartyMemberState]>) -> Vec<MemberInfo> {
-    party_info_with_roster(project, state, None)
-}
-
-/// Roster-aware variant of [`party_info`]: when `roster` is `Some`, lists
+/// Roster-aware party member details: when `roster` is `Some`, lists
 /// only those member ids in that exact order; when `None`, falls back to the
 /// manifest's `battle.party.starting` list or all records of the party table.
 pub fn party_info_with_roster(
@@ -675,18 +671,6 @@ impl RunnerGame {
         }
     }
 
-    pub(crate) fn current_inventory(&self) -> std::collections::HashMap<String, u32> {
-        self.inventory.clone().unwrap_or_else(|| {
-            self.project
-                .manifest()
-                .battle
-                .as_ref()
-                .and_then(|b| b.items.as_ref())
-                .map(|i| i.starting.clone())
-                .unwrap_or_default()
-        })
-    }
-
     /// The active party roster: explicit `party_roster` if customized, else
     /// `battle.party.starting` from the manifest (`None` ⇒ all party records).
     pub(crate) fn active_party_roster(&self) -> Option<&[String]> {
@@ -700,15 +684,19 @@ impl RunnerGame {
         })
     }
 
-    /// Active party member ids in display/battle order.
+    /// Active party member ids in display/battle order (without parsing record JSON).
     pub(crate) fn active_party_ids(&self) -> Vec<String> {
         if let Some(roster) = self.active_party_roster() {
             return roster.to_vec();
         }
-        party_info(&self.project, self.party_state.as_deref())
-            .into_iter()
-            .map(|m| m.id)
-            .collect()
+        self.project
+            .manifest()
+            .battle
+            .as_ref()
+            .and_then(|b| b.party.as_ref())
+            .and_then(|p| self.project.table_dir_rel(&p.table))
+            .map(|dir| self.project.records.ids(&dir).to_vec())
+            .unwrap_or_default()
     }
 
     /// Materialize the persistent party state (full HP/MP, no status) the

@@ -88,12 +88,9 @@ impl RunnerGame {
 
     /// Whether any NPC is currently walking in the background or showing an
     /// overhead emotion bubble (disables retained static-map reuse that frame).
+    #[inline]
     pub(crate) fn has_dynamic_overworld_fx(&self) -> bool {
-        self.player_emotion.is_some()
-            || self
-                .npc_states
-                .iter()
-                .any(|s| s.actor.is_moving() || !s.walk_steps.is_empty() || s.emotion.is_some())
+        self.has_active_npc_fx
     }
 
     /// Persistent key for an NPC's per-map index/id visibility override.
@@ -117,6 +114,9 @@ impl RunnerGame {
         npc: &NpcDef,
         object_states: &std::collections::HashMap<String, bool>,
     ) -> bool {
+        if object_states.is_empty() {
+            return !npc.hidden;
+        }
         if !npc.toggle.is_empty() {
             if let Some(&vis) = object_states.get(&npc.toggle) {
                 return vis;
@@ -219,12 +219,19 @@ impl RunnerGame {
     }
 
     /// Advance background NPC walk queues and emotion timers by one frame.
+    #[inline]
     pub(crate) fn tick_npc_actors(&mut self) {
+        if !self.has_active_npc_fx {
+            return;
+        }
         let mut changed = false;
+        let mut still_active = false;
         if let Some((_, frames)) = &mut self.player_emotion {
             *frames = frames.saturating_sub(1);
             if *frames == 0 {
                 self.player_emotion = None;
+            } else {
+                still_active = true;
             }
             changed = true;
         }
@@ -233,18 +240,25 @@ impl RunnerGame {
                 *frames = frames.saturating_sub(1);
                 if *frames == 0 {
                     state.emotion = None;
+                } else {
+                    still_active = true;
                 }
                 changed = true;
             }
             if state.actor.is_moving() {
                 state.actor.update(None, &UnblockedCollision);
                 changed = true;
+                if state.actor.is_moving() || !state.walk_steps.is_empty() {
+                    still_active = true;
+                }
             } else if let Some(dir) = state.walk_steps.pop_front() {
                 state.frame_override = None;
                 state.actor.update(Some(dir), &UnblockedCollision);
                 changed = true;
+                still_active = true;
             }
         }
+        self.has_active_npc_fx = still_active;
         if changed {
             self.retained.invalidate();
         }
@@ -315,6 +329,9 @@ impl RunnerGame {
     pub(crate) fn queue_npc_steps(&mut self, index: usize, steps: VecDeque<Direction>) {
         if let Some(state) = self.npc_states.get_mut(index) {
             state.frame_override = None;
+            if !steps.is_empty() {
+                self.has_active_npc_fx = true;
+            }
             state.walk_steps = steps;
             self.retained.invalidate();
         }

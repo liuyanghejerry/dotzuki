@@ -5,16 +5,29 @@
 > - **Status**: active
 > - **Last verified**: v0.13.0
 
-Package a zero-Rust dotzuki project into an Xcode project backed by
-`dotzuki-runner-mobile` (SwiftUI + Metal + AVAudioEngine).
+Build the shared mobile runtime and package a
+[zero-Rust project](../reference/glossary.md) into an Xcode project backed by
+`dotzuki-runner-mobile` (SwiftUI + Metal + `AVAudioEngine`).
 
 Before you start, read [Publishing & Upgrading](./publishing.md) and install
 Xcode 15+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
-(`brew install xcodegen`) on macOS. If building `libdotzuki_runner_mobile.a`
-from source, also install the Rust `aarch64-apple-ios` target
-(`rustup target add aarch64-apple-ios`).
+(`brew install xcodegen`) on macOS.
 
-## 1. Export the Xcode project
+## 1. Build the Rust mobile runtime
+
+Install the iOS Rust target and build `dotzuki-runner-mobile` from `workspace/`:
+
+```bash
+rustup target add aarch64-apple-ios
+cd workspace
+cargo build --release -p dotzuki-runner-mobile --target aarch64-apple-ios
+```
+
+The output is `target/aarch64-apple-ios/release/libdotzuki_runner_mobile.a`,
+which targets physical arm64 iOS devices. To run on the iOS Simulator on Apple
+Silicon instead, add and build `aarch64-apple-ios-sim`.
+
+## 2. Export the Xcode project
 
 ```bash
 dotzuki export --ios path/to/your-game
@@ -35,13 +48,15 @@ The command writes `<project>/dist/ios/` containing:
   persistence.
 - `Sources/DotzukiBridge.h` and `Include/dotzuki_runner_mobile.h` — C ABI
   bridge to `dotzuki-runner-mobile`.
+- `Sources/Info.plist` — iOS app bundle metadata.
 - `Resources/project.pack` — bundled game data, maps, compiled scenes, and
   audio.
 - `Libs/libdotzuki_runner_mobile.a` — static runtime library (copied when
   provided via `--mobile-lib`, `DOTZUKI_IOS_MOBILE_LIB`, or found in
   `target/aarch64-apple-ios/release/`).
+- `README.md` — quick reference for generating and building the Xcode project.
 
-## 2. Generate and run in Xcode
+## 3. Generate and run in Xcode
 
 ```bash
 cd path/to/your-game/dist/ios
@@ -49,4 +64,6 @@ xcodegen generate
 open *.xcodeproj
 ```
 
-Select your iPhone or Simulator target and press **Run**.
+Select a physical iOS device target (for `aarch64-apple-ios`, or an Apple
+Silicon Simulator target if you built `aarch64-apple-ios-sim`) and press
+**Run**.

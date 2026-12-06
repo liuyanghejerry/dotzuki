@@ -377,6 +377,8 @@ pub struct RunnerGame {
     object_states: HashMap<String, bool>,
     /// Optional overhead emotion bubble on the player (`showEmotionBubble("player", ...)`).
     player_emotion: Option<(String, u16)>,
+    /// Fast-path guard: `true` only while any NPC is walking or an emotion bubble is active.
+    has_active_npc_fx: bool,
     /// Mounted custom `.gui` overlay screens (`showScene` / `hideScene` / `updateUI`).
     mounted_ui: Vec<MountedUiScreen>,
     /// Active declarative Link Play room id (`openLinkRoom` / `closeLinkRoom`).
@@ -387,6 +389,10 @@ pub struct RunnerGame {
     flags: Rc<HashMap<String, bool>>,
     /// Persistent typed cross-scene variables (`Number` or `Text`).
     vars: HashMap<String, SaveVar>,
+    /// Cached shared snapshots for O(1) scene activation without disk I/O or clones.
+    default_party_ids: Rc<Vec<String>>,
+    default_inventory: Rc<HashMap<String, u32>>,
+    empty_vars: Rc<HashMap<String, SaveVar>>,
     /// Accumulated play time in seconds from any loaded save.
     play_time_base_secs: u32,
     /// Currently selected save slot (`0..SAVE_SLOTS`, 0 = primary `save_path`).

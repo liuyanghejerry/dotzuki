@@ -250,7 +250,7 @@ fn encode_channel_commands(notes: &[MidiNote], step_ticks: u64, is_noise: bool) 
             let octave = (note.key / 12).saturating_sub(1).clamp(1, 8);
             let pitch = note.key % 12;
             if current_octave != Some(octave) {
-                cmds.push(json!({ "type": "octave", "octave": octave }));
+                cmds.push(json!({ "type": "octave", "value": octave }));
                 current_octave = Some(octave);
             }
             cmds.push(json!({ "type": "note", "pitch": pitch, "length": dur }));
@@ -294,6 +294,7 @@ mod tests {
         let cmds = ch["commands"].as_array().unwrap();
         assert!(cmds.len() >= 3, "octave + 2 notes: {cmds:?}");
         assert_eq!(cmds[0]["type"], "octave");
+        assert_eq!(cmds[0]["value"], 4);
         assert_eq!(cmds[1]["type"], "note");
         assert_eq!(cmds[1]["pitch"], 0); // C
         assert_eq!(cmds[2]["pitch"], 4); // E

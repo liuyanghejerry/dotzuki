@@ -46,6 +46,34 @@ impl RunnerGame {
             .as_ref()
             .map(|s| s.start_money)
             .unwrap_or(DEFAULT_START_MONEY);
+        let default_party_ids = Rc::new(
+            project
+                .manifest()
+                .battle
+                .as_ref()
+                .and_then(|b| b.party.as_ref())
+                .map(|p| {
+                    if let Some(starting) = &p.starting {
+                        starting.clone()
+                    } else {
+                        project
+                            .table_dir_rel(&p.table)
+                            .map(|dir| project.records.ids(&dir).to_vec())
+                            .unwrap_or_default()
+                    }
+                })
+                .unwrap_or_default(),
+        );
+        let default_inventory = Rc::new(
+            project
+                .manifest()
+                .battle
+                .as_ref()
+                .and_then(|b| b.items.as_ref())
+                .map(|i| i.starting.clone())
+                .unwrap_or_default(),
+        );
+        let empty_vars = Rc::new(HashMap::new());
 
         let mut game = Self {
             project,
@@ -61,11 +89,15 @@ impl RunnerGame {
             npc_states: Vec::new(),
             object_states: HashMap::new(),
             player_emotion: None,
+            has_active_npc_fx: false,
             mounted_ui: Vec::new(),
             link_room: None,
             link_session: None,
             flags: Rc::default(),
             vars: HashMap::new(),
+            default_party_ids,
+            default_inventory,
+            empty_vars,
             play_time_base_secs: 0,
             active_save_slot: 0,
             lang,
@@ -146,6 +178,7 @@ impl RunnerGame {
         }
         self.npc_states = Self::init_npc_states(&map);
         self.player_emotion = None;
+        self.has_active_npc_fx = false;
         self.map = Some(map);
     }
 
@@ -592,9 +625,19 @@ impl RunnerGame {
         let position = (x.clamp(0, 255) as u8, y.clamp(0, 255) as u8);
         let query = SceneQueryState {
             money: self.money,
-            inventory: self.current_inventory(),
-            party_ids: self.active_party_ids(),
-            vars: self.vars.clone(),
+            inventory: match &self.inventory {
+                Some(inv) => Rc::new(inv.clone()),
+                None => Rc::clone(&self.default_inventory),
+            },
+            party_ids: match &self.party_roster {
+                Some(roster) => Rc::new(roster.clone()),
+                None => Rc::clone(&self.default_party_ids),
+            },
+            vars: if self.vars.is_empty() {
+                Rc::clone(&self.empty_vars)
+            } else {
+                Rc::new(self.vars.clone())
+            },
             link_connected: self.link_room.is_some(),
         };
         match SceneVm::start_with_state(
@@ -1160,9 +1203,11 @@ impl RunnerGame {
                     let is_player = npc_id.is_empty() || npc_id.eq_ignore_ascii_case("player");
                     if is_player {
                         self.player_emotion = Some((emotion, EMOTION_FRAMES));
+                        self.has_active_npc_fx = true;
                     } else if let Some(idx) = self.find_npc_index(&npc_id) {
                         if let Some(state) = self.npc_states.get_mut(idx) {
                             state.emotion = Some((emotion, EMOTION_FRAMES));
+                            self.has_active_npc_fx = true;
                         }
                     }
                     self.retained.invalidate();
@@ -1693,10 +1738,11 @@ impl RunnerGame {
             if let Some(npc_index) = self.faced_npc_index() {
                 if let Some(state) = self.npc_states.get_mut(npc_index) {
                     let npc_tile = state.actor.tile();
-                    state
-                        .actor
-                        .set_facing(direction_toward(npc_tile, self.actor.tile()));
-                    self.retained.invalidate();
+                    let new_facing = direction_toward(npc_tile, self.actor.tile());
+                    if state.actor.facing() != new_facing {
+                        state.actor.set_facing(new_facing);
+                        self.retained.invalidate();
+                    }
                 }
                 self.talk_to(npc_index);
                 return;

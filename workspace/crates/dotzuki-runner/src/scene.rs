@@ -194,9 +194,9 @@ fn native_block(body: &[StoryStmt]) -> bool {
 #[derive(Clone, Default)]
 pub(crate) struct SceneQueryState {
     pub money: u32,
-    pub inventory: HashMap<String, u32>,
-    pub party_ids: Vec<String>,
-    pub vars: HashMap<String, SaveVar>,
+    pub inventory: Rc<HashMap<String, u32>>,
+    pub party_ids: Rc<Vec<String>>,
+    pub vars: Rc<HashMap<String, SaveVar>>,
     pub link_connected: bool,
 }
 
@@ -485,10 +485,10 @@ impl SceneVm {
                 if query.link_connected { 1.0 } else { 0.0 },
             );
             vm.seed_set("__party", &query.party_ids);
-            for (id, count) in &query.inventory {
+            for (id, count) in query.inventory.as_ref() {
                 vm.seed_number(&format!("__item:{id}"), f64::from(*count));
             }
-            for (k, v) in &query.vars {
+            for (k, v) in query.vars.as_ref() {
                 match v {
                     SaveVar::Number(n) => {
                         vm.seed_text(&format!("__var_k:{k}"), "n");
@@ -535,10 +535,11 @@ impl SceneVm {
     pub(crate) fn set_item_count(&mut self, id: &str, count: u32) {
         match self {
             Self::Native(vm) => {
+                let inv = Rc::make_mut(&mut vm.host_mut().query.inventory);
                 if count == 0 {
-                    vm.host_mut().query.inventory.remove(id);
+                    inv.remove(id);
                 } else {
-                    vm.host_mut().query.inventory.insert(id.to_owned(), count);
+                    inv.insert(id.to_owned(), count);
                 }
             }
             #[cfg(feature = "script-boa")]
@@ -556,7 +557,7 @@ impl SceneVm {
 
     pub(crate) fn set_party(&mut self, party_ids: &[String]) {
         match self {
-            Self::Native(vm) => vm.host_mut().query.party_ids = party_ids.to_vec(),
+            Self::Native(vm) => vm.host_mut().query.party_ids = Rc::new(party_ids.to_vec()),
             #[cfg(feature = "script-boa")]
             Self::Boa(vm) => {
                 vm.seed_number("__party_size", party_ids.len() as f64);
@@ -568,10 +569,7 @@ impl SceneVm {
     pub(crate) fn set_var(&mut self, key: &str, value: &SaveVar) {
         match self {
             Self::Native(vm) => {
-                vm.host_mut()
-                    .query
-                    .vars
-                    .insert(key.to_owned(), value.clone());
+                Rc::make_mut(&mut vm.host_mut().query.vars).insert(key.to_owned(), value.clone());
             }
             #[cfg(feature = "script-boa")]
             Self::Boa(vm) => match value {
@@ -590,7 +588,7 @@ impl SceneVm {
     pub(crate) fn del_var(&mut self, key: &str) {
         match self {
             Self::Native(vm) => {
-                vm.host_mut().query.vars.remove(key);
+                Rc::make_mut(&mut vm.host_mut().query.vars).remove(key);
             }
             #[cfg(feature = "script-boa")]
             Self::Boa(vm) => {
