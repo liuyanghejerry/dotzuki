@@ -124,6 +124,7 @@ dotzuki-engine = { git = "https://github.com/liuyanghejerry/dotzuki", tag = "v0.
 - `dotzuki-audio` —— 音频抽象层
 - `dotzuki-app` / `dotzuki-tui` —— 原生应用壳（热重载）/ 终端壳
 - `dotzuki-runner` + `dotzuki-runner-web` —— 零 Rust 项目运行时及其 WASM 构建
+- `dotzuki-mobile` —— 游戏无关的移动端宿主契约、PCM 队列与触控层
 - `dotzuki-runner-mobile` —— iOS、Android 和鸿蒙外壳共用的 C ABI 运行时
 - `dotzuki-cli` —— `dotzuki` 二进制：`new` / `check` / `run` / `export`
 - `dotzuki-web` —— 编辑器布局预览的 WASM 桥接

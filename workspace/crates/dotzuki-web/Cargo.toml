@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "WASM bridges for the dotzuki JRPG engine: editor layout preview, pixels+winit game shell, BroadcastChannel link transport"
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 
 # rlib is included alongside cdylib so the audio-render logic can be unit-tested
 # natively (`cargo test -p dotzuki-web`); wasm-pack still consumes the cdylib.

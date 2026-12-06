@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "A generic terminal TUI shell for JRPG games — ratatui halfblock rendering"
 repository.workspace = true
 license.workspace = true
+readme = "README.md"
 
 [dependencies]
 dotzuki-renderer = { path = "../dotzuki-renderer", version = "0.13.0", default-features = false }

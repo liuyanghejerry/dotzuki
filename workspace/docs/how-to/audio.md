@@ -3,7 +3,7 @@
 > - **Audience**: game authors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.1.1
+> - **Last verified**: v0.12.0
 
 Declarative JSON track files describe music and SFX for the four GB hardware
 channels; the 22-command list lives in [the audio commands
@@ -106,17 +106,19 @@ Music is **deduplicated** by track id — calling `playMusic` with the currently
 playing id does not restart the song. Fade-outs step the master volume one
 level every 10 video frames before cutting the track.
 
-## File audio (WAV / OGG / FLAC / MP3) — optional
+## File audio (WAV / OGG / FLAC / MP3)
 
-Besides JSON `TrackDef` chiptune, the runtime can play **real audio files**
-(WAV, OGG-Vorbis, FLAC, MP3) streamed through the engine's modern mixer, with
-volume/pan/fade, BGM/SFX mixing buses and per-bus DSP (lowpass, reverb).
+Besides JSON `TrackDef` chiptune, the runtime plays streamed audio files
+(WAV, OGG-Vorbis, FLAC, MP3) through the engine's modern mixer, with
+volume/pan/fade, BGM/SFX mixing buses, and per-bus DSP (lowpass, reverb).
 
-This is an **optional, build-time capability**: the runtime must be compiled
-with the `modern-audio` feature (games enable it on their `dotzuki-runner` /
-`dotzuki-web` dependency). Without the feature, audio files are ignored and
-file-track commands stay silent no-ops — nothing is compiled in and no
-decoder dependency is built.
+`dotzuki run` and `dotzuki export` (`--web`, `--native`, `--android`, and
+`--harmony`) enable the `modern-audio` feature out of the box, so zero-Rust
+projects play audio files without extra setup. Custom Rust hosts that depend on
+`dotzuki-runner` or `dotzuki-runner-web` with `default-features = false` opt in
+by enabling `modern-audio` (`dotzuki-web` also exposes a `modern-audio`
+feature); when disabled, file-track commands stay silent no-ops and no decoder
+dependency is built.
 
 ### Layout
 

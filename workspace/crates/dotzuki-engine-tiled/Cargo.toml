@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "Tiled .tmx (JSON) loader producing dotzuki engine types"
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }

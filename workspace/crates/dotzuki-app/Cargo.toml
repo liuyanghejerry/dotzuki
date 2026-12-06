@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "A generic desktop app crate wrapping dotzuki-renderer's game loop"
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 
 [features]
 default = ["desktop"]

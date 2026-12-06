@@ -6,6 +6,7 @@ rust-version.workspace = true
 description = "A general-purpose JRPG renderer built from Game Boy tile rendering principles"
 repository = "https://github.com/liuyanghejerry/dotzuki"
 license.workspace = true
+readme = "README.md"
 
 [features]
 default = ["gpu"]

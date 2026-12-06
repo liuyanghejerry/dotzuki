@@ -6,12 +6,13 @@ rust-version.workspace = true
 description = "C ABI mobile host for the dotzuki zero-Rust game runner"
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 
 [lib]
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [features]
-default = []
+default = ["modern-audio"]
 modern-audio = ["dotzuki-runner/modern-audio"]
 
 [dependencies]
