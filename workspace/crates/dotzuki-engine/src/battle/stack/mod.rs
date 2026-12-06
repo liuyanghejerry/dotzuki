@@ -2053,7 +2053,6 @@ mod effectiveness_fold_tests {
     }
 }
 
-
 #[cfg(test)]
 mod doubles_multitarget_tests {
     use super::dispatch::{run_event_checked, CollectedHandler};
@@ -2062,8 +2061,8 @@ mod doubles_multitarget_tests {
     use crate::battle::stack::ctx::{BattleCtx, EffectProvider, EffectState};
     use crate::battle::stack::event::{Effect, EffectId, HandlerResult, RelayVar};
     use crate::battle::{
-        BattleProvider, BattleState, BattlerRef, BattlerState, DamageResult, EffectResult,
-        EnumMap, MoveEffect,
+        BattleProvider, BattleState, BattlerRef, BattlerState, DamageResult, EffectResult, EnumMap,
+        MoveEffect,
     };
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2136,12 +2135,7 @@ mod doubles_multitarget_tests {
         fn effect_for_status(&self, _: &Self::Status) -> Option<&'static Effect<Self>> {
             None
         }
-        fn turn_order_rank(
-            &self,
-            _: &BattleState<Self>,
-            _: BattlerRef,
-            _: &DMove,
-        ) -> (i32, i32) {
+        fn turn_order_rank(&self, _: &BattleState<Self>, _: BattlerRef, _: &DMove) -> (i32, i32) {
             (0, 0)
         }
     }
@@ -2176,7 +2170,9 @@ mod doubles_multitarget_tests {
         if let RelayVar::Damage(d) = scaled {
             ctx.battler_mut(target).take_damage(d);
             // Record execution order in a shared counter on the attacker.
-            let step = ctx.battler_mut(BattlerRef::new(0, 0)).add_counter("order", 1);
+            let step = ctx
+                .battler_mut(BattlerRef::new(0, 0))
+                .add_counter("order", 1);
             ctx.battler_mut(target).set_counter("hit_order", step);
         }
         HandlerResult::Unchanged

@@ -565,10 +565,7 @@ fn find_spawn(map: &RuntimeMap) -> (i32, i32) {
 
 /// First free tile scanning outward (Chebyshev rings) from the map centre.
 /// "Free" = not map-solid and not occupied by a visible NPC.
-fn find_spawn_with_states(
-    map: &RuntimeMap,
-    object_states: &HashMap<String, bool>,
-) -> (i32, i32) {
+fn find_spawn_with_states(map: &RuntimeMap, object_states: &HashMap<String, bool>) -> (i32, i32) {
     let (cx, cy) = (map.width() as i32 / 2, map.height() as i32 / 2);
     let free = |x: i32, y: i32| {
         !map.is_blocked(x, y)

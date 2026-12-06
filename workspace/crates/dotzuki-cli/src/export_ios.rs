@@ -169,10 +169,8 @@ mod tests {
     #[test]
     fn write_ios_project_emits_xcodegen_swift_header_and_pack() {
         let id = NEXT.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "dotzuki-ios-export-{}-{id}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("dotzuki-ios-export-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let fake_lib = dir.join("fake.a");
         fs::create_dir_all(&dir).unwrap();
@@ -196,7 +194,10 @@ mod tests {
         assert!(out.join("Sources/DotzukiBridge.h").is_file());
         assert!(out.join("Sources/DotzukiApp.swift").is_file());
         assert!(out.join("Sources/Info.plist").is_file());
-        assert_eq!(fs::read(out.join("Resources/project.pack")).unwrap(), b"DZPKTEST");
+        assert_eq!(
+            fs::read(out.join("Resources/project.pack")).unwrap(),
+            b"DZPKTEST"
+        );
         assert!(out.join("Libs/libdotzuki_runner_mobile.a").is_file());
 
         let _ = fs::remove_dir_all(&dir);

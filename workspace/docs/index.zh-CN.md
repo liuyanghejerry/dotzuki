@@ -52,6 +52,7 @@
 | [发布与升级游戏](./how-to/publishing.zh-CN.md) | 项目交付、无头模式冒烟测试、网页与原生导出、微信小游戏、小红书小工具及引擎升级 |
 | [`how-to/export-android.zh-CN.md`](./how-to/export-android.zh-CN.md) | 构建移动运行时并导出 Android Studio 工程 |
 | [`how-to/export-harmonyos.zh-CN.md`](./how-to/export-harmonyos.zh-CN.md) | 构建移动运行时并导出 DevEco Studio 工程 |
+| [`how-to/export-ios.zh-CN.md`](./how-to/export-ios.zh-CN.md) | 构建移动运行时并导出 iOS Xcode 工程 |
 
 ## 参考
 

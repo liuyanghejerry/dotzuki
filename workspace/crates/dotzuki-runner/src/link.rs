@@ -19,13 +19,21 @@ pub enum RunnerLinkMessage {
         party_ids: Vec<String>,
     },
     /// Turn-by-turn link battle action selection.
-    BattleAction { turn: u32, skill_id: String },
+    BattleAction {
+        turn: u32,
+        skill_id: String,
+    },
     /// Offer an item (or party member) in a link trade room.
-    TradeOffer { item_id: String, quantity: u32 },
+    TradeOffer {
+        item_id: String,
+        quantity: u32,
+    },
     /// Accept the peer's current trade offer.
     TradeAccept,
     /// Short emote / chat line inside a link room.
-    Chat { text: String },
+    Chat {
+        text: String,
+    },
     /// Heartbeat ping/pong.
     Ping,
     Pong,
@@ -129,8 +137,7 @@ mod tests {
 
         // Wire JSON codec round-trip check.
         let line = dotzuki_engine::link::codec::encode_line(&from_host[0]).unwrap();
-        let decoded: RunnerLinkMessage =
-            dotzuki_engine::link::codec::decode_line(&line).unwrap();
+        let decoded: RunnerLinkMessage = dotzuki_engine::link::codec::decode_line(&line).unwrap();
         assert_eq!(decoded, from_host[0]);
     }
 }

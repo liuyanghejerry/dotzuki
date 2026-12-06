@@ -35,6 +35,8 @@ manifest, not the CLI, defines the project layout.
 | `dotzuki export --native <dir>` | Export the project as a native app directory (dotzuki-player binary + game pack) |
 | `dotzuki export --android <dir>` | Export an Android Studio project (mobile runtime + game pack) |
 | `dotzuki export --harmony <dir>` | Export a HarmonyOS DevEco Studio project (mobile runtime + game pack) |
+| `dotzuki export --ios <dir>` | Export an iOS Xcode / XcodeGen project (Swift + Metal + mobile runtime + game pack) |
+| `dotzuki import-midi <input>` | Convert a Standard MIDI (`.mid`) file into a GB-APU `TrackDef` JSON track |
 
 ## `dotzuki new <name>`
 

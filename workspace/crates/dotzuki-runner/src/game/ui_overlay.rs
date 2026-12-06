@@ -152,8 +152,12 @@ impl RunnerGame {
             for (k, v) in &screen.data {
                 ctx.set(k, json_to_data_value(v));
             }
-            let render_ctx =
-                RenderContext::new(&screen.layout.screen, &screen.layout.theme, &fonts, &tilesets);
+            let render_ctx = RenderContext::new(
+                &screen.layout.screen,
+                &screen.layout.theme,
+                &fonts,
+                &tilesets,
+            );
             let mut painter = FrameBufferPainter::new(fb);
             if let Err(e) =
                 render_screen(&screen.layout, &ctx, &render_ctx, &registry, &mut painter)

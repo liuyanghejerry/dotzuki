@@ -269,12 +269,10 @@ impl RunnerGame {
                 self.retained.invalidate();
                 !self.actor.is_moving() && steps.is_empty()
             }
-            CutsceneKind::NpcWalk { npc_index } => {
-                !self
-                    .npc_states
-                    .get(*npc_index)
-                    .is_some_and(NpcLiveState::is_busy)
-            }
+            CutsceneKind::NpcWalk { npc_index } => !self
+                .npc_states
+                .get(*npc_index)
+                .is_some_and(NpcLiveState::is_busy),
             CutsceneKind::Follow {
                 npc_index,
                 player_steps,
@@ -453,7 +451,10 @@ impl RunnerGame {
 
 /// Convert waypoint coordinates `(x, y)` into unit cardinal steps starting at `origin`.
 pub(crate) fn waypoint_steps(origin: (i32, i32), path: &[(u8, u8)]) -> VecDeque<Direction> {
-    let points: Vec<(i32, i32)> = path.iter().map(|&(x, y)| (i32::from(x), i32::from(y))).collect();
+    let points: Vec<(i32, i32)> = path
+        .iter()
+        .map(|&(x, y)| (i32::from(x), i32::from(y)))
+        .collect();
     manhattan_steps(origin, &points)
 }
 
@@ -529,7 +530,13 @@ fn draw_emotion_bubble(fb: &mut FrameBuffer, sx: i32, sy: i32, tile: i32, emotio
         "music" | "note" => "~",
         "angry" | "mad" => "#",
         "sweat" => ";",
-        other if !other.is_empty() => &other[..other.ceil_char_boundary(2.min(other.len()))],
+        other if !other.is_empty() => {
+            let end = other
+                .char_indices()
+                .nth(2)
+                .map_or(other.len(), |(idx, _)| idx);
+            &other[..end]
+        }
         _ => "!",
     };
     let tw = embedded_font::measure_text(label) as i32;

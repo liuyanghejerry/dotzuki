@@ -422,11 +422,11 @@ pub fn item_info(project: &LoadedProject, id: &str) -> ItemInfo {
         Ok(rec) => {
             let heal = get_num(&rec, &items.heal_field).unwrap_or(0);
             let (revive, revive_hp) = parse_revive(&rec, revive_field, heal);
-            let (equip_slot, equip_bonuses) =
-                match parse_equip_item(&rec, slot_field, effect_field) {
-                    Some((slot, bonuses)) => (Some(slot), bonuses),
-                    None => (None, EquipBonuses::default()),
-                };
+            let (equip_slot, equip_bonuses) = match parse_equip_item(&rec, slot_field, effect_field)
+            {
+                Some((slot, bonuses)) => (Some(slot), bonuses),
+                None => (None, EquipBonuses::default()),
+            };
             ItemInfo {
                 name: get_str(&rec, "name").unwrap_or(id).to_string(),
                 heal,
@@ -556,7 +556,11 @@ pub fn party_info_with_roster(
                 }
             }
         }
-        let max_hp = apply_stat_bonus(grown(get_num(&rec, &stats.hp).unwrap_or(1)), eq_bonuses.hp, 1);
+        let max_hp = apply_stat_bonus(
+            grown(get_num(&rec, &stats.hp).unwrap_or(1)),
+            eq_bonuses.hp,
+            1,
+        );
         let max_mp = apply_stat_bonus(
             grown(
                 battle
@@ -849,7 +853,9 @@ impl RunnerGame {
         };
         self.ensure_party_state();
         self.ensure_inventory();
-        let inv = self.inventory.get_or_insert_with(std::collections::HashMap::new);
+        let inv = self
+            .inventory
+            .get_or_insert_with(std::collections::HashMap::new);
         let count = inv.get(item_id).copied().unwrap_or(0);
         if count == 0 {
             return false;
@@ -878,7 +884,9 @@ impl RunnerGame {
         let party = self.party_state.as_mut()?;
         let member = party.iter_mut().find(|m| m.id == member_id)?;
         let removed = member.equipment.remove(slot)?;
-        let inv = self.inventory.get_or_insert_with(std::collections::HashMap::new);
+        let inv = self
+            .inventory
+            .get_or_insert_with(std::collections::HashMap::new);
         *inv.entry(removed.clone()).or_insert(0) += 1;
         Some(removed)
     }

@@ -173,7 +173,10 @@ impl Default for BattleEquipment {
 }
 
 fn default_equip_slots() -> Vec<String> {
-    DEFAULT_EQUIP_SLOTS.iter().map(|s| (*s).to_string()).collect()
+    DEFAULT_EQUIP_SLOTS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
 }
 
 fn default_equip_slot_field() -> String {

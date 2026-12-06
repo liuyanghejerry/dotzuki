@@ -1,12 +1,12 @@
 # 音频制作指南
 
-> 本文是 `how-to/audio.md` 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit a7d490c）。
+> 本文是 `how-to/audio.md` 的中文翻译，同步至引擎版本 v0.13.0。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
-> - **Audience**: game authors
+> - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 声明式 JSON 音轨文件描述四个 GB 硬件通道的音乐与 SFX；22 条命令清单见
 [音频命令参考](../reference/audio-commands.md)。
@@ -105,12 +105,13 @@ data/audio/
 （WAV、OGG-Vorbis、FLAC、MP3），支持音量/声像/淡入淡出、BGM/SFX 混音总线以及
 每总线 DSP（lowpass、混响）。
 
-`dotzuki run` 与 `dotzuki export`（`--web`、`--native`、`--android` 与
-`--harmony`）默认开启 `modern-audio` feature，零 Rust 项目放入音频文件即可直接
-播放。以 `default-features = false` 依赖 `dotzuki-runner` 或
-`dotzuki-runner-web` 的自定义 Rust 宿主可手动开启 `modern-audio`（`dotzuki-web`
-同样提供 `modern-audio` feature）；关闭该 feature 时，文件音轨命令保持静默空操
-作，也不会编译解码器依赖。
+`dotzuki run` 与 `dotzuki export`（`--web`、`--native`、`--android`、
+`--harmony`、`--ios`、`--wechat-game` 与 `--xiaohongshu`）默认开启
+`modern-audio` feature，零 Rust 项目放入音频文件即可直接播放。以
+`default-features = false` 依赖 `dotzuki-runner` 或 `dotzuki-runner-web`
+的自定义 Rust 宿主可手动开启 `modern-audio`（`dotzuki-web` 同样提供
+`modern-audio` feature）；关闭该 feature 时，文件音轨命令保持静默空操作，也不
+会编译解码器依赖。
 
 ### 目录布局
 

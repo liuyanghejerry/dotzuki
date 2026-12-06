@@ -86,11 +86,7 @@ pub fn convert_midi_to_track_json(bytes: &[u8], id: &str, name: &str) -> Result<
         ]) as usize;
         pos += 8;
         let end = (pos + len).min(bytes.len());
-        parse_track(
-            &bytes[pos..end],
-            &mut notes,
-            &mut tempo_us_per_quarter,
-        );
+        parse_track(&bytes[pos..end], &mut notes, &mut tempo_us_per_quarter);
         pos = end;
     }
 
@@ -240,7 +236,9 @@ fn encode_channel_commands(notes: &[MidiNote], step_ticks: u64, is_noise: bool) 
             continue; // monophonic channel: skip overlapping chord tones
         }
         if note.start_tick > cursor_tick {
-            let gap = ((note.start_tick - cursor_tick) / step_ticks).max(1).min(16) as u8;
+            let gap = ((note.start_tick - cursor_tick) / step_ticks)
+                .max(1)
+                .min(16) as u8;
             cmds.push(json!({ "type": "rest", "length": gap }));
         }
         let dur = ((note.end_tick.saturating_sub(note.start_tick)) / step_ticks)

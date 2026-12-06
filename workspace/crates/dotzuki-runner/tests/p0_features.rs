@@ -216,7 +216,10 @@ game_scene Town {
     // and pressing A should not open dialogue.
     game.debug_place(1, 1, Direction::Right);
     press(&mut game, GbButton::A);
-    assert!(game.dialogue_text().is_none(), "hidden Guide is not talkable");
+    assert!(
+        game.dialogue_text().is_none(),
+        "hidden Guide is not talkable"
+    );
 
     // Reload from save: vars, party roster, money, and hidden object persist.
     let project = LoadedProject::load(&root).expect("reload project");
@@ -400,8 +403,14 @@ fn multi_slot_save_and_load_round_trip() {
     press(&mut game, GbButton::A); // opens 3-slot picker
     let slot_lines = game.menu_lines().expect("slot picker");
     assert_eq!(slot_lines.len(), 3);
-    assert!(slot_lines[0].contains("Town"), "slot 1 preview: {slot_lines:?}");
-    assert!(slot_lines[1].contains("(empty)"), "slot 2 empty: {slot_lines:?}");
+    assert!(
+        slot_lines[0].contains("Town"),
+        "slot 1 preview: {slot_lines:?}"
+    );
+    assert!(
+        slot_lines[1].contains("(empty)"),
+        "slot 2 empty: {slot_lines:?}"
+    );
 
     press(&mut game, GbButton::Down); // move to Slot 2
     press(&mut game, GbButton::A); // save to Slot 2
@@ -500,14 +509,20 @@ fn equipment_equip_unequip_stat_bonuses_and_save_persistence() {
     press(&mut game, GbButton::A);
     assert_eq!(game.menu_lines().unwrap(), vec!["Aria ATK+8"]);
     press(&mut game, GbButton::A); // equip Iron Sword on Aria
-    assert_eq!(game.menu_lines().unwrap(), vec!["Aria equipped Iron Sword!"]);
+    assert_eq!(
+        game.menu_lines().unwrap(),
+        vec!["Aria equipped Iron Sword!"]
+    );
     press(&mut game, GbButton::A); // dismiss note → Bag now has Steel Sword only
     assert_eq!(game.menu_lines().unwrap(), vec!["Steel Sword ×1"]);
 
     // Equip Steel Sword on Aria → swaps Iron Sword back to the Bag!
     press(&mut game, GbButton::A);
     press(&mut game, GbButton::A);
-    assert_eq!(game.menu_lines().unwrap(), vec!["Aria equipped Steel Sword!"]);
+    assert_eq!(
+        game.menu_lines().unwrap(),
+        vec!["Aria equipped Steel Sword!"]
+    );
     press(&mut game, GbButton::A);
     assert_eq!(game.menu_lines().unwrap(), vec!["Iron Sword ×1"]);
 

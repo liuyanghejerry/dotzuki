@@ -161,9 +161,7 @@ fn emit_js_text(raw: &str, scope: &crate::hash::HashSet<String>) -> String {
             if let Some(rel_end) = raw[i + 1..].find('}') {
                 let key = &raw[i + 1..i + 1 + rel_end];
                 if !key.is_empty()
-                    && key
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                     && scope.contains(key)
                 {
                     tpl.push_str("${");

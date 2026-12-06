@@ -310,7 +310,9 @@ impl ScriptHost for RunnerHost {
                     },
                     "startWildBattle" => ScriptCommand::StartWildBattle {
                         species: first(),
-                        level: args.get(1).map_or(0, |v| v.to_number().clamp(0.0, 255.0) as u8),
+                        level: args
+                            .get(1)
+                            .map_or(0, |v| v.to_number().clamp(0.0, 255.0) as u8),
                     },
                     "setWeather" => ScriptCommand::SetWeather {
                         weather: Some(first()),
@@ -844,7 +846,9 @@ fn boa_engine() -> ScriptEngine {
         match view.text(&format!("__var_k:{key}")).as_str() {
             "n" => Ok(view.number(&format!("__var_n:{key}")).into()),
             "s" => Ok(dotzuki_engine_script::JsValue::from(
-                dotzuki_engine_script::JsString::from(view.text(&format!("__var_s:{key}")).as_str()),
+                dotzuki_engine_script::JsString::from(
+                    view.text(&format!("__var_s:{key}")).as_str(),
+                ),
             )),
             _ => Ok(args
                 .get(1)
@@ -874,7 +878,9 @@ fn boa_engine() -> ScriptEngine {
         };
         if view.text(&format!("__var_k:{key}")) == "s" {
             Ok(dotzuki_engine_script::JsValue::from(
-                dotzuki_engine_script::JsString::from(view.text(&format!("__var_s:{key}")).as_str()),
+                dotzuki_engine_script::JsString::from(
+                    view.text(&format!("__var_s:{key}")).as_str(),
+                ),
             ))
         } else {
             let default = match args.get(1) {

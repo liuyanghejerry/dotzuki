@@ -43,12 +43,12 @@
 
 pub mod audio;
 pub mod battle;
-pub mod link;
 pub mod bundle;
 mod compiled_scenes;
 pub mod game;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod headless;
+pub mod link;
 pub mod manifest;
 pub mod map;
 pub mod pack;

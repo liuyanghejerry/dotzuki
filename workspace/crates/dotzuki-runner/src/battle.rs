@@ -748,7 +748,10 @@ pub fn parse_cure_target(record: &serde_json::Value, field: &str) -> Option<Cure
                 .collect();
             if list.is_empty() {
                 None
-            } else if list.iter().any(|s| s.eq_ignore_ascii_case("all") || s == "*") {
+            } else if list
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case("all") || s == "*")
+            {
                 Some(CureTarget::All)
             } else {
                 Some(CureTarget::Statuses(list))
@@ -1567,9 +1570,7 @@ enum Phase {
     /// The item list (B backs out; using one consumes the player's turn).
     Items,
     /// Picking a fainted party member for a revive item.
-    ItemTarget {
-        item_idx: usize,
-    },
+    ItemTarget { item_idx: usize },
     /// Forced replacement after a faint (no backing out; the pick is free).
     ForcedSwitch,
     /// Narration lines are showing; A advances, `after` runs when drained.

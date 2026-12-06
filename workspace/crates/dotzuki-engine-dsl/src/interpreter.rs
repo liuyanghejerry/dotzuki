@@ -703,9 +703,7 @@ impl<H: ScriptHost> Interpreter<H> {
                 if let Some(rel_end) = text[i + 1..].find('}') {
                     let key = &text[i + 1..i + 1 + rel_end];
                     if !key.is_empty()
-                        && key
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                     {
                         if let Some(val) = self.lookup(key) {
                             out.push_str(&val.to_text());

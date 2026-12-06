@@ -563,7 +563,10 @@ fn resolve_import_path<'a>(
     if let Some((&k, _)) = sources.get_key_value(joined.as_str()) {
         return Some(k);
     }
-    let suffix = format!("/{}", import_rel.trim_start_matches("./").replace('\\', "/"));
+    let suffix = format!(
+        "/{}",
+        import_rel.trim_start_matches("./").replace('\\', "/")
+    );
     sources
         .keys()
         .copied()
@@ -642,11 +645,8 @@ fn parse_scene_with_imports(
         }
     }
     if !imported_stories.is_empty() {
-        let existing: std::collections::HashSet<String> = scene
-            .storylines
-            .iter()
-            .map(|s| s.name.clone())
-            .collect();
+        let existing: std::collections::HashSet<String> =
+            scene.storylines.iter().map(|s| s.name.clone()).collect();
         for story in imported_stories {
             if !existing.contains(&story.name) {
                 scene.storylines.push(story);

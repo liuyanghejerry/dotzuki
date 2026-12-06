@@ -1629,7 +1629,6 @@ fn repeat_hits_follow_live_hp_after_redirects_and_preserve_zero_damage_riders() 
     }
 }
 
-
 #[test]
 fn keyed_counters_and_counter_predicates_work_purely_from_ron() {
     let ron = r#"Ruleset(
