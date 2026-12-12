@@ -1,7 +1,7 @@
 # GUI DSL 参考
 
 > 本文是 `reference/dsl/gui.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit a8ce89a3cd6f984d4aa25655837dd20b6f1662be）。
+>（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.gui` 布局文件与 `ui {}` 块的权威语法参考：每个已实现的组件、属性与绑定，以及它们
@@ -10,7 +10,7 @@
 > - **Audience**: game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0 及后续开发版
+> - **Last verified**: v0.13.0
 
 旧版 GAME_UI_DSL 文档中的提案保存在 archive/game-ui-dsl.md；本页只记录已实现的表面。
 
@@ -427,8 +427,8 @@ hp_bar {
 
 [响应式界面](../glossary.md#scenes--ui)使用窗口逻辑单位。游戏画面保留自己的像素分辨率。
 编译器将指定 `region` 的顶层元素放进 `responsive` 数组。
-其余元素留在 `elements` 中，沿用图块渲染。
-没有[窗口宿主](../glossary.md#scenes--ui)的播放器只绘制图块层。
+其余元素留在 `elements` 中，沿用 [tile](../glossary.md#maps) 渲染。
+没有[窗口宿主](../glossary.md#scenes--ui)的播放器只绘制 tile 层。
 若项目支持这类播放器，请为必要操作保留键盘或手柄入口。
 
 在采用默认场景目录的项目中，将以下界面保存为 `assets/scenes/prompt.gui`。
@@ -463,7 +463,7 @@ game_scene Start {
 }
 ```
 
-### 分区与布局
+### `region` 属性与布局
 
 | 属性 | 行为 |
 | --- | --- |
@@ -632,15 +632,16 @@ screen Party {
 | **像素矩形** | `pixel_rect` | `pixel_rect { rect = {...} }` |
 | **自定义组件** | `component` 声明 + 使用 | `component hp_bar { current: expr required }` → `hp_bar { current = "{hp}" }` |
 
-`on_click` 是唯一已实现的事件属性（位于 `button` 上）；其他 `on_*` 事件属性、`t()`
-运行时翻译函数、`dir`/RTL 与动画仍然是提案。
+tile 层的按钮支持 `on_click`。[响应式界面](#文字与输入)支持 `on_click`、`on_hold`、
+`on_swipe`、`on_drag` 和 `on_pinch`。
+`t()` 运行时翻译函数、`dir`/RTL 与动画仍然是提案。
 
 ## 设计原则
 
 已实现的表面遵循以下原则：
 
 1. **声明式**——描述"是什么"而非"怎么做"
-2. **Tile 坐标**——在 20×18 网格上绝对定位
+2. **坐标**——tile 层的元素使用 20×18 网格。响应式界面使用窗口逻辑单位。
 3. **组件化**——内置组件加通过 `component` 声明定义的游戏自定义组件（`custom:*`）
 4. **数据绑定**——`{var}` 模板变量在运行时解析
 5. **对象字面量**——`{key: value}` 语法用于复杂属性
