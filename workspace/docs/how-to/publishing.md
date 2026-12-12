@@ -3,7 +3,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0 and subsequent development builds
+> - **Last verified**: v0.13.0
 
 Distribute a zero-Rust project as an editable directory or export it with a player.
 Before you start, check the [project manifest](../reference/project-manifest.md) and
@@ -66,15 +66,18 @@ option, then show an ellipsis. A separate panel scrolls to show the full text.
 
 ### Preview window layouts
 
-1. Build the matching Web runner and open **Play → Device preview** in the editor.
-2. Select a phone, tablet, or foldable. Rotate the device, change the hinge position,
-   and adjust the extra safe inset. In tabletop posture, check that the upper pane
-   contains no required controls. A tri-fold can have two excluded bands.
-3. Enable **Touch targets**. Increase **UI scale**, then change **Pixel density**.
+1. Build the matching Web runner and open **Play > Device preview** in the editor.
+2. Under **Simulated device**, select a phone, tablet, or foldable. Choose **Rotate**
+   and adjust **Extra safe inset**.
+3. On a foldable, select **Tabletop** and adjust **Hinge position**. Verify that the
+   read-only upper pane contains no required controls. On **Tri-fold**, select
+   **Three panes** to test two bands that block input.
+4. Enable **Touch targets**. Increase **UI scale**, then change **Pixel density**.
    Check the [responsive screen](../reference/dsl/gui.md#responsive-screens) for
    clipped text, small or overlapping targets, and controls behind a camera or crease.
-4. Select a compiled screen for a read-only inspection. Choose **Follow game** to
-   resume touch input. Switch back to the desktop view without restarting the game.
+5. If the project has responsive screens, select one under **Responsive screen** for
+   a read-only preview. Choose **Follow game** to resume touch input. Switch back to
+   the desktop view without restarting the game.
 
 Presets model window geometry. They do not certify sensor or system behavior on a
 particular device. Verify text entry, back navigation, audio interruption, and haptics

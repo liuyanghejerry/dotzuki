@@ -7,7 +7,7 @@ compile to.
 > - **Audience**: game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0 and subsequent development builds
+> - **Last verified**: v0.13.0
 
 Proposals from the legacy GAME_UI_DSL document live in archive/game-ui-dsl.md; this page documents only the implemented surface.
 
@@ -654,16 +654,16 @@ Implemented syntax (pokered UI layout):
 | **Pixel rectangle** | `pixel_rect` | `pixel_rect { rect = {...} }` |
 | **Custom component** | `component` declaration + use | `component hp_bar { current: expr required }` → `hp_bar { current = "{hp}" }` |
 
-`on_click` is the one implemented event property (on `button`); the other
-`on_*` event properties, the `t()` runtime translation function, `dir`/RTL,
-and animation remain proposals.
+Tile buttons support `on_click`. [Responsive screens](#text-and-input) support
+`on_click`, `on_hold`, `on_swipe`, `on_drag`, and `on_pinch`.
+The `t()` runtime translation function, `dir`/RTL, and animation remain proposals.
 
 ## Design principles
 
 The implemented surface follows these principles:
 
 1. **Declarative** — describes "what", not "how"
-2. **Tile coordinates** — absolute positioning on a 20×18 grid
+2. **Coordinates** — tile elements use a 20×18 grid. Responsive screens use logical window units.
 3. **Component-based** — built-in components plus game-defined custom
    components (`custom:*`) via `component` declarations
 4. **Data binding** — `{var}` template variables resolved at runtime
