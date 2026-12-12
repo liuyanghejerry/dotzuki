@@ -3,9 +3,10 @@
 > - **Audience**: rust developers, engine contributors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0 及后续开发版
 >
-> 本文是 `README.md` 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit d96259dd8f87d4864a899c3411fe10466a5a4484）。
+> 本文是 `README.md` 的中文翻译，同步至引擎版本 v0.13.0
+>（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 将共享移动触控覆盖层接入 iOS 游戏，或修改 Android 和 HarmonyOS 导出器使用的控制器。
@@ -79,8 +80,9 @@ A/B 按下时圆形键面会缩小，外层触摸矩形仍可操作。菜单热�
 [修复前](../../../docs/assets/harmony-touch/harmony-dialogue-before.png)、
 [修复后](../../../docs/assets/harmony-touch/harmony-dialogue-after.png)、
 [镜像布局](../../../docs/assets/harmony-touch/harmony-dialogue-mirrored.png)。
-截图使用同一段 NPC 对话。底部对话区上方的选项菜单仍可能与 A/B 重叠；
-通用移动 ABI 不提供这些菜单的边界。
+截图使用同一段 NPC 对话。零 Rust 运行器把选项列表放在两侧拇指控件之间。
+在 320×220 逻辑单位的窗口里，首行和翻页键仍可能被虚拟控件部分遮住。
+可以点按按钮露出的部分，或使用方向键。自定义控件位置后请重新检查遮挡情况。
 
 从仓库根目录运行共享控制器测试：
 
@@ -108,11 +110,17 @@ iOS package 的 `tests/ios` 包含 XCTest 接入测试；**iOS touch controls** 
 UIKit 测试验证 Swift API 导入、布局命中、镜像偏好和释放回调，
 并将覆盖层渲染图附加到测试结果。
 
-## 可选点击移动
+## 将轻触传给游戏
 
 Android 和 HarmonyOS 导出模板将非控件区域的单指轻触转换为游戏 framebuffer 坐标，
 排除黑边后调用 `dotzuki_mobile_pointer_click`。`GameTap` 过滤位移超过 8 个逻辑单位
-的手势、取消事件与多指触摸；虚拟控件保持优先。Runner 仅在地图模式接受目标。
+的手势、取消事件与多指触摸。虚拟控件保持优先。
+
+零 Rust 移动运行器使用[手机触控布局](../../../docs/how-to/publishing.zh-CN.md#测试手机触控)。
+地图模式接受移动目标，界面点击交给当前可见的界面处理。
+每个 tick 最多处理一次界面轻触，同一 tick 新按下的按键优先。
+失焦时调用 `dotzuki_mobile_cancel_pointer_input`，丢弃待处理的轻触并停止导航。
+自定义游戏自行决定如何处理指针输入。
 
 iOS 宿主启用此功能时，配置 `gameViewport`（overlay 坐标系中的游戏内容矩形，排除黑边）
 与 `gameFramebufferSize`，并在布局变化后刷新几何信息。把 `onGameTap` 回调的像素坐标
