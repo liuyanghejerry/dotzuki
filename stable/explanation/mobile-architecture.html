@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
+            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -236,8 +236,13 @@ The contract contains these groups:</p>
 </table>
 </div>
 <p>Pointer input uses <code>dotzuki_mobile_pointer_click</code> to accept framebuffer pixel coordinates.
-The zero-Rust runner uses the same <a href="../how-to/publishing.html#test-the-phone-controls">phone layout</a>
-to draw menu rows and to resolve taps. It applies the selected action on the next tick.
+The <a href="../how-to/publishing.html#test-the-phone-controls">phone controls</a> can live in the
+framebuffer or in a separate panel. Calling <code>dotzuki_mobile_copy_panel</code> with revision zero
+selects a host-rendered panel for the zero-Rust runner. It returns the UTF-8 byte count for
+a JSON snapshot. Subsequent calls pass the displayed revision and return zero when unchanged.
+The shell sends <code>dotzuki_mobile_panel_action</code> the displayed revision and a row index or
+command. The runner rejects stale revisions and processes one action on the next tick.
+Only map taps use framebuffer coordinates in this mode.
 <code>dotzuki_mobile_cancel_pointer_input</code> discards pending taps and cancels
 <a href="../reference/glossary.html#maps">navigation</a>.
 The shell serializes pointer calls with ticks. Shells filter letterboxing, virtual controls,
@@ -312,19 +317,31 @@ Its output directory must be empty. The game’s build wrapper supplies a librar
 initialization bytes, title, and bundle name; it does not copy platform sources
 into the game’s repository.</p>
 <h2 id="shared-touch-controls"><a class="header" href="#shared-touch-controls">Shared touch controls</a></h2>
-<p>The native shells keep the framebuffer aspect ratio and place controls above the full window.
-A shared C++ controller owns layout, finger ownership, four-direction selection, dead zones,
-and cancellation. Android uses a transparent View above SurfaceView; HarmonyOS uses Canvas
-above XComponent. Both default to sensor-driven landscape and expose a native controls editor.
+<p>The current native templates require a matching static library with the panel calls and
+<code>dotzuki_mobile_touch_layout</code>. The layout function accepts a safe window rectangle,
+three flags (left-handed mode, HarmonyOS, and virtual controls), and up to two active
+<a href="../reference/glossary.html#foldable-displays">creases</a> in logical units.
+It returns rectangles for the game, controls, and an optional description. Each rectangle
+contains the left edge, top edge, width, and height in that order. The shell fits the
+framebuffer into the game rectangle and maps pointer input through the same transform.</p>
+<p>Android uses Jetpack WindowManager. HarmonyOS converts display coordinates to window
+coordinates, then converts pixels to vp. In <a href="../reference/glossary.html#foldable-displays">tabletop posture</a>,
+the HarmonyOS player reserves at least 16 vp above the center of the crease and
+40 vp below it. The reserved area always covers the reported crease bounds.
+The iOS template uses SwiftUI safe areas and queries active divisions and occlusions on
+supported SDKs. The Web player reads CSS safe-area insets and viewport segments. Without
+reported creases the player lays out one continuous window. Rotating or folding the device
+keeps the same game instance.</p>
+<p>Android and HarmonyOS use a shared C++ controller in the controls rectangle. Leaving that
+rectangle cancels the finger until a new press. Both platforms support portrait and landscape
+and provide a native controls editor.
 The shell pauses gameplay during editing and releases touch and game input on focus loss.</p>
 <p>The <a href="../../crates/dotzuki-mobile/controls/README.html">DotzukiTouch package</a> provides the same
 controller as a UIKit overlay for iOS hosts. It does not replace the existing iOS game shell.
 Hosts forward the input callback and the settings-pause callback to their own runtime.
 The package contains the integration contract and shared-controller test command.</p>
-<p>Settings belong to the device shell, not the game save. The ABI remains version 1;
-A/B/Select/Start and four directions retain their existing bit positions. Contextual button
-hiding and physical-controller handoff remain host decisions because the generic ABI does
-not expose a game’s UI state.</p>
+<p>The shell stores control settings separately from game saves. ABI version 1 keeps the
+same eight input bits. Custom games can omit panel data and keep their own UI.</p>
 
                     </main>
 

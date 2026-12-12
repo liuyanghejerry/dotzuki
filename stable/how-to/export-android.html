@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
+            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: game authors, engine contributors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.9.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Build the shared mobile runtime and export a zero-Rust game as an Android
@@ -252,18 +252,26 @@ the controls or activity layout. Keep the C ABI header, <code>game.dzpk</code>, 
 version 1 unchanged so platform changes remain independent of game logic.</p>
 <p>See <a href="../explanation/mobile-architecture.html">Mobile Architecture</a> for the
 threading and ownership contract.</p>
-<h2 id="landscape-touch-controls"><a class="header" href="#landscape-touch-controls">Landscape touch controls</a></h2>
-<p>The exported shell supports both landscape orientations and preserves the game’s aspect ratio.
-The direction pad sits at the lower left, A/B at the lower right, and Start/Select at the upper
-right. All controls respect the window’s safe area.
-Open the upper-left gear to adjust size, inward/vertical position, opacity, side swapping,
-a floating pad, and haptics. Settings persist on the device without changing game saves;
-gameplay pauses while the editor is open.</p>
-<p>Slide within the direction pad to turn without lifting. Hold movement and A/B together.
-System interruptions, window changes, and canceled gestures release input.
-Re-export updates generated shell sources; preserve custom host changes before replacing them.
-See <a href="../../crates/dotzuki-mobile/controls/README.html">Shared Touch Controls</a> for the implementation
-and iOS integration contract.</p>
+<h2 id="5-check-touch-controls"><a class="header" href="#5-check-touch-controls">5. Check touch controls</a></h2>
+<ol>
+<li>Rotate between portrait and landscape. Check that the game keeps its aspect
+ratio and that controls stay inside the safe area. On the map, slide on
+the direction pad while holding A or B.</li>
+<li>Open a dialogue and tap the text to advance. Open a menu and tap a row.
+The native panel in <code>CommandPanel.kt</code> displays these actions below or
+beside the game image.</li>
+<li>If Android reports a <a href="../reference/glossary.html#foldable-displays">crease</a>
+with room on both sides, check that the scene and controls occupy separate
+panes. In <a href="../reference/glossary.html#foldable-displays">tabletop posture</a>,
+use the lower pane. Drag a button press across the crease and check that
+the button releases.</li>
+<li>On the map, tap the gear to open <strong>Touch controls</strong>. Try <strong>Swap sides</strong>
+and <strong>Floating direction pad</strong>, then tap <strong>Done</strong>. Gameplay pauses during
+editing. The device stores settings separately from game saves.</li>
+</ol>
+<p>Re-exporting replaces generated shell sources. Preserve any custom host changes first.
+See <a href="../../crates/dotzuki-mobile/controls/README.html">Shared Touch Controls</a>
+for the controller implementation and test commands.</p>
 
                     </main>
 

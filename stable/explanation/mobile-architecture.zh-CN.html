@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
+            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="移动端架构"><a class="header" href="#移动端架构">移动端架构</a></h1>
 <blockquote>
 <p>本文是 <code>mobile-architecture.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -237,13 +237,16 @@ Rust 内部，平台能力则从独立的 Kotlin overlay 和回调进入。共�
 </table>
 </div>
 <p>指针输入通过 <code>dotzuki_mobile_pointer_click</code> 接收 framebuffer 像素坐标。
-零 Rust 运行器通过同一套<a href="../how-to/publishing.zh-CN.html#测试手机触控">手机布局</a>绘制菜单和判断触点，
-在下一次 tick 执行选中的操作。
+<a href="../how-to/publishing.zh-CN.html#测试手机触控">手机触控</a>支持帧内界面或独立面板。
+外壳首次调用 <code>dotzuki_mobile_copy_panel</code> 时传入版本号零，零 Rust 运行器随即启用外壳绘制的面板，
+返回 JSON 快照的 UTF-8 字节数。后续传入当前显示的版本号，内容未变化时返回零。
+外壳通过 <code>dotzuki_mobile_panel_action</code> 提交显示中的版本号与行号或命令。
+运行器拒绝过期版本，在下一次 tick 执行一个操作。此模式下只有地图点按使用帧缓冲坐标。
 <code>dotzuki_mobile_cancel_pointer_input</code> 丢弃待处理的轻触并取消<a href="../reference/glossary.html#maps">导航</a>。
 外壳将指针调用与 tick 串行执行，并过滤黑边、虚拟按键、拖动与多指手势。
 使用指针的外壳要求 Rust 库导出这两个符号。
 <a href="../reference/glossary.html#engine"><code>MobileGame</code></a> 实现默认忽略指针，<code>tick</code> 的 bitmask 处理按键。
-更新外壳及运行时库前，请阅读<a href="../release-notes/changelog.zh-CN.html#未发布">未发布兼容性说明</a>。</p>
+更新外壳及运行时库前，请阅读<a href="../release-notes/changelog.zh-CN.html#尚未发布">未发布兼容性说明</a>。</p>
 <p>Android 和 HarmonyOS 外壳调用 <code>dotzuki_mobile_copy_frame_update</code> 读取按行紧密排列的
 RGBA 矩形。该接口累计多个游戏帧的变化，返回零字节时外壳跳过显示，音频继续推进。
 创建或调整显示表面大小后，外壳请求完整矩形。使用此接口的外壳需链接导出该符号的运行库。
@@ -295,10 +298,19 @@ SDK linker。华为 NDK 样例定义了生成外壳所采用的 XComponent 和 O
 无需经过零 Rust 项目校验和打包。输出目录必须为空。游戏的构建脚本只提供库、
 初始化字节、名称和包标识，平台源代码仍在引擎仓库维护。</p>
 <h2 id="共享触控控制器"><a class="header" href="#共享触控控制器">共享触控控制器</a></h2>
-<p>原生外壳保持 framebuffer 比例，把控件叠加在完整窗口上。
-共享 C++ 控制器负责布局、触点归属、四向选择、死区与取消。
-Android 在 SurfaceView 上方放置透明 View；HarmonyOS 在 XComponent 上方放置 Canvas。
-两端默认支持随设备旋转切换横屏方向，并提供原生布局编辑器。
+<p>当前原生模板需要配套静态库，提供面板接口与 <code>dotzuki_mobile_touch_layout</code>。
+布局接口接收窗口安全矩形、左手模式、鸿蒙模式、虚拟按键三个标志以及最多两条生效的
+<a href="../reference/glossary.html#foldable-displays">折痕</a>，
+所有尺寸均使用逻辑单位。接口返回游戏、操作区和可选说明区的矩形。
+每个矩形依次包含左边界、上边界、宽度和高度。外壳等比缩放游戏画面，用同一变换映射触点。</p>
+<p>Android 通过 Jetpack WindowManager 获取折痕。鸿蒙先把显示器坐标转换为窗口坐标，
+再把像素转换为 vp。在<a href="../reference/glossary.html#foldable-displays">悬停态</a>下，鸿蒙播放器
+从折痕中心向上至少避让 16 vp、向下至少避让 40 vp，
+并覆盖系统报告的整条折痕。iOS 模板使用 SwiftUI 安全区，并在支持的 SDK 上查询
+生效的分隔区与遮挡区。Web 播放器读取 CSS 安全区和视口分段。
+系统未报告折痕时，播放器按连续窗口布局。旋转或折叠设备会保留游戏实例。</p>
+<p>Android 和鸿蒙在操作区内使用共享 C++ 控制器。手指滑出操作区后，该触点失效，必须重新落指。
+两端支持横竖屏并提供原生布局编辑器。
 编辑期间外壳暂停游戏，失焦时释放触点和游戏输入。</p>
 <p><a href="../../crates/dotzuki-mobile/controls/README.zh-CN.html">DotzukiTouch package</a>
 为 iOS 宿主提供采用同一控制器的 UIKit 覆盖层，不替换现有 iOS 游戏外壳。
@@ -306,7 +318,7 @@ Android 在 SurfaceView 上方放置透明 View；HarmonyOS 在 XComponent 上�
 组件文档包含接入契约和共享控制器测试命令。</p>
 <p>布局设置属于设备外壳，不写入游戏存档。ABI 保持版本 1，
 A/B/Select/Start 和四方向仍使用原来的输入位。
-通用 ABI 不提供具体游戏的 UI 状态，因此按场景隐藏按钮、切换实体手柄仍由宿主决定。</p>
+自定义游戏可以省略面板数据，保留自己的界面。</p>
 
                     </main>
 

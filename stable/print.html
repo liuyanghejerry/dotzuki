@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-ce58c69e.js";
+            window.path_to_searchindex_js = "searchindex-447c6ae0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-8f77cf8d.js"></script>
@@ -3116,26 +3116,45 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 <p>Both commands run without a window or audio device. The second writes the last frame to a PNG.
 Add <code>--save</code> to exercise save writing when the game reaches a stable point.</p>
 <h2 id="test-the-phone-controls"><a class="header" href="#test-the-phone-controls">Test the phone controls</a></h2>
-<p>Android, HarmonyOS, WeChat Mini Game, Xiaohongshu Mini Tool, and Web exports on phones
-share a touch layout.
-Re-export with a matching runtime. Existing projects keep their scenes and saves.</p>
+<p>Re-export the game with a matching runtime. The Web player on touch devices and the
+Android, HarmonyOS, and iOS templates place commands beside or below the game.
+WeChat Mini Game and Xiaohongshu Mini Tool keep their in-frame controls.
+Existing projects keep their scenes and saves.</p>
 <ol>
 <li>Tap a <a href="#click-to-move">map tile</a> to walk. Stand beside an NPC and tap the NPC’s
 tile to face them and start a conversation.</li>
-<li>Tap the bottom dialogue box to advance one page. When choices appear, tap a row to
+<li>Tap the dialogue box to advance one page. When choices appear, tap a row to
 confirm it. Tapping the question or the map behind the choices leaves them open.</li>
-<li>Open <strong>Start</strong> (<strong>Menu</strong> on the Web player). Tap <strong>Party</strong> and <strong>Equipment</strong> to inspect
-a member’s gear. Tap <strong>Back</strong> twice to return to the main menu. Open <strong>Bag</strong> and use
-<strong>Prev</strong> and <strong>Next</strong> to page through long lists without activating a row.</li>
+<li>Tap <strong>Start</strong> or <strong>Menu</strong>. Tap <strong>Party</strong> and <strong>Equipment</strong> to inspect
+a member’s gear. Tap <strong>Back</strong> twice to return to the main menu. Open <strong>Bag</strong> and scroll
+through long lists. In-frame lists have <strong>Prev</strong> and <strong>Next</strong> buttons.</li>
 <li>Tap a shop item to buy or sell one. Tap the result message to return to the list.
 In battle, tap a command or skill, then tap each narration box to continue.</li>
 <li>Tap <strong>Save</strong>. When the player manages persistence, the menu explains where saves are
 handled. Runners using local files offer a slot picker and a <strong>Switch to Load</strong> button.</li>
 </ol>
-<p>Compare the <a href="assets/mobile-touch/web-choices.png">story choices</a> and
-<a href="assets/mobile-touch/web-battle.png">battle commands</a> in the tutorial game’s Web export.
-Check long labels in each language. A single option shows up to eight wrapped lines.
-An ellipsis marks any text beyond that limit.</p>
+<p>Rotate the device while a choice or the bag is open. Check that the selected row stays
+the same. In <a href="#foldable-displays">tabletop posture</a>,
+use the lower controls to move and talk. Drag from a button across the horizontal
+<a href="#foldable-displays">crease</a> and back. Lift your finger
+and check that the button stays released. With a vertical crease, check that the
+scene and controls appear on opposite sides. A browser without viewport segments
+uses the whole safe window.</p>
+<p>Check long labels in each language. The <a href="assets/mobile-touch/web-choices.png">in-frame choices</a>
+and <a href="assets/mobile-touch/web-battle.png">battle commands</a> wrap up to eight lines per
+option, then show an ellipsis. A separate panel scrolls to show the full text.</p>
+<h3 id="replay-foldable-layouts-without-a-device"><a class="header" href="#replay-foldable-layouts-without-a-device">Replay foldable layouts without a device</a></h3>
+<p>From <code>workspace/</code> in an engine checkout, run either check with the Rust toolchain.
+The HarmonyOS check needs Linux, Node.js 24 with headers, and a C++17 compiler.
+The iOS check needs Swift with Foundation on macOS or Linux.</p>
+<pre><code class="language-bash">bash scripts/test-foldables.sh harmony
+bash scripts/test-foldables.sh ios
+</code></pre>
+<p>The HarmonyOS replay sends simulated display and touch events through the ArkTS
+handlers and the C++ bridge. The Swift replay supplies asymmetric insets, camera
+cutouts, and creases to the iOS layout code. Both call the native Rust runtime.
+They check geometry and input handling. Use a simulator or device to check
+system event delivery and rendering.</p>
 <h2 id="export-for-the-web"><a class="header" href="#export-for-the-web">Export for the web</a></h2>
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web
@@ -3185,6 +3204,10 @@ the pack size. See the <a href="#dotzuki-cli-reference">CLI reference</a> for th
 <tbody>
 <tr><td><code>map_id()</code></td><td>Read the current map ID. A dialogue-only project returns <code>undefined</code>.</td></tr>
 <tr><td><code>set_touch_ui(true)</code></td><td>Enable the phone layout before the first frame. Pass <code>false</code> to restore the desktop layout.</td></tr>
+<tr><td><code>enable_touch_panel()</code></td><td>Move standard dialogue, choices, menus, shops, and battle commands to a host panel.</td></tr>
+<tr><td><code>touch_panel(after)</code></td><td>Read a JSON snapshot with <code>revision</code> and <code>panel</code>. Start at zero. Pass the displayed revision to receive <code>undefined</code> until the next change.</td></tr>
+<tr><td><code>panel_action(revision, action)</code></td><td>Select a zero-based row or send −1 to continue, −2 to go back, −3 for the extra action, or −4 for the map menu.</td></tr>
+<tr><td><code>touch_layout(input)</code></td><td>Pass the <a href="#shared-touch-controls">safe rectangle, flags, and creases</a> as a <code>Float32Array</code>. Receive three window rectangles in CSS pixels.</td></tr>
 <tr><td><code>tap(x, y)</code></td><td>Send a single tap in framebuffer pixels. The next update processes an accepted UI action.</td></tr>
 <tr><td><code>can_open_menu()</code></td><td>Check whether the player can open the pause menu with Start.</td></tr>
 <tr><td><code>cancel_navigation()</code></td><td>Discard a pending tap and stop navigation on focus loss or resize.</td></tr>
@@ -3290,7 +3313,7 @@ custom runner or adopting a new export target.</p>
 <li><strong>Audience</strong>: game authors, engine contributors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.9.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Build the shared mobile runtime and export a zero-Rust game as an Android
@@ -3356,18 +3379,26 @@ the controls or activity layout. Keep the C ABI header, <code>game.dzpk</code>, 
 version 1 unchanged so platform changes remain independent of game logic.</p>
 <p>See <a href="#mobile-architecture">Mobile Architecture</a> for the
 threading and ownership contract.</p>
-<h2 id="landscape-touch-controls"><a class="header" href="#landscape-touch-controls">Landscape touch controls</a></h2>
-<p>The exported shell supports both landscape orientations and preserves the game’s aspect ratio.
-The direction pad sits at the lower left, A/B at the lower right, and Start/Select at the upper
-right. All controls respect the window’s safe area.
-Open the upper-left gear to adjust size, inward/vertical position, opacity, side swapping,
-a floating pad, and haptics. Settings persist on the device without changing game saves;
-gameplay pauses while the editor is open.</p>
-<p>Slide within the direction pad to turn without lifting. Hold movement and A/B together.
-System interruptions, window changes, and canceled gestures release input.
-Re-export updates generated shell sources; preserve custom host changes before replacing them.
-See <a href="../crates/dotzuki-mobile/controls/README.html">Shared Touch Controls</a> for the implementation
-and iOS integration contract.</p>
+<h2 id="5-check-touch-controls"><a class="header" href="#5-check-touch-controls">5. Check touch controls</a></h2>
+<ol>
+<li>Rotate between portrait and landscape. Check that the game keeps its aspect
+ratio and that controls stay inside the safe area. On the map, slide on
+the direction pad while holding A or B.</li>
+<li>Open a dialogue and tap the text to advance. Open a menu and tap a row.
+The native panel in <code>CommandPanel.kt</code> displays these actions below or
+beside the game image.</li>
+<li>If Android reports a <a href="#foldable-displays">crease</a>
+with room on both sides, check that the scene and controls occupy separate
+panes. In <a href="#foldable-displays">tabletop posture</a>,
+use the lower pane. Drag a button press across the crease and check that
+the button releases.</li>
+<li>On the map, tap the gear to open <strong>Touch controls</strong>. Try <strong>Swap sides</strong>
+and <strong>Floating direction pad</strong>, then tap <strong>Done</strong>. Gameplay pauses during
+editing. The device stores settings separately from game saves.</li>
+</ol>
+<p>Re-exporting replaces generated shell sources. Preserve any custom host changes first.
+See <a href="../crates/dotzuki-mobile/controls/README.html">Shared Touch Controls</a>
+for the controller implementation and test commands.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="export-a-game-for-harmonyos"><a class="header" href="#export-a-game-for-harmonyos">Export a Game for HarmonyOS</a></h1>
 <blockquote>
@@ -3375,7 +3406,7 @@ and iOS integration contract.</p>
 <li><strong>Audience</strong>: game authors, engine contributors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.9.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Build the common mobile runtime and export a zero-Rust game as a DevEco
@@ -3423,6 +3454,15 @@ library is outside the workspace target directory.</p>
 <h2 id="3-build-and-run-in-deveco-studio"><a class="header" href="#3-build-and-run-in-deveco-studio">3. Build and run in DevEco Studio</a></h2>
 <p>Open <code>dist/harmony</code> as a project. Configure an application signing profile,
 select the <code>entry</code> module, and run it on an arm64 phone or tablet.</p>
+<p>To check the build before configuring signing, open a terminal in
+<code>dist/harmony</code> with the DevEco command-line tools on your <code>PATH</code>. Run</p>
+<pre><code class="language-bash">ohpm install --all
+hvigorw --mode module -p module=entry@default -p product=default \
+  -p buildMode=release assembleHap --no-daemon
+</code></pre>
+<p>Without a signing profile, the output is
+<code>entry/build/default/outputs/default/entry-default-unsigned.hap</code>.
+Sign the app in DevEco Studio before installing it on a device.</p>
 <p>The generated shell performs these operations:</p>
 <ul>
 <li>loads <code>game.dzpk</code> with <code>ResourceManager</code>;</li>
@@ -3441,16 +3481,26 @@ Keep <code>dotzuki_runner_mobile.h</code>, <code>game.dzpk</code>, and ABI versi
 shell update does not fork game logic.</p>
 <p>See <a href="#mobile-architecture">Mobile Architecture</a> for the
 threading and ownership contract.</p>
-<h2 id="landscape-touch-controls-1"><a class="header" href="#landscape-touch-controls-1">Landscape touch controls</a></h2>
-<p>The exported shell supports both landscape orientations and preserves the game’s aspect ratio.
-The direction pad sits at the lower left, A/B at the lower right, and Start/Select at the upper
-right. All controls respect the window’s safe area.
-Open the upper-left gear to adjust size, inward/vertical position, opacity, side swapping,
-a floating pad, and haptics. Settings persist on the device without changing game saves;
-gameplay pauses while the editor is open.</p>
-<p>Slide within the direction pad to turn without lifting. Hold movement and A/B together.
-System interruptions, window changes, and canceled gestures release input.
-Re-export updates generated shell sources; preserve custom host changes before replacing them.
+<h2 id="5-check-touch-controls-on-a-device"><a class="header" href="#5-check-touch-controls-on-a-device">5. Check touch controls on a device</a></h2>
+<ol>
+<li>Rotate the device and resize the window. The game keeps its aspect ratio.
+Tap dialogue to advance and tap a menu row to select it. Check that the
+controls avoid cutouts, system bars, and the navigation indicator.</li>
+<li>On a foldable, open the game in <a href="#foldable-displays">tabletop posture</a>.
+When the system reports a horizontal <a href="#foldable-displays">crease</a>
+with space on both sides, the upper pane shows the
+game and the lower pane holds the controls. Tap the gap and drag a pressed
+button into it. Neither gesture should select an item.</li>
+<li>Check a vertical crease and, if available, two active creases. With three
+usable panes, the middle pane shows the game and the outer panes can show
+details and actions. Unfold the device while holding a direction and
+confirm that movement stops.</li>
+<li>On the map, tap the gear to open <strong>Touch controls</strong>. Try <strong>Size</strong>,
+<strong>Opacity</strong>, <strong>Move inward</strong>, <strong>Vertical offset</strong>, <strong>Swap sides</strong>,
+<strong>Floating direction pad</strong>, and <strong>Touch feedback</strong>. Gameplay pauses while
+settings are open. Tap <strong>Done</strong> and try moving while holding A or B.</li>
+</ol>
+<p>Re-exporting replaces generated shell sources. Preserve any custom host changes first.
 See <a href="../crates/dotzuki-mobile/controls/README.html">Shared Touch Controls</a> for the implementation
 and iOS integration contract.</p>
 <div style="break-before: page; page-break-before: always;"></div>
@@ -3488,9 +3538,14 @@ Silicon instead, add and build <code>aarch64-apple-ios-sim</code>.</p>
 <p>The command writes <code>&lt;project&gt;/dist/ios/</code> containing:</p>
 <ul>
 <li><code>project.yml</code> — XcodeGen project specification.</li>
-<li><code>Sources/DotzukiApp.swift</code> — SwiftUI + <code>MTKView</code> Metal renderer,
-<code>AVAudioEngine</code> PCM streaming, touch controls, and <code>UserDefaults</code> save
-persistence.</li>
+<li><code>Sources/DotzukiApp.swift</code> — SwiftUI app, <code>MTKView</code> renderer,
+<code>AVAudioEngine</code> PCM streaming, and <code>UserDefaults</code> save persistence.</li>
+<li><code>Sources/PlayerLayout.swift</code> — touch controls, dialogue, and menu actions.</li>
+<li><code>Sources/PlayerRegions.swift</code> — placement of the game and controls around
+safe-area insets, camera cutouts, and active
+<a href="#foldable-displays">creases</a>.</li>
+<li><code>Sources/Screen.metal</code> — vertex and fragment shaders for displaying the
+game texture with nearest-neighbor sampling.</li>
 <li><code>Sources/DotzukiBridge.h</code> and <code>Include/dotzuki_runner_mobile.h</code> — C ABI
 bridge to <code>dotzuki-runner-mobile</code>.</li>
 <li><code>Sources/Info.plist</code> — iOS app bundle metadata.</li>
@@ -8490,7 +8545,7 @@ dispatch, so <code>--screenshot</code> output reflects real rendered state.</li>
 <li><strong>Audience</strong>: all readers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Canonical definitions of dotzuki terms. Link to an entry here the first time
@@ -8776,6 +8831,15 @@ root); kept in English in Chinese text.</li>
 embedded PNG bytes on wasm/mobile targets, where no filesystem exists. See
 <a href="#resource-manager-reference">the resource manager</a>.</li>
 </ul>
+<h2 id="foldable-displays"><a class="header" href="#foldable-displays">Foldable displays</a></h2>
+<ul>
+<li><strong>crease</strong>（折痕）— the line or strip where a display bends. The player
+uses the position and bounds reported by the platform to keep controls
+away from an active crease.</li>
+<li><strong>tabletop posture</strong>（悬停态）— a partially folded device with a horizontal
+crease. When both panes have room, the upper pane shows the game and the
+lower pane holds the controls.</li>
+</ul>
 <h2 id="scenes--ui"><a class="header" href="#scenes--ui">Scenes &amp; UI</a></h2>
 <ul>
 <li><strong>scene</strong>（场景）— a <code>.scene</code> file: a <code>game_scene</code> document with
@@ -9044,8 +9108,13 @@ The contract contains these groups:</p>
 </table>
 </div>
 <p>Pointer input uses <code>dotzuki_mobile_pointer_click</code> to accept framebuffer pixel coordinates.
-The zero-Rust runner uses the same <a href="#test-the-phone-controls">phone layout</a>
-to draw menu rows and to resolve taps. It applies the selected action on the next tick.
+The <a href="#test-the-phone-controls">phone controls</a> can live in the
+framebuffer or in a separate panel. Calling <code>dotzuki_mobile_copy_panel</code> with revision zero
+selects a host-rendered panel for the zero-Rust runner. It returns the UTF-8 byte count for
+a JSON snapshot. Subsequent calls pass the displayed revision and return zero when unchanged.
+The shell sends <code>dotzuki_mobile_panel_action</code> the displayed revision and a row index or
+command. The runner rejects stale revisions and processes one action on the next tick.
+Only map taps use framebuffer coordinates in this mode.
 <code>dotzuki_mobile_cancel_pointer_input</code> discards pending taps and cancels
 <a href="#maps-2">navigation</a>.
 The shell serializes pointer calls with ticks. Shells filter letterboxing, virtual controls,
@@ -9120,19 +9189,31 @@ Its output directory must be empty. The game’s build wrapper supplies a librar
 initialization bytes, title, and bundle name; it does not copy platform sources
 into the game’s repository.</p>
 <h2 id="shared-touch-controls"><a class="header" href="#shared-touch-controls">Shared touch controls</a></h2>
-<p>The native shells keep the framebuffer aspect ratio and place controls above the full window.
-A shared C++ controller owns layout, finger ownership, four-direction selection, dead zones,
-and cancellation. Android uses a transparent View above SurfaceView; HarmonyOS uses Canvas
-above XComponent. Both default to sensor-driven landscape and expose a native controls editor.
+<p>The current native templates require a matching static library with the panel calls and
+<code>dotzuki_mobile_touch_layout</code>. The layout function accepts a safe window rectangle,
+three flags (left-handed mode, HarmonyOS, and virtual controls), and up to two active
+<a href="#foldable-displays">creases</a> in logical units.
+It returns rectangles for the game, controls, and an optional description. Each rectangle
+contains the left edge, top edge, width, and height in that order. The shell fits the
+framebuffer into the game rectangle and maps pointer input through the same transform.</p>
+<p>Android uses Jetpack WindowManager. HarmonyOS converts display coordinates to window
+coordinates, then converts pixels to vp. In <a href="#foldable-displays">tabletop posture</a>,
+the HarmonyOS player reserves at least 16 vp above the center of the crease and
+40 vp below it. The reserved area always covers the reported crease bounds.
+The iOS template uses SwiftUI safe areas and queries active divisions and occlusions on
+supported SDKs. The Web player reads CSS safe-area insets and viewport segments. Without
+reported creases the player lays out one continuous window. Rotating or folding the device
+keeps the same game instance.</p>
+<p>Android and HarmonyOS use a shared C++ controller in the controls rectangle. Leaving that
+rectangle cancels the finger until a new press. Both platforms support portrait and landscape
+and provide a native controls editor.
 The shell pauses gameplay during editing and releases touch and game input on focus loss.</p>
 <p>The <a href="../crates/dotzuki-mobile/controls/README.html">DotzukiTouch package</a> provides the same
 controller as a UIKit overlay for iOS hosts. It does not replace the existing iOS game shell.
 Hosts forward the input callback and the settings-pause callback to their own runtime.
 The package contains the integration contract and shared-controller test command.</p>
-<p>Settings belong to the device shell, not the game save. The ABI remains version 1;
-A/B/Select/Start and four directions retain their existing bit positions. Contextual button
-hiding and physical-controller handoff remain host decisions because the generic ABI does
-not expose a game’s UI state.</p>
+<p>The shell stores control settings separately from game saves. ABI version 1 keeps the
+same eight input bits. Custom games can omit panel data and keep their own UI.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="the-effect-stack-battle-engine"><a class="header" href="#the-effect-stack-battle-engine">The effect-stack battle engine</a></h1>
 <p>This page explains the design of <code>dotzuki_engine::battle::stack</code> — the
@@ -9905,8 +9986,11 @@ version history (doc-standard §10).</li>
 <h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
 <ul>
 <li><a href="#test-the-phone-controls">Phone controls</a> let players tap nearby
-NPCs, dialogue, story choices, pause menus, shops, and battle commands. Centered lists
-support paging and touch targets at least 32 framebuffer pixels tall.</li>
+NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
+players place commands outside the game image and avoid reported
+<a href="#foldable-displays">creases</a> and unsafe edges.
+Rebuild native libraries with the matching templates. The new ABI v1 symbols are
+<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and <code>dotzuki_mobile_touch_layout</code>.</li>
 </ul>
 <h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
 <p>Custom builds of <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code> that disable default features
@@ -17141,7 +17225,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -17169,23 +17253,38 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 <p>这两条命令都以无头模式运行，无需打开窗口或音频设备。第二条将最后一帧写入 PNG。
 加上 <code>--save</code> 可以测试游戏到达可存档状态时的写入行为。</p>
 <h2 id="测试手机触控"><a class="header" href="#测试手机触控">测试手机触控</a></h2>
-<p>Android、鸿蒙、微信小游戏、小红书小工具和手机浏览器的 Web 导出共用触控布局。
-使用配套运行时重新导出即可，原有场景和存档可以继续使用。</p>
+<p>使用配套运行时重新导出游戏。触屏设备的 Web 播放器和 Android、鸿蒙、iOS 模板
+把操作区放在游戏画面的侧边或下方。微信小游戏和小红书小工具保留帧内界面。
+原有场景和存档可以继续使用。</p>
 <ol>
 <li>点<a href="#点击移动">地图格子</a>行走。站到 NPC 的上下左右相邻格，
 点 NPC 所在格即可转身交谈。</li>
-<li>点底部对话框翻一页。出现选项后，直接点对应行确认。点问题文本或背后的地图会保留选项。</li>
-<li>点 <strong>Start</strong>（Web 播放器中点<strong>菜单</strong>），进入<strong>队伍</strong>，点<strong>装备</strong>查看队员的装备。
-点两次<strong>返回</strong>回到主菜单。打开<strong>背包</strong>，长列表可用<strong>上一页</strong>和<strong>下一页</strong>翻页，
-翻页不会执行选项。</li>
+<li>点对话框翻一页。出现选项后，直接点对应行确认。点问题文本或背后的地图会保留选项。</li>
+<li>点 <strong>Start</strong> 或<strong>菜单</strong>，进入<strong>队伍</strong>，点<strong>装备</strong>查看队员的装备。
+点两次<strong>返回</strong>回到主菜单。打开<strong>背包</strong>，滚动查看长列表。帧内列表提供<strong>上一页</strong>和<strong>下一页</strong>。</li>
 <li>点商店物品买卖一件，再点结果提示回到列表。战斗中可直接点指令或技能，
 再逐次点战斗文字框继续。</li>
 <li>点<strong>存档</strong>。由播放器管理存档时，菜单会显示相关说明。
 使用本地存档文件的运行器会列出存档槽，并提供<strong>切换到读档</strong>按钮。</li>
 </ol>
-<p>可对照教程游戏 Web 导出的<a href="assets/mobile-touch/web-choices.png">剧情选项</a>和
-<a href="assets/mobile-touch/web-battle.png">战斗指令</a>检查布局。
-请检查各语言的长文本。每个选项换行后最多显示八行，超出部分用省略号标记。</p>
+<p>打开选项或背包后旋转设备，检查选中行是否保持不变。
+在<a href="#foldable-displays">悬停态</a>下，用下方操作区移动和交谈。
+从按键滑过横向<a href="#foldable-displays">折痕</a>后再滑回，抬手检查按键是否已释放。
+有竖向折痕时，检查画面和操作区是否分处两侧。浏览器未提供视口分段时，播放器使用整个窗口安全区。</p>
+<p>请检查各语言的长文本。帧内<a href="assets/mobile-touch/web-choices.png">剧情选项</a>和
+<a href="assets/mobile-touch/web-battle.png">战斗指令</a>每项最多显示八行，超出部分用省略号标记。
+独立面板可滚动查看全文。</p>
+<h3 id="没有折叠真机时回放布局"><a class="header" href="#没有折叠真机时回放布局">没有折叠真机时回放布局</a></h3>
+<p>在引擎源码的 <code>workspace/</code> 目录下，安装 Rust 工具链后即可按平台选择测试。
+鸿蒙测试需要 Linux、带头文件的 Node.js 24 和 C++17 编译器。
+iOS 测试可在 macOS 或 Linux 上运行，需要带 Foundation 的 Swift 工具链。</p>
+<pre><code class="language-bash">bash scripts/test-foldables.sh harmony
+bash scripts/test-foldables.sh ios
+</code></pre>
+<p>鸿蒙测试把模拟的显示和触控事件传给 ArkTS 事件处理器和 C++ 桥接层。
+Swift 测试向 iOS 布局代码传入左右不对称的安全区、摄像头遮挡和折痕。
+两者都调用原生 Rust 运行时，检查布局或输入处理。系统事件的投递和渲染效果
+仍需在模拟器或设备上验证。</p>
 <h2 id="导出网页版"><a class="header" href="#导出网页版">导出网页版</a></h2>
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web
@@ -17232,6 +17331,10 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 <tbody>
 <tr><td><code>map_id()</code></td><td>读取当前地图 ID。纯对白项目返回 <code>undefined</code>。</td></tr>
 <tr><td><code>set_touch_ui(true)</code></td><td>在第一帧前启用手机布局。传入 <code>false</code> 可恢复桌面布局。</td></tr>
+<tr><td><code>enable_touch_panel()</code></td><td>把标准对话、选项、菜单、商店和战斗指令交给外壳面板显示。</td></tr>
+<tr><td><code>touch_panel(after)</code></td><td>读取带 <code>revision</code> 和 <code>panel</code> 的 JSON 快照。首次传入零，后续传入显示中的版本号，内容未变化时返回 <code>undefined</code>。</td></tr>
+<tr><td><code>panel_action(revision, action)</code></td><td>用从零开始的行号选取选项，或传入 −1 继续、−2 返回、−3 执行附加操作、−4 打开地图菜单。</td></tr>
+<tr><td><code>touch_layout(input)</code></td><td>用 <code>Float32Array</code> 传入<a href="#共享触控控制器">安全矩形、标志与折痕</a>，返回以 CSS 像素为单位的三个窗口矩形。</td></tr>
 <tr><td><code>tap(x, y)</code></td><td>以帧缓冲像素坐标传入一次轻触。运行器在下一帧处理已接受的界面操作。</td></tr>
 <tr><td><code>can_open_menu()</code></td><td>检查玩家能否用 Start 打开暂停菜单。</td></tr>
 <tr><td><code>cancel_navigation()</code></td><td>在失焦或窗口尺寸变化时丢弃待处理的轻触并停止导航。</td></tr>
@@ -17320,8 +17423,8 @@ dist/native/game --headless --frames 120 --screenshot native.png
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="导出-android-游戏"><a class="header" href="#导出-android-游戏">导出 Android 游戏</a></h1>
 <blockquote>
-<p>本文是 <code>export-android.md</code> 的中文翻译，同步至引擎版本 v0.9.0
-（源文档 commit efb964354f9b772479ed26a7811cfa432c7d0a87）。
+<p>本文是 <code>export-android.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit e9e0dcedf193327d8066fb7ee446dac34e94a284）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -17329,7 +17432,7 @@ dist/native/game --headless --frames 120 --screenshot native.png
 <li><strong>Audience</strong>: game authors, engine contributors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.9.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>构建共用移动运行时，并把零 Rust 游戏导出为面向 arm64 手机和平板的
@@ -17393,19 +17496,25 @@ arm64 运行时静态库。</p>
 Activity 布局。保持 C ABI header、<code>game.dzpk</code> 和 ABI 版本 1 不变，平台变更就能
 与游戏逻辑保持独立。</p>
 <p>线程和所有权契约见<a href="#移动端架构">移动端架构</a>。</p>
-<h2 id="横屏触控布局"><a class="header" href="#横屏触控布局">横屏触控布局</a></h2>
-<p>导出的外壳支持正反横屏，游戏画面保持比例。方向盘位于左下，A/B 位于右下，
-Start/Select 位于右上，所有控件避让窗口安全区。
-点击左上齿轮可调整大小、向内/垂直位置、不透明度、左右交换、浮动方向盘和触觉反馈。
-设置保存在设备上，不改变游戏存档；编辑时游戏暂停。</p>
-<p>方向盘支持不抬指换向，方向与 A/B 可同时按住。系统打断、窗口变化和取消事件会释放输入。
-重新导出会更新生成的外壳源文件；保留自行修改的宿主代码后再替换。
-实现与 iOS 接入见<a href="../crates/dotzuki-mobile/controls/README.zh-CN.html">共享触控控制器</a>。</p>
+<h2 id="5-检查触控"><a class="header" href="#5-检查触控">5. 检查触控</a></h2>
+<ol>
+<li>在竖屏和横屏之间切换，检查游戏画面是否保持比例，控件是否位于安全区内。
+在地图上按住 A 或 B，同时在方向盘上滑动。</li>
+<li>打开对话，点按文字继续。打开菜单，点按一行进行选择。
+<code>CommandPanel.kt</code> 中的原生面板在游戏画面下方或侧面显示这些操作。</li>
+<li>如果 Android 上报<a href="#foldable-displays">折痕</a>，且两侧空间充足，
+检查画面和控件是否分处两侧。在<a href="#foldable-displays">悬停态</a>下，
+使用下方操作区。按住按钮滑过折痕，检查按钮是否释放。</li>
+<li>在地图上点按齿轮，打开<strong>触控布局</strong>。试用<strong>左右交换</strong>和<strong>浮动方向盘</strong>，
+再点按<strong>完成</strong>。编辑期间游戏暂停。设备将设置与游戏存档分开保存。</li>
+</ol>
+<p>重新导出会替换生成的外壳源文件，请先保留自行修改的宿主代码。
+控制器实现和测试命令见<a href="../crates/dotzuki-mobile/controls/README.zh-CN.html">共享触控控制器</a>。</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="导出鸿蒙游戏"><a class="header" href="#导出鸿蒙游戏">导出鸿蒙游戏</a></h1>
 <blockquote>
-<p>本文是 <code>export-harmonyos.md</code> 的中文翻译，同步至引擎版本 v0.9.0
-（源文档 commit c70887ec6b8aeccf034c2508051efa80fd5d727f）。
+<p>本文是 <code>export-harmonyos.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit e9e0dcedf193327d8066fb7ee446dac34e94a284）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -17413,7 +17522,7 @@ Start/Select 位于右上，所有控件避让窗口安全区。
 <li><strong>Audience</strong>: game authors, engine contributors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.9.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>构建公共移动运行时，并把零 Rust 游戏导出为 DevEco Studio 鸿蒙工程。</p>
@@ -17457,6 +17566,14 @@ workspace target 目录中，请在启动编辑器 server 前设置
 <h2 id="3-在-deveco-studio-构建和运行"><a class="header" href="#3-在-deveco-studio-构建和运行">3. 在 DevEco Studio 构建和运行</a></h2>
 <p>把 <code>dist/harmony</code> 作为工程打开。配置应用签名，选择 <code>entry</code> module，然后在 arm64
 手机或平板上运行。</p>
+<p>配置签名前也可以检查构建。把 DevEco 命令行工具加入 <code>PATH</code>，在 <code>dist/harmony</code> 目录运行</p>
+<pre><code class="language-bash">ohpm install --all
+hvigorw --mode module -p module=entry@default -p product=default \
+  -p buildMode=release assembleHap --no-daemon
+</code></pre>
+<p>未配置签名时，构建产物为
+<code>entry/build/default/outputs/default/entry-default-unsigned.hap</code>。
+安装到设备前，先在 DevEco Studio 中为应用签名。</p>
 <p>生成的外壳执行以下操作：</p>
 <ul>
 <li>用 <code>ResourceManager</code> 加载 <code>game.dzpk</code>；</li>
@@ -17473,19 +17590,26 @@ workspace target 目录中，请在启动编辑器 server 前设置
 <code>dotzuki_runner_mobile.h</code>、<code>game.dzpk</code> 和 ABI 版本 1 不变，
 外壳升级就不会分叉游戏逻辑。</p>
 <p>线程与所有权契约见<a href="#移动端架构">移动端架构</a>。</p>
-<h2 id="横屏触控布局-1"><a class="header" href="#横屏触控布局-1">横屏触控布局</a></h2>
-<p>导出的外壳支持正反横屏，游戏画面保持比例。方向盘位于左下，A/B 位于右下，
-Start/Select 位于右上，所有控件避让窗口安全区。
-点击左上齿轮可调整大小、向内/垂直位置、不透明度、左右交换、浮动方向盘和触觉反馈。
-设置保存在设备上，不改变游戏存档；编辑时游戏暂停。</p>
-<p>方向盘支持不抬指换向，方向与 A/B 可同时按住。系统打断、窗口变化和取消事件会释放输入。
-重新导出会更新生成的外壳源文件；保留自行修改的宿主代码后再替换。
+<h2 id="5-在设备上检查触控"><a class="header" href="#5-在设备上检查触控">5. 在设备上检查触控</a></h2>
+<ol>
+<li>旋转设备并调整窗口大小，检查游戏画面是否保持比例。点按对话继续，点按菜单行选择。
+检查控件是否避开屏幕开孔、系统栏和底部导航条。</li>
+<li>在折叠屏上进入<a href="#foldable-displays">悬停态</a>。系统上报横向
+<a href="#foldable-displays">折痕</a>且上下空间足够时，上方显示游戏，下方放置控件。
+点按折痕附近的留白区，再从按住的按钮滑入留白区。两次操作都不应触发选择。</li>
+<li>检查竖向折痕。如果设备支持两条折痕，再检查两条折痕同时生效的状态。三个分区都可用时，
+中间显示游戏，两侧可分别显示详情和操作。按住方向键展开设备，确认角色停止移动。</li>
+<li>在地图上点按齿轮，打开<strong>触控布局</strong>。试用<strong>大小</strong>、<strong>不透明度</strong>、<strong>向内移动</strong>、
+<strong>垂直位置</strong>、<strong>左右交换</strong>、<strong>浮动方向盘</strong>和<strong>触觉反馈</strong>。设置打开时游戏暂停。
+点按<strong>完成</strong>后，尝试同时按住方向键和 A 或 B。</li>
+</ol>
+<p>重新导出会替换生成的外壳源文件，请先保留自行修改的宿主代码。
 实现与 iOS 接入见<a href="../crates/dotzuki-mobile/controls/README.zh-CN.html">共享触控控制器</a>。</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="导出-ios-游戏"><a class="header" href="#导出-ios-游戏">导出 iOS 游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/export-ios.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit a79b0f89803c1c08ba216f3e6c51057917cbdc25）。
+（源文档 commit e9e0dcedf193327d8066fb7ee446dac34e94a284）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -17519,8 +17643,12 @@ iOS 真机。如果要在 Apple Silicon 的 iOS 模拟器上运行，请添加�
 <p>命令会在 <code>&lt;project&gt;/dist/ios/</code> 生成：</p>
 <ul>
 <li><code>project.yml</code> — XcodeGen 工程描述。</li>
-<li><code>Sources/DotzukiApp.swift</code> — SwiftUI + <code>MTKView</code> Metal 渲染、<code>AVAudioEngine</code>
-PCM 音频流、触控按键及 <code>UserDefaults</code> 存档持久化。</li>
+<li><code>Sources/DotzukiApp.swift</code> — SwiftUI 应用、<code>MTKView</code> 渲染、<code>AVAudioEngine</code>
+PCM 音频流及 <code>UserDefaults</code> 存档持久化。</li>
+<li><code>Sources/PlayerLayout.swift</code> — 触控按键、对话和菜单操作。</li>
+<li><code>Sources/PlayerRegions.swift</code> — 根据安全区边距、摄像头遮挡和生效的
+<a href="#foldable-displays">折痕</a>安排游戏画面和控件。</li>
+<li><code>Sources/Screen.metal</code> — 用最近邻采样显示游戏纹理的顶点和片元着色器。</li>
 <li><code>Sources/DotzukiBridge.h</code> 与 <code>Include/dotzuki_runner_mobile.h</code> —
 <code>dotzuki-runner-mobile</code> C ABI 桥接头文件。</li>
 <li><code>Sources/Info.plist</code> — iOS 应用包元数据。</li>
@@ -22029,7 +22157,7 @@ provider；JS provider 只编译地图场景。</li>
 <h1 id="移动端架构"><a class="header" href="#移动端架构">移动端架构</a></h1>
 <blockquote>
 <p>本文是 <code>mobile-architecture.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -22083,13 +22211,16 @@ Rust 内部，平台能力则从独立的 Kotlin overlay 和回调进入。共�
 </table>
 </div>
 <p>指针输入通过 <code>dotzuki_mobile_pointer_click</code> 接收 framebuffer 像素坐标。
-零 Rust 运行器通过同一套<a href="#测试手机触控">手机布局</a>绘制菜单和判断触点，
-在下一次 tick 执行选中的操作。
+<a href="#测试手机触控">手机触控</a>支持帧内界面或独立面板。
+外壳首次调用 <code>dotzuki_mobile_copy_panel</code> 时传入版本号零，零 Rust 运行器随即启用外壳绘制的面板，
+返回 JSON 快照的 UTF-8 字节数。后续传入当前显示的版本号，内容未变化时返回零。
+外壳通过 <code>dotzuki_mobile_panel_action</code> 提交显示中的版本号与行号或命令。
+运行器拒绝过期版本，在下一次 tick 执行一个操作。此模式下只有地图点按使用帧缓冲坐标。
 <code>dotzuki_mobile_cancel_pointer_input</code> 丢弃待处理的轻触并取消<a href="#maps-2">导航</a>。
 外壳将指针调用与 tick 串行执行，并过滤黑边、虚拟按键、拖动与多指手势。
 使用指针的外壳要求 Rust 库导出这两个符号。
 <a href="#engine"><code>MobileGame</code></a> 实现默认忽略指针，<code>tick</code> 的 bitmask 处理按键。
-更新外壳及运行时库前，请阅读<a href="#未发布">未发布兼容性说明</a>。</p>
+更新外壳及运行时库前，请阅读<a href="#尚未发布">未发布兼容性说明</a>。</p>
 <p>Android 和 HarmonyOS 外壳调用 <code>dotzuki_mobile_copy_frame_update</code> 读取按行紧密排列的
 RGBA 矩形。该接口累计多个游戏帧的变化，返回零字节时外壳跳过显示，音频继续推进。
 创建或调整显示表面大小后，外壳请求完整矩形。使用此接口的外壳需链接导出该符号的运行库。
@@ -22141,10 +22272,19 @@ SDK linker。华为 NDK 样例定义了生成外壳所采用的 XComponent 和 O
 无需经过零 Rust 项目校验和打包。输出目录必须为空。游戏的构建脚本只提供库、
 初始化字节、名称和包标识，平台源代码仍在引擎仓库维护。</p>
 <h2 id="共享触控控制器"><a class="header" href="#共享触控控制器">共享触控控制器</a></h2>
-<p>原生外壳保持 framebuffer 比例，把控件叠加在完整窗口上。
-共享 C++ 控制器负责布局、触点归属、四向选择、死区与取消。
-Android 在 SurfaceView 上方放置透明 View；HarmonyOS 在 XComponent 上方放置 Canvas。
-两端默认支持随设备旋转切换横屏方向，并提供原生布局编辑器。
+<p>当前原生模板需要配套静态库，提供面板接口与 <code>dotzuki_mobile_touch_layout</code>。
+布局接口接收窗口安全矩形、左手模式、鸿蒙模式、虚拟按键三个标志以及最多两条生效的
+<a href="#foldable-displays">折痕</a>，
+所有尺寸均使用逻辑单位。接口返回游戏、操作区和可选说明区的矩形。
+每个矩形依次包含左边界、上边界、宽度和高度。外壳等比缩放游戏画面，用同一变换映射触点。</p>
+<p>Android 通过 Jetpack WindowManager 获取折痕。鸿蒙先把显示器坐标转换为窗口坐标，
+再把像素转换为 vp。在<a href="#foldable-displays">悬停态</a>下，鸿蒙播放器
+从折痕中心向上至少避让 16 vp、向下至少避让 40 vp，
+并覆盖系统报告的整条折痕。iOS 模板使用 SwiftUI 安全区，并在支持的 SDK 上查询
+生效的分隔区与遮挡区。Web 播放器读取 CSS 安全区和视口分段。
+系统未报告折痕时，播放器按连续窗口布局。旋转或折叠设备会保留游戏实例。</p>
+<p>Android 和鸿蒙在操作区内使用共享 C++ 控制器。手指滑出操作区后，该触点失效，必须重新落指。
+两端支持横竖屏并提供原生布局编辑器。
 编辑期间外壳暂停游戏，失焦时释放触点和游戏输入。</p>
 <p><a href="../crates/dotzuki-mobile/controls/README.zh-CN.html">DotzukiTouch package</a>
 为 iOS 宿主提供采用同一控制器的 UIKit 覆盖层，不替换现有 iOS 游戏外壳。
@@ -22152,7 +22292,7 @@ Android 在 SurfaceView 上方放置透明 View；HarmonyOS 在 XComponent 上�
 组件文档包含接入契约和共享控制器测试命令。</p>
 <p>布局设置属于设备外壳，不写入游戏存档。ABI 保持版本 1，
 A/B/Select/Start 和四方向仍使用原来的输入位。
-通用 ABI 不提供具体游戏的 UI 状态，因此按场景隐藏按钮、切换实体手柄仍由宿主决定。</p>
+自定义游戏可以省略面板数据，保留自己的界面。</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="效果栈战斗引擎"><a class="header" href="#效果栈战斗引擎">效果栈战斗引擎</a></h1>
 <blockquote>
@@ -23126,7 +23266,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
 <p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -23149,7 +23289,10 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
 <ul>
 <li><a href="#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
-剧情选项、暂停菜单、商店和战斗指令。列表居中显示并支持翻页，每行触控区域至少高 32 个帧缓冲像素。</li>
+剧情选项、暂停菜单、商店和战斗指令。Web 和原生播放器把指令放在游戏画面外，
+避开系统报告的<a href="#foldable-displays">折痕</a>与不安全边缘。更新模板时请重新构建配套的原生库。
+ABI v1 新增 <code>dotzuki_mobile_copy_panel</code>、<code>dotzuki_mobile_panel_action</code>
+和 <code>dotzuki_mobile_touch_layout</code>。</li>
 </ul>
 <h2 id="v0130-1"><a class="header" href="#v0130-1">v0.13.0</a></h2>
 <p>禁用默认特性的 <code>dotzuki-runner</code> 和 <code>dotzuki-runner-web</code> 自定义构建，

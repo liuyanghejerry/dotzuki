@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
+            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -202,8 +202,11 @@ version history (doc-standard §10).</li>
 <h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
 <ul>
 <li><a href="../how-to/publishing.html#test-the-phone-controls">Phone controls</a> let players tap nearby
-NPCs, dialogue, story choices, pause menus, shops, and battle commands. Centered lists
-support paging and touch targets at least 32 framebuffer pixels tall.</li>
+NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
+players place commands outside the game image and avoid reported
+<a href="../reference/glossary.html#foldable-displays">creases</a> and unsafe edges.
+Rebuild native libraries with the matching templates. The new ABI v1 symbols are
+<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and <code>dotzuki_mobile_touch_layout</code>.</li>
 </ul>
 <h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
 <p>Custom builds of <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code> that disable default features

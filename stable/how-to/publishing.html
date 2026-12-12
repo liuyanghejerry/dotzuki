@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
+            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -208,26 +208,45 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 <p>Both commands run without a window or audio device. The second writes the last frame to a PNG.
 Add <code>--save</code> to exercise save writing when the game reaches a stable point.</p>
 <h2 id="test-the-phone-controls"><a class="header" href="#test-the-phone-controls">Test the phone controls</a></h2>
-<p>Android, HarmonyOS, WeChat Mini Game, Xiaohongshu Mini Tool, and Web exports on phones
-share a touch layout.
-Re-export with a matching runtime. Existing projects keep their scenes and saves.</p>
+<p>Re-export the game with a matching runtime. The Web player on touch devices and the
+Android, HarmonyOS, and iOS templates place commands beside or below the game.
+WeChat Mini Game and Xiaohongshu Mini Tool keep their in-frame controls.
+Existing projects keep their scenes and saves.</p>
 <ol>
 <li>Tap a <a href="maps.html#click-to-move">map tile</a> to walk. Stand beside an NPC and tap the NPC’s
 tile to face them and start a conversation.</li>
-<li>Tap the bottom dialogue box to advance one page. When choices appear, tap a row to
+<li>Tap the dialogue box to advance one page. When choices appear, tap a row to
 confirm it. Tapping the question or the map behind the choices leaves them open.</li>
-<li>Open <strong>Start</strong> (<strong>Menu</strong> on the Web player). Tap <strong>Party</strong> and <strong>Equipment</strong> to inspect
-a member’s gear. Tap <strong>Back</strong> twice to return to the main menu. Open <strong>Bag</strong> and use
-<strong>Prev</strong> and <strong>Next</strong> to page through long lists without activating a row.</li>
+<li>Tap <strong>Start</strong> or <strong>Menu</strong>. Tap <strong>Party</strong> and <strong>Equipment</strong> to inspect
+a member’s gear. Tap <strong>Back</strong> twice to return to the main menu. Open <strong>Bag</strong> and scroll
+through long lists. In-frame lists have <strong>Prev</strong> and <strong>Next</strong> buttons.</li>
 <li>Tap a shop item to buy or sell one. Tap the result message to return to the list.
 In battle, tap a command or skill, then tap each narration box to continue.</li>
 <li>Tap <strong>Save</strong>. When the player manages persistence, the menu explains where saves are
 handled. Runners using local files offer a slot picker and a <strong>Switch to Load</strong> button.</li>
 </ol>
-<p>Compare the <a href="../assets/mobile-touch/web-choices.png">story choices</a> and
-<a href="../assets/mobile-touch/web-battle.png">battle commands</a> in the tutorial game’s Web export.
-Check long labels in each language. A single option shows up to eight wrapped lines.
-An ellipsis marks any text beyond that limit.</p>
+<p>Rotate the device while a choice or the bag is open. Check that the selected row stays
+the same. In <a href="../reference/glossary.html#foldable-displays">tabletop posture</a>,
+use the lower controls to move and talk. Drag from a button across the horizontal
+<a href="../reference/glossary.html#foldable-displays">crease</a> and back. Lift your finger
+and check that the button stays released. With a vertical crease, check that the
+scene and controls appear on opposite sides. A browser without viewport segments
+uses the whole safe window.</p>
+<p>Check long labels in each language. The <a href="../assets/mobile-touch/web-choices.png">in-frame choices</a>
+and <a href="../assets/mobile-touch/web-battle.png">battle commands</a> wrap up to eight lines per
+option, then show an ellipsis. A separate panel scrolls to show the full text.</p>
+<h3 id="replay-foldable-layouts-without-a-device"><a class="header" href="#replay-foldable-layouts-without-a-device">Replay foldable layouts without a device</a></h3>
+<p>From <code>workspace/</code> in an engine checkout, run either check with the Rust toolchain.
+The HarmonyOS check needs Linux, Node.js 24 with headers, and a C++17 compiler.
+The iOS check needs Swift with Foundation on macOS or Linux.</p>
+<pre><code class="language-bash">bash scripts/test-foldables.sh harmony
+bash scripts/test-foldables.sh ios
+</code></pre>
+<p>The HarmonyOS replay sends simulated display and touch events through the ArkTS
+handlers and the C++ bridge. The Swift replay supplies asymmetric insets, camera
+cutouts, and creases to the iOS layout code. Both call the native Rust runtime.
+They check geometry and input handling. Use a simulator or device to check
+system event delivery and rendering.</p>
 <h2 id="export-for-the-web"><a class="header" href="#export-for-the-web">Export for the web</a></h2>
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web
@@ -277,6 +296,10 @@ the pack size. See the <a href="../reference/cli.html">CLI reference</a> for the
 <tbody>
 <tr><td><code>map_id()</code></td><td>Read the current map ID. A dialogue-only project returns <code>undefined</code>.</td></tr>
 <tr><td><code>set_touch_ui(true)</code></td><td>Enable the phone layout before the first frame. Pass <code>false</code> to restore the desktop layout.</td></tr>
+<tr><td><code>enable_touch_panel()</code></td><td>Move standard dialogue, choices, menus, shops, and battle commands to a host panel.</td></tr>
+<tr><td><code>touch_panel(after)</code></td><td>Read a JSON snapshot with <code>revision</code> and <code>panel</code>. Start at zero. Pass the displayed revision to receive <code>undefined</code> until the next change.</td></tr>
+<tr><td><code>panel_action(revision, action)</code></td><td>Select a zero-based row or send −1 to continue, −2 to go back, −3 for the extra action, or −4 for the map menu.</td></tr>
+<tr><td><code>touch_layout(input)</code></td><td>Pass the <a href="../explanation/mobile-architecture.html#shared-touch-controls">safe rectangle, flags, and creases</a> as a <code>Float32Array</code>. Receive three window rectangles in CSS pixels.</td></tr>
 <tr><td><code>tap(x, y)</code></td><td>Send a single tap in framebuffer pixels. The next update processes an accepted UI action.</td></tr>
 <tr><td><code>can_open_menu()</code></td><td>Check whether the player can open the pause menu with Start.</td></tr>
 <tr><td><code>cancel_navigation()</code></td><td>Discard a pending tap and stop navigation on focus loss or resize.</td></tr>

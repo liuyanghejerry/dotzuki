@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
+            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -214,9 +214,14 @@ Silicon instead, add and build <code>aarch64-apple-ios-sim</code>.</p>
 <p>The command writes <code>&lt;project&gt;/dist/ios/</code> containing:</p>
 <ul>
 <li><code>project.yml</code> — XcodeGen project specification.</li>
-<li><code>Sources/DotzukiApp.swift</code> — SwiftUI + <code>MTKView</code> Metal renderer,
-<code>AVAudioEngine</code> PCM streaming, touch controls, and <code>UserDefaults</code> save
-persistence.</li>
+<li><code>Sources/DotzukiApp.swift</code> — SwiftUI app, <code>MTKView</code> renderer,
+<code>AVAudioEngine</code> PCM streaming, and <code>UserDefaults</code> save persistence.</li>
+<li><code>Sources/PlayerLayout.swift</code> — touch controls, dialogue, and menu actions.</li>
+<li><code>Sources/PlayerRegions.swift</code> — placement of the game and controls around
+safe-area insets, camera cutouts, and active
+<a href="../reference/glossary.html#foldable-displays">creases</a>.</li>
+<li><code>Sources/Screen.metal</code> — vertex and fragment shaders for displaying the
+game texture with nearest-neighbor sampling.</li>
 <li><code>Sources/DotzukiBridge.h</code> and <code>Include/dotzuki_runner_mobile.h</code> — C ABI
 bridge to <code>dotzuki-runner-mobile</code>.</li>
 <li><code>Sources/Info.plist</code> — iOS app bundle metadata.</li>

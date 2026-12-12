@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
+            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: game authors, engine contributors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.9.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Build the common mobile runtime and export a zero-Rust game as a DevEco
@@ -234,6 +234,15 @@ library is outside the workspace target directory.</p>
 <h2 id="3-build-and-run-in-deveco-studio"><a class="header" href="#3-build-and-run-in-deveco-studio">3. Build and run in DevEco Studio</a></h2>
 <p>Open <code>dist/harmony</code> as a project. Configure an application signing profile,
 select the <code>entry</code> module, and run it on an arm64 phone or tablet.</p>
+<p>To check the build before configuring signing, open a terminal in
+<code>dist/harmony</code> with the DevEco command-line tools on your <code>PATH</code>. Run</p>
+<pre><code class="language-bash">ohpm install --all
+hvigorw --mode module -p module=entry@default -p product=default \
+  -p buildMode=release assembleHap --no-daemon
+</code></pre>
+<p>Without a signing profile, the output is
+<code>entry/build/default/outputs/default/entry-default-unsigned.hap</code>.
+Sign the app in DevEco Studio before installing it on a device.</p>
 <p>The generated shell performs these operations:</p>
 <ul>
 <li>loads <code>game.dzpk</code> with <code>ResourceManager</code>;</li>
@@ -252,16 +261,26 @@ Keep <code>dotzuki_runner_mobile.h</code>, <code>game.dzpk</code>, and ABI versi
 shell update does not fork game logic.</p>
 <p>See <a href="../explanation/mobile-architecture.html">Mobile Architecture</a> for the
 threading and ownership contract.</p>
-<h2 id="landscape-touch-controls"><a class="header" href="#landscape-touch-controls">Landscape touch controls</a></h2>
-<p>The exported shell supports both landscape orientations and preserves the game’s aspect ratio.
-The direction pad sits at the lower left, A/B at the lower right, and Start/Select at the upper
-right. All controls respect the window’s safe area.
-Open the upper-left gear to adjust size, inward/vertical position, opacity, side swapping,
-a floating pad, and haptics. Settings persist on the device without changing game saves;
-gameplay pauses while the editor is open.</p>
-<p>Slide within the direction pad to turn without lifting. Hold movement and A/B together.
-System interruptions, window changes, and canceled gestures release input.
-Re-export updates generated shell sources; preserve custom host changes before replacing them.
+<h2 id="5-check-touch-controls-on-a-device"><a class="header" href="#5-check-touch-controls-on-a-device">5. Check touch controls on a device</a></h2>
+<ol>
+<li>Rotate the device and resize the window. The game keeps its aspect ratio.
+Tap dialogue to advance and tap a menu row to select it. Check that the
+controls avoid cutouts, system bars, and the navigation indicator.</li>
+<li>On a foldable, open the game in <a href="../reference/glossary.html#foldable-displays">tabletop posture</a>.
+When the system reports a horizontal <a href="../reference/glossary.html#foldable-displays">crease</a>
+with space on both sides, the upper pane shows the
+game and the lower pane holds the controls. Tap the gap and drag a pressed
+button into it. Neither gesture should select an item.</li>
+<li>Check a vertical crease and, if available, two active creases. With three
+usable panes, the middle pane shows the game and the outer panes can show
+details and actions. Unfold the device while holding a direction and
+confirm that movement stops.</li>
+<li>On the map, tap the gear to open <strong>Touch controls</strong>. Try <strong>Size</strong>,
+<strong>Opacity</strong>, <strong>Move inward</strong>, <strong>Vertical offset</strong>, <strong>Swap sides</strong>,
+<strong>Floating direction pad</strong>, and <strong>Touch feedback</strong>. Gameplay pauses while
+settings are open. Tap <strong>Done</strong> and try moving while holding A or B.</li>
+</ol>
+<p>Re-exporting replaces generated shell sources. Preserve any custom host changes first.
 See <a href="../../crates/dotzuki-mobile/controls/README.html">Shared Touch Controls</a> for the implementation
 and iOS integration contract.</p>
 

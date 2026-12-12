@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
+            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="导出-android-游戏"><a class="header" href="#导出-android-游戏">导出 Android 游戏</a></h1>
 <blockquote>
-<p>本文是 <code>export-android.md</code> 的中文翻译，同步至引擎版本 v0.9.0
-（源文档 commit efb964354f9b772479ed26a7811cfa432c7d0a87）。
+<p>本文是 <code>export-android.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit e9e0dcedf193327d8066fb7ee446dac34e94a284）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -191,7 +191,7 @@
 <li><strong>Audience</strong>: game authors, engine contributors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.9.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>构建共用移动运行时，并把零 Rust 游戏导出为面向 arm64 手机和平板的
@@ -255,14 +255,20 @@ arm64 运行时静态库。</p>
 Activity 布局。保持 C ABI header、<code>game.dzpk</code> 和 ABI 版本 1 不变，平台变更就能
 与游戏逻辑保持独立。</p>
 <p>线程和所有权契约见<a href="../explanation/mobile-architecture.zh-CN.html">移动端架构</a>。</p>
-<h2 id="横屏触控布局"><a class="header" href="#横屏触控布局">横屏触控布局</a></h2>
-<p>导出的外壳支持正反横屏，游戏画面保持比例。方向盘位于左下，A/B 位于右下，
-Start/Select 位于右上，所有控件避让窗口安全区。
-点击左上齿轮可调整大小、向内/垂直位置、不透明度、左右交换、浮动方向盘和触觉反馈。
-设置保存在设备上，不改变游戏存档；编辑时游戏暂停。</p>
-<p>方向盘支持不抬指换向，方向与 A/B 可同时按住。系统打断、窗口变化和取消事件会释放输入。
-重新导出会更新生成的外壳源文件；保留自行修改的宿主代码后再替换。
-实现与 iOS 接入见<a href="../../crates/dotzuki-mobile/controls/README.zh-CN.html">共享触控控制器</a>。</p>
+<h2 id="5-检查触控"><a class="header" href="#5-检查触控">5. 检查触控</a></h2>
+<ol>
+<li>在竖屏和横屏之间切换，检查游戏画面是否保持比例，控件是否位于安全区内。
+在地图上按住 A 或 B，同时在方向盘上滑动。</li>
+<li>打开对话，点按文字继续。打开菜单，点按一行进行选择。
+<code>CommandPanel.kt</code> 中的原生面板在游戏画面下方或侧面显示这些操作。</li>
+<li>如果 Android 上报<a href="../reference/glossary.html#foldable-displays">折痕</a>，且两侧空间充足，
+检查画面和控件是否分处两侧。在<a href="../reference/glossary.html#foldable-displays">悬停态</a>下，
+使用下方操作区。按住按钮滑过折痕，检查按钮是否释放。</li>
+<li>在地图上点按齿轮，打开<strong>触控布局</strong>。试用<strong>左右交换</strong>和<strong>浮动方向盘</strong>，
+再点按<strong>完成</strong>。编辑期间游戏暂停。设备将设置与游戏存档分开保存。</li>
+</ol>
+<p>重新导出会替换生成的外壳源文件，请先保留自行修改的宿主代码。
+控制器实现和测试命令见<a href="../../crates/dotzuki-mobile/controls/README.zh-CN.html">共享触控控制器</a>。</p>
 
                     </main>
 
