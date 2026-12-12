@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 // Synthetic window coordinates, in points. No device-specific dimensions.
 @main

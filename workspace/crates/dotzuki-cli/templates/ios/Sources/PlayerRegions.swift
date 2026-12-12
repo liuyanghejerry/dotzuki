@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 // Input rectangles are in window-local points. Keep this calculation usable
 // without SwiftUI so the same geometry can be replayed against the Rust ABI.
