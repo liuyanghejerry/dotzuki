@@ -260,6 +260,52 @@ fn hermit_choice_sets_flag_for_selected_branch() {
     assert!(game.flag("TOOK_TORCH"), "accepting sets TOOK_TORCH");
 }
 
+#[test]
+fn touch_dialogue_choices_and_adjacent_talk_respect_the_visible_screen() {
+    let (_tmp, mut game) = boot("touch-story");
+    let mut frames = frames::Frames::new();
+    assert!(!game.tap(160., 216.), "desktop clicks stay map-only");
+    game.set_touch_ui(true);
+    frames.check(&mut game);
+    for (x, y) in [(0., 191.99), (320., 212.), (1., 240.), (f32::NAN, 216.)] {
+        assert!(!game.tap(x, y));
+    }
+    assert!(game.tap(0., 192.));
+    frame(&mut game, 0);
+    assert!(game.tap(136., 120.)); // warp
+    idle(&mut game, 10);
+    assert!(!game.tap(160., 216.), "warp owns input");
+    idle(&mut game, 25);
+    assert_eq!(game.current_map_id(), Some("Cave"));
+    assert!(game.tap(319.99, 239.99));
+    frame(&mut game, 0);
+    game.debug_place(2, 3, Direction::Down);
+    assert_eq!(game.npc_at_pixel(160., 112.), Some((2, 2)));
+    assert!(game.tap(160., 112.));
+    frame(&mut game, 0);
+    assert!(game.dialogue_text().unwrap().contains("torch"));
+    frames.check(&mut game);
+    assert!(game.tap(160., 215.));
+    assert!(!game.tap(160., 215.), "one action per tick");
+    frame(&mut game, 0);
+    assert!(frames.check(&mut game).present);
+    assert!(!game.tap(160., 215.), "the prompt is not a choice");
+    assert!(!game.tap(32., 132.));
+    assert!(game.tap(160., 168.));
+    game.cancel_pointer_input();
+    frame(&mut game, 0);
+    assert!(!frames.check(&mut game).present);
+    assert_eq!(game.choice_menu().unwrap().1, 0);
+    assert!(game.tap(160., 168.)); // second row, with the cursor still on the first
+    frame(&mut game, 0);
+    assert!(game.dialogue_text().unwrap().contains("Suit yourself"));
+    assert!(frames.check(&mut game).present);
+    assert!(game.tap(160., 215.));
+    frame(&mut game, 0);
+    assert!(!game.flag("TOOK_TORCH"));
+    assert_eq!(game.navigation_target(), None);
+}
+
 // ── (e) stair tiles move the player between elevation levels ───────────────
 
 #[test]

@@ -1,13 +1,13 @@
 # 变更日志
 
 > 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+>（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.13.0 及后续开发版
 
 引擎版本历史。版本号跟随 workspace 版本（`workspace/Cargo.toml`，所有
 `dotzuki-*` crate 共享）；每个 release 都附带一份 `migration/` 目录下的迁移指
@@ -18,6 +18,11 @@
 - 每个版本先列出 **breaking changes**（附其迁移指南的链接），然后是值得注意
   的新增与修复。
 - 文档正文不提及 "since vX.Y"——本页是版本历史的唯一所在（doc-standard §10）。
+
+## 尚未发布
+
+- [手机触控](../how-to/publishing.zh-CN.md#测试手机触控)支持直接点按相邻的 NPC、对话框、
+  剧情选项、暂停菜单、商店和战斗指令。列表居中显示并支持翻页，每行触控区域至少高 32 个帧缓冲像素。
 
 ## v0.13.0
 

@@ -30,6 +30,7 @@ impl MobileRunner {
             },
         )
         .map_err(|e| format!("game boot failed: {e:#}"))?;
+        game.set_touch_ui(true);
         if let Some(save) = save_json {
             if !game.import_save(save) {
                 return Err("invalid game save".into());
@@ -55,10 +56,10 @@ impl MobileGame for RunnerAdapter {
         (SCREEN_W as u32, SCREEN_H as u32)
     }
     fn pointer_click(&mut self, x: f32, y: f32) -> bool {
-        self.game.click_to_move(x, y)
+        self.game.tap(x, y)
     }
     fn cancel_pointer_input(&mut self) {
-        self.game.cancel_navigation();
+        self.game.cancel_pointer_input();
     }
     fn tick(&mut self, bits: u8) {
         self.input.set_from_bitmask(u16::from(bits));

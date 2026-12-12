@@ -1,6 +1,6 @@
 # 地图
 
-> 本文是 `how-to/maps.md` 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+> 本文是 `how-to/maps.md` 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 如何定义地图：Tiled JSON、tileset、`objects.json` 伴生文件、海拔与 encounters。
@@ -8,7 +8,7 @@
 > - **Audience**: game authors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.13.0 及后续开发版
 
 开始前，请先阅读[项目清单](../reference/project-manifest.md)——它定义了地图目录以及
 这些文件所接入的运行器契约。
@@ -78,16 +78,19 @@ sceneless 战斗的结算见[战斗规则](../reference/battle-rules.md)。
 ## 点击移动
 
 [点击移动](../reference/glossary.md#maps)允许玩家在编辑器 **Play**、桌面播放器、
-Web 导出或 Android/HarmonyOS 导出中选择可通行的地图格子。
+Web、Android、鸿蒙、微信小游戏和小红书小工具导出中选择可通行的地图格子。
 玩家会沿四方向路径走到该格，地图沿用现有格式。
 黄色方框标记目标；目标不可达或搜索达到 16,384 个状态上限时，目标格短暂显示红框。
 墙壁与 NPC 会阻挡路径；每步仍会触发楼梯、传送和随机遇敌。
 
 再次点击会替换目标，当前已开始的一步先走完。方向键接管并取消[导航](../reference/glossary.md#maps)。
 对话、菜单、战斗、传送、失焦、地图重载或读档会取消路径；恢复游戏后不会自动继续。
-菜单与对话中的点击不会排队等待执行。拖动、多指操作及虚拟按键不会生成移动目标。
+菜单和对话中的点击不会设置地图移动目标。拖动、多指操作及虚拟按键不会生成移动目标。
 
-[寻路](../reference/glossary.md#maps)仅覆盖当前地图。点击 NPC 不会自动对话；按 A 仍使用原有交互。
+使用[手机触控](publishing.zh-CN.md#测试手机触控)时，停在 NPC 旁边，点其所在格即可转身交谈。
+点远处的 NPC 不会自动走到对方身边。桌面玩家可面向相邻的 NPC 按 **A** 交谈。
+
+[寻路](../reference/glossary.md#maps)仅覆盖当前地图。
 普通目标按玩家所在碰撞层解释；楼梯目标使用进入该楼梯后的层。
 同一屏幕位置的重叠楼层没有额外的选层界面。走上目标传送点可以切图，
 但路径不会穿过中途传送点继续前进。

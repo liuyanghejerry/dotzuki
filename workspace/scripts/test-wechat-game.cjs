@@ -124,6 +124,15 @@ async function play() {
     frame()
     frame()
   }
+  function tapGame(x, y) {
+    const event = { changedTouches: [{ identifier: 2,
+      clientX: viewport.x + viewport.w * x / 320, clientY: viewport.y + viewport.h * y / 240 }] }
+    const before = drawCount
+    events.TouchStart(event)
+    events.TouchEnd(event)
+    frame()
+    assert.ok(drawCount > before, `no game repaint after a tap at (${x}, ${y})`)
+  }
   function save() {
     events.Hide()
     assert.equal(scheduled.size, 0)
@@ -186,7 +195,8 @@ async function play() {
 
   await boot()
   frame()
-  for (let i = 0; i < 6; i++) press('A')
+  tapGame(160, 216) // Two pages of introductory dialogue.
+  tapGame(160, 216)
   let saved = save()
   assert.equal(saved.lang, 'zh')
   assert.ok(saved.flags.WECHAT_BOOT)
@@ -203,6 +213,12 @@ async function play() {
   events.AudioInterruptionEnd()
   assert.equal(audioStarted, beforeInterruption + 1)
   // The adjacent guide offers a battle and records victory in the save.
+  tapGame(180, 120) // Talk to the guide.
+  tapGame(160, 216)
+  tapGame(160, 136) // Choose the battle.
+  tapGame(160, 72) // Fight
+  tapGame(160, 40) // First skill
+  tapGame(160, 216) // Battle narration
   for (let i = 0; i < 160 && !saved.flags.WON_GUIDE_BATTLE; i++) {
     press('A')
     saved = save()

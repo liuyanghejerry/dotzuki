@@ -492,6 +492,19 @@ fn external_save_host_prevents_menu_disk_write() {
 
     assert!(!save_file.exists());
     assert!(game.export_save().is_some());
+
+    press_a(&mut game); // dismiss note
+    game.set_touch_ui(true);
+    let mut frames = frames::Frames::new();
+    tap(&mut game, &mut frames, 160., 136.);
+    assert_eq!(
+        game.menu_lines().unwrap(),
+        ["The player manages your save."]
+    );
+    assert!(!game.tap(160., 136.));
+    tap(&mut game, &mut frames, 160., 216.);
+    assert_eq!(game.menu_lines().unwrap()[0], "Party");
+    assert!(!save_file.exists());
 }
 
 // ── shops ─────────────────────────────────────────────────────────────────────
@@ -939,4 +952,112 @@ fn retained_inventory_party_and_shop_match_full_draws() {
     press_a(&mut game); // unaffordable shelf item changes the prompt
     assert!(frames.check(&mut game).present);
     assert!(!frames.check(&mut game).present);
+}
+
+fn tap(game: &mut RunnerGame, frames: &mut frames::Frames, x: f32, y: f32) {
+    assert!(game.tap(x, y), "no target at ({x}, {y})");
+    frame(game, 0);
+    frames.check(game);
+}
+
+#[test]
+fn touch_slot_picker_can_save_and_load_without_direction_buttons() {
+    let (_tmp, mut game) = boot("touch-slots");
+    dismiss_dialogue(&mut game);
+    let mut frames = frames::Frames::new();
+    game.set_touch_ui(true);
+    press(&mut game, GbButton::Start);
+    tap(&mut game, &mut frames, 160., 136.); // open picker
+    tap(&mut game, &mut frames, 160., 104.); // save slot 2
+    assert!(game.save_slots()[1].occupied);
+    tap(&mut game, &mut frames, 160., 216.); // close receipt
+    tap(&mut game, &mut frames, 160., 136.); // open picker
+    tap(&mut game, &mut frames, 160., 216.); // switch to Load
+    tap(&mut game, &mut frames, 160., 104.); // load slot 2
+    assert!(game.can_open_menu());
+}
+
+#[test]
+fn touch_pause_menu_and_bag_use_the_selected_item_once() {
+    let (_tmp, mut game) = boot_from_hurt_save("touch-bag");
+    let mut frames = frames::Frames::new();
+    game.set_touch_ui(true);
+    frames.check(&mut game);
+    press(&mut game, GbButton::Start);
+    frames.check(&mut game);
+    assert!(!game.tap(42., 100.));
+    assert!(game.tap(160., 104.));
+    frame(&mut game, GbButton::Down.bit_mask()); // button takes priority
+    assert_eq!(game.menu_lines().unwrap()[0], "Party");
+    frames.check(&mut game);
+    tap(&mut game, &mut frames, 160., 72.); // party
+    assert!(game.menu_lines().unwrap()[0].starts_with("Aria"));
+    tap(&mut game, &mut frames, 160., 216.); // equipment
+    assert!(game.menu_lines().unwrap()[0].starts_with("weapon:"));
+    tap(&mut game, &mut frames, 160., 216.); // next member
+    tap(&mut game, &mut frames, 160., 168.); // back to party
+    assert!(game.menu_lines().unwrap()[0].starts_with("Aria"));
+    tap(&mut game, &mut frames, 160., 168.); // back
+    tap(&mut game, &mut frames, 160., 104.); // bag
+    tap(&mut game, &mut frames, 160., 104.); // potion
+    assert!(!game.tap(160., 216.), "a prompt cannot use an item");
+    tap(&mut game, &mut frames, 160., 104.); // Aria
+    assert_eq!(game.party_state().unwrap()[0].hp, 60);
+    assert_eq!(game.inventory().unwrap()["potion"], 1);
+    assert!(!game.tap(160., 104.), "the receipt blocks other items");
+    tap(&mut game, &mut frames, 160., 216.);
+    tap(&mut game, &mut frames, 160., 168.); // back
+    tap(&mut game, &mut frames, 160., 168.); // close
+    assert!(game.menu_lines().is_none());
+    assert_eq!(game.navigation_target(), None);
+}
+
+#[test]
+fn touch_shop_notes_block_repeat_purchases_and_sales() {
+    let (_tmp, mut game) = open_shop("touch-shop");
+    let mut frames = frames::Frames::new();
+    game.set_touch_ui(true);
+    talk_to_guide(&mut game);
+    frames.check(&mut game);
+    tap(&mut game, &mut frames, 160., 104.); // buy
+    tap(&mut game, &mut frames, 160., 136.); // unaffordable
+    assert_eq!(game.money(), 100);
+    assert!(!game.tap(160., 104.));
+    tap(&mut game, &mut frames, 160., 216.);
+    tap(&mut game, &mut frames, 160., 104.); // potion
+    assert!(!game.tap(160., 104.));
+    assert_eq!(game.money(), 80);
+    tap(&mut game, &mut frames, 160., 216.);
+    tap(&mut game, &mut frames, 160., 168.); // back
+    tap(&mut game, &mut frames, 160., 136.); // sell
+    tap(&mut game, &mut frames, 160., 136.); // potion
+    assert_eq!(game.money(), 90);
+    assert_eq!(game.inventory().unwrap()["potion"], 3);
+    tap(&mut game, &mut frames, 160., 216.);
+    tap(&mut game, &mut frames, 160., 168.); // back
+    tap(&mut game, &mut frames, 160., 168.); // exit
+    assert!(game.dialogue_text().unwrap().contains("Come again"));
+}
+
+#[test]
+fn touch_battle_handles_back_skill_and_narration() {
+    let (_tmp, mut game) = boot("touch-battle");
+    let mut frames = frames::Frames::new();
+    game.set_touch_ui(true);
+    reach_boss(&mut game);
+    press_a(&mut game);
+    dismiss_dialogue(&mut game);
+    frames.check(&mut game);
+    assert!(!game.tap(160., 216.), "health bars are not buttons");
+    tap(&mut game, &mut frames, 160., 104.); // fight
+    assert_eq!(game.battle().unwrap().menu_items().len(), 4);
+    tap(&mut game, &mut frames, 160., 168.); // back
+    assert_eq!(game.battle().unwrap().menu_items()[0], "Fight");
+    tap(&mut game, &mut frames, 160., 104.);
+    tap(&mut game, &mut frames, 160., 72.); // Fire Bolt
+    let battle = game.battle().unwrap();
+    assert!(battle.player().mp < 20);
+    assert!(battle.current_line().is_some());
+    assert!(!game.tap(160., 72.));
+    tap(&mut game, &mut frames, 160., 216.);
 }

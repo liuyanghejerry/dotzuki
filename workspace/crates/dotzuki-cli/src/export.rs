@@ -153,6 +153,9 @@ struct PageStrings {
     starting: &'static str,
     failed_prefix: &'static str,
     hint: &'static str,
+    touch_hint: &'static str,
+    map_hint: &'static str,
+    menu: &'static str,
 }
 
 fn page_strings(lang: &str) -> PageStrings {
@@ -163,6 +166,9 @@ fn page_strings(lang: &str) -> PageStrings {
             downloading: "下载游戏包…",
             starting: "启动中…",
             failed_prefix: "加载失败: ",
+            touch_hint: "点对话框继续，点选项确认",
+            map_hint: "点地图行走，点身旁的 NPC 交谈",
+            menu: "菜单",
             hint: "点击地图 — 自动行走 &nbsp;·&nbsp; 方向键 / WASD — 移动 &nbsp;·&nbsp; Z — A &nbsp;·&nbsp; X — B &nbsp;·&nbsp; Enter — Start &nbsp;·&nbsp; Backspace — Select &nbsp;·&nbsp; M — 静音",
         },
         _ => PageStrings {
@@ -171,6 +177,9 @@ fn page_strings(lang: &str) -> PageStrings {
             downloading: "Downloading game…",
             starting: "Starting…",
             failed_prefix: "Failed to load: ",
+            touch_hint: "Tap dialogue to continue or a choice to select it.",
+            map_hint: "Tap to walk. Tap a nearby character to talk.",
+            menu: "Menu",
             hint: "Click map — walk to tile &nbsp;·&nbsp; Arrows / WASD — move &nbsp;·&nbsp; Z — A &nbsp;·&nbsp; X — B &nbsp;·&nbsp; Enter — Start &nbsp;·&nbsp; Backspace — Select &nbsp;·&nbsp; M — mute",
         },
     }
@@ -193,6 +202,9 @@ fn render_index_html(title: &str, save_key: &str, lang: &str) -> String {
         .replace("__DOTZUKI_STR_STARTING__", &js(s.starting))
         .replace("__DOTZUKI_STR_FAILED_PREFIX__", &js(s.failed_prefix))
         .replace("__DOTZUKI_STR_HINT__", s.hint)
+        .replace("__DOTZUKI_STR_TOUCH_HINT__", s.touch_hint)
+        .replace("__DOTZUKI_STR_MAP_HINT__", s.map_hint)
+        .replace("__DOTZUKI_STR_MENU__", s.menu)
 }
 
 pub(crate) fn html_escape(s: &str) -> String {
@@ -328,6 +340,8 @@ mod tests {
         assert!(html.contains("加载中…"), "{html}");
         assert!(html.contains("加载失败"), "{html}");
         assert!(html.contains("静音"), "{html}");
+        assert!(html.contains("点对话框继续"), "{html}");
+        assert!(html.contains("点地图行走"), "{html}");
         // …and every template placeholder is filled.
         assert!(
             !html.contains("__DOTZUKI_"),

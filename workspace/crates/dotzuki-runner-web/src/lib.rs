@@ -139,6 +139,21 @@ impl WasmRunner {
         self.game.click_to_move(x, y)
     }
 
+    /// Opt in to the phone layout before presenting the first frame.
+    pub fn set_touch_ui(&mut self, enabled: bool) {
+        self.game.set_touch_ui(enabled);
+    }
+
+    /// Whether a Menu button can open the pause menu on this frame.
+    pub fn can_open_menu(&self) -> bool {
+        self.game.can_open_menu()
+    }
+
+    /// Forward one tap in framebuffer pixels to the visible menu, dialogue, or map.
+    pub fn tap(&mut self, x: f32, y: f32) -> bool {
+        self.game.tap(x, y)
+    }
+
     /// Tile coordinates of an NPC under a pointer in framebuffer pixels.
     pub fn npc_at_pixel(&self, x: f32, y: f32) -> Option<Vec<i32>> {
         self.game.npc_at_pixel(x, y).map(|(x, y)| vec![x, y])
@@ -168,9 +183,9 @@ impl WasmRunner {
         changed
     }
 
-    /// Cancel a route on focus loss or when the host takes input ownership.
+    /// Cancel a route or pending tap on focus loss or when the host takes input ownership.
     pub fn cancel_navigation(&mut self) {
-        self.game.cancel_navigation();
+        self.game.cancel_pointer_input();
     }
 
     /// Advance one frame: feed `input_bitmask` (see crate docs) to the game,

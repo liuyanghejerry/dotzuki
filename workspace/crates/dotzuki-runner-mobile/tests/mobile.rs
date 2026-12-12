@@ -159,12 +159,20 @@ fn pointer_ffi_preserves_buttons_and_warp_events() {
     assert!(!unsafe { dotzuki_mobile_pointer_click(runner, f32::NAN, 0.0) });
     assert!(!unsafe { dotzuki_mobile_pointer_click(runner, 320.0, 0.0) });
     assert!(!unsafe { dotzuki_mobile_pointer_click(runner, 136.0, 120.0) }); // intro
-    for _ in 0..20 {
-        unsafe {
-            dotzuki_mobile_tick(runner, 1);
-            dotzuki_mobile_tick(runner, 0);
-        }
+    let runtime = unsafe { &*runner };
+    unsafe {
+        assert!(dotzuki_mobile_pointer_click(runner, 160.0, 215.0));
+        dotzuki_mobile_cancel_pointer_input(runner);
+        dotzuki_mobile_tick(runner, 0);
+        assert!(
+            runtime.export_save().is_none(),
+            "cancel left the intro open"
+        );
+        assert!(dotzuki_mobile_pointer_click(runner, 160.0, 215.0));
+        assert!(!dotzuki_mobile_pointer_click(runner, 160.0, 215.0));
+        dotzuki_mobile_tick(runner, 0);
     }
+    assert!(runtime.export_save().is_some(), "tap closed the intro");
     assert!(unsafe { dotzuki_mobile_pointer_click(runner, 136.0, 120.0) });
     unsafe {
         dotzuki_mobile_cancel_pointer_input(runner);
@@ -174,7 +182,6 @@ fn pointer_ffi_preserves_buttons_and_warp_events() {
             dotzuki_mobile_tick(runner, 0);
         }
     }
-    let runtime = unsafe { &*runner };
     let save: serde_json::Value = serde_json::from_str(&runtime.export_save().unwrap()).unwrap();
     assert_eq!(save["map"], "Town");
     assert!(unsafe { dotzuki_mobile_pointer_click(runner, 136.0, 120.0) });

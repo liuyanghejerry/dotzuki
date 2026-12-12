@@ -1,13 +1,13 @@
 # 移动端架构
 
-> 本文是 `mobile-architecture.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+> 本文是 `mobile-architecture.md` 的中文翻译，同步至引擎版本 v0.13.0
+>（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, engine contributors
 > - **Type**: explanation
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0 及后续开发版
 
 本文解释 dotzuki 为何采用一套 Rust 运行时契约，并为每个移动平台提供原生
 外壳；Android 和鸿蒙使用同一套带版本号的 C ABI。
@@ -57,7 +57,9 @@ Rust 内部，平台能力则从独立的 Kotlin overlay 和回调进入。共�
 | 持久化 | `export_save`、`import_save` | 外壳把 UTF-8 JSON 存入平台私有存储 |
 
 指针输入通过 `dotzuki_mobile_pointer_click` 接收 framebuffer 像素坐标。
-`dotzuki_mobile_cancel_pointer_input` 取消[导航](../reference/glossary.md#maps)。
+零 Rust 运行器通过同一套[手机布局](../how-to/publishing.zh-CN.md#测试手机触控)绘制菜单和判断触点，
+在下一次 tick 执行选中的操作。
+`dotzuki_mobile_cancel_pointer_input` 丢弃待处理的轻触并取消[导航](../reference/glossary.md#maps)。
 外壳将指针调用与 tick 串行执行，并过滤黑边、虚拟按键、拖动与多指手势。
 使用指针的外壳要求 Rust 库导出这两个符号。
 [`MobileGame`](../reference/glossary.md#engine) 实现默认忽略指针，`tick` 的 bitmask 处理按键。

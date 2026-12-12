@@ -1482,7 +1482,7 @@ impl Battle {
     /// (name, HP bar, MP) below, and the current menu or narration line at
     /// the bottom.
     pub fn draw(&self, fb: &mut FrameBuffer) {
-        self.draw_with_cursor(fb, false);
+        self.draw_with_cursor(fb, false, false);
     }
 
     /// Highlighted option in the current battle menu.
@@ -1490,10 +1490,19 @@ impl Battle {
         self.cursor
     }
 
+    pub(crate) fn set_menu_cursor(&mut self, row: usize) {
+        self.cursor = row;
+    }
+
+    pub(crate) fn can_go_back(&self) -> bool {
+        matches!(self.phase, Phase::Skills | Phase::Party | Phase::Items | Phase::ItemTarget { .. })
+    }
+
     pub(crate) fn draw_with_cursor(
         &self,
         fb: &mut FrameBuffer,
         retain: bool,
+        touch_ui: bool,
     ) -> Option<ListCursor> {
         // Field.
         fb.fill_rect(
@@ -1511,9 +1520,27 @@ impl Battle {
             Rgba::rgb(0x20, 0x2A, 0x20),
         );
 
-        // Placeholder combatants (colored blobs, palette from the record id).
-        draw_blob(fb, 228, 28, 56, blob_color(&self.enemy.id));
-        draw_blob(fb, 52, 108, 64, blob_color(&self.player().id));
+        let prompt = match &self.phase {
+            Phase::Root => "What will you do?",
+            Phase::Skills => "Choose a skill!",
+            Phase::Party => "Switch to whom?",
+            Phase::Items => "Use which item?",
+            Phase::ItemTarget { .. } => "Use on whom?",
+            Phase::ForcedSwitch => "Choose your next fighter!",
+            Phase::Narrate { .. } => "",
+        };
+        // Keep the fighters in place when commands give way to narration.
+        if touch_ui {
+            draw_blob(fb, 256, 28, 56, blob_color(&self.enemy.id));
+            draw_blob(fb, 4, 108, 64, blob_color(&self.player().id));
+            if self.in_menu() {
+                self.draw_touch_status(fb, prompt);
+                return None;
+            }
+        } else {
+            draw_blob(fb, 228, 28, 56, blob_color(&self.enemy.id));
+            draw_blob(fb, 52, 108, 64, blob_color(&self.player().id));
+        }
 
         // Enemy panel: name + element + HP bar.
         draw_panel(fb, 8, 8, 184, 46);
@@ -1549,20 +1576,12 @@ impl Battle {
         );
 
         // Bottom: the current menu (+prompt) or the current narration line.
-        let prompt = match &self.phase {
-            Phase::Root => "What will you do?",
-            Phase::Skills => "Choose a skill!",
-            Phase::Party => "Switch to whom?",
-            Phase::Items => "Use which item?",
-            Phase::ItemTarget { .. } => "Use on whom?",
-            Phase::ForcedSwitch => "Choose your next fighter!",
-            Phase::Narrate { lines, .. } => {
-                if let Some(line) = lines.front() {
-                    draw_textbox(fb, line);
-                }
-                return None;
+        if let Phase::Narrate { lines, .. } = &self.phase {
+            if let Some(line) = lines.front() {
+                draw_textbox(fb, line);
             }
-        };
+            return None;
+        }
         draw_textbox(fb, prompt);
         draw_list(
             fb,
@@ -1571,5 +1590,25 @@ impl Battle {
             Placement::AboveDialogue,
             retain,
         )
+    }
+
+    // Both health bars stay visible below the centered touch commands.
+    fn draw_touch_status(&self, fb: &mut FrameBuffer, prompt: &str) {
+        let x = (SCREEN_W as u32 - embedded_font::measure_text(prompt)) / 2;
+        text(fb, prompt, x, 6, Rgba::WHITE);
+        let player = self.player();
+        let stats = format!(
+            "HP {}/{}   MP {}/{}",
+            player.hp, player.max_hp, player.mp, player.max_mp
+        );
+        for (x, fighter, detail) in [
+            (0, player, stats.as_str()),
+            (160, self.enemy(), self.enemy.element.as_deref().unwrap_or("")),
+        ] {
+            draw_panel(fb, x, 192, 160, 48);
+            text(fb, &fighter.name, x + 8, 196, Rgba::WHITE);
+            draw_bar(fb, x + 8, 211, 144, 6, fighter.hp, fighter.max_hp);
+            text(fb, detail, x + 8, 221, Rgba::WHITE);
+        }
     }
 }

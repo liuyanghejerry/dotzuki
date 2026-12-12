@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.13.0 and subsequent development builds
 
 Engine version history. Version numbers follow the workspace version
 (`workspace/Cargo.toml`, shared by every `dotzuki-*` crate); each release ships
@@ -15,6 +15,12 @@ with a migration guide under `migration/` (created per release).
   guide), then notable additions and fixes.
 - Doc bodies do not mention "since vX.Y" — this page is the single place for
   version history (doc-standard §10).
+
+## Unreleased
+
+- [Phone controls](../how-to/publishing.md#test-the-phone-controls) let players tap nearby
+  NPCs, dialogue, story choices, pause menus, shops, and battle commands. Centered lists
+  support paging and touch targets at least 32 framebuffer pixels tall.
 
 ## v0.13.0
 

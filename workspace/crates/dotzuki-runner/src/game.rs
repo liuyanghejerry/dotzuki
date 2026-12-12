@@ -107,6 +107,7 @@ mod cutscene;
 pub(crate) mod list;
 mod menu;
 mod retained;
+mod touch;
 mod ui_overlay;
 use cutscene::{
     direction_toward, relative_delta_steps, waypoint_steps, CutsceneKind, CutsceneState,
@@ -365,6 +366,8 @@ pub struct RunnerGame {
     actor: OverworldActor,
     navigation: Navigator,
     pending_destination: Option<(i32, i32)>,
+    touch_ui: bool,
+    pending_tap: Option<touch::Tap>,
     /// Rejected destination and remaining feedback frames.
     navigation_failure: Option<(i32, i32, u8)>,
     /// `gfx/overworld/player/sheet.png` when the project ships one.
@@ -480,11 +483,11 @@ impl dotzuki_app::GameLoop for RunnerGame {
     }
 
     fn pointer_click(&mut self, x: f32, y: f32) {
-        self.click_to_move(x, y);
+        self.tap(x, y);
     }
 
     fn cancel_pointer_input(&mut self) {
-        self.cancel_navigation();
+        RunnerGame::cancel_pointer_input(self);
     }
 
     fn draw(&mut self, frame_buffer: &mut FrameBuffer) {

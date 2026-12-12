@@ -83,6 +83,8 @@ impl RunnerGame {
             actor: OverworldActor::new(0, 0, 16),
             navigation: Navigator::default(),
             pending_destination: None,
+            touch_ui: false,
+            pending_tap: None,
             navigation_failure: None,
             player_sprite,
             npc_sprites: HashMap::new(),
@@ -270,7 +272,7 @@ impl RunnerGame {
             },
             None => None,
         };
-        self.cancel_navigation();
+        self.cancel_pointer_input();
         Rc::make_mut(&mut self.flags).extend(save.flags);
         self.vars = save.vars;
         self.play_time_base_secs = save.play_time_secs;
@@ -1477,7 +1479,7 @@ impl RunnerGame {
     /// pixel position and the story flags. On a load error the old map is
     /// kept (`false`); `false` also when there is no current map.
     pub fn reload_current_map(&mut self) -> bool {
-        self.cancel_navigation();
+        self.cancel_pointer_input();
         let Some(map) = &self.map else {
             return false;
         };
@@ -1529,9 +1531,13 @@ impl RunnerGame {
 
         // A warp fade owns the frame: input is frozen while the map switches.
         if self.transition.is_some() {
+            self.pending_tap = None;
             self.update_transition();
             return;
         }
+
+        let tapped = self.consume_tap(input);
+        let input = tapped.as_ref().unwrap_or(input);
 
         // These input-driven panels are frozen between button edges. Actions
         // can change data or replace a panel between two retained draws.
@@ -2054,13 +2060,15 @@ impl RunnerGame {
             }
             Mode::Choice(state) => {
                 if !state.context_text.is_empty() {
-                    draw_textbox(fb, &state.context_text);
+                    self.draw_prompt(fb, &state.context_text);
                 }
-                list::draw_list(
-                    fb, &state.options, state.cursor, list::Placement::AboveDialogue, false,
-                );
+                if !self.touch_ui {
+                    list::draw_list(
+                        fb, &state.options, state.cursor, list::Placement::AboveDialogue, false,
+                    );
+                }
             }
-            Mode::Battle(state) => cursor = state.battle.draw_with_cursor(fb, retain),
+            Mode::Battle(state) => cursor = state.battle.draw_with_cursor(fb, retain, self.touch_ui),
             Mode::Menu(state) => cursor = self.draw_menu(fb, state, retain),
             Mode::Shop(state) => cursor = self.draw_shop(fb, state, retain),
             Mode::Whiteout(state) => {
@@ -2074,6 +2082,10 @@ impl RunnerGame {
                 draw_end_card(fb, &self.project.manifest().name, &self.lang);
             }
             _ => {}
+        }
+
+        if let Some(list) = self.touch_list() {
+            list.draw(fb);
         }
 
         // Fade overlays (warp transition / cosmetic flash).
