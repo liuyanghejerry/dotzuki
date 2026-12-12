@@ -1,7 +1,7 @@
 # dotzuki CLI 参考
 
 > 本文是 `reference/cli.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit c394e0348696837ca05de368b42c80b61c0d6a43）。
+>（源文档 commit a8ce89a3cd6f984d4aa25655837dd20b6f1662be）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, CI
@@ -147,7 +147,7 @@ JSON index
 `game.bundle.json`，当前 player 仍可启动该格式。
 
 当 CLI 将[预编译场景数据](./glossary.md#compiled-scene-assets)写入包时，会将可选的
-索引字段 `compiled_scenes` 设为 `1`。包内保留原始源码，
+索引字段 `compiled_scenes` 设为 `2`。包内保留原始源码，
 并在 `.dotzuki/compiled-scenes/` 下保存编译报告、路由和原生函数的偏移量。
 播放器首次使用原生场景时将其解压，首次调用某个函数时才解码该函数。
 包含 `@run` 的场景在 Boa 中执行生成的 JavaScript。包中缺少兼容版本的产物时，
