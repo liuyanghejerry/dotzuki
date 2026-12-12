@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, engine contributors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0 and subsequent development builds
 
 Add the shared mobile touch overlay to an iOS game, or change the controller
 used by the Android and HarmonyOS exporters.
@@ -89,8 +89,10 @@ emulator at 2584×1828, with the default layout and mirrored controls at scale 1
 [before](../../../docs/assets/harmony-touch/harmony-dialogue-before.png),
 [after](../../../docs/assets/harmony-touch/harmony-dialogue-after.png), and
 [mirrored](../../../docs/assets/harmony-touch/harmony-dialogue-mirrored.png).
-These captures use the same NPC dialogue. Choice menus above the bottom dialogue
-band can still overlap A/B; the generic mobile ABI does not expose their bounds.
+These captures use the same NPC dialogue. The zero-Rust runner centers choice lists between
+the thumb controls. At 320×220 logical units, virtual controls can still cover part of the
+first row and a page button. Tap an exposed part of the button or use the directional pad.
+Check for overlap again after customizing the controls.
 
 Run the shared controller tests from the repository root:
 
@@ -121,12 +123,18 @@ The iOS package contains XCTest integration tests under `tests/ios`; the
 The UIKit tests validate Swift API import, layout hit testing, mirrored preferences, and
 release callbacks, and attach a rendered overlay to the test result.
 
-## Optional click navigation
+## Forward taps to the game
 
 The Android and HarmonyOS export templates map single-finger taps outside controls to game
 framebuffer pixels, reject letterboxing, and call `dotzuki_mobile_pointer_click`. `GameTap`
 rejects movement beyond 8 logical units, canceled gestures, and multiple fingers. Virtual
-controls retain priority. The runner accepts destinations only in overworld mode.
+controls retain priority.
+
+The zero-Rust mobile runner uses [phone controls](../../../docs/how-to/publishing.md#test-the-phone-controls).
+It accepts destinations in the overworld and dispatches UI taps to the visible screen.
+Only one UI tap can wait for the next tick. A new button press takes priority on that tick.
+Call `dotzuki_mobile_cancel_pointer_input` on focus loss to discard a pending tap and stop
+navigation. Custom games choose how to handle pointer input.
 
 For an iOS host, configure `gameViewport` (the game content rectangle in overlay coordinates,
 excluding letterboxing) and `gameFramebufferSize`; refresh geometry after layout changes.

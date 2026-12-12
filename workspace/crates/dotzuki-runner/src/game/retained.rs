@@ -53,9 +53,12 @@ impl<'a> Overlay<'a> {
         }
     }
 
-    fn bounds(&self) -> DirtyRegion {
+    fn bounds(&self, touch_ui: bool) -> DirtyRegion {
         match self {
             Self::None => DirtyRegion::empty(),
+            Self::Choice(..) | Self::RootMenu(_) if touch_ui => {
+                touch::list_damage(matches!(self, Self::Choice(..)))
+            }
             Self::Panel(..) => DirtyRegion::full(SCREEN_W as u32, SCREEN_H as u32),
             Self::Text(_) => DirtyRegion::new(
                 0,
@@ -140,7 +143,7 @@ impl VisualState<'_> {
         [player, changed]
     }
 
-    fn damage(&self, old: &Self) -> DirtyRegion {
+    fn damage(&self, old: &Self, touch_ui: bool) -> DirtyRegion {
         if self.camera != old.camera || self.level != old.level {
             return DirtyRegion::full(SCREEN_W as u32, SCREEN_H as u32);
         }
@@ -148,8 +151,8 @@ impl VisualState<'_> {
         let mut area = player.union(&marker);
         if self.overlay != old.overlay {
             area = area
-                .union(&self.overlay.bounds())
-                .union(&old.overlay.bounds());
+                .union(&self.overlay.bounds(touch_ui))
+                .union(&old.overlay.bounds(touch_ui));
         }
         area.clipped(SCREEN_W as u32, SCREEN_H as u32)
     }
@@ -251,7 +254,7 @@ impl RunnerGame {
             .previous
             .as_ref()
             .filter(|_| self.retained.target == target);
-        let damage = old.map_or(full, |old| next.damage(old));
+        let damage = old.map_or(full, |old| next.damage(old, self.touch_ui));
         if !damage.present {
             fb.clear_dirty();
             return damage;

@@ -1,0 +1,433 @@
+//! Touch input for the zero-Rust player. The same layout paints the buttons
+//! and resolves a tap, including when a wrapped label takes several rows.
+use super::menu::{MenuView, SaveSlotMode, ShopView};
+use super::*;
+use dotzuki_engine::render::DirtyRegion;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tap {
+    Advance,
+    Back,
+    Right,
+    Choose(usize),
+    Page(usize),
+    Talk(Direction),
+}
+
+impl RunnerGame {
+    /// True when a host's Menu button can open the overworld pause menu.
+    pub fn can_open_menu(&self) -> bool {
+        matches!(self.mode, Mode::Overworld) && self.map.is_some() && self.transition.is_none()
+    }
+
+    /// Enable larger, centered menus and direct interaction in [`Self::tap`].
+    /// Hosts should select the layout before drawing the first frame.
+    pub fn set_touch_ui(&mut self, enabled: bool) {
+        if self.touch_ui != enabled {
+            self.cancel_pointer_input();
+            self.touch_ui = enabled;
+            self.retained.invalidate();
+        }
+    }
+
+    /// Handle one stationary, single-finger tap in framebuffer pixels. Outside
+    /// the touch layout this preserves [`Self::click_to_move`]'s map-only behavior.
+    /// A UI action takes effect on the next update and can be cancelled until then.
+    pub fn tap(&mut self, x: f32, y: f32) -> bool {
+        if !self.touch_ui {
+            return self.click_to_move(x, y);
+        }
+        if self.transition.is_some()
+            || self.flash > 0
+            || self.pending_tap.is_some()
+            || !(0.0..SCREEN_W as f32).contains(&x)
+            || !(0.0..SCREEN_H as f32).contains(&y)
+        {
+            return false;
+        }
+        let (px, py) = (x as u32, y as u32);
+        let advance = (py >= DIALOG_AREA.ty * 8).then_some(Tap::Advance);
+        self.pending_tap = match &self.mode {
+            Mode::Overworld => {
+                let talk = self
+                    .npc_at_pixel(x, y)
+                    .and_then(|(tx, ty)| self.adjacent_facing(tx, ty));
+                let Some(facing) = talk else {
+                    return self.click_to_move(x, y);
+                };
+                Some(Tap::Talk(facing))
+            }
+            Mode::Text(_) => advance,
+            Mode::Whiteout(s) if s.blackout == 0 => advance,
+            Mode::Menu(s) if matches!(s.view, MenuView::Note { .. }) => advance,
+            Mode::Shop(s) if s.note.is_some() => advance,
+            Mode::Battle(s) if !s.battle.in_menu() => advance,
+            _ => self.touch_list().and_then(|list| list.hit(px, py)),
+        };
+        self.pending_tap.is_some()
+    }
+
+    /// Discard a pending tap and stop navigation when the host loses input.
+    pub fn cancel_pointer_input(&mut self) {
+        self.pending_tap = None;
+        self.cancel_navigation();
+    }
+
+    // A real button edge wins the frame. Use a one-frame edge for the
+    // normal mode handler so a tap cannot bypass a purchase or battle check,
+    // modify the host's held state, or also activate the next screen.
+    pub(super) fn consume_tap(&mut self, input: &InputState) -> Option<InputState> {
+        let tap = self.pending_tap.take()?;
+        if input.any_just_pressed() {
+            return None;
+        }
+        let button = match tap {
+            Tap::Talk(facing) if matches!(self.mode, Mode::Overworld) && !input.any_held() => {
+                self.cancel_navigation();
+                self.actor.set_facing(facing);
+                GbButton::A
+            }
+            Tap::Talk(_) => return None,
+            Tap::Advance => GbButton::A,
+            Tap::Back => GbButton::B,
+            Tap::Right => GbButton::Right,
+            Tap::Choose(row) | Tap::Page(row) => {
+                match &mut self.mode {
+                    Mode::Choice(s) => s.cursor = row,
+                    Mode::Menu(s) => s.cursor = row,
+                    Mode::Shop(s) => s.cursor = row,
+                    Mode::Battle(s) => s.battle.set_menu_cursor(row),
+                    _ => return None,
+                }
+                if matches!(tap, Tap::Page(_)) {
+                    return None;
+                }
+                GbButton::A
+            }
+        };
+        Some(InputState::from_explicit_channels(
+            input.raw_current(),
+            input.raw_previous(),
+            button.bit_mask(),
+        ))
+    }
+
+    pub(super) fn touch_list(&self) -> Option<TouchList> {
+        if !self.touch_ui {
+            return None;
+        }
+        let make = |items: &[String], cursor, back, enabled| {
+            Some(TouchList::new(items, cursor, back, enabled, &self.lang))
+        };
+        let has_items = || {
+            self.inventory
+                .as_ref()
+                .is_some_and(|inv| inv.values().any(|&n| n > 0))
+        };
+        match &self.mode {
+            Mode::Choice(s) => make(&s.options, s.cursor, false, true),
+            Mode::Menu(s) => {
+                let enabled = match s.view {
+                    MenuView::Root | MenuView::SaveSlots { .. } | MenuView::Equip { .. } => true,
+                    MenuView::Party => false,
+                    MenuView::Bag => has_items(),
+                    MenuView::BagTarget { .. } => !self.active_party_ids().is_empty(),
+                    _ => return None,
+                };
+                let mut list = make(
+                    &self.menu_lines_for(s),
+                    s.cursor,
+                    !matches!(s.view, MenuView::Root),
+                    enabled,
+                )?;
+                // Right opens equipment, cycles members or toggles the slot
+                // mode. Keep it separate from the page and Back controls.
+                let label = match s.view {
+                    MenuView::Party
+                        if !self.active_party_ids().is_empty()
+                            && !self.equip_slots().is_empty() =>
+                    {
+                        Some(("Equipment", "装备"))
+                    }
+                    MenuView::Equip { .. } if self.active_party_ids().len() > 1 => {
+                        Some(("Next member", "下一位队员"))
+                    }
+                    MenuView::SaveSlots {
+                        mode: SaveSlotMode::Save,
+                    } => Some(("Switch to Load", "切换到读档")),
+                    MenuView::SaveSlots {
+                        mode: SaveSlotMode::Load,
+                    } => Some(("Switch to Save", "切换到存档")),
+                    _ => None,
+                };
+                if let Some((en, zh)) = label {
+                    list.buttons.push(Button {
+                        x: LEFT,
+                        y: DIALOG_AREA.ty * 8 + 8,
+                        w: WIDTH,
+                        h: ROW,
+                        lines: vec![if self.lang == "zh" { zh } else { en }.into()],
+                        action: Some(Tap::Right),
+                    });
+                }
+                Some(list)
+            }
+            Mode::Shop(s) if s.note.is_none() => {
+                let enabled = match s.view {
+                    ShopView::Root => true,
+                    ShopView::Buy => !s.items.is_empty(),
+                    ShopView::Sell => has_items(),
+                };
+                make(
+                    &self.shop_rows(s),
+                    s.cursor,
+                    s.view != ShopView::Root,
+                    enabled,
+                )
+            }
+            Mode::Battle(s) if s.battle.in_menu() => {
+                let battle = &s.battle;
+                let items = battle.menu_items();
+                if items.is_empty() {
+                    let empty = if self.lang == "zh" {
+                        "（空）"
+                    } else {
+                        "(empty)"
+                    };
+                    return make(&[empty.into()], 0, battle.can_go_back(), false);
+                }
+                make(&items, battle.cursor(), battle.can_go_back(), true)
+            }
+            _ => None,
+        }
+    }
+
+    // Reserve the dialogue arrow for boxes that can advance.
+    pub(super) fn draw_prompt(&self, fb: &mut FrameBuffer, text: &str) {
+        let mut config = dialog_config();
+        if self.touch_ui {
+            config.cursor.tile = None;
+        }
+        draw_dialog(text, &[config], &mut FrameBufferPainter::new(fb));
+    }
+}
+
+// Stay between the thumb clusters and leave room for the money header and
+// dialogue. Up to four rows, plus a shared strip for Back and page controls.
+const WIDTH: u32 = 180;
+const LEFT: u32 = (SCREEN_W as u32 - WIDTH) / 2;
+const BOTTOM: u32 = DIALOG_AREA.ty * 8 - 8;
+const ROW: u32 = 32;
+const PAGE: u32 = ROW * 4;
+const MAX_LINES: usize = (PAGE / ROW * 2) as usize;
+const LABEL: u32 = WIDTH - 36;
+// In a compact landscape window the pad and B key can cover the ends of
+// the list. Keep the separate page controls closer to the center.
+const PAGER_WIDTH: u32 = 120;
+
+pub(super) fn draw_header(fb: &mut FrameBuffer, title: &str) {
+    let w = embedded_font::measure_text(title);
+    fb.fill_rect(LEFT, 2, WIDTH, 20, Rgba::rgb(25, 38, 51));
+    embedded_font::draw_text(
+        title,
+        (SCREEN_W as u32).saturating_sub(w) / 2,
+        6,
+        Rgba::WHITE,
+        fb,
+    );
+}
+
+pub(super) fn list_damage(with_dialogue: bool) -> DirtyRegion {
+    let top = BOTTOM - PAGE - ROW;
+    if with_dialogue {
+        DirtyRegion::new(0, top as i32, SCREEN_W as u32, SCREEN_H as u32 - top)
+    } else {
+        DirtyRegion::new(LEFT as i32, top as i32, WIDTH, BOTTOM - top)
+    }
+}
+
+struct Button {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    lines: Vec<String>,
+    action: Option<Tap>,
+}
+
+pub(super) struct TouchList {
+    buttons: Vec<Button>,
+    cursor: usize,
+    scale: u32,
+}
+
+impl TouchList {
+    fn new(items: &[String], cursor: usize, back: bool, enabled: bool, lang: &str) -> Self {
+        let cursor = cursor.min(items.len().saturating_sub(1));
+        let large = items
+            .iter()
+            .all(|s| !s.contains('\n') && embedded_font::measure_text(s) * 2 <= LABEL);
+        let mut buttons = Vec::new();
+        let mut first = 0;
+        let mut height = 0;
+        let mut next = None;
+        for (index, item) in items.iter().enumerate() {
+            let mut lines = wrap_lines(item, LABEL as usize, MAX_LINES + 1);
+            if lines.len() > MAX_LINES {
+                lines.truncate(MAX_LINES);
+                let last = &mut lines[MAX_LINES - 1];
+                while embedded_font::measure_text(last) + embedded_font::char_advance('…') > LABEL
+                {
+                    last.pop();
+                }
+                last.push('…');
+            }
+            let h = ROW * (lines.len() as u32).div_ceil(2);
+            if height + h > PAGE {
+                if index > cursor {
+                    next = Some(index);
+                    break;
+                }
+                buttons.clear();
+                height = 0;
+                first = index;
+            }
+            buttons.push(Button {
+                x: LEFT,
+                y: height,
+                w: WIDTH,
+                h,
+                lines,
+                action: enabled.then_some(Tap::Choose(index)),
+            });
+            height += h;
+        }
+        let paged = first > 0 || next.is_some();
+        let footer = if paged || back { ROW } else { 0 };
+        for b in &mut buttons {
+            b.y += BOTTOM - footer - height;
+        }
+        let zh = lang == "zh";
+        let mut add = |x, w, text: &str, action| {
+            buttons.push(Button {
+                x,
+                y: BOTTOM - ROW,
+                w,
+                h: ROW,
+                lines: vec![text.to_owned()],
+                action,
+            })
+        };
+        let center = LEFT + WIDTH / 2;
+        if paged {
+            let w = PAGER_WIDTH / if back { 3 } else { 2 };
+            add(
+                center - PAGER_WIDTH / 2,
+                w,
+                if zh { "上一页" } else { "Prev" },
+                first.checked_sub(1).map(Tap::Page),
+            );
+            add(
+                center + PAGER_WIDTH / 2 - w,
+                w,
+                if zh { "下一页" } else { "Next" },
+                next.map(Tap::Page),
+            );
+        }
+        if back {
+            let w = if paged { PAGER_WIDTH / 3 } else { WIDTH };
+            add(
+                center - w / 2,
+                w,
+                if zh { "返回" } else { "Back" },
+                Some(Tap::Back),
+            );
+        }
+        Self {
+            buttons,
+            cursor,
+            scale: if large { 2 } else { 1 },
+        }
+    }
+
+    fn hit(&self, x: u32, y: u32) -> Option<Tap> {
+        self.buttons
+            .iter()
+            .find(|b| (b.x..b.x + b.w).contains(&x) && (b.y..b.y + b.h).contains(&y))?
+            .action
+    }
+
+    pub(super) fn draw(&self, fb: &mut FrameBuffer) {
+        let ink = Rgba::rgb(25, 38, 51);
+        for b in &self.buttons {
+            let selected = b.action == Some(Tap::Choose(self.cursor));
+            let (fill, color) = if selected {
+                (Rgba::rgb(31, 98, 111), Rgba::WHITE)
+            } else if b.action.is_none() {
+                (Rgba::rgb(210, 216, 218), Rgba::rgb(80, 90, 99))
+            } else if matches!(b.action, Some(Tap::Choose(_))) {
+                (Rgba::rgb(248, 246, 232), ink)
+            } else {
+                (Rgba::rgb(50, 67, 87), Rgba::WHITE)
+            };
+            // Stepped corners and a one-pixel lower edge at the native resolution.
+            fb.fill_rect(b.x + 3, b.y + 1, b.w - 6, b.h - 2, ink);
+            fb.fill_rect(b.x + 1, b.y + 3, b.w - 2, b.h - 6, ink);
+            fb.fill_rect(b.x + 3, b.y + 2, b.w - 6, b.h - 5, fill);
+            fb.fill_rect(b.x + 2, b.y + 4, b.w - 4, b.h - 9, fill);
+            if selected {
+                embedded_font::draw_char('▶', b.x + 8, b.y + b.h / 2 - 7, color, fb);
+            }
+            let scale = if matches!(b.action, Some(Tap::Choose(_))) {
+                self.scale
+            } else {
+                1
+            };
+            let line_h = 12 * scale;
+            let mut y = b.y + (b.h - line_h * b.lines.len() as u32) / 2 - 1;
+            for line in &b.lines {
+                let w = embedded_font::measure_text_scaled(line, scale);
+                embedded_font::draw_text_scaled(
+                    line,
+                    b.x + b.w.saturating_sub(w) / 2,
+                    y,
+                    scale,
+                    color,
+                    fb,
+                );
+                y += line_h;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrapped_rows_keep_their_item_and_paging_never_confirms() {
+        let items = vec![
+            "拆开信封".to_owned(),
+            "信".repeat(36),
+            "Three".into(),
+            "Four".into(),
+        ];
+        let list = TouchList::new(&items, 0, true, true, "zh");
+        assert_eq!(list.hit(LEFT - 1, 42), None);
+        assert_eq!(list.hit(LEFT + WIDTH, 42), None);
+        assert_eq!(list.hit(LEFT, 24), Some(Tap::Choose(0)));
+        assert_eq!(list.hit(160, 56), Some(Tap::Choose(1)));
+        assert_eq!(list.hit(160, 119), Some(Tap::Choose(1)));
+        assert_eq!(list.hit(160, 120), Some(Tap::Choose(2)));
+        assert_eq!(list.hit(120, 168), None);
+        assert_eq!(list.hit(160, 168), Some(Tap::Back));
+        assert_eq!(list.hit(200, 168), Some(Tap::Page(3)));
+        assert_eq!(list.hit(220, 168), None);
+        let last = TouchList::new(&items, 3, true, true, "zh");
+        assert_eq!(last.hit(120, 168), Some(Tap::Page(2)));
+        assert_eq!(last.hit(200, 168), None);
+        assert_eq!(last.hit(160, 136), Some(Tap::Choose(3)));
+        assert_eq!(last.hit(160, 104), None);
+    }
+}

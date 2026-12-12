@@ -50,21 +50,27 @@ impl RunnerGame {
         true
     }
 
-    /// Turn to an adjacent NPC and initiate the same conversation as the A button.
-    pub fn interact_at(&mut self, x: i32, y: i32) -> bool {
-        if !matches!(self.mode, Mode::Overworld)
-            || self.transition.is_some()
-            || self.actor.is_moving()
-        {
-            return false;
+    fn adjacent_facing(&self, x: i32, y: i32) -> Option<Direction> {
+        if self.actor.is_moving() {
+            return None;
         }
         let (px, py) = self.actor.tile();
-        let facing = match (x.saturating_sub(px), y.saturating_sub(py)) {
-            (0, -1) => Direction::Up,
-            (0, 1) => Direction::Down,
-            (-1, 0) => Direction::Left,
-            (1, 0) => Direction::Right,
-            _ => return false,
+        match (x.saturating_sub(px), y.saturating_sub(py)) {
+            (0, -1) => Some(Direction::Up),
+            (0, 1) => Some(Direction::Down),
+            (-1, 0) => Some(Direction::Left),
+            (1, 0) => Some(Direction::Right),
+            _ => None,
+        }
+    }
+
+    /// Turn to an adjacent NPC and initiate the same conversation as the A button.
+    pub fn interact_at(&mut self, x: i32, y: i32) -> bool {
+        if !matches!(self.mode, Mode::Overworld) || self.transition.is_some() {
+            return false;
+        }
+        let Some(facing) = self.adjacent_facing(x, y) else {
+            return false;
         };
         let Some(index) = (0..self.npc_states.len()).find(|&i| self.npc_tile(i) == Some((x, y)))
         else {

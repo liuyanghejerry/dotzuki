@@ -5,7 +5,7 @@ How to define maps: Tiled JSON, tileset, `objects.json` sidecar, levels, and enc
 > - **Audience**: game authors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.13.0 and subsequent development builds
 
 Before you start, read [the project manifest](../reference/project-manifest.md),
 which defines the map directories and the runner contract these files plug
@@ -91,7 +91,8 @@ battle outcomes live in [battle rules](../reference/battle-rules.md).
 ## Click to move
 
 [Click to move](../reference/glossary.md#maps) lets players select a walkable map tile
-in the editor's **Play** activity, desktop player, Web export, or Android/HarmonyOS export.
+in the editor's **Play** activity, desktop player, Web, Android, HarmonyOS, WeChat Mini Game,
+or Xiaohongshu Mini Tool.
 The player follows a four-direction route. You can use the existing map format.
 A yellow outline marks the destination. An unreachable destination, or a search that exceeds
 16,384 states, flashes red. Walls and NPCs block routes. Every completed step
@@ -101,12 +102,16 @@ Another click replaces the destination after the current step finishes. Directio
 cancels [navigation](../reference/glossary.md#maps) and takes control. Dialogue, menus, battles,
 warps, focus loss, map reload, and save import cancel the route; returning to play does not
 resume it.
-The game ignores clicks during menus or dialogue. Drags, multiple fingers, and virtual controls
+Menus and dialogue never queue map destinations. Drags, multiple fingers, and virtual controls
 do not create goals.
 
-Routes stay within the current map. Clicking an NPC does not start a conversation; A retains
-its interaction behavior. Ordinary destinations use the player's collision layer; stair targets
-use the layer after entering that stair. Overlapping floors have no separate layer picker.
+With the [phone controls](publishing.md#test-the-phone-controls), stop beside an NPC and tap
+their tile to turn and talk. Tapping a distant NPC does not walk you up to them. On desktop,
+face an adjacent NPC and press **A**.
+
+Routes stay within the current map. Ordinary destinations use the player's collision layer.
+For a stair tile, the destination uses the layer reached after the step.
+Overlapping floors have no separate layer picker.
 A destination warp may change maps, but a route cannot pass through an intermediate warp.
 
 Custom Rust games must wire navigation and pointer callbacks into their own game loop.

@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, engine contributors
 > - **Type**: explanation
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0 and subsequent development builds
 
 Why dotzuki uses one Rust runtime contract and a native shell for each mobile
 platform, with Android and HarmonyOS using the same versioned C ABI.
@@ -57,7 +57,10 @@ The contract contains these groups:
 | persistence | `export_save`, `import_save` | shell stores UTF-8 JSON in platform-private storage |
 
 Pointer input uses `dotzuki_mobile_pointer_click` to accept framebuffer pixel coordinates.
-`dotzuki_mobile_cancel_pointer_input` cancels [navigation](../reference/glossary.md#maps).
+The zero-Rust runner uses the same [phone layout](../how-to/publishing.md#test-the-phone-controls)
+to draw menu rows and to resolve taps. It applies the selected action on the next tick.
+`dotzuki_mobile_cancel_pointer_input` discards pending taps and cancels
+[navigation](../reference/glossary.md#maps).
 The shell serializes pointer calls with ticks. Shells filter letterboxing, virtual controls,
 drags, and multiple fingers. A pointer-enabled shell requires a Rust library that exports
 both symbols.

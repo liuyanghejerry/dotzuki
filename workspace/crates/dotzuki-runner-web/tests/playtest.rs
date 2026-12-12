@@ -151,6 +151,50 @@ fn story_prompt_follows_the_runners_text_and_selected_branch() {
     assert_eq!(runner.story_prompt(), None);
 }
 
+#[test]
+fn touch_choices_page_without_confirming_and_cancel_on_blur() {
+    let mut files = fixture_files();
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        BASE64.encode(
+            r#"game_scene Town {
+    @storyline("arrive") {
+        @trigger(map = "Town", on_enter = true)
+        @speaker("Guide") { "Pick a route." }
+        @choice {
+            @option("Tower") { @speaker("Guide") { "Tower." } }
+            @option("River") { @speaker("Guide") { "River." } }
+            @option("Forest") { @speaker("Guide") { "Forest." } }
+            @option("Village") { @speaker("Guide") { "Village." } }
+            @option("Harbor") { @speaker("Guide") { "Take the ferry." } }
+        }
+    }
+}"#,
+        ),
+    );
+    let mut runner = WasmRunner::new(&serde_json::to_string(&files).unwrap(), None, None).unwrap();
+    runner.set_touch_ui(true);
+    assert!(!runner.can_open_menu());
+    assert!(runner.tap(160., 216.));
+    runner.advance(0);
+    let first = runner.story_prompt().unwrap();
+    assert!(runner.tap(205., 168.));
+    runner.cancel_navigation();
+    runner.advance(0);
+    assert_eq!(runner.story_prompt().unwrap(), first);
+    assert!(runner.tap(205., 168.));
+    runner.advance(0);
+    let page: serde_json::Value = serde_json::from_str(&runner.story_prompt().unwrap()).unwrap();
+    assert_eq!(page["selected"], 4);
+    assert!(!runner.tap(205., 168.), "no next page");
+    assert!(runner.tap(160., 136.));
+    runner.advance(0);
+    assert!(runner.story_prompt().unwrap().contains("Take the ferry"));
+    assert!(runner.tap(160., 216.));
+    runner.advance(0);
+    assert!(runner.can_open_menu());
+}
+
 /// A minimal music track (dotzuki-audio `TrackDef` JSON), same as
 /// `dotzuki-runner/tests/audio.rs`.
 const THEME_JSON: &str = r#"{

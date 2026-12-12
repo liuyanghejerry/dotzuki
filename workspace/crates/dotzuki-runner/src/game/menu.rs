@@ -966,6 +966,11 @@ impl RunnerGame {
                         member_idx = (member_idx + 1) % members.len();
                         state.cursor = 0;
                     }
+                    if input.is_just_pressed(GbButton::Left)
+                        || input.is_just_pressed(GbButton::Right)
+                    {
+                        self.retained.invalidate();
+                    }
                     move_cursor(input, &mut state.cursor, slots.len());
                     if confirmed {
                         let m = &members[member_idx % members.len()];
@@ -1108,6 +1113,17 @@ impl RunnerGame {
                 self.ensure_inventory();
                 Some(MenuView::Bag)
             }
+            // The phone shells store one save themselves. Their runner has
+            // no disk slots, so do not present a picker that cannot load.
+            2 if self.touch_ui && self.external_saves => Some(MenuView::Note {
+                text: if self.lang == "zh" {
+                    "存档由播放器管理。"
+                } else {
+                    "The player manages your save."
+                }
+                .to_string(),
+                back: NoteBack::Root,
+            }),
             2 => Some(MenuView::SaveSlots {
                 mode: SaveSlotMode::Save,
             }),
@@ -1379,6 +1395,20 @@ impl RunnerGame {
         }
     }
 
+    fn draw_money(&self, fb: &mut FrameBuffer) {
+        let label = format!(
+            "{}: {} {}",
+            labels(&self.lang).money,
+            self.money,
+            self.currency()
+        );
+        if self.touch_ui {
+            super::touch::draw_header(fb, &label);
+        } else {
+            text(fb, &label, 16, 12, Rgba::rgb(0xF0, 0xF0, 0xF0));
+        }
+    }
+
     /// Draw the Start menu over the frozen overworld.
     pub(crate) fn draw_menu(
         &self,
@@ -1393,44 +1423,55 @@ impl RunnerGame {
             | MenuView::BagTarget { .. }
             | MenuView::Equip { .. }
             | MenuView::SaveSlots { .. } => {
-                if matches!(state.view, MenuView::Bag | MenuView::BagTarget { .. }) {
-                    // Money header above the list (shop parity).
-                    text(
-                        fb,
-                        &format!("{}: {} {}", l.money, self.money, self.currency()),
-                        16,
-                        12,
-                        Rgba::rgb(0xF0, 0xF0, 0xF0),
-                    );
-                } else if let MenuView::SaveSlots { mode } = state.view {
-                    let header = match mode {
-                        SaveSlotMode::Save => l.save,
-                        SaveSlotMode::Load => l.load,
-                    };
-                    text(fb, header, 16, 12, Rgba::rgb(0xF0, 0xF0, 0xF0));
+                let prompt = match state.view {
+                    MenuView::Bag | MenuView::BagTarget { .. } => {
+                        self.draw_money(fb);
+                        matches!(state.view, MenuView::BagTarget { .. }).then_some(l.use_on_whom)
+                    }
+                    MenuView::SaveSlots { mode } => {
+                        let (header, prompt) = match mode {
+                            SaveSlotMode::Save => (l.save, l.save_slot_prompt),
+                            SaveSlotMode::Load => (l.load, l.load_slot_prompt),
+                        };
+                        if self.touch_ui {
+                            super::touch::draw_header(fb, header);
+                        } else {
+                            text(fb, header, 16, 12, Rgba::rgb(0xF0, 0xF0, 0xF0));
+                        }
+                        (!self.touch_ui).then_some(prompt)
+                    }
+                    MenuView::Equip { member_idx } if self.touch_ui => {
+                        let members = party_info_with_roster(
+                            &self.project,
+                            self.party_state.as_deref(),
+                            self.active_party_roster(),
+                        );
+                        if let Some(member) = members.get(member_idx) {
+                            super::touch::draw_header(fb, &member.name);
+                        }
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(prompt) = prompt {
+                    self.draw_prompt(fb, prompt);
+                }
+                if self.touch_ui {
+                    return None;
                 }
                 let rows = self.menu_lines_for(state);
-                let position = if matches!(
-                    state.view,
-                    MenuView::BagTarget { .. } | MenuView::SaveSlots { .. }
-                ) {
+                let position = if prompt.is_some() {
                     Placement::CornerWithPrompt
                 } else {
                     Placement::Corner
                 };
-                let cursor = draw_list(fb, &rows, state.cursor, position, retain);
-                if let MenuView::BagTarget { .. } = &state.view {
-                    draw_textbox(fb, l.use_on_whom);
-                } else if let MenuView::SaveSlots { mode } = &state.view {
-                    let prompt = match mode {
-                        SaveSlotMode::Save => l.save_slot_prompt,
-                        SaveSlotMode::Load => l.load_slot_prompt,
-                    };
-                    draw_textbox(fb, prompt);
-                }
-                return cursor;
+                return draw_list(fb, &rows, state.cursor, position, retain);
             }
             MenuView::Party => {
+                if self.touch_ui {
+                    super::touch::draw_header(fb, l.party);
+                    return None;
+                }
                 draw_panel(fb, 8, 8, (SCREEN_W - 16) as u32, (SCREEN_H - 16) as u32);
                 for (i, line) in self.menu_lines_for(state).iter().enumerate() {
                     text(
@@ -1569,7 +1610,7 @@ impl RunnerGame {
     /// The rows of the current view only (no note): the root entries, the
     /// shelf ("Potion 20 G", unaffordable prefixed ×), or the Sell list
     /// ("Potion ×3 10 G").
-    fn shop_rows(&self, state: &ShopState) -> Vec<String> {
+    pub(super) fn shop_rows(&self, state: &ShopState) -> Vec<String> {
         let l = labels(&self.lang);
         match state.view {
             ShopView::Root => [l.buy.to_string(), l.sell.to_string(), l.exit.to_string()].to_vec(),
@@ -1619,23 +1660,19 @@ impl RunnerGame {
         retain: bool,
     ) -> Option<ListCursor> {
         let l = labels(&self.lang);
-        text(
-            fb,
-            &format!("{}: {} {}", l.money, self.money, self.currency()),
-            16,
-            12,
-            Rgba::rgb(0xF0, 0xF0, 0xF0),
-        );
-        let rows = self.shop_rows(state);
-        let cursor = draw_list(fb, &rows, state.cursor, Placement::CornerWithPrompt, retain);
+        self.draw_money(fb);
         match &state.note {
             Some(note) => draw_textbox(fb, note),
             None => match state.view {
-                ShopView::Sell => draw_textbox(fb, l.sell_prompt),
-                _ => draw_textbox(fb, l.buy_prompt),
+                ShopView::Sell => self.draw_prompt(fb, l.sell_prompt),
+                _ => self.draw_prompt(fb, l.buy_prompt),
             },
         }
-        cursor
+        if self.touch_ui {
+            return None;
+        }
+        let rows = self.shop_rows(state);
+        draw_list(fb, &rows, state.cursor, Placement::CornerWithPrompt, retain)
     }
 }
 
