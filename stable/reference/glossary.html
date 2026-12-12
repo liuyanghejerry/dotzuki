@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -483,48 +483,99 @@ lower pane holds the controls.</li>
 </ul>
 <h2 id="scenes--ui"><a class="header" href="#scenes--ui">Scenes &amp; UI</a></h2>
 <ul>
-<li><strong>scene</strong>（场景）— a <code>.scene</code> file: a <code>game_scene</code> document with
-storylines.</li>
-<li><strong>storyline</strong>（剧情线）— a named async statement sequence bound by
-<code>@trigger</code>; <code>main</code> is the unnamed entry one.</li>
-<li><strong>narrator form</strong>（旁白）— <code>@speaker("")</code> / <code>@say("")</code> lines rendered
-without a name prefix.</li>
-<li><strong>cutscene speech</strong>（过场对白）— <code>@say</code> dialogue inside an auto-triggered
-storyline.</li>
-<li><strong>command</strong>（命令）— a <code>game.*</code> API call from a storyline (bare or
-<code>@command</code>).</li>
-<li><strong>flag</strong> — a persisted boolean (<code>setFlag</code> / <code>getFlag</code>) carried in the
-save; kept in English in Chinese text.</li>
-<li><strong>interpreter</strong>（解释器）— the native AST interpreter of
+<li>
+<p><strong>responsive screen</strong>（响应式界面）— a <code>.gui</code> screen with at least one root that
+selects a safe window region. Its layout uses logical window units and can change
+when the window resizes. See <a href="./dsl/gui.html#responsive-screens">responsive screens</a>.</p>
+</li>
+<li>
+<p><strong>touch target</strong>（触控热区）— the clipped rectangle that receives a pointer press.
+A higher interactive widget takes precedence where two targets overlap.</p>
+</li>
+<li>
+<p><strong>window host</strong>（窗口宿主）— the adapter between a player window and the runner.
+It supplies geometry, input events, and optional services such as text entry.</p>
+</li>
+<li>
+<p><strong>scene</strong>（场景）— a <code>.scene</code> file: a <code>game_scene</code> document with
+storylines.</p>
+</li>
+<li>
+<p><strong>storyline</strong>（剧情线）— a named async statement sequence bound by
+<code>@trigger</code>; <code>main</code> is the unnamed entry one.</p>
+</li>
+<li>
+<p><strong>narrator form</strong>（旁白）— <code>@speaker("")</code> / <code>@say("")</code> lines rendered
+without a name prefix.</p>
+</li>
+<li>
+<p><strong>cutscene speech</strong>（过场对白）— <code>@say</code> dialogue inside an auto-triggered
+storyline.</p>
+</li>
+<li>
+<p><strong>command</strong>（命令）— a <code>game.*</code> API call from a storyline (bare or
+<code>@command</code>).</p>
+</li>
+<li>
+<p><strong>flag</strong> — a persisted boolean (<code>setFlag</code> / <code>getFlag</code>) carried in the
+save; kept in English in Chinese text.</p>
+</li>
+<li>
+<p><strong>interpreter</strong>（解释器）— the native AST interpreter of
 <code>dotzuki-engine-dsl</code>, the canonical scene semantics; Boa is the dev
-fallback.</li>
-<li><strong>codegen</strong> — the DSL → JS/JSON compile contract; kept in English in
-Chinese text.</li>
-<li><strong>screen</strong>（屏幕）— the top-level layout of a <code>.gui</code> file.</li>
-<li><strong>component</strong>（组件）— a GUI DSL element (<code>panel</code>, <code>text</code>, <code>custom:*</code>,
-…).</li>
-<li><strong>template variable</strong>（模板变量）— a <code>{var}</code> string the renderer resolves
-at draw time.</li>
-<li><strong>hot reload</strong>（热重载）— <code>--watch</code> recompiling DSL and reloading the
-current map in place.</li>
-<li><strong>scaffold</strong>（脚手架）— the tooling that generates a project layout
-(<code>dotzuki new</code>, the editor wizard).</li>
-<li><strong>smoke test</strong>（冒烟测试）— a headless boot of a few frames as a CI check.</li>
-<li><strong>playtest</strong>（试玩）— in-editor WASM play of <code>RunnerGame</code> (the Play
-activity).</li>
-<li><strong>generic associated types</strong>（泛型关联类型）— identifier types declared on
-the <code>GameData</code> trait.</li>
-<li><strong>battle section</strong>（battle 区块）— the manifest section arming the
-data-driven battle system.</li>
-<li><strong>story bible</strong>（叙事圣经）— the seeded <code>data/stories/</code> narrative content.</li>
-<li><strong>recipe</strong>（配方）— a cookbook row: host X, subscribe Y, do Z, at order N.</li>
+fallback.</p>
+</li>
+<li>
+<p><strong>codegen</strong> — the DSL → JS/JSON compile contract; kept in English in
+Chinese text.</p>
+</li>
+<li>
+<p><strong>screen</strong>（屏幕）— the top-level layout of a <code>.gui</code> file.</p>
+</li>
+<li>
+<p><strong>component</strong>（组件）— a GUI DSL element (<code>panel</code>, <code>text</code>, <code>custom:*</code>,
+…).</p>
+</li>
+<li>
+<p><strong>template variable</strong>（模板变量）— a <code>{var}</code> string the renderer resolves
+at draw time.</p>
+</li>
+<li>
+<p><strong>hot reload</strong>（热重载）— <code>--watch</code> recompiling DSL and reloading the
+current map in place.</p>
+</li>
+<li>
+<p><strong>scaffold</strong>（脚手架）— the tooling that generates a project layout
+(<code>dotzuki new</code>, the editor wizard).</p>
+</li>
+<li>
+<p><strong>smoke test</strong>（冒烟测试）— a headless boot of a few frames as a CI check.</p>
+</li>
+<li>
+<p><strong>playtest</strong>（试玩）— in-editor WASM play of <code>RunnerGame</code> (the Play
+activity).</p>
+</li>
+<li>
+<p><strong>generic associated types</strong>（泛型关联类型）— identifier types declared on
+the <code>GameData</code> trait.</p>
+</li>
+<li>
+<p><strong>battle section</strong>（battle 区块）— the manifest section arming the
+data-driven battle system.</p>
+</li>
+<li>
+<p><strong>story bible</strong>（叙事圣经）— the seeded <code>data/stories/</code> narrative content.</p>
+</li>
+<li>
+<p><strong>recipe</strong>（配方）— a cookbook row: host X, subscribe Y, do Z, at order N.</p>
+</li>
 </ul>
 <h2 id="compiled-scene-assets"><a class="header" href="#compiled-scene-assets">Compiled scene assets</a></h2>
 <ul>
 <li><strong>compiled scene assets</strong>（预编译场景数据）— the compile report and native
 function data that <code>dotzuki export</code> stores in a game pack.</li>
 <li><strong><code>compiled_scenes</code></strong> — the optional DZPK index field that identifies the
-format of the compiled scene assets. The value <code>1</code> selects the first format.</li>
+format of the compiled scene assets. The value <code>2</code> includes linked responsive screens.</li>
 <li><strong>native scene</strong>（原生场景）— a scene whose storylines the runner can execute
 with its AST interpreter. A scene containing <code>@run</code> uses Boa to execute
 its generated JavaScript. See the <a href="./cli.html">CLI export reference</a>.</li>

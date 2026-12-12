@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -235,6 +235,24 @@ uses the whole safe window.</p>
 <p>Check long labels in each language. The <a href="../assets/mobile-touch/web-choices.png">in-frame choices</a>
 and <a href="../assets/mobile-touch/web-battle.png">battle commands</a> wrap up to eight lines per
 option, then show an ellipsis. A separate panel scrolls to show the full text.</p>
+<h3 id="preview-window-layouts"><a class="header" href="#preview-window-layouts">Preview window layouts</a></h3>
+<ol>
+<li>Build the matching Web runner and open <strong>Play &gt; Device preview</strong> in the editor.</li>
+<li>Under <strong>Simulated device</strong>, select a phone, tablet, or foldable. Choose <strong>Rotate</strong>
+and adjust <strong>Extra safe inset</strong>.</li>
+<li>On a foldable, select <strong>Tabletop</strong> and adjust <strong>Hinge position</strong>. Verify that the
+read-only upper pane contains no required controls. On <strong>Tri-fold</strong>, select
+<strong>Three panes</strong> to test two bands that block input.</li>
+<li>Enable <strong>Touch targets</strong>. Increase <strong>UI scale</strong>, then change <strong>Pixel density</strong>.
+Check the <a href="../reference/dsl/gui.html#responsive-screens">responsive screen</a> for
+clipped text, small or overlapping targets, and controls behind a camera or crease.</li>
+<li>If the project has responsive screens, select one under <strong>Responsive screen</strong> for
+a read-only preview. Choose <strong>Follow game</strong> to resume touch input. Switch back to
+the desktop view without restarting the game.</li>
+</ol>
+<p>Presets model window geometry. They do not certify sensor or system behavior on a
+particular device. Verify text entry, back navigation, audio interruption, and haptics
+on the platforms you ship.</p>
 <h3 id="replay-foldable-layouts-without-a-device"><a class="header" href="#replay-foldable-layouts-without-a-device">Replay foldable layouts without a device</a></h3>
 <p>From <code>workspace/</code> in an engine checkout, run either check with the Rust toolchain.
 The HarmonyOS check needs Linux, Node.js 24 with headers, and a C++17 compiler.

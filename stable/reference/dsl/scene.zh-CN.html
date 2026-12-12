@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-8f77cf8d.js"></script>
@@ -182,7 +182,7 @@
                     <main>
                         <h1 id="scene-dsl-参考scene"><a class="header" href="#scene-dsl-参考scene">Scene DSL 参考（<code>.scene</code>）</a></h1>
 <blockquote>
-<p>本文是 <code>reference/dsl/scene.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+<p>本文是 <code>reference/dsl/scene.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p><code>.scene</code> 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -192,7 +192,7 @@
 <li><strong>Audience</strong>: DSL authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>本页按代码实现来描述<a href="../glossary.html">游戏 DSL</a> 的 <code>.scene</code> 文件；当代码与旧文档不一致时，
@@ -478,6 +478,15 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 }
 </code></pre>
 <p>它编译为与裸命令相同的 <code>await game["name"](args...)</code>（js_storyline.rs:461-481）。</p>
+<h3 id="设备请求"><a class="header" href="#设备请求">设备请求</a></h3>
+<p>零 Rust 运行器支持在剧情线中调用 <code>@command("device", "text:name")</code>。
+<a href="../glossary.html#scenes--ui">窗口宿主</a>负责输入法组词期间的编辑。场景等待输入结果。
+提交时，运行器向存档变量 <code>name</code> 写入最多 256 个 Unicode 标量值。
+取消、失焦或宿主不支持文字输入时，变量保持原值，剧情继续。</p>
+<p>使用 <code>haptic:20</code> 请求触觉反馈（1–500 毫秒），使用 <code>orientation:portrait</code>、
+<code>orientation:landscape</code> 或 <code>orientation:auto</code> 请求窗口方向。
+宿主可以提供近似的反馈，也可以拒绝请求。平台跳过请求时，游戏仍须可玩。
+<a href="gui.zh-CN.html#响应式界面">响应式界面</a>的手势绑定也支持这些命令。</p>
 <h3 id="run--原生-javascript"><a class="header" href="#run--原生-javascript"><code>@run</code> —— 原生 JavaScript</a></h3>
 <p><code>@run { ... }</code> 内嵌原生 JavaScript。词法器原样捕获整个块并跟踪花括号嵌套
 （lexer.rs:497-543），codegen 把这些行内联进生成的 JS（js_storyline.rs:60-74）：</p>

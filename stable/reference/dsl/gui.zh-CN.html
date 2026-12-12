@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-8f77cf8d.js"></script>
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="gui-dsl-参考"><a class="header" href="#gui-dsl-参考">GUI DSL 参考</a></h1>
 <blockquote>
-<p>本文是 <code>reference/dsl/gui.md</code> 的中文翻译，同步至引擎版本 v0.7.1
-（源文档 commit 21f509e109fad71c17166a486660ec3bc2807d65）。
+<p>本文是 <code>reference/dsl/gui.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p><code>.gui</code> 布局文件与 <code>ui {}</code> 块的权威语法参考：每个已实现的组件、属性与绑定，以及它们
@@ -193,7 +193,7 @@
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.7.1</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>旧版 GAME_UI_DSL 文档中的提案保存在 archive/game-ui-dsl.md；本页只记录已实现的表面。</p>
@@ -514,6 +514,78 @@ component hp_bar {
 }
 </code></pre>
 <p>编译出的 JSON 元素 <code>type</code> 为 <code>custom:hp_bar</code>；由游戏注册的实现负责渲染。</p>
+<h2 id="响应式界面"><a class="header" href="#响应式界面">响应式界面</a></h2>
+<p><a href="../glossary.html#scenes--ui">响应式界面</a>使用窗口逻辑单位。游戏画面保留自己的像素分辨率。
+编译器将指定 <code>region</code> 的顶层元素放进 <code>responsive</code> 数组。
+其余元素留在 <code>elements</code> 中，沿用 <a href="../glossary.html#maps">tile</a> 渲染。
+没有<a href="../glossary.html#scenes--ui">窗口宿主</a>的播放器只绘制 tile 层。
+若项目支持这类播放器，请为必要操作保留键盘或手柄入口。</p>
+<p>在采用默认场景目录的项目中，将以下界面保存为 <code>assets/scenes/prompt.gui</code>。</p>
+<pre><code class="language-dsl">screen Prompt {
+  container {
+    region = "controls"
+    anchor = "bottom"
+    height = 72
+    layout = "row"
+    gap = 8
+    padding = 8
+    modal = true
+    background = "#fff4df"
+    edit = button(@t("Name", "姓名")) { on_click = "text:name" }
+    go = button(@t("Go", "继续")) { on_click = "a" }
+  }
+}
+</code></pre>
+<p>以下入口场景会挂载这个界面。点<strong>姓名</strong>打开宿主的文字输入框，编辑存档变量 <code>name</code>。
+点<strong>继续</strong>发出一次 A 键操作，推进对话并移除界面。</p>
+<pre><code class="language-dsl">game_scene Start {
+  @storylines {
+    showScene("Prompt")
+    @speaker("Guide") { "Welcome" }
+    hideScene("Prompt")
+  }
+}
+</code></pre>
+<h3 id="region-属性与布局"><a class="header" href="#region-属性与布局"><code>region</code> 属性与布局</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>属性</th><th>行为</th></tr>
+</thead>
+<tbody>
+<tr><td><code>region</code></td><td>在根元素上选择 <code>scene</code>、<code>controls</code> 或 <code>details</code>。缺少对应分区时，根元素隐藏。</td></tr>
+<tr><td><code>layout</code></td><td>可用 <code>anchor</code>（默认）、<code>row</code>、<code>column</code>、带 <code>direction</code> 的 <code>flex</code> 或带 <code>columns</code> 的 <code>grid</code>。列数为 1 到 128。</td></tr>
+<tr><td><code>anchor</code>、<code>x</code>、<code>y</code></td><td>对齐到角（如 <code>bottom_right</code>）、边（如 <code>top</code>）或中心 <code>center</code>。正偏移量向右、向下移动元素。</td></tr>
+<tr><td><code>width</code>、<code>height</code></td><td>数值随界面缩放。百分比字符串（如 <code>"50%"</code>）相对父元素计算。省略某一维度会填满分配的空间。</td></tr>
+<tr><td><code>padding</code>、<code>margin</code>、<code>gap</code>、<code>flex_grow</code></td><td>分别设置内边距、子元素外边距、单元间距和剩余空间的分配权重。</td></tr>
+<tr><td><code>min_width</code>、<code>max_width</code>、<code>when</code></td><td>根据可用宽度筛选。窗口条件有 <code>portrait</code>、<code>landscape</code> 和 <code>tabletop</code>，父元素条件有 <code>wide</code> 和 <code>compact</code>。</td></tr>
+<tr><td><code>min_touch</code></td><td><a href="../glossary.html#scenes--ui">触控热区</a>的宽高各请求至少 44 个单位。父元素可以裁剪热区。</td></tr>
+<tr><td><code>modal</code></td><td>拦截下层热区和游戏输入。弹窗自身绑定的命令仍可执行。</td></tr>
+</tbody>
+</table>
+</div>
+<p>在<a href="../glossary.html#foldable-displays">悬停态</a>下，上方场景区只读。
+请将需要交互的根元素放在 <code>controls</code>，将双分区下可以省略的说明文字放在 <code>details</code>。
+宿主先排除不安全边缘和生效的折痕，再计算布局。渲染器在相同边界内绘制和检测触控。</p>
+<h3 id="文字与输入"><a class="header" href="#文字与输入">文字与输入</a></h3>
+<p>文字支持 <code>value</code> 绑定、<code>@t</code>、<code>font_size</code>、<code>line_spacing</code>、<code>align</code>、<code>color</code> 和 <code>background</code>。
+颜色接受 <code>#RRGGBB</code> 或 <code>#RRGGBBAA</code>。使用 <code>style = "primary"</code> 引用
+<a href="theme-style.zh-CN.html">命名样式</a>，元素本地属性覆盖样式。
+在 <code>screen Prompt: sea</code> 中，<code>color = "theme.ink"</code> 读取 <code>@theme sea</code> 的 <code>ink</code>。</p>
+<p>宿主默认用系统字体。使用 <code>font = "pixel"</code> 或自定义字体时，窗口层改用透明纹理。
+如需 <code>font = "Title"</code>，请提供 <code>assets/fonts/Title.ttf</code> 或 <code>Title.otf</code>。
+渲染器依次尝试指定字体、按路径排序的其他项目字体和内置点阵字体。
+<code>pixel</code> 固定选用点阵字体。界面缩放改变布局和换行，像素密度改变纹理分辨率。
+纹理超过 16,777,216 像素时，导出的播放器回退到原生文字。</p>
+<p>将 <code>on_click</code>、<code>on_hold</code>、<code>on_swipe</code>、<code>on_drag</code> 和 <code>on_pinch</code> 绑定到命令。
+运行器支持 <code>a</code>、<code>b</code>、<code>select</code>、<code>start</code>、<code>left</code>、<code>right</code>、<code>up</code>、<code>down</code>、<code>l</code> 和 <code>r</code>。
+在空闲或探索状态下，<code>story:inspect</code> 启动项目的 <code>inspect</code> 剧情线。
+<a href="scene.zh-CN.html#设备请求">设备请求</a>使用同样的字符串语法。</p>
+<p>按下后，触点保留原目标，直到抬起或取消。在同一目标上按下第二根手指可开始捏合。
+一次手势在结束时只会判定为滑动或拖拽结束中的一种。拖拽和捏合在抬手时触发命令。
+Rust 宿主可通过 <code>RunnerGame::next_gesture</code> 读取中间采样。
+窗口改变大小或失焦时，播放器取消未完成的按压。</p>
+<p>检查布局的方法见<a href="../../how-to/publishing.zh-CN.html#预览窗口布局">设备预览</a>。</p>
 <h2 id="完整示例"><a class="header" href="#完整示例">完整示例</a></h2>
 <h3 id="对话框"><a class="header" href="#对话框">对话框</a></h3>
 <pre><code>screen Dialog {
@@ -632,13 +704,14 @@ component hp_bar {
 </tbody>
 </table>
 </div>
-<p><code>on_click</code> 是唯一已实现的事件属性（位于 <code>button</code> 上）；其他 <code>on_*</code> 事件属性、<code>t()</code>
-运行时翻译函数、<code>dir</code>/RTL 与动画仍然是提案。</p>
+<p>tile 层的按钮支持 <code>on_click</code>。<a href="#文字与输入">响应式界面</a>支持 <code>on_click</code>、<code>on_hold</code>、
+<code>on_swipe</code>、<code>on_drag</code> 和 <code>on_pinch</code>。
+<code>t()</code> 运行时翻译函数、<code>dir</code>/RTL 与动画仍然是提案。</p>
 <h2 id="设计原则"><a class="header" href="#设计原则">设计原则</a></h2>
 <p>已实现的表面遵循以下原则：</p>
 <ol>
 <li><strong>声明式</strong>——描述“是什么“而非“怎么做“</li>
-<li><strong>Tile 坐标</strong>——在 20×18 网格上绝对定位</li>
+<li><strong>坐标</strong>——tile 层的元素使用 20×18 网格。响应式界面使用窗口逻辑单位。</li>
 <li><strong>组件化</strong>——内置组件加通过 <code>component</code> 声明定义的游戏自定义组件（<code>custom:*</code>）</li>
 <li><strong>数据绑定</strong>——<code>{var}</code> 模板变量在运行时解析</li>
 <li><strong>对象字面量</strong>——<code>{key: value}</code> 语法用于复杂属性</li>

@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
 <p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
+（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -191,7 +191,7 @@
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -205,11 +205,19 @@
 </ul>
 <h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
 <ul>
-<li><a href="../how-to/publishing.zh-CN.html#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
+<li>
+<p><a href="../reference/dsl/gui.zh-CN.html#响应式界面">响应式界面</a>为 Web、Android、鸿蒙和 iOS 播放器
+增加窗口层和手势绑定。编辑器的试玩活动增加了<a href="../how-to/publishing.zh-CN.html#预览窗口布局">设备预览</a>。
+请重新构建原生库，以提供 ABI v1 扩展 <code>dotzuki_mobile_host_event</code> 和 <code>dotzuki_mobile_copy_host</code>。
+预编译场景索引使用版本 2。包内保留源码，采用其他索引版本的播放器可重新编译项目。</p>
+</li>
+<li>
+<p><a href="../how-to/publishing.zh-CN.html#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
 剧情选项、暂停菜单、商店和战斗指令。Web 和原生播放器把指令放在游戏画面外，
 避开系统报告的<a href="../reference/glossary.html#foldable-displays">折痕</a>与不安全边缘。更新模板时请重新构建配套的原生库。
 ABI v1 新增 <code>dotzuki_mobile_copy_panel</code>、<code>dotzuki_mobile_panel_action</code>
-和 <code>dotzuki_mobile_touch_layout</code>。</li>
+和 <code>dotzuki_mobile_touch_layout</code>。</p>
+</li>
 </ul>
 <h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
 <p>禁用默认特性的 <code>dotzuki-runner</code> 和 <code>dotzuki-runner-web</code> 自定义构建，

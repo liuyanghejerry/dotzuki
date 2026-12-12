@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -201,12 +201,22 @@ version history (doc-standard §10).</li>
 </ul>
 <h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
 <ul>
-<li><a href="../how-to/publishing.html#test-the-phone-controls">Phone controls</a> let players tap nearby
+<li>
+<p><a href="../reference/dsl/gui.html#responsive-screens">Responsive screens</a> add a window-space layer
+and gesture bindings to Web, Android, HarmonyOS, and iOS players. The editor adds
+<a href="../how-to/publishing.html#preview-window-layouts">device preview</a> to Play.
+Rebuild native libraries for the ABI v1 extensions <code>dotzuki_mobile_host_event</code> and
+<code>dotzuki_mobile_copy_host</code>. The compiled scene index uses version 2. Packs keep their
+source files so a player with a different index version can compile the project.</p>
+</li>
+<li>
+<p><a href="../how-to/publishing.html#test-the-phone-controls">Phone controls</a> let players tap nearby
 NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
 players place commands outside the game image and avoid reported
 <a href="../reference/glossary.html#foldable-displays">creases</a> and unsafe edges.
 Rebuild native libraries with the matching templates. The new ABI v1 symbols are
-<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and <code>dotzuki_mobile_touch_layout</code>.</li>
+<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and <code>dotzuki_mobile_touch_layout</code>.</p>
+</li>
 </ul>
 <h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
 <p>Custom builds of <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code> that disable default features

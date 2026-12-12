@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
+（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -191,7 +191,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -232,6 +232,20 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 <p>请检查各语言的长文本。帧内<a href="../assets/mobile-touch/web-choices.png">剧情选项</a>和
 <a href="../assets/mobile-touch/web-battle.png">战斗指令</a>每项最多显示八行，超出部分用省略号标记。
 独立面板可滚动查看全文。</p>
+<h3 id="预览窗口布局"><a class="header" href="#预览窗口布局">预览窗口布局</a></h3>
+<ol>
+<li>构建配套的 Web 运行器，在编辑器里打开 <strong>试玩 &gt; 设备预览</strong>。</li>
+<li>在 <strong>模拟设备</strong> 中选择手机、平板或折叠屏。点击 <strong>旋转</strong>，再调整 <strong>安全区附加边距</strong>。</li>
+<li>选择折叠屏后，点击 <strong>悬停</strong> 并调整 <strong>折痕位置</strong>。在<a href="../reference/glossary.html#foldable-displays">悬停态</a>下，
+上屏只读，请确保上屏没有必需的控件。使用 <strong>三折叠屏</strong> 时，选择 <strong>三分区</strong> 来测试两条不可操作带。</li>
+<li>打开 <strong>触控热区</strong>，调大 <strong>界面缩放</strong>，再改变 <strong>像素密度</strong>。
+检查<a href="../reference/dsl/gui.zh-CN.html#响应式界面">响应式界面</a>的文字是否被裁剪，
+热区是否过小、重叠，控件是否被摄像头或折痕遮挡。</li>
+<li>如果项目包含响应式界面，在 <strong>响应式界面</strong> 中选择一个界面进行只读预览。
+选择 <strong>跟随游戏</strong> 恢复触控。切回桌面视图时无需重启游戏。</li>
+</ol>
+<p>预设模拟窗口几何形状，无法验证具体设备的传感器或系统行为。
+发布前，请在目标平台验证文字输入、返回、音频中断和触觉反馈。</p>
 <h3 id="没有折叠真机时回放布局"><a class="header" href="#没有折叠真机时回放布局">没有折叠真机时回放布局</a></h3>
 <p>在引擎源码的 <code>workspace/</code> 目录下，安装 Rust 工具链后即可按平台选择测试。
 鸿蒙测试需要 Linux、带头文件的 Node.js 24 和 C++17 编译器。

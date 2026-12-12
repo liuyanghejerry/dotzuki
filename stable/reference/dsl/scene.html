@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-8f77cf8d.js"></script>
@@ -189,7 +189,7 @@ and compiled by <code>dotzuki-engine-dsl</code>.</p>
 <li><strong>Audience</strong>: DSL authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>This page describes the <a href="../glossary.html">Game DSL</a> <code>.scene</code> file as the code
@@ -515,6 +515,17 @@ the remaining arguments pass through (parser.rs:1252-1304):</p>
 </code></pre>
 <p>It compiles to the same <code>await game["name"](args...)</code> as a bare command
 (js_storyline.rs:461-481).</p>
+<h3 id="device-requests"><a class="header" href="#device-requests">Device requests</a></h3>
+<p>The zero-Rust runner accepts <code>@command("device", "text:name")</code> in a storyline.
+The <a href="../glossary.html#scenes--ui">window host</a> owns input method composition.
+The scene waits for the result. A commit writes up to 256 Unicode scalar values to the
+save variable <code>name</code>. Cancellation, focus loss, and missing support leave the variable
+unchanged and let the scene continue.</p>
+<p>Use <code>haptic:20</code> to request touch feedback (1–500 ms) or <code>orientation:portrait</code>,
+<code>orientation:landscape</code>, or <code>orientation:auto</code> to request a window orientation.
+The host can approximate feedback or decline the request. A game must remain playable
+when the platform skips the request. <a href="gui.html#responsive-screens">Responsive screens</a>
+accept the same commands as gesture bindings.</p>
 <h3 id="run--raw-javascript"><a class="header" href="#run--raw-javascript"><code>@run</code> — raw JavaScript</a></h3>
 <p><code>@run { ... }</code> embeds raw JavaScript. The lexer captures the block verbatim,
 tracking brace nesting (lexer.rs:497-543), and the codegen inlines the lines

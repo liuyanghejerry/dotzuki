@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="导出-ios-游戏"><a class="header" href="#导出-ios-游戏">导出 iOS 游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/export-ios.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit e9e0dcedf193327d8066fb7ee446dac34e94a284）。
+（源文档 commit a8ce89a3cd6f984d4aa25655837dd20b6f1662be）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -220,6 +220,8 @@ iOS 真机。如果要在 Apple Silicon 的 iOS 模拟器上运行，请添加�
 <li><code>Sources/DotzukiApp.swift</code> — SwiftUI 应用、<code>MTKView</code> 渲染、<code>AVAudioEngine</code>
 PCM 音频流及 <code>UserDefaults</code> 存档持久化。</li>
 <li><code>Sources/PlayerLayout.swift</code> — 触控按键、对话和菜单操作。</li>
+<li><code>Sources/WindowHost.swift</code> — <a href="../reference/dsl/gui.zh-CN.html#响应式界面">响应式界面</a>、
+触点捕获、外接手柄、文字输入和可选窗口服务。</li>
 <li><code>Sources/PlayerRegions.swift</code> — 根据安全区边距、摄像头遮挡和生效的
 <a href="../reference/glossary.html#foldable-displays">折痕</a>安排游戏画面和控件。</li>
 <li><code>Sources/Screen.metal</code> — 用最近邻采样显示游戏纹理的顶点和片元着色器。</li>

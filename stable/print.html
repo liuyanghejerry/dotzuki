@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-8f77cf8d.js"></script>
@@ -3094,7 +3094,7 @@ ASCII chars per line for the best display.</li>
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -3143,6 +3143,24 @@ uses the whole safe window.</p>
 <p>Check long labels in each language. The <a href="assets/mobile-touch/web-choices.png">in-frame choices</a>
 and <a href="assets/mobile-touch/web-battle.png">battle commands</a> wrap up to eight lines per
 option, then show an ellipsis. A separate panel scrolls to show the full text.</p>
+<h3 id="preview-window-layouts"><a class="header" href="#preview-window-layouts">Preview window layouts</a></h3>
+<ol>
+<li>Build the matching Web runner and open <strong>Play &gt; Device preview</strong> in the editor.</li>
+<li>Under <strong>Simulated device</strong>, select a phone, tablet, or foldable. Choose <strong>Rotate</strong>
+and adjust <strong>Extra safe inset</strong>.</li>
+<li>On a foldable, select <strong>Tabletop</strong> and adjust <strong>Hinge position</strong>. Verify that the
+read-only upper pane contains no required controls. On <strong>Tri-fold</strong>, select
+<strong>Three panes</strong> to test two bands that block input.</li>
+<li>Enable <strong>Touch targets</strong>. Increase <strong>UI scale</strong>, then change <strong>Pixel density</strong>.
+Check the <a href="#responsive-screens">responsive screen</a> for
+clipped text, small or overlapping targets, and controls behind a camera or crease.</li>
+<li>If the project has responsive screens, select one under <strong>Responsive screen</strong> for
+a read-only preview. Choose <strong>Follow game</strong> to resume touch input. Switch back to
+the desktop view without restarting the game.</li>
+</ol>
+<p>Presets model window geometry. They do not certify sensor or system behavior on a
+particular device. Verify text entry, back navigation, audio interruption, and haptics
+on the platforms you ship.</p>
 <h3 id="replay-foldable-layouts-without-a-device"><a class="header" href="#replay-foldable-layouts-without-a-device">Replay foldable layouts without a device</a></h3>
 <p>From <code>workspace/</code> in an engine checkout, run either check with the Rust toolchain.
 The HarmonyOS check needs Linux, Node.js 24 with headers, and a C++17 compiler.
@@ -3541,6 +3559,8 @@ Silicon instead, add and build <code>aarch64-apple-ios-sim</code>.</p>
 <li><code>Sources/DotzukiApp.swift</code> — SwiftUI app, <code>MTKView</code> renderer,
 <code>AVAudioEngine</code> PCM streaming, and <code>UserDefaults</code> save persistence.</li>
 <li><code>Sources/PlayerLayout.swift</code> — touch controls, dialogue, and menu actions.</li>
+<li><code>Sources/WindowHost.swift</code> — <a href="#responsive-screens">responsive screens</a>,
+pointer capture, external controllers, text input, and optional window services.</li>
 <li><code>Sources/PlayerRegions.swift</code> — placement of the game and controls around
 safe-area insets, camera cutouts, and active
 <a href="#foldable-displays">creases</a>.</li>
@@ -4586,7 +4606,7 @@ and compiled by <code>dotzuki-engine-dsl</code>.</p>
 <li><strong>Audience</strong>: DSL authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>This page describes the <a href="#glossary">Game DSL</a> <code>.scene</code> file as the code
@@ -4912,6 +4932,17 @@ the remaining arguments pass through (parser.rs:1252-1304):</p>
 </code></pre>
 <p>It compiles to the same <code>await game["name"](args...)</code> as a bare command
 (js_storyline.rs:461-481).</p>
+<h3 id="device-requests"><a class="header" href="#device-requests">Device requests</a></h3>
+<p>The zero-Rust runner accepts <code>@command("device", "text:name")</code> in a storyline.
+The <a href="#scenes--ui">window host</a> owns input method composition.
+The scene waits for the result. A commit writes up to 256 Unicode scalar values to the
+save variable <code>name</code>. Cancellation, focus loss, and missing support leave the variable
+unchanged and let the scene continue.</p>
+<p>Use <code>haptic:20</code> to request touch feedback (1–500 ms) or <code>orientation:portrait</code>,
+<code>orientation:landscape</code>, or <code>orientation:auto</code> to request a window orientation.
+The host can approximate feedback or decline the request. A game must remain playable
+when the platform skips the request. <a href="#responsive-screens">Responsive screens</a>
+accept the same commands as gesture bindings.</p>
 <h3 id="run--raw-javascript"><a class="header" href="#run--raw-javascript"><code>@run</code> — raw JavaScript</a></h3>
 <p><code>@run { ... }</code> embeds raw JavaScript. The lexer captures the block verbatim,
 tracking brace nesting (lexer.rs:497-543), and the codegen inlines the lines
@@ -5048,7 +5079,7 @@ compile to.</p>
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.7.1</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Proposals from the legacy GAME_UI_DSL document live in archive/game-ui-dsl.md; this page documents only the implemented surface.</p>
@@ -5391,6 +5422,81 @@ component hp_bar {
 </code></pre>
 <p>The compiled JSON element <code>type</code> is <code>custom:hp_bar</code>; the game-registered
 implementation renders it.</p>
+<h2 id="responsive-screens"><a class="header" href="#responsive-screens">Responsive screens</a></h2>
+<p>A <a href="#scenes--ui">responsive screen</a> uses logical window units.
+The game keeps its own pixel resolution. Each top-level element with a <code>region</code>
+goes into the compiled <code>responsive</code> array. The remaining elements stay in
+<code>elements</code> and use the tile renderer. Players without a
+<a href="#scenes--ui">window host</a> render only the tile layer.
+Keep a keyboard or controller path for required actions on those players.</p>
+<p>Save this screen as <code>assets/scenes/prompt.gui</code> in a project with the default scene directory.</p>
+<pre><code class="language-dsl">screen Prompt {
+  container {
+    region = "controls"
+    anchor = "bottom"
+    height = 72
+    layout = "row"
+    gap = 8
+    padding = 8
+    modal = true
+    background = "#fff4df"
+    edit = button(@t("Name", "姓名")) { on_click = "text:name" }
+    go = button(@t("Go", "继续")) { on_click = "a" }
+  }
+}
+</code></pre>
+<p>This entry scene mounts the screen. <strong>Name</strong> opens the host’s text editor for the
+save variable <code>name</code>. <strong>Go</strong> sends one A press to advance the dialogue and remove the screen.</p>
+<pre><code class="language-dsl">game_scene Start {
+  @storylines {
+    showScene("Prompt")
+    @speaker("Guide") { "Welcome" }
+    hideScene("Prompt")
+  }
+}
+</code></pre>
+<h3 id="regions-and-layout"><a class="header" href="#regions-and-layout">Regions and layout</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Property</th><th>Behavior</th></tr>
+</thead>
+<tbody>
+<tr><td><code>region</code></td><td>Select <code>scene</code>, <code>controls</code>, or <code>details</code> on a root. An absent pane hides the root.</td></tr>
+<tr><td><code>layout</code></td><td>Use <code>anchor</code> (default), <code>row</code>, <code>column</code>, <code>flex</code> with <code>direction</code>, or <code>grid</code> with <code>columns</code> from 1 to 128.</td></tr>
+<tr><td><code>anchor</code>, <code>x</code>, <code>y</code></td><td>Align to a corner such as <code>bottom_right</code>, an edge such as <code>top</code>, or <code>center</code>. Offsets move right and down.</td></tr>
+<tr><td><code>width</code>, <code>height</code></td><td>A number scales with the UI. A percentage string such as <code>"50%"</code> refers to the parent. Omit a dimension to fill the slot.</td></tr>
+<tr><td><code>padding</code>, <code>margin</code>, <code>gap</code>, <code>flex_grow</code></td><td>Inset content, inset a child, separate cells, or allocate spare space by weight.</td></tr>
+<tr><td><code>min_width</code>, <code>max_width</code>, <code>when</code></td><td>Test the available width. Use <code>portrait</code>, <code>landscape</code>, or <code>tabletop</code> for the window and <code>wide</code> or <code>compact</code> for the parent.</td></tr>
+<tr><td><code>min_touch</code></td><td>A <a href="#scenes--ui">touch target</a> requests at least 44 units on each axis. A parent can clip it.</td></tr>
+<tr><td><code>modal</code></td><td>Block lower targets and game input. Explicit commands from the modal still work.</td></tr>
+</tbody>
+</table>
+</div>
+<p>In <a href="#foldable-displays">tabletop posture</a> the upper scene is read-only.
+Place interactive roots in <code>controls</code> for that posture. Put informational text in <code>details</code>
+only when it can be omitted on a two-pane screen. The host excludes unsafe edges and
+active creases before layout. The renderer clips drawing and hit tests to the same bounds.</p>
+<h3 id="text-and-input"><a class="header" href="#text-and-input">Text and input</a></h3>
+<p>Use <code>value</code> bindings, <code>@t</code>, <code>font_size</code>, <code>line_spacing</code>, <code>align</code>, <code>color</code>, and <code>background</code>.
+Colors accept <code>#RRGGBB</code> or <code>#RRGGBBAA</code>. Set <code>style = "primary"</code> to apply a named
+<a href="#theme--style-dsl-reference-theme--style"><code>.style</code> definition</a>. Local values override the style.
+With <code>screen Prompt: sea</code>, <code>color = "theme.ink"</code> reads token <code>ink</code> from <code>@theme sea</code>.</p>
+<p>The default host text uses the system font. A <code>font = "pixel"</code> or a custom font switches
+the window layer to a transparent texture. For <code>font = "Title"</code>, supply
+<code>assets/fonts/Title.ttf</code> or <code>Title.otf</code>. The renderer tries the named face, other project
+faces in path order, and the embedded bitmap. <code>pixel</code> always selects the bitmap.
+UI scale changes layout and line breaks. Pixel density changes texture resolution.
+A texture above 16,777,216 pixels falls back to native text in the exported players.</p>
+<p>Bind <code>on_click</code>, <code>on_hold</code>, <code>on_swipe</code>, <code>on_drag</code>, and <code>on_pinch</code> to a command.
+The runner accepts <code>a</code>, <code>b</code>, <code>select</code>, <code>start</code>, <code>left</code>, <code>right</code>, <code>up</code>, <code>down</code>, <code>l</code>, and <code>r</code>.
+Use <code>story:inspect</code> to start the project’s <code>inspect</code> storyline while idle or exploring.
+<a href="#device-requests">Device requests</a> use the same string syntax.</p>
+<p>A press keeps its target until release or cancellation. A second finger can start a pinch
+on the same target. A swipe and a drag end are mutually exclusive. The runner invokes
+a drag or pinch command on release. Rust hosts can read intermediate samples with
+<code>RunnerGame::next_gesture</code>. Players cancel pending presses on resize and focus loss.</p>
+<p>See <a href="#preview-window-layouts">device preview</a> for layout checks.</p>
 <h2 id="complete-examples"><a class="header" href="#complete-examples">Complete examples</a></h2>
 <h3 id="dialog-box"><a class="header" href="#dialog-box">Dialog box</a></h3>
 <pre><code>screen Dialog {
@@ -5509,14 +5615,14 @@ implementation renders it.</p>
 </tbody>
 </table>
 </div>
-<p><code>on_click</code> is the one implemented event property (on <code>button</code>); the other
-<code>on_*</code> event properties, the <code>t()</code> runtime translation function, <code>dir</code>/RTL,
-and animation remain proposals.</p>
+<p>Tile buttons support <code>on_click</code>. <a href="#text-and-input">Responsive screens</a> support
+<code>on_click</code>, <code>on_hold</code>, <code>on_swipe</code>, <code>on_drag</code>, and <code>on_pinch</code>.
+The <code>t()</code> runtime translation function, <code>dir</code>/RTL, and animation remain proposals.</p>
 <h2 id="design-principles"><a class="header" href="#design-principles">Design principles</a></h2>
 <p>The implemented surface follows these principles:</p>
 <ol>
 <li><strong>Declarative</strong> — describes “what”, not “how”</li>
-<li><strong>Tile coordinates</strong> — absolute positioning on a 20×18 grid</li>
+<li><strong>Coordinates</strong> — tile elements use a 20×18 grid. Responsive screens use logical window units.</li>
 <li><strong>Component-based</strong> — built-in components plus game-defined custom
 components (<code>custom:*</code>) via <code>component</code> declarations</li>
 <li><strong>Data binding</strong> — <code>{var}</code> template variables resolved at runtime</li>
@@ -8306,7 +8412,7 @@ inflation and its boot-time decode — worthwhile once a project ships real
 tilesets and audio. (Exports from older CLIs shipped a base64
 <code>game.bundle.json</code> instead; current players still boot it.)</p>
 <p>When the CLI includes <a href="#compiled-scene-assets">compiled scene assets</a>
-in a pack, it sets the optional <code>compiled_scenes</code> index field to <code>1</code>.
+in a pack, it sets the optional <code>compiled_scenes</code> index field to <code>2</code>.
 The pack retains the original sources and stores the compile report, routes and
 native function offsets under <code>.dotzuki/compiled-scenes/</code>. The player inflates
 a native scene on first use and decodes each requested function once. Scenes
@@ -8842,48 +8948,99 @@ lower pane holds the controls.</li>
 </ul>
 <h2 id="scenes--ui"><a class="header" href="#scenes--ui">Scenes &amp; UI</a></h2>
 <ul>
-<li><strong>scene</strong>（场景）— a <code>.scene</code> file: a <code>game_scene</code> document with
-storylines.</li>
-<li><strong>storyline</strong>（剧情线）— a named async statement sequence bound by
-<code>@trigger</code>; <code>main</code> is the unnamed entry one.</li>
-<li><strong>narrator form</strong>（旁白）— <code>@speaker("")</code> / <code>@say("")</code> lines rendered
-without a name prefix.</li>
-<li><strong>cutscene speech</strong>（过场对白）— <code>@say</code> dialogue inside an auto-triggered
-storyline.</li>
-<li><strong>command</strong>（命令）— a <code>game.*</code> API call from a storyline (bare or
-<code>@command</code>).</li>
-<li><strong>flag</strong> — a persisted boolean (<code>setFlag</code> / <code>getFlag</code>) carried in the
-save; kept in English in Chinese text.</li>
-<li><strong>interpreter</strong>（解释器）— the native AST interpreter of
+<li>
+<p><strong>responsive screen</strong>（响应式界面）— a <code>.gui</code> screen with at least one root that
+selects a safe window region. Its layout uses logical window units and can change
+when the window resizes. See <a href="#responsive-screens">responsive screens</a>.</p>
+</li>
+<li>
+<p><strong>touch target</strong>（触控热区）— the clipped rectangle that receives a pointer press.
+A higher interactive widget takes precedence where two targets overlap.</p>
+</li>
+<li>
+<p><strong>window host</strong>（窗口宿主）— the adapter between a player window and the runner.
+It supplies geometry, input events, and optional services such as text entry.</p>
+</li>
+<li>
+<p><strong>scene</strong>（场景）— a <code>.scene</code> file: a <code>game_scene</code> document with
+storylines.</p>
+</li>
+<li>
+<p><strong>storyline</strong>（剧情线）— a named async statement sequence bound by
+<code>@trigger</code>; <code>main</code> is the unnamed entry one.</p>
+</li>
+<li>
+<p><strong>narrator form</strong>（旁白）— <code>@speaker("")</code> / <code>@say("")</code> lines rendered
+without a name prefix.</p>
+</li>
+<li>
+<p><strong>cutscene speech</strong>（过场对白）— <code>@say</code> dialogue inside an auto-triggered
+storyline.</p>
+</li>
+<li>
+<p><strong>command</strong>（命令）— a <code>game.*</code> API call from a storyline (bare or
+<code>@command</code>).</p>
+</li>
+<li>
+<p><strong>flag</strong> — a persisted boolean (<code>setFlag</code> / <code>getFlag</code>) carried in the
+save; kept in English in Chinese text.</p>
+</li>
+<li>
+<p><strong>interpreter</strong>（解释器）— the native AST interpreter of
 <code>dotzuki-engine-dsl</code>, the canonical scene semantics; Boa is the dev
-fallback.</li>
-<li><strong>codegen</strong> — the DSL → JS/JSON compile contract; kept in English in
-Chinese text.</li>
-<li><strong>screen</strong>（屏幕）— the top-level layout of a <code>.gui</code> file.</li>
-<li><strong>component</strong>（组件）— a GUI DSL element (<code>panel</code>, <code>text</code>, <code>custom:*</code>,
-…).</li>
-<li><strong>template variable</strong>（模板变量）— a <code>{var}</code> string the renderer resolves
-at draw time.</li>
-<li><strong>hot reload</strong>（热重载）— <code>--watch</code> recompiling DSL and reloading the
-current map in place.</li>
-<li><strong>scaffold</strong>（脚手架）— the tooling that generates a project layout
-(<code>dotzuki new</code>, the editor wizard).</li>
-<li><strong>smoke test</strong>（冒烟测试）— a headless boot of a few frames as a CI check.</li>
-<li><strong>playtest</strong>（试玩）— in-editor WASM play of <code>RunnerGame</code> (the Play
-activity).</li>
-<li><strong>generic associated types</strong>（泛型关联类型）— identifier types declared on
-the <code>GameData</code> trait.</li>
-<li><strong>battle section</strong>（battle 区块）— the manifest section arming the
-data-driven battle system.</li>
-<li><strong>story bible</strong>（叙事圣经）— the seeded <code>data/stories/</code> narrative content.</li>
-<li><strong>recipe</strong>（配方）— a cookbook row: host X, subscribe Y, do Z, at order N.</li>
+fallback.</p>
+</li>
+<li>
+<p><strong>codegen</strong> — the DSL → JS/JSON compile contract; kept in English in
+Chinese text.</p>
+</li>
+<li>
+<p><strong>screen</strong>（屏幕）— the top-level layout of a <code>.gui</code> file.</p>
+</li>
+<li>
+<p><strong>component</strong>（组件）— a GUI DSL element (<code>panel</code>, <code>text</code>, <code>custom:*</code>,
+…).</p>
+</li>
+<li>
+<p><strong>template variable</strong>（模板变量）— a <code>{var}</code> string the renderer resolves
+at draw time.</p>
+</li>
+<li>
+<p><strong>hot reload</strong>（热重载）— <code>--watch</code> recompiling DSL and reloading the
+current map in place.</p>
+</li>
+<li>
+<p><strong>scaffold</strong>（脚手架）— the tooling that generates a project layout
+(<code>dotzuki new</code>, the editor wizard).</p>
+</li>
+<li>
+<p><strong>smoke test</strong>（冒烟测试）— a headless boot of a few frames as a CI check.</p>
+</li>
+<li>
+<p><strong>playtest</strong>（试玩）— in-editor WASM play of <code>RunnerGame</code> (the Play
+activity).</p>
+</li>
+<li>
+<p><strong>generic associated types</strong>（泛型关联类型）— identifier types declared on
+the <code>GameData</code> trait.</p>
+</li>
+<li>
+<p><strong>battle section</strong>（battle 区块）— the manifest section arming the
+data-driven battle system.</p>
+</li>
+<li>
+<p><strong>story bible</strong>（叙事圣经）— the seeded <code>data/stories/</code> narrative content.</p>
+</li>
+<li>
+<p><strong>recipe</strong>（配方）— a cookbook row: host X, subscribe Y, do Z, at order N.</p>
+</li>
 </ul>
 <h2 id="compiled-scene-assets"><a class="header" href="#compiled-scene-assets">Compiled scene assets</a></h2>
 <ul>
 <li><strong>compiled scene assets</strong>（预编译场景数据）— the compile report and native
 function data that <code>dotzuki export</code> stores in a game pack.</li>
 <li><strong><code>compiled_scenes</code></strong> — the optional DZPK index field that identifies the
-format of the compiled scene assets. The value <code>1</code> selects the first format.</li>
+format of the compiled scene assets. The value <code>2</code> includes linked responsive screens.</li>
 <li><strong>native scene</strong>（原生场景）— a scene whose storylines the runner can execute
 with its AST interpreter. A scene containing <code>@run</code> uses Boa to execute
 its generated JavaScript. See the <a href="#dotzuki-cli-reference">CLI export reference</a>.</li>
@@ -9970,7 +10127,7 @@ while <code>dotzuki new</code> emits the minimal skeleton.</li>
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -9985,12 +10142,22 @@ version history (doc-standard §10).</li>
 </ul>
 <h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
 <ul>
-<li><a href="#test-the-phone-controls">Phone controls</a> let players tap nearby
+<li>
+<p><a href="#responsive-screens">Responsive screens</a> add a window-space layer
+and gesture bindings to Web, Android, HarmonyOS, and iOS players. The editor adds
+<a href="#preview-window-layouts">device preview</a> to Play.
+Rebuild native libraries for the ABI v1 extensions <code>dotzuki_mobile_host_event</code> and
+<code>dotzuki_mobile_copy_host</code>. The compiled scene index uses version 2. Packs keep their
+source files so a player with a different index version can compile the project.</p>
+</li>
+<li>
+<p><a href="#test-the-phone-controls">Phone controls</a> let players tap nearby
 NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
 players place commands outside the game image and avoid reported
 <a href="#foldable-displays">creases</a> and unsafe edges.
 Rebuild native libraries with the matching templates. The new ABI v1 symbols are
-<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and <code>dotzuki_mobile_touch_layout</code>.</li>
+<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and <code>dotzuki_mobile_touch_layout</code>.</p>
+</li>
 </ul>
 <h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
 <p>Custom builds of <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code> that disable default features
@@ -17225,7 +17392,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
+（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -17233,7 +17400,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -17274,6 +17441,20 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 <p>请检查各语言的长文本。帧内<a href="assets/mobile-touch/web-choices.png">剧情选项</a>和
 <a href="assets/mobile-touch/web-battle.png">战斗指令</a>每项最多显示八行，超出部分用省略号标记。
 独立面板可滚动查看全文。</p>
+<h3 id="预览窗口布局"><a class="header" href="#预览窗口布局">预览窗口布局</a></h3>
+<ol>
+<li>构建配套的 Web 运行器，在编辑器里打开 <strong>试玩 &gt; 设备预览</strong>。</li>
+<li>在 <strong>模拟设备</strong> 中选择手机、平板或折叠屏。点击 <strong>旋转</strong>，再调整 <strong>安全区附加边距</strong>。</li>
+<li>选择折叠屏后，点击 <strong>悬停</strong> 并调整 <strong>折痕位置</strong>。在<a href="#foldable-displays">悬停态</a>下，
+上屏只读，请确保上屏没有必需的控件。使用 <strong>三折叠屏</strong> 时，选择 <strong>三分区</strong> 来测试两条不可操作带。</li>
+<li>打开 <strong>触控热区</strong>，调大 <strong>界面缩放</strong>，再改变 <strong>像素密度</strong>。
+检查<a href="#响应式界面">响应式界面</a>的文字是否被裁剪，
+热区是否过小、重叠，控件是否被摄像头或折痕遮挡。</li>
+<li>如果项目包含响应式界面，在 <strong>响应式界面</strong> 中选择一个界面进行只读预览。
+选择 <strong>跟随游戏</strong> 恢复触控。切回桌面视图时无需重启游戏。</li>
+</ol>
+<p>预设模拟窗口几何形状，无法验证具体设备的传感器或系统行为。
+发布前，请在目标平台验证文字输入、返回、音频中断和触觉反馈。</p>
 <h3 id="没有折叠真机时回放布局"><a class="header" href="#没有折叠真机时回放布局">没有折叠真机时回放布局</a></h3>
 <p>在引擎源码的 <code>workspace/</code> 目录下，安装 Rust 工具链后即可按平台选择测试。
 鸿蒙测试需要 Linux、带头文件的 Node.js 24 和 C++17 编译器。
@@ -17609,7 +17790,7 @@ hvigorw --mode module -p module=entry@default -p product=default \
 <h1 id="导出-ios-游戏"><a class="header" href="#导出-ios-游戏">导出 iOS 游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/export-ios.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit e9e0dcedf193327d8066fb7ee446dac34e94a284）。
+（源文档 commit a8ce89a3cd6f984d4aa25655837dd20b6f1662be）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -17646,6 +17827,8 @@ iOS 真机。如果要在 Apple Silicon 的 iOS 模拟器上运行，请添加�
 <li><code>Sources/DotzukiApp.swift</code> — SwiftUI 应用、<code>MTKView</code> 渲染、<code>AVAudioEngine</code>
 PCM 音频流及 <code>UserDefaults</code> 存档持久化。</li>
 <li><code>Sources/PlayerLayout.swift</code> — 触控按键、对话和菜单操作。</li>
+<li><code>Sources/WindowHost.swift</code> — <a href="#响应式界面">响应式界面</a>、
+触点捕获、外接手柄、文字输入和可选窗口服务。</li>
 <li><code>Sources/PlayerRegions.swift</code> — 根据安全区边距、摄像头遮挡和生效的
 <a href="#foldable-displays">折痕</a>安排游戏画面和控件。</li>
 <li><code>Sources/Screen.metal</code> — 用最近邻采样显示游戏纹理的顶点和片元着色器。</li>
@@ -20013,7 +20196,7 @@ fn main() -&gt; Result&lt;(), GameShellError&gt; {
 <h1 id="dotzuki-cli-参考"><a class="header" href="#dotzuki-cli-参考">dotzuki CLI 参考</a></h1>
 <blockquote>
 <p>本文是 <code>reference/cli.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit c394e0348696837ca05de368b42c80b61c0d6a43）。
+（源文档 commit a8ce89a3cd6f984d4aa25655837dd20b6f1662be）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -20160,7 +20343,7 @@ JSON index
 启动时解码，尤其适合包含实际 tileset 与音频的项目。旧版 CLI 导出的是 base64
 <code>game.bundle.json</code>，当前 player 仍可启动该格式。</p>
 <p>当 CLI 将<a href="#compiled-scene-assets">预编译场景数据</a>写入包时，会将可选的
-索引字段 <code>compiled_scenes</code> 设为 <code>1</code>。包内保留原始源码，
+索引字段 <code>compiled_scenes</code> 设为 <code>2</code>。包内保留原始源码，
 并在 <code>.dotzuki/compiled-scenes/</code> 下保存编译报告、路由和原生函数的偏移量。
 播放器首次使用原生场景时将其解压，首次调用某个函数时才解码该函数。
 包含 <code>@run</code> 的场景在 Boa 中执行生成的 JavaScript。包中缺少兼容版本的产物时，
@@ -20440,7 +20623,7 @@ cargo doc --workspace --no-deps --open
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="scene-dsl-参考scene"><a class="header" href="#scene-dsl-参考scene">Scene DSL 参考（<code>.scene</code>）</a></h1>
 <blockquote>
-<p>本文是 <code>reference/dsl/scene.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+<p>本文是 <code>reference/dsl/scene.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p><code>.scene</code> 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -20450,7 +20633,7 @@ cargo doc --workspace --no-deps --open
 <li><strong>Audience</strong>: DSL authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>本页按代码实现来描述<a href="#glossary">游戏 DSL</a> 的 <code>.scene</code> 文件；当代码与旧文档不一致时，
@@ -20736,6 +20919,15 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 }
 </code></pre>
 <p>它编译为与裸命令相同的 <code>await game["name"](args...)</code>（js_storyline.rs:461-481）。</p>
+<h3 id="设备请求"><a class="header" href="#设备请求">设备请求</a></h3>
+<p>零 Rust 运行器支持在剧情线中调用 <code>@command("device", "text:name")</code>。
+<a href="#scenes--ui">窗口宿主</a>负责输入法组词期间的编辑。场景等待输入结果。
+提交时，运行器向存档变量 <code>name</code> 写入最多 256 个 Unicode 标量值。
+取消、失焦或宿主不支持文字输入时，变量保持原值，剧情继续。</p>
+<p>使用 <code>haptic:20</code> 请求触觉反馈（1–500 毫秒），使用 <code>orientation:portrait</code>、
+<code>orientation:landscape</code> 或 <code>orientation:auto</code> 请求窗口方向。
+宿主可以提供近似的反馈，也可以拒绝请求。平台跳过请求时，游戏仍须可玩。
+<a href="#响应式界面">响应式界面</a>的手势绑定也支持这些命令。</p>
 <h3 id="run--原生-javascript"><a class="header" href="#run--原生-javascript"><code>@run</code> —— 原生 JavaScript</a></h3>
 <p><code>@run { ... }</code> 内嵌原生 JavaScript。词法器原样捕获整个块并跟踪花括号嵌套
 （lexer.rs:497-543），codegen 把这些行内联进生成的 JS（js_storyline.rs:60-74）：</p>
@@ -20849,8 +21041,8 @@ GUI 属性值存在，由渲染器解析；见 <a href="#gui-dsl-reference">GUI 
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="gui-dsl-参考"><a class="header" href="#gui-dsl-参考">GUI DSL 参考</a></h1>
 <blockquote>
-<p>本文是 <code>reference/dsl/gui.md</code> 的中文翻译，同步至引擎版本 v0.7.1
-（源文档 commit 21f509e109fad71c17166a486660ec3bc2807d65）。
+<p>本文是 <code>reference/dsl/gui.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p><code>.gui</code> 布局文件与 <code>ui {}</code> 块的权威语法参考：每个已实现的组件、属性与绑定，以及它们
@@ -20860,7 +21052,7 @@ GUI 属性值存在，由渲染器解析；见 <a href="#gui-dsl-reference">GUI 
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.7.1</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>旧版 GAME_UI_DSL 文档中的提案保存在 archive/game-ui-dsl.md；本页只记录已实现的表面。</p>
@@ -21181,6 +21373,78 @@ component hp_bar {
 }
 </code></pre>
 <p>编译出的 JSON 元素 <code>type</code> 为 <code>custom:hp_bar</code>；由游戏注册的实现负责渲染。</p>
+<h2 id="响应式界面"><a class="header" href="#响应式界面">响应式界面</a></h2>
+<p><a href="#scenes--ui">响应式界面</a>使用窗口逻辑单位。游戏画面保留自己的像素分辨率。
+编译器将指定 <code>region</code> 的顶层元素放进 <code>responsive</code> 数组。
+其余元素留在 <code>elements</code> 中，沿用 <a href="#maps-2">tile</a> 渲染。
+没有<a href="#scenes--ui">窗口宿主</a>的播放器只绘制 tile 层。
+若项目支持这类播放器，请为必要操作保留键盘或手柄入口。</p>
+<p>在采用默认场景目录的项目中，将以下界面保存为 <code>assets/scenes/prompt.gui</code>。</p>
+<pre><code class="language-dsl">screen Prompt {
+  container {
+    region = "controls"
+    anchor = "bottom"
+    height = 72
+    layout = "row"
+    gap = 8
+    padding = 8
+    modal = true
+    background = "#fff4df"
+    edit = button(@t("Name", "姓名")) { on_click = "text:name" }
+    go = button(@t("Go", "继续")) { on_click = "a" }
+  }
+}
+</code></pre>
+<p>以下入口场景会挂载这个界面。点<strong>姓名</strong>打开宿主的文字输入框，编辑存档变量 <code>name</code>。
+点<strong>继续</strong>发出一次 A 键操作，推进对话并移除界面。</p>
+<pre><code class="language-dsl">game_scene Start {
+  @storylines {
+    showScene("Prompt")
+    @speaker("Guide") { "Welcome" }
+    hideScene("Prompt")
+  }
+}
+</code></pre>
+<h3 id="region-属性与布局"><a class="header" href="#region-属性与布局"><code>region</code> 属性与布局</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>属性</th><th>行为</th></tr>
+</thead>
+<tbody>
+<tr><td><code>region</code></td><td>在根元素上选择 <code>scene</code>、<code>controls</code> 或 <code>details</code>。缺少对应分区时，根元素隐藏。</td></tr>
+<tr><td><code>layout</code></td><td>可用 <code>anchor</code>（默认）、<code>row</code>、<code>column</code>、带 <code>direction</code> 的 <code>flex</code> 或带 <code>columns</code> 的 <code>grid</code>。列数为 1 到 128。</td></tr>
+<tr><td><code>anchor</code>、<code>x</code>、<code>y</code></td><td>对齐到角（如 <code>bottom_right</code>）、边（如 <code>top</code>）或中心 <code>center</code>。正偏移量向右、向下移动元素。</td></tr>
+<tr><td><code>width</code>、<code>height</code></td><td>数值随界面缩放。百分比字符串（如 <code>"50%"</code>）相对父元素计算。省略某一维度会填满分配的空间。</td></tr>
+<tr><td><code>padding</code>、<code>margin</code>、<code>gap</code>、<code>flex_grow</code></td><td>分别设置内边距、子元素外边距、单元间距和剩余空间的分配权重。</td></tr>
+<tr><td><code>min_width</code>、<code>max_width</code>、<code>when</code></td><td>根据可用宽度筛选。窗口条件有 <code>portrait</code>、<code>landscape</code> 和 <code>tabletop</code>，父元素条件有 <code>wide</code> 和 <code>compact</code>。</td></tr>
+<tr><td><code>min_touch</code></td><td><a href="#scenes--ui">触控热区</a>的宽高各请求至少 44 个单位。父元素可以裁剪热区。</td></tr>
+<tr><td><code>modal</code></td><td>拦截下层热区和游戏输入。弹窗自身绑定的命令仍可执行。</td></tr>
+</tbody>
+</table>
+</div>
+<p>在<a href="#foldable-displays">悬停态</a>下，上方场景区只读。
+请将需要交互的根元素放在 <code>controls</code>，将双分区下可以省略的说明文字放在 <code>details</code>。
+宿主先排除不安全边缘和生效的折痕，再计算布局。渲染器在相同边界内绘制和检测触控。</p>
+<h3 id="文字与输入"><a class="header" href="#文字与输入">文字与输入</a></h3>
+<p>文字支持 <code>value</code> 绑定、<code>@t</code>、<code>font_size</code>、<code>line_spacing</code>、<code>align</code>、<code>color</code> 和 <code>background</code>。
+颜色接受 <code>#RRGGBB</code> 或 <code>#RRGGBBAA</code>。使用 <code>style = "primary"</code> 引用
+<a href="#theme-与-style-dsl-参考theme--style">命名样式</a>，元素本地属性覆盖样式。
+在 <code>screen Prompt: sea</code> 中，<code>color = "theme.ink"</code> 读取 <code>@theme sea</code> 的 <code>ink</code>。</p>
+<p>宿主默认用系统字体。使用 <code>font = "pixel"</code> 或自定义字体时，窗口层改用透明纹理。
+如需 <code>font = "Title"</code>，请提供 <code>assets/fonts/Title.ttf</code> 或 <code>Title.otf</code>。
+渲染器依次尝试指定字体、按路径排序的其他项目字体和内置点阵字体。
+<code>pixel</code> 固定选用点阵字体。界面缩放改变布局和换行，像素密度改变纹理分辨率。
+纹理超过 16,777,216 像素时，导出的播放器回退到原生文字。</p>
+<p>将 <code>on_click</code>、<code>on_hold</code>、<code>on_swipe</code>、<code>on_drag</code> 和 <code>on_pinch</code> 绑定到命令。
+运行器支持 <code>a</code>、<code>b</code>、<code>select</code>、<code>start</code>、<code>left</code>、<code>right</code>、<code>up</code>、<code>down</code>、<code>l</code> 和 <code>r</code>。
+在空闲或探索状态下，<code>story:inspect</code> 启动项目的 <code>inspect</code> 剧情线。
+<a href="#设备请求">设备请求</a>使用同样的字符串语法。</p>
+<p>按下后，触点保留原目标，直到抬起或取消。在同一目标上按下第二根手指可开始捏合。
+一次手势在结束时只会判定为滑动或拖拽结束中的一种。拖拽和捏合在抬手时触发命令。
+Rust 宿主可通过 <code>RunnerGame::next_gesture</code> 读取中间采样。
+窗口改变大小或失焦时，播放器取消未完成的按压。</p>
+<p>检查布局的方法见<a href="#预览窗口布局">设备预览</a>。</p>
 <h2 id="完整示例"><a class="header" href="#完整示例">完整示例</a></h2>
 <h3 id="对话框-1"><a class="header" href="#对话框-1">对话框</a></h3>
 <pre><code>screen Dialog {
@@ -21299,13 +21563,14 @@ component hp_bar {
 </tbody>
 </table>
 </div>
-<p><code>on_click</code> 是唯一已实现的事件属性（位于 <code>button</code> 上）；其他 <code>on_*</code> 事件属性、<code>t()</code>
-运行时翻译函数、<code>dir</code>/RTL 与动画仍然是提案。</p>
+<p>tile 层的按钮支持 <code>on_click</code>。<a href="#文字与输入">响应式界面</a>支持 <code>on_click</code>、<code>on_hold</code>、
+<code>on_swipe</code>、<code>on_drag</code> 和 <code>on_pinch</code>。
+<code>t()</code> 运行时翻译函数、<code>dir</code>/RTL 与动画仍然是提案。</p>
 <h2 id="设计原则"><a class="header" href="#设计原则">设计原则</a></h2>
 <p>已实现的表面遵循以下原则：</p>
 <ol>
 <li><strong>声明式</strong>——描述“是什么“而非“怎么做“</li>
-<li><strong>Tile 坐标</strong>——在 20×18 网格上绝对定位</li>
+<li><strong>坐标</strong>——tile 层的元素使用 20×18 网格。响应式界面使用窗口逻辑单位。</li>
 <li><strong>组件化</strong>——内置组件加通过 <code>component</code> 声明定义的游戏自定义组件（<code>custom:*</code>）</li>
 <li><strong>数据绑定</strong>——<code>{var}</code> 模板变量在运行时解析</li>
 <li><strong>对象字面量</strong>——<code>{key: value}</code> 语法用于复杂属性</li>
@@ -23266,7 +23531,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
 <p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
+（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -23274,7 +23539,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -23288,11 +23553,19 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 </ul>
 <h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
 <ul>
-<li><a href="#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
+<li>
+<p><a href="#响应式界面">响应式界面</a>为 Web、Android、鸿蒙和 iOS 播放器
+增加窗口层和手势绑定。编辑器的试玩活动增加了<a href="#预览窗口布局">设备预览</a>。
+请重新构建原生库，以提供 ABI v1 扩展 <code>dotzuki_mobile_host_event</code> 和 <code>dotzuki_mobile_copy_host</code>。
+预编译场景索引使用版本 2。包内保留源码，采用其他索引版本的播放器可重新编译项目。</p>
+</li>
+<li>
+<p><a href="#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
 剧情选项、暂停菜单、商店和战斗指令。Web 和原生播放器把指令放在游戏画面外，
 避开系统报告的<a href="#foldable-displays">折痕</a>与不安全边缘。更新模板时请重新构建配套的原生库。
 ABI v1 新增 <code>dotzuki_mobile_copy_panel</code>、<code>dotzuki_mobile_panel_action</code>
-和 <code>dotzuki_mobile_touch_layout</code>。</li>
+和 <code>dotzuki_mobile_touch_layout</code>。</p>
+</li>
 </ul>
 <h2 id="v0130-1"><a class="header" href="#v0130-1">v0.13.0</a></h2>
 <p>禁用默认特性的 <code>dotzuki-runner</code> 和 <code>dotzuki-runner-web</code> 自定义构建，

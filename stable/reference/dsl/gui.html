@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-447c6ae0.js";
+            window.path_to_searchindex_js = "../../searchindex-799af8c2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-8f77cf8d.js"></script>
@@ -189,7 +189,7 @@ compile to.</p>
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.7.1</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>Proposals from the legacy GAME_UI_DSL document live in archive/game-ui-dsl.md; this page documents only the implemented surface.</p>
@@ -532,6 +532,81 @@ component hp_bar {
 </code></pre>
 <p>The compiled JSON element <code>type</code> is <code>custom:hp_bar</code>; the game-registered
 implementation renders it.</p>
+<h2 id="responsive-screens"><a class="header" href="#responsive-screens">Responsive screens</a></h2>
+<p>A <a href="../glossary.html#scenes--ui">responsive screen</a> uses logical window units.
+The game keeps its own pixel resolution. Each top-level element with a <code>region</code>
+goes into the compiled <code>responsive</code> array. The remaining elements stay in
+<code>elements</code> and use the tile renderer. Players without a
+<a href="../glossary.html#scenes--ui">window host</a> render only the tile layer.
+Keep a keyboard or controller path for required actions on those players.</p>
+<p>Save this screen as <code>assets/scenes/prompt.gui</code> in a project with the default scene directory.</p>
+<pre><code class="language-dsl">screen Prompt {
+  container {
+    region = "controls"
+    anchor = "bottom"
+    height = 72
+    layout = "row"
+    gap = 8
+    padding = 8
+    modal = true
+    background = "#fff4df"
+    edit = button(@t("Name", "姓名")) { on_click = "text:name" }
+    go = button(@t("Go", "继续")) { on_click = "a" }
+  }
+}
+</code></pre>
+<p>This entry scene mounts the screen. <strong>Name</strong> opens the host’s text editor for the
+save variable <code>name</code>. <strong>Go</strong> sends one A press to advance the dialogue and remove the screen.</p>
+<pre><code class="language-dsl">game_scene Start {
+  @storylines {
+    showScene("Prompt")
+    @speaker("Guide") { "Welcome" }
+    hideScene("Prompt")
+  }
+}
+</code></pre>
+<h3 id="regions-and-layout"><a class="header" href="#regions-and-layout">Regions and layout</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Property</th><th>Behavior</th></tr>
+</thead>
+<tbody>
+<tr><td><code>region</code></td><td>Select <code>scene</code>, <code>controls</code>, or <code>details</code> on a root. An absent pane hides the root.</td></tr>
+<tr><td><code>layout</code></td><td>Use <code>anchor</code> (default), <code>row</code>, <code>column</code>, <code>flex</code> with <code>direction</code>, or <code>grid</code> with <code>columns</code> from 1 to 128.</td></tr>
+<tr><td><code>anchor</code>, <code>x</code>, <code>y</code></td><td>Align to a corner such as <code>bottom_right</code>, an edge such as <code>top</code>, or <code>center</code>. Offsets move right and down.</td></tr>
+<tr><td><code>width</code>, <code>height</code></td><td>A number scales with the UI. A percentage string such as <code>"50%"</code> refers to the parent. Omit a dimension to fill the slot.</td></tr>
+<tr><td><code>padding</code>, <code>margin</code>, <code>gap</code>, <code>flex_grow</code></td><td>Inset content, inset a child, separate cells, or allocate spare space by weight.</td></tr>
+<tr><td><code>min_width</code>, <code>max_width</code>, <code>when</code></td><td>Test the available width. Use <code>portrait</code>, <code>landscape</code>, or <code>tabletop</code> for the window and <code>wide</code> or <code>compact</code> for the parent.</td></tr>
+<tr><td><code>min_touch</code></td><td>A <a href="../glossary.html#scenes--ui">touch target</a> requests at least 44 units on each axis. A parent can clip it.</td></tr>
+<tr><td><code>modal</code></td><td>Block lower targets and game input. Explicit commands from the modal still work.</td></tr>
+</tbody>
+</table>
+</div>
+<p>In <a href="../glossary.html#foldable-displays">tabletop posture</a> the upper scene is read-only.
+Place interactive roots in <code>controls</code> for that posture. Put informational text in <code>details</code>
+only when it can be omitted on a two-pane screen. The host excludes unsafe edges and
+active creases before layout. The renderer clips drawing and hit tests to the same bounds.</p>
+<h3 id="text-and-input"><a class="header" href="#text-and-input">Text and input</a></h3>
+<p>Use <code>value</code> bindings, <code>@t</code>, <code>font_size</code>, <code>line_spacing</code>, <code>align</code>, <code>color</code>, and <code>background</code>.
+Colors accept <code>#RRGGBB</code> or <code>#RRGGBBAA</code>. Set <code>style = "primary"</code> to apply a named
+<a href="theme-style.html"><code>.style</code> definition</a>. Local values override the style.
+With <code>screen Prompt: sea</code>, <code>color = "theme.ink"</code> reads token <code>ink</code> from <code>@theme sea</code>.</p>
+<p>The default host text uses the system font. A <code>font = "pixel"</code> or a custom font switches
+the window layer to a transparent texture. For <code>font = "Title"</code>, supply
+<code>assets/fonts/Title.ttf</code> or <code>Title.otf</code>. The renderer tries the named face, other project
+faces in path order, and the embedded bitmap. <code>pixel</code> always selects the bitmap.
+UI scale changes layout and line breaks. Pixel density changes texture resolution.
+A texture above 16,777,216 pixels falls back to native text in the exported players.</p>
+<p>Bind <code>on_click</code>, <code>on_hold</code>, <code>on_swipe</code>, <code>on_drag</code>, and <code>on_pinch</code> to a command.
+The runner accepts <code>a</code>, <code>b</code>, <code>select</code>, <code>start</code>, <code>left</code>, <code>right</code>, <code>up</code>, <code>down</code>, <code>l</code>, and <code>r</code>.
+Use <code>story:inspect</code> to start the project’s <code>inspect</code> storyline while idle or exploring.
+<a href="scene.html#device-requests">Device requests</a> use the same string syntax.</p>
+<p>A press keeps its target until release or cancellation. A second finger can start a pinch
+on the same target. A swipe and a drag end are mutually exclusive. The runner invokes
+a drag or pinch command on release. Rust hosts can read intermediate samples with
+<code>RunnerGame::next_gesture</code>. Players cancel pending presses on resize and focus loss.</p>
+<p>See <a href="../../how-to/publishing.html#preview-window-layouts">device preview</a> for layout checks.</p>
 <h2 id="complete-examples"><a class="header" href="#complete-examples">Complete examples</a></h2>
 <h3 id="dialog-box"><a class="header" href="#dialog-box">Dialog box</a></h3>
 <pre><code>screen Dialog {
@@ -650,14 +725,14 @@ implementation renders it.</p>
 </tbody>
 </table>
 </div>
-<p><code>on_click</code> is the one implemented event property (on <code>button</code>); the other
-<code>on_*</code> event properties, the <code>t()</code> runtime translation function, <code>dir</code>/RTL,
-and animation remain proposals.</p>
+<p>Tile buttons support <code>on_click</code>. <a href="#text-and-input">Responsive screens</a> support
+<code>on_click</code>, <code>on_hold</code>, <code>on_swipe</code>, <code>on_drag</code>, and <code>on_pinch</code>.
+The <code>t()</code> runtime translation function, <code>dir</code>/RTL, and animation remain proposals.</p>
 <h2 id="design-principles"><a class="header" href="#design-principles">Design principles</a></h2>
 <p>The implemented surface follows these principles:</p>
 <ol>
 <li><strong>Declarative</strong> — describes “what”, not “how”</li>
-<li><strong>Tile coordinates</strong> — absolute positioning on a 20×18 grid</li>
+<li><strong>Coordinates</strong> — tile elements use a 20×18 grid. Responsive screens use logical window units.</li>
 <li><strong>Component-based</strong> — built-in components plus game-defined custom
 components (<code>custom:*</code>) via <code>component</code> declarations</li>
 <li><strong>Data binding</strong> — <code>{var}</code> template variables resolved at runtime</li>
