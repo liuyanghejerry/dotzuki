@@ -119,9 +119,10 @@ threading and ownership contract.
    usable panes, the middle pane shows the game and the outer panes can show
    details and actions. Unfold the device while holding a direction and
    confirm that movement stops.
-4. On the map, use the gear to adjust size, position, opacity, handedness,
-   floating controls, and haptics. Gameplay pauses while settings are open.
-   Close settings and try moving while holding A or B.
+4. On the map, tap the gear to open **Touch controls**. Try **Size**,
+   **Opacity**, **Move inward**, **Vertical offset**, **Swap sides**,
+   **Floating direction pad**, and **Touch feedback**. Gameplay pauses while
+   settings are open. Tap **Done** and try moving while holding A or B.
 
 Re-exporting replaces generated shell sources. Preserve any custom host changes first.
 See [Shared Touch Controls](../../crates/dotzuki-mobile/controls/README.md) for the implementation
