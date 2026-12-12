@@ -1061,3 +1061,70 @@ fn touch_battle_handles_back_skill_and_narration() {
     assert!(!game.tap(160., 72.));
     tap(&mut game, &mut frames, 160., 216.);
 }
+
+fn panel(game: &RunnerGame) -> serde_json::Value {
+    serde_json::from_str(game.touch_panel(0).unwrap()).unwrap()
+}
+
+fn choose_panel(game: &mut RunnerGame, action: i32) {
+    let revision = panel(game)["revision"].as_u64().unwrap() as u32;
+    assert!(game.touch_panel(revision).is_none());
+    assert!(
+        game.panel_action(revision, action),
+        "action {action} on {}",
+        panel(game)
+    );
+    assert!(!game.panel_action(revision, action));
+    frame(game, 0);
+}
+
+#[test]
+fn external_menu_rejects_stale_invisible_and_cancelled_targets() {
+    let (_tmp, mut game) = boot_from_hurt_save("panel-menu");
+    game.enable_touch_panel();
+    choose_panel(&mut game, -4);
+    let menu = panel(&game);
+    assert_eq!(menu["panel"]["kind"], "menu");
+    let revision = menu["revision"].as_u64().unwrap() as u32;
+    assert!(!game.tap(160., 104.));
+    assert!(!game.panel_action(revision, i32::MAX));
+    assert!(game.panel_action(revision, 1));
+    game.cancel_pointer_input();
+    frame(&mut game, 0);
+    assert_eq!(panel(&game), menu);
+    choose_panel(&mut game, 1);
+    assert!(!game.panel_action(revision, 1));
+    choose_panel(&mut game, -2);
+    assert_eq!(panel(&game)["panel"], menu["panel"]);
+}
+
+#[test]
+fn external_shop_and_battle_use_game_rules() {
+    let (_tmp, mut game) = open_shop("panel-shop");
+    game.enable_touch_panel();
+    talk_to_guide(&mut game);
+    choose_panel(&mut game, 0);
+    choose_panel(&mut game, 1);
+    assert_eq!(game.money(), 100);
+    choose_panel(&mut game, -1);
+    choose_panel(&mut game, 0);
+    assert_eq!(game.money(), 80);
+    assert_eq!(panel(&game)["panel"]["advance"], true);
+
+    let (_tmp, mut game) = boot("panel-battle");
+    game.enable_touch_panel();
+    reach_boss(&mut game);
+    press_a(&mut game);
+    dismiss_dialogue(&mut game);
+    choose_panel(&mut game, 0);
+    choose_panel(&mut game, -2);
+    choose_panel(&mut game, 0);
+    assert!(panel(&game)["panel"]["rows"][1]
+        .as_str()
+        .unwrap()
+        .contains("Fire Bolt"));
+    choose_panel(&mut game, 1);
+    assert!(game.battle().unwrap().player().mp < 20);
+    assert_eq!(panel(&game)["panel"]["advance"], true);
+    choose_panel(&mut game, -1);
+}

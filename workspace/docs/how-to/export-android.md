@@ -3,7 +3,7 @@
 > - **Audience**: game authors, engine contributors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.9.0
+> - **Last verified**: v0.13.0
 
 Build the shared mobile runtime and export a zero-Rust game as an Android
 Studio project for arm64 phones and tablets.
@@ -95,17 +95,23 @@ version 1 unchanged so platform changes remain independent of game logic.
 See [Mobile Architecture](../explanation/mobile-architecture.md) for the
 threading and ownership contract.
 
-## Landscape touch controls
+## 5. Check touch controls
 
-The exported shell supports both landscape orientations and preserves the game's aspect ratio.
-The direction pad sits at the lower left, A/B at the lower right, and Start/Select at the upper
-right. All controls respect the window's safe area.
-Open the upper-left gear to adjust size, inward/vertical position, opacity, side swapping,
-a floating pad, and haptics. Settings persist on the device without changing game saves;
-gameplay pauses while the editor is open.
+1. Rotate between portrait and landscape. Check that the game keeps its aspect
+   ratio and that controls stay inside the safe area. On the map, slide on
+   the direction pad while holding A or B.
+2. Open a dialogue and tap the text to advance. Open a menu and tap a row.
+   The native panel in `CommandPanel.kt` displays these actions below or
+   beside the game image.
+3. If Android reports a [crease](../reference/glossary.md#foldable-displays)
+   with room on both sides, check that the scene and controls occupy separate
+   panes. In [tabletop posture](../reference/glossary.md#foldable-displays),
+   use the lower pane. Drag a button press across the crease and check that
+   the button releases.
+4. On the map, tap the gear to open **Touch controls**. Try **Swap sides**
+   and **Floating direction pad**, then tap **Done**. Gameplay pauses during
+   editing. The device stores settings separately from game saves.
 
-Slide within the direction pad to turn without lifting. Hold movement and A/B together.
-System interruptions, window changes, and canceled gestures release input.
-Re-export updates generated shell sources; preserve custom host changes before replacing them.
-See [Shared Touch Controls](../../crates/dotzuki-mobile/controls/README.md) for the implementation
-and iOS integration contract.
+Re-exporting replaces generated shell sources. Preserve any custom host changes first.
+See [Shared Touch Controls](../../crates/dotzuki-mobile/controls/README.md)
+for the controller implementation and test commands.

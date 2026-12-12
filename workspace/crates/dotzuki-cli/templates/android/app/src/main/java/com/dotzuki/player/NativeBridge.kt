@@ -20,6 +20,9 @@ object NativeBridge {
     external fun audioFill(output: FloatArray, frames: Int): Int
     external fun exportSave(): ByteArray?
     external fun lastError(): String
+    external fun panel(after: Int): ByteArray?
+    external fun panelAction(revision: Int, action: Int): Boolean
+    external fun regions(input: FloatArray): FloatArray
     external fun touchConfigure(x: Float, y: Float, w: Float, h: Float,
         scale: Float, inset: Float, lift: Float, mirrored: Boolean, floating: Boolean, viewportHeight: Float)
     external fun touchLayout(): FloatArray

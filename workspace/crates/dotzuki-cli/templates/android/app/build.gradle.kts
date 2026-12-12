@@ -45,3 +45,8 @@ android {
         jvmTarget = "17"
     }
 }
+
+dependencies {
+    implementation("androidx.core:core:1.13.1")
+    implementation("androidx.window:window-java:1.2.0")
+}

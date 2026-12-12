@@ -3,7 +3,7 @@
 > - **Audience**: all readers
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 Canonical definitions of dotzuki terms. Link to an entry here the first time
 you use a term in a document (doc-standard §4.2); this page is the only
@@ -259,6 +259,15 @@ original form in Chinese text.
   `fn(&str) -> Option<&'static [u8]>` seam that resolves gfx-relative paths to
   embedded PNG bytes on wasm/mobile targets, where no filesystem exists. See
   [the resource manager](./resource-manager.md).
+
+## Foldable displays
+
+- **crease**（折痕）— the line or strip where a display bends. The player
+  uses the position and bounds reported by the platform to keep controls
+  away from an active crease.
+- **tabletop posture**（悬停态）— a partially folded device with a horizontal
+  crease. When both panes have room, the upper pane shows the game and the
+  lower pane holds the controls.
 
 ## Scenes & UI
 

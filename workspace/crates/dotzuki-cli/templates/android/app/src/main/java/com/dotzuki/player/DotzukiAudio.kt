@@ -2,7 +2,7 @@ package com.dotzuki.player
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
-import android.media.AudioManager
+import android.util.Log
 import android.media.AudioTrack
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -12,7 +12,14 @@ class DotzukiAudio {
 
     fun start() {
         if (!active.compareAndSet(false, true)) return
-        thread = Thread({ runAudio() }, "dotzuki-audio").also { it.start() }
+        thread = Thread({
+            try {
+                runAudio()
+            } catch (error: UnsupportedOperationException) {
+                // A missing audio output must not terminate the game. Retry on resume.
+                Log.w("DotzukiAudio", "Audio output unavailable", error)
+            }
+        }, "dotzuki-audio").also { it.start() }
     }
 
     fun stop() {
@@ -50,7 +57,7 @@ class DotzukiAudio {
             track.play()
             while (active.get()) {
                 NativeBridge.audioFill(samples, frames)
-                track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+                if (track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING) < 0) break
             }
         } finally {
             track.pause()

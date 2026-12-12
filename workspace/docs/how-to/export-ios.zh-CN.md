@@ -1,7 +1,7 @@
 # 导出 iOS 游戏
 
 > 本文是 `how-to/export-ios.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit a79b0f89803c1c08ba216f3e6c51057917cbdc25）。
+>（源文档 commit e9e0dcedf193327d8066fb7ee446dac34e94a284）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, engine contributors
@@ -45,8 +45,12 @@ dotzuki export --ios path/to/your-game \
 命令会在 `<project>/dist/ios/` 生成：
 
 - `project.yml` — XcodeGen 工程描述。
-- `Sources/DotzukiApp.swift` — SwiftUI + `MTKView` Metal 渲染、`AVAudioEngine`
-  PCM 音频流、触控按键及 `UserDefaults` 存档持久化。
+- `Sources/DotzukiApp.swift` — SwiftUI 应用、`MTKView` 渲染、`AVAudioEngine`
+  PCM 音频流及 `UserDefaults` 存档持久化。
+- `Sources/PlayerLayout.swift` — 触控按键、对话和菜单操作。
+- `Sources/PlayerRegions.swift` — 根据安全区边距、摄像头遮挡和生效的
+  [折痕](../reference/glossary.md#foldable-displays)安排游戏画面和控件。
+- `Sources/Screen.metal` — 用最近邻采样显示游戏纹理的顶点和片元着色器。
 - `Sources/DotzukiBridge.h` 与 `Include/dotzuki_runner_mobile.h` —
   `dotzuki-runner-mobile` C ABI 桥接头文件。
 - `Sources/Info.plist` — iOS 应用包元数据。

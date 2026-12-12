@@ -1,7 +1,7 @@
 # 发布与升级游戏
 
 > 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+>（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
@@ -37,23 +37,44 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 
 ## 测试手机触控
 
-Android、鸿蒙、微信小游戏、小红书小工具和手机浏览器的 Web 导出共用触控布局。
-使用配套运行时重新导出即可，原有场景和存档可以继续使用。
+使用配套运行时重新导出游戏。触屏设备的 Web 播放器和 Android、鸿蒙、iOS 模板
+把操作区放在游戏画面的侧边或下方。微信小游戏和小红书小工具保留帧内界面。
+原有场景和存档可以继续使用。
 
 1. 点[地图格子](maps.zh-CN.md#点击移动)行走。站到 NPC 的上下左右相邻格，
    点 NPC 所在格即可转身交谈。
-2. 点底部对话框翻一页。出现选项后，直接点对应行确认。点问题文本或背后的地图会保留选项。
-3. 点 **Start**（Web 播放器中点**菜单**），进入**队伍**，点**装备**查看队员的装备。
-   点两次**返回**回到主菜单。打开**背包**，长列表可用**上一页**和**下一页**翻页，
-   翻页不会执行选项。
+2. 点对话框翻一页。出现选项后，直接点对应行确认。点问题文本或背后的地图会保留选项。
+3. 点 **Start** 或**菜单**，进入**队伍**，点**装备**查看队员的装备。
+   点两次**返回**回到主菜单。打开**背包**，滚动查看长列表。帧内列表提供**上一页**和**下一页**。
 4. 点商店物品买卖一件，再点结果提示回到列表。战斗中可直接点指令或技能，
    再逐次点战斗文字框继续。
 5. 点**存档**。由播放器管理存档时，菜单会显示相关说明。
    使用本地存档文件的运行器会列出存档槽，并提供**切换到读档**按钮。
 
-可对照教程游戏 Web 导出的[剧情选项](../assets/mobile-touch/web-choices.png)和
-[战斗指令](../assets/mobile-touch/web-battle.png)检查布局。
-请检查各语言的长文本。每个选项换行后最多显示八行，超出部分用省略号标记。
+打开选项或背包后旋转设备，检查选中行是否保持不变。
+在[悬停态](../reference/glossary.md#foldable-displays)下，用下方操作区移动和交谈。
+从按键滑过横向[折痕](../reference/glossary.md#foldable-displays)后再滑回，抬手检查按键是否已释放。
+有竖向折痕时，检查画面和操作区是否分处两侧。浏览器未提供视口分段时，播放器使用整个窗口安全区。
+
+请检查各语言的长文本。帧内[剧情选项](../assets/mobile-touch/web-choices.png)和
+[战斗指令](../assets/mobile-touch/web-battle.png)每项最多显示八行，超出部分用省略号标记。
+独立面板可滚动查看全文。
+
+### 没有折叠真机时回放布局
+
+在引擎源码的 `workspace/` 目录下，安装 Rust 工具链后即可按平台选择测试。
+鸿蒙测试需要 Linux、带头文件的 Node.js 24 和 C++17 编译器。
+iOS 测试可在 macOS 或 Linux 上运行，需要带 Foundation 的 Swift 工具链。
+
+```bash
+bash scripts/test-foldables.sh harmony
+bash scripts/test-foldables.sh ios
+```
+
+鸿蒙测试把模拟的显示和触控事件传给 ArkTS 事件处理器和 C++ 桥接层。
+Swift 测试向 iOS 布局代码传入左右不对称的安全区、摄像头遮挡和折痕。
+两者都调用原生 Rust 运行时，检查布局或输入处理。系统事件的投递和渲染效果
+仍需在模拟器或设备上验证。
 
 ## 导出网页版
 
@@ -98,6 +119,10 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 |---|---|
 | `map_id()` | 读取当前地图 ID。纯对白项目返回 `undefined`。 |
 | `set_touch_ui(true)` | 在第一帧前启用手机布局。传入 `false` 可恢复桌面布局。 |
+| `enable_touch_panel()` | 把标准对话、选项、菜单、商店和战斗指令交给外壳面板显示。 |
+| `touch_panel(after)` | 读取带 `revision` 和 `panel` 的 JSON 快照。首次传入零，后续传入显示中的版本号，内容未变化时返回 `undefined`。 |
+| `panel_action(revision, action)` | 用从零开始的行号选取选项，或传入 −1 继续、−2 返回、−3 执行附加操作、−4 打开地图菜单。 |
+| `touch_layout(input)` | 用 `Float32Array` 传入[安全矩形、标志与折痕](../explanation/mobile-architecture.zh-CN.md#共享触控控制器)，返回以 CSS 像素为单位的三个窗口矩形。 |
 | `tap(x, y)` | 以帧缓冲像素坐标传入一次轻触。运行器在下一帧处理已接受的界面操作。 |
 | `can_open_menu()` | 检查玩家能否用 Start 打开暂停菜单。 |
 | `cancel_navigation()` | 在失焦或窗口尺寸变化时丢弃待处理的轻触并停止导航。 |

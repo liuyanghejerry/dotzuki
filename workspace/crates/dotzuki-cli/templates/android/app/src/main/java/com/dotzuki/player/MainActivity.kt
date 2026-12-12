@@ -11,11 +11,24 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.core.util.Consumer
+import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowLayoutInfo
 import java.nio.charset.StandardCharsets
 
 class MainActivity : Activity() {
     private lateinit var gameView: GameSurfaceView
     private lateinit var gamepad: GamepadView
+    private lateinit var panel: CommandPanel
+    private val tracker by lazy { WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(this)) }
+    private val windowListener = Consumer<WindowLayoutInfo> { info ->
+        gamepad.creases = info.displayFeatures.filterIsInstance<FoldingFeature>()
+            .filter { it.isSeparating || it.occlusionType == FoldingFeature.OcclusionType.FULL }
+            .take(2).map { it.bounds }
+    }
     private var windowFocused = false
     private var resumed = false
     private var editingControls = false
@@ -52,7 +65,10 @@ class MainActivity : Activity() {
                 updateInput()
             }
         }
-        gamepad.onGameTap = { x, y -> gameView.clickToMove(x, y) }
+        panel = CommandPanel(this)
+        gamepad.onGameTap = { x, y -> gameView.clickToMove(x - gameView.left, y - gameView.top) }
+        gamepad.onRegions = { panel.place(gameView, it) }
+        gameView.onFrame = { panel.refresh(gamepad) }
         gamepad.onSettingsChanged = {
             editingControls = it
             updatePlayback()
@@ -61,9 +77,22 @@ class MainActivity : Activity() {
             setBackgroundColor(android.graphics.Color.BLACK)
             addView(gameView, FrameLayout.LayoutParams(-1, -1))
             addView(gamepad, FrameLayout.LayoutParams(-1, -1))
+            addView(panel.details)
+            addView(panel)
         })
         enterImmersiveMode()
+        panel.refresh(gamepad)
         handler.postDelayed(savePoll, SAVE_POLL_MS)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (runtimeReady) tracker.addWindowLayoutInfoListener(this, ContextCompat.getMainExecutor(this), windowListener)
+    }
+
+    override fun onStop() {
+        if (runtimeReady) tracker.removeWindowLayoutInfoListener(windowListener)
+        super.onStop()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -120,6 +149,7 @@ class MainActivity : Activity() {
             gameView.resumeFrames()
             audio.start()
         } else {
+            panel.cancelPress()
             gamepad.releaseAll()
             touchBits = 0
             hardwareBits = 0

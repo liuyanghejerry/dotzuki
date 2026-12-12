@@ -275,3 +275,42 @@ fn packed_updates_accumulate_until_copied_and_can_restore_a_lost_surface() {
         dotzuki_mobile_destroy(runner);
     }
 }
+
+#[test]
+fn optional_panel_uses_revision_and_checked_buffers() {
+    use dotzuki_runner_mobile::{
+        dotzuki_mobile_copy_panel, dotzuki_mobile_panel_action, dotzuki_mobile_touch_layout,
+    };
+    let runner = MobileRunner::from_pack(fixture_pack(), None).unwrap();
+    let mut buffer = vec![111u8; 1];
+    let mut output = [0.; 12];
+    let input = [0., 0., 780., 780., 0., 1., 1., 0., 390., 780., 0.];
+    unsafe {
+        let n = dotzuki_mobile_copy_panel(&runner, 0, buffer.as_mut_ptr(), 1);
+        assert!(n > 1);
+        assert_eq!(buffer, [111]);
+        buffer.resize(n, 0);
+        assert_eq!(
+            dotzuki_mobile_copy_panel(&runner, 0, buffer.as_mut_ptr(), n),
+            n
+        );
+        let value: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
+        let rev = value["revision"].as_u64().unwrap() as u32;
+        assert_eq!(
+            dotzuki_mobile_copy_panel(&runner, rev, std::ptr::null_mut(), 0),
+            0
+        );
+        assert!(!dotzuki_mobile_panel_action(&runner, 0, 0));
+        assert!(!dotzuki_mobile_touch_layout(
+            input.as_ptr(),
+            8,
+            output.as_mut_ptr()
+        ));
+        assert!(dotzuki_mobile_touch_layout(
+            input.as_ptr(),
+            input.len(),
+            output.as_mut_ptr()
+        ));
+        assert_eq!((output[3], output[5]), (374., 430.));
+    }
+}

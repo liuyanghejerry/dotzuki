@@ -4,6 +4,7 @@ use dotzuki_engine::render::{DirtyRegion, FrameBuffer};
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+pub mod adaptive;
 mod audio_ring;
 use audio_ring::AudioRing;
 /// Portable C++ touch controller shipped with native shells and the iOS package.
@@ -24,6 +25,12 @@ pub trait MobileGame {
         false
     }
     fn cancel_pointer_input(&mut self) {}
+    fn touch_panel(&mut self, _after: u32) -> Option<&str> {
+        None
+    }
+    fn panel_action(&mut self, _revision: u32, _action: i32) -> bool {
+        false
+    }
     fn copy_rgba(&self, output: &mut [u8]);
     /// A persistent frame with the damage from the last tick. Games that
     /// implement only `copy_rgba` present the full frame on each tick.
@@ -89,6 +96,19 @@ impl MobileRuntime {
             return false;
         }
         self.main.borrow_mut().game.pointer_click(x, y)
+    }
+    pub fn copy_touch_panel(&self, after: u32, output: &mut [u8]) -> usize {
+        let mut main = self.main.borrow_mut();
+        let Some(json) = main.game.touch_panel(after) else {
+            return 0;
+        };
+        if output.len() >= json.len() {
+            output[..json.len()].copy_from_slice(json.as_bytes());
+        }
+        json.len()
+    }
+    pub fn panel_action(&self, revision: u32, action: i32) -> bool {
+        self.main.borrow_mut().game.panel_action(revision, action)
     }
     pub fn cancel_pointer_input(&self) {
         self.main.borrow_mut().game.cancel_pointer_input();
@@ -323,6 +343,64 @@ macro_rules! export_mobile_abi {
             if let Some(runner) = runner.as_ref() {
                 $crate::ffi_guard((), || runner.cancel_pointer_input());
             }
+        }
+
+        /// Opt in to external UI. A null/short buffer queries the UTF-8 byte count.
+        ///
+        /// # Safety
+        /// Serialize with game calls. Supply a live runner and null or capacity writable bytes.
+        #[no_mangle]
+        pub unsafe extern "C" fn dotzuki_mobile_copy_panel(
+            runner: *const $crate::MobileRuntime,
+            after: u32,
+            output: *mut u8,
+            capacity: usize,
+        ) -> usize {
+            let Some(runner) = (unsafe { runner.as_ref() }) else {
+                return 0;
+            };
+            $crate::ffi_guard(0, || {
+                let out = if output.is_null() || capacity > isize::MAX as usize {
+                    &mut []
+                } else {
+                    unsafe { std::slice::from_raw_parts_mut(output, capacity) }
+                };
+                runner.copy_touch_panel(after, out)
+            })
+        }
+
+        /// # Safety
+        /// Supply a live runner and serialize with game calls.
+        #[no_mangle]
+        pub unsafe extern "C" fn dotzuki_mobile_panel_action(
+            runner: *const $crate::MobileRuntime,
+            revision: u32,
+            action: i32,
+        ) -> bool {
+            let Some(runner) = (unsafe { runner.as_ref() }) else {
+                return false;
+            };
+            $crate::ffi_guard(false, || runner.panel_action(revision, action))
+        }
+
+        /// # Safety
+        /// Supply count readable floats and 12 writable floats.
+        #[no_mangle]
+        pub unsafe extern "C" fn dotzuki_mobile_touch_layout(
+            input: *const f32,
+            count: usize,
+            output: *mut f32,
+        ) -> bool {
+            if input.is_null() || output.is_null() || !matches!(count, 7 | 11 | 15) {
+                return false;
+            }
+            $crate::ffi_guard(false, || {
+                let layout = $crate::adaptive::touch_layout(unsafe {
+                    std::slice::from_raw_parts(input, count)
+                });
+                unsafe { std::ptr::copy_nonoverlapping(layout.as_ptr(), output, 12) };
+                true
+            })
         }
 
         /// Copy the last RGBA frame. Returns the required byte count, even when the

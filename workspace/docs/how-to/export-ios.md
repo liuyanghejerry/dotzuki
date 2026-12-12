@@ -43,9 +43,14 @@ dotzuki export --ios path/to/your-game \
 The command writes `<project>/dist/ios/` containing:
 
 - `project.yml` — XcodeGen project specification.
-- `Sources/DotzukiApp.swift` — SwiftUI + `MTKView` Metal renderer,
-  `AVAudioEngine` PCM streaming, touch controls, and `UserDefaults` save
-  persistence.
+- `Sources/DotzukiApp.swift` — SwiftUI app, `MTKView` renderer,
+  `AVAudioEngine` PCM streaming, and `UserDefaults` save persistence.
+- `Sources/PlayerLayout.swift` — touch controls, dialogue, and menu actions.
+- `Sources/PlayerRegions.swift` — placement of the game and controls around
+  safe-area insets, camera cutouts, and active
+  [creases](../reference/glossary.md#foldable-displays).
+- `Sources/Screen.metal` — vertex and fragment shaders for displaying the
+  game texture with nearest-neighbor sampling.
 - `Sources/DotzukiBridge.h` and `Include/dotzuki_runner_mobile.h` — C ABI
   bridge to `dotzuki-runner-mobile`.
 - `Sources/Info.plist` — iOS app bundle metadata.

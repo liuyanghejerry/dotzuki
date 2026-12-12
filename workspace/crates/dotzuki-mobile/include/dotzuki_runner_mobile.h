@@ -39,6 +39,17 @@ bool dotzuki_mobile_tick(DotzukiMobileRunner *runner, uint8_t input_bits);
  * False means ignored. Cancel pending input on focus loss or layout changes. */
 bool dotzuki_mobile_pointer_click(DotzukiMobileRunner *runner, float x, float y);
 void dotzuki_mobile_cancel_pointer_input(DotzukiMobileRunner *runner);
+/* Optional runner panel extension. First query opts in to host-rendered UI.
+ * Pass 0 initially, then the displayed revision. Returns 0 if unchanged,
+ * otherwise the JSON byte count. Null/short buffers do not consume updates.
+ * Actions are row indices, -1 advance, -2 back, -3 contextual, -4 menu. */
+size_t dotzuki_mobile_copy_panel(const DotzukiMobileRunner *runner,
+    uint32_t after, uint8_t *output, size_t capacity);
+bool dotzuki_mobile_panel_action(const DotzukiMobileRunner *runner,
+    uint32_t revision, int32_t action);
+/* Logical window units. Safe x,y,w,h, left-handed, HarmonyOS, virtual pad,
+ * then up to two active crease rectangles. Output is scene, controls, details. */
+bool dotzuki_mobile_touch_layout(const float *input, size_t count, float output[12]);
 size_t dotzuki_mobile_copy_frame(
     const DotzukiMobileRunner *runner,
     uint8_t *output,

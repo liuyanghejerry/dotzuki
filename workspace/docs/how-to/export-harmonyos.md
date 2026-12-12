@@ -3,7 +3,7 @@
 > - **Audience**: game authors, engine contributors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.9.0
+> - **Last verified**: v0.13.0
 
 Build the common mobile runtime and export a zero-Rust game as a DevEco
 Studio HarmonyOS project.
@@ -71,6 +71,19 @@ library is outside the workspace target directory.
 Open `dist/harmony` as a project. Configure an application signing profile,
 select the `entry` module, and run it on an arm64 phone or tablet.
 
+To check the build before configuring signing, open a terminal in
+`dist/harmony` with the DevEco command-line tools on your `PATH`. Run
+
+```bash
+ohpm install --all
+hvigorw --mode module -p module=entry@default -p product=default \
+  -p buildMode=release assembleHap --no-daemon
+```
+
+Without a signing profile, the output is
+`entry/build/default/outputs/default/entry-default-unsigned.hap`.
+Sign the app in DevEco Studio before installing it on a device.
+
 The generated shell performs these operations:
 
 - loads `game.dzpk` with `ResourceManager`;
@@ -92,17 +105,25 @@ shell update does not fork game logic.
 See [Mobile Architecture](../explanation/mobile-architecture.md) for the
 threading and ownership contract.
 
-## Landscape touch controls
+## 5. Check touch controls on a device
 
-The exported shell supports both landscape orientations and preserves the game's aspect ratio.
-The direction pad sits at the lower left, A/B at the lower right, and Start/Select at the upper
-right. All controls respect the window's safe area.
-Open the upper-left gear to adjust size, inward/vertical position, opacity, side swapping,
-a floating pad, and haptics. Settings persist on the device without changing game saves;
-gameplay pauses while the editor is open.
+1. Rotate the device and resize the window. The game keeps its aspect ratio.
+   Tap dialogue to advance and tap a menu row to select it. Check that the
+   controls avoid cutouts, system bars, and the navigation indicator.
+2. On a foldable, open the game in [tabletop posture](../reference/glossary.md#foldable-displays).
+   When the system reports a horizontal [crease](../reference/glossary.md#foldable-displays)
+   with space on both sides, the upper pane shows the
+   game and the lower pane holds the controls. Tap the gap and drag a pressed
+   button into it. Neither gesture should select an item.
+3. Check a vertical crease and, if available, two active creases. With three
+   usable panes, the middle pane shows the game and the outer panes can show
+   details and actions. Unfold the device while holding a direction and
+   confirm that movement stops.
+4. On the map, tap the gear to open **Touch controls**. Try **Size**,
+   **Opacity**, **Move inward**, **Vertical offset**, **Swap sides**,
+   **Floating direction pad**, and **Touch feedback**. Gameplay pauses while
+   settings are open. Tap **Done** and try moving while holding A or B.
 
-Slide within the direction pad to turn without lifting. Hold movement and A/B together.
-System interruptions, window changes, and canceled gestures release input.
-Re-export updates generated shell sources; preserve custom host changes before replacing them.
+Re-exporting replaces generated shell sources. Preserve any custom host changes first.
 See [Shared Touch Controls](../../crates/dotzuki-mobile/controls/README.md) for the implementation
 and iOS integration contract.

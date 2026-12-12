@@ -7,6 +7,7 @@ use dotzuki_engine::render::DirtyRegion;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tap {
     Advance,
+    Start,
     Back,
     Right,
     Choose(usize),
@@ -14,7 +15,120 @@ pub(super) enum Tap {
     Talk(Direction),
 }
 
+// The host sees labels, never executable commands. It returns an index and
+// the revision it actually displayed. All checks still run in update().
+#[derive(Default, PartialEq, serde::Serialize)]
+struct Panel {
+    kind: &'static str,
+    text: String,
+    rows: Vec<String>,
+    selected: usize,
+    enabled: bool,
+    back: bool,
+    extra: Option<&'static str>,
+    advance: bool,
+}
+
+#[derive(Default)]
+pub(super) struct PanelState {
+    revision: u32,
+    current: Panel,
+    json: String,
+}
+
 impl RunnerGame {
+    /// Move standard dialogue, choices, battle and shop/menu UI out of the
+    /// framebuffer. The opt-in host must render the panel and forward actions.
+    pub fn enable_touch_panel(&mut self) {
+        if self.panel.is_none() {
+            self.set_touch_ui(true);
+            self.cancel_pointer_input();
+            self.panel = Some(PanelState::default());
+            self.retained.invalidate();
+            self.refresh_panel(false);
+        }
+    }
+
+    /// JSON snapshot, only when it differs from the host's revision (initially 0).
+    pub fn touch_panel(&self, after: u32) -> Option<&str> {
+        let panel = self.panel.as_ref()?;
+        (panel.revision != after).then_some(&panel.json)
+    }
+
+    pub(super) fn refresh_panel(&mut self, consumed: bool) {
+        let mut next = self.touch_menu().unwrap_or_default();
+        next.kind = match &self.mode {
+            Mode::Choice(s) => {
+                next.text.clone_from(&s.context_text);
+                "choice"
+            }
+            Mode::Text(_) | Mode::Whiteout(_) if self.dialogue_text().is_some() => {
+                next.text = self.dialogue_text().unwrap_or_default().into();
+                next.advance = true;
+                "dialogue"
+            }
+            Mode::Battle(s) => {
+                next.text = s
+                    .battle
+                    .current_line()
+                    .unwrap_or_else(|| s.battle.command_prompt())
+                    .into();
+                next.advance = !s.battle.in_menu();
+                "battle"
+            }
+            Mode::Menu(_) | Mode::Shop(_) => {
+                next.text = self.panel_prompt();
+                next.advance = next.rows.is_empty() && !next.back;
+                if matches!(self.mode, Mode::Menu(_)) {
+                    "menu"
+                } else {
+                    "shop"
+                }
+            }
+            _ if self.can_open_menu() => "map",
+            _ => "idle",
+        };
+        let Some(state) = self.panel.as_mut() else {
+            return;
+        };
+        // Consecutive pages may have identical text. A confirmed action
+        // still retires the old target, even when its label is unchanged.
+        if consumed || state.revision == 0 || next != state.current {
+            state.revision = state.revision.wrapping_add(1).max(1);
+            state.current = next;
+            state.json = serde_json::json!({
+                "revision": state.revision,
+                "panel": state.current,
+            })
+            .to_string();
+        }
+    }
+
+    /// Nonnegative values select a row. -1 continues, -2 goes back, -3
+    /// invokes the contextual command, -4 opens the map menu.
+    pub fn panel_action(&mut self, revision: u32, action: i32) -> bool {
+        let Some(state) = self.panel.as_ref() else {
+            return false;
+        };
+        if revision != state.revision
+            || self.pending_tap.is_some()
+            || self.transition.is_some()
+            || self.flash != 0
+        {
+            return false;
+        }
+        let panel = &state.current;
+        self.pending_tap = Some(match action {
+            -1 if panel.advance => Tap::Advance,
+            -2 if panel.back => Tap::Back,
+            -3 if panel.extra.is_some() => Tap::Right,
+            -4 if panel.kind == "map" && self.can_open_menu() => Tap::Start,
+            n if panel.enabled && (n as usize) < panel.rows.len() => Tap::Choose(n as usize),
+            _ => return false,
+        });
+        true
+    }
+
     /// True when a host's Menu button can open the overworld pause menu.
     pub fn can_open_menu(&self) -> bool {
         matches!(self.mode, Mode::Overworld) && self.map.is_some() && self.transition.is_none()
@@ -26,6 +140,7 @@ impl RunnerGame {
         if self.touch_ui != enabled {
             self.cancel_pointer_input();
             self.touch_ui = enabled;
+            self.panel = None;
             self.retained.invalidate();
         }
     }
@@ -37,7 +152,8 @@ impl RunnerGame {
         if !self.touch_ui {
             return self.click_to_move(x, y);
         }
-        if self.transition.is_some()
+        if (self.panel.is_some() && !matches!(self.mode, Mode::Overworld))
+            || self.transition.is_some()
             || self.flash > 0
             || self.pending_tap.is_some()
             || !(0.0..SCREEN_W as f32).contains(&x)
@@ -88,6 +204,7 @@ impl RunnerGame {
                 GbButton::A
             }
             Tap::Talk(_) => return None,
+            Tap::Start => GbButton::Start,
             Tap::Advance => GbButton::A,
             Tap::Back => GbButton::B,
             Tap::Right => GbButton::Right,
@@ -113,11 +230,39 @@ impl RunnerGame {
     }
 
     pub(super) fn touch_list(&self) -> Option<TouchList> {
-        if !self.touch_ui {
+        if !self.touch_ui || self.panel.is_some() {
             return None;
         }
-        let make = |items: &[String], cursor, back, enabled| {
-            Some(TouchList::new(items, cursor, back, enabled, &self.lang))
+        let menu = self.touch_menu()?;
+        let mut list = TouchList::new(
+            &menu.rows,
+            menu.selected,
+            menu.back,
+            menu.enabled,
+            &self.lang,
+        );
+        if let Some(label) = menu.extra {
+            list.buttons.push(Button {
+                x: LEFT,
+                y: DIALOG_AREA.ty * 8 + 8,
+                w: WIDTH,
+                h: ROW,
+                lines: vec![label.into()],
+                action: Some(Tap::Right),
+            });
+        }
+        Some(list)
+    }
+
+    fn touch_menu(&self) -> Option<Panel> {
+        let make = |rows: Vec<String>, selected, back, enabled| {
+            Some(Panel {
+                rows,
+                selected,
+                back,
+                enabled,
+                ..Panel::default()
+            })
         };
         let has_items = || {
             self.inventory
@@ -125,7 +270,7 @@ impl RunnerGame {
                 .is_some_and(|inv| inv.values().any(|&n| n > 0))
         };
         match &self.mode {
-            Mode::Choice(s) => make(&s.options, s.cursor, false, true),
+            Mode::Choice(s) => make(s.options.clone(), s.cursor, false, true),
             Mode::Menu(s) => {
                 let enabled = match s.view {
                     MenuView::Root | MenuView::SaveSlots { .. } | MenuView::Equip { .. } => true,
@@ -135,7 +280,7 @@ impl RunnerGame {
                     _ => return None,
                 };
                 let mut list = make(
-                    &self.menu_lines_for(s),
+                    self.menu_lines_for(s),
                     s.cursor,
                     !matches!(s.view, MenuView::Root),
                     enabled,
@@ -161,14 +306,7 @@ impl RunnerGame {
                     _ => None,
                 };
                 if let Some((en, zh)) = label {
-                    list.buttons.push(Button {
-                        x: LEFT,
-                        y: DIALOG_AREA.ty * 8 + 8,
-                        w: WIDTH,
-                        h: ROW,
-                        lines: vec![if self.lang == "zh" { zh } else { en }.into()],
-                        action: Some(Tap::Right),
-                    });
+                    list.extra = Some(if self.lang == "zh" { zh } else { en });
                 }
                 Some(list)
             }
@@ -179,7 +317,7 @@ impl RunnerGame {
                     ShopView::Sell => has_items(),
                 };
                 make(
-                    &self.shop_rows(s),
+                    self.shop_rows(s),
                     s.cursor,
                     s.view != ShopView::Root,
                     enabled,
@@ -194,9 +332,9 @@ impl RunnerGame {
                     } else {
                         "(empty)"
                     };
-                    return make(&[empty.into()], 0, battle.can_go_back(), false);
+                    return make(vec![empty.into()], 0, battle.can_go_back(), false);
                 }
-                make(&items, battle.cursor(), battle.can_go_back(), true)
+                make(items, battle.cursor(), battle.can_go_back(), true)
             }
             _ => None,
         }

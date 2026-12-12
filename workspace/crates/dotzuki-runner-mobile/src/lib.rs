@@ -58,6 +58,13 @@ impl MobileGame for RunnerAdapter {
     fn pointer_click(&mut self, x: f32, y: f32) -> bool {
         self.game.tap(x, y)
     }
+    fn touch_panel(&mut self, after: u32) -> Option<&str> {
+        self.game.enable_touch_panel();
+        self.game.touch_panel(after)
+    }
+    fn panel_action(&mut self, revision: u32, action: i32) -> bool {
+        self.game.panel_action(revision, action)
+    }
     fn cancel_pointer_input(&mut self) {
         self.game.cancel_pointer_input();
     }

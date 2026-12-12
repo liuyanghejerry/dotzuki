@@ -1,7 +1,7 @@
 # 变更日志
 
 > 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+>（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
@@ -22,7 +22,10 @@
 ## 尚未发布
 
 - [手机触控](../how-to/publishing.zh-CN.md#测试手机触控)支持直接点按相邻的 NPC、对话框、
-  剧情选项、暂停菜单、商店和战斗指令。列表居中显示并支持翻页，每行触控区域至少高 32 个帧缓冲像素。
+  剧情选项、暂停菜单、商店和战斗指令。Web 和原生播放器把指令放在游戏画面外，
+  避开系统报告的[折痕](../reference/glossary.md#foldable-displays)与不安全边缘。更新模板时请重新构建配套的原生库。
+  ABI v1 新增 `dotzuki_mobile_copy_panel`、`dotzuki_mobile_panel_action`
+  和 `dotzuki_mobile_touch_layout`。
 
 ## v0.13.0
 

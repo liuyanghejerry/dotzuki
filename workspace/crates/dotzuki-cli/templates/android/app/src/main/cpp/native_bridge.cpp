@@ -21,6 +21,7 @@ DotzukiMobileRunner *runner = nullptr;
 // Called only on the UI thread, independently of the game/audio locks.
 dotzuki::touch::Controller touch;
 dotzuki::touch::GameTap game_tap;
+dotzuki::touch::Rect scene;
 
 jbyteArray bytes_to_array(JNIEnv *env, const uint8_t *bytes, size_t length) {
     auto result = env->NewByteArray(static_cast<jsize>(length));
@@ -61,7 +62,7 @@ Java_com_dotzuki_player_NativeBridge_touchLayout(JNIEnv *env, jobject) {
 extern "C" JNIEXPORT jint JNICALL
 Java_com_dotzuki_player_NativeBridge_touchEvent(
     JNIEnv *, jobject, jint kind, jint id, jfloat x, jfloat y) {
-    const bool tap = game_tap.event(kind, id, x, y, touch.accepts(x, y));
+    const bool tap = game_tap.event(kind, id, x, y, scene.w <= 0 || !scene.contains(x, y) || touch.accepts(x, y));
     const bool settings = touch.event(kind, id, x, y);
     return touch.bits() | (settings ? 256 : 0) | (tap ? 512 : 0);
 }
@@ -217,4 +218,35 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_dotzuki_player_NativeBridge_cancelPointer(JNIEnv *, jobject) {
     std::lock_guard<std::mutex> lock(game_mutex);
     if (runner) dotzuki_mobile_cancel_pointer_input(runner);
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_dotzuki_player_NativeBridge_regions(JNIEnv *env, jobject, jfloatArray geometry) {
+    const auto count = env->GetArrayLength(geometry);
+    if (count != 7 && count != 11 && count != 15) return nullptr;
+    float input[15], output[12];
+    env->GetFloatArrayRegion(geometry, 0, count, input);
+    if (!dotzuki_mobile_touch_layout(input, count, output)) return nullptr;
+    scene = output[5] > output[1] + output[3] + 0.5f
+        ? dotzuki::touch::Rect{} : dotzuki::touch::Rect{output[0], output[1], output[2], output[3]};
+    auto result = env->NewFloatArray(12);
+    if (result) env->SetFloatArrayRegion(result, 0, 12, output);
+    return result;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_dotzuki_player_NativeBridge_panel(JNIEnv *env, jobject, jint after) {
+    std::lock_guard<std::mutex> lock(game_mutex);
+    if (!runner) return nullptr;
+    const auto size = dotzuki_mobile_copy_panel(runner, after, nullptr, 0);
+    if (!size) return nullptr;
+    std::vector<uint8_t> bytes(size);
+    dotzuki_mobile_copy_panel(runner, after, bytes.data(), size);
+    return bytes_to_array(env, bytes.data(), size);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_dotzuki_player_NativeBridge_panelAction(JNIEnv *, jobject, jint revision, jint action) {
+    std::lock_guard<std::mutex> lock(game_mutex);
+    return runner && dotzuki_mobile_panel_action(runner, revision, action);
 }

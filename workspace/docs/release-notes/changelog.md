@@ -19,8 +19,11 @@ with a migration guide under `migration/` (created per release).
 ## Unreleased
 
 - [Phone controls](../how-to/publishing.md#test-the-phone-controls) let players tap nearby
-  NPCs, dialogue, story choices, pause menus, shops, and battle commands. Centered lists
-  support paging and touch targets at least 32 framebuffer pixels tall.
+  NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
+  players place commands outside the game image and avoid reported
+  [creases](../reference/glossary.md#foldable-displays) and unsafe edges.
+  Rebuild native libraries with the matching templates. The new ABI v1 symbols are
+  `dotzuki_mobile_copy_panel`, `dotzuki_mobile_panel_action`, and `dotzuki_mobile_touch_layout`.
 
 ## v0.13.0
 

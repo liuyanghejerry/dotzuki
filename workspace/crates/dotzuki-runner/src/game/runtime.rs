@@ -84,6 +84,7 @@ impl RunnerGame {
             navigation: Navigator::default(),
             pending_destination: None,
             touch_ui: false,
+            panel: None,
             pending_tap: None,
             navigation_failure: None,
             player_sprite,
@@ -536,7 +537,12 @@ impl RunnerGame {
             );
             return false;
         }
-        self.resume_from(save)
+        let resumed = self.resume_from(save);
+        if resumed && self.panel.is_some() {
+            self.cancel_pointer_input();
+            self.refresh_panel(true);
+        }
+        resumed
     }
 
     // ── scene dispatch ──────────────────────────────────────────────────────
@@ -1512,6 +1518,23 @@ impl RunnerGame {
     /// Advance the game one frame. Callable without any window (headless
     /// tests, the `run_headless` driver); the `GameLoop` impl forwards here.
     pub fn update(&mut self, input: &InputState) {
+        // Input-only screens can reuse their snapshot while idle. Transitions,
+        // cutscenes and whiteouts can open a different screen without input.
+        let submitted = self.pending_tap.is_some();
+        let refresh = self.panel.is_some()
+            && (submitted
+                || input.any_just_pressed()
+                || self.flash != 0
+                || self.transition.is_some()
+                || !matches!(self.mode, Mode::Menu(_) | Mode::Shop(_) | Mode::Battle(_)
+                    | Mode::Text(_) | Mode::Choice(_)));
+        self.update_frame(input);
+        if refresh {
+            self.refresh_panel(submitted);
+        }
+    }
+
+    fn update_frame(&mut self, input: &InputState) {
         self.frame_count += 1;
         if let Some((_, _, frames)) = &mut self.navigation_failure {
             *frames = frames.saturating_sub(1);
@@ -2053,6 +2076,8 @@ impl RunnerGame {
         self.draw_mounted_ui(fb);
         let mut cursor = None;
         match &self.mode {
+            Mode::Text(_) | Mode::Choice(_) | Mode::Whiteout(_) | Mode::Menu(_) | Mode::Shop(_)
+                if self.panel.is_some() => {}
             Mode::Text(state) => {
                 if let Some(page) = state.pages.front() {
                     draw_textbox(fb, page);
@@ -2068,7 +2093,9 @@ impl RunnerGame {
                     );
                 }
             }
-            Mode::Battle(state) => cursor = state.battle.draw_with_cursor(fb, retain, self.touch_ui),
+            Mode::Battle(state) => {
+                cursor = state.battle.draw_with_cursor(fb, retain, self.touch_ui, self.panel.is_some());
+            }
             Mode::Menu(state) => cursor = self.draw_menu(fb, state, retain),
             Mode::Shop(state) => cursor = self.draw_shop(fb, state, retain),
             Mode::Whiteout(state) => {

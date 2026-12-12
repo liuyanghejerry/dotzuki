@@ -5,7 +5,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
+import android.view.Gravity
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -27,6 +29,16 @@ private val padArrowY = floatArrayOf(0f, 0f, -.38f, .38f)
 class GamepadView(context: Context) : View(context) {
     var onInputChanged: (Int) -> Unit = {}
     var onGameTap: (Float, Float) -> Unit = { _, _ -> }
+    var onRegions: (FloatArray) -> Unit = {}
+    var creases: List<Rect> = emptyList()
+        set(value) {
+            if (value != field) { field = value; configure() }
+        }
+    var showPad = true
+        set(value) {
+            if (value != field) { field = value; configure() }
+        }
+    private var regions = FloatArray(12)
     var onSettingsChanged: (Boolean) -> Unit = {}
     private val prefs = context.getSharedPreferences("dotzuki-touch-v1", Context.MODE_PRIVATE)
     private val density get() = resources.displayMetrics.density
@@ -78,11 +90,22 @@ class GamepadView(context: Context) : View(context) {
     }
 
     private fun configure() {
+        if (width <= 0 || height <= 0) return
         releaseAll()
-        NativeBridge.touchConfigure(safe.left, safe.top,
-            (width / density - safe.left - safe.right).coerceAtLeast(0f),
-            (height / density - safe.top - safe.bottom).coerceAtLeast(0f),
-            controlScale, inset, lift, mirrored, floating, height / density)
+        val origin = IntArray(2)
+        getLocationInWindow(origin)
+        val geometry = floatArrayOf(safe.left, safe.top, width / density - safe.left - safe.right,
+            height / density - safe.top - safe.bottom, if (mirrored) 1f else 0f, 0f, if (showPad) 1f else 0f)
+        val folds = creases.flatMap {
+            listOf((it.left - origin[0]) / density, (it.top - origin[1]) / density,
+                it.width() / density, it.height() / density)
+        }
+        val r = NativeBridge.regions(geometry + folds)
+        NativeBridge.touchConfigure(r[4], r[5], r[6], r[7],
+            controlScale, inset, lift, mirrored, floating, r[5] + r[7])
+        regions = FloatArray(12) { r[it] * density }
+        onRegions(regions)
+        placeSettings()
         layout = NativeBridge.touchLayout()
         invalidate()
     }
@@ -106,6 +129,7 @@ class GamepadView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (!showPad) return
         canvas.save()
         canvas.scale(density, density)
         for (i in layout.indices step 5) {
@@ -169,8 +193,21 @@ class GamepadView(context: Context) : View(context) {
         canvas.drawText(value, x, y - (paint.ascent() + paint.descent()) / 2, paint)
     }
 
+    private fun placeSettings(alert: AlertDialog? = dialog) {
+        val window = alert?.window ?: return
+        val w = minOf(regions[6], 420 * density)
+        val h = minOf(regions[7], 540 * density)
+        window.setGravity(Gravity.TOP or Gravity.LEFT)
+        window.attributes = window.attributes.apply {
+            x = (regions[4] + (regions[6] - w) / 2).toInt()
+            y = (regions[5] + (regions[7] - h) / 2).toInt()
+            width = w.toInt()
+            height = h.toInt()
+        }
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (dialog != null) return true
+        if (!showPad || dialog != null) return true
         var result = inputBits
         fun send(kind: Int, index: Int) {
             result = NativeBridge.touchEvent(kind, event.getPointerId(index),
@@ -252,6 +289,7 @@ class GamepadView(context: Context) : View(context) {
             }.create().also { alert ->
                 alert.setOnDismissListener { dialog = null; releaseAll(); onSettingsChanged(false) }
                 alert.show()
+                placeSettings(alert)
             }
     }
 }

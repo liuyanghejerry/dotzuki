@@ -34,6 +34,9 @@ const TEMPLATES: &[TemplateFile] = &[
     template!("README.md"),
     template!("Sources/DotzukiBridge.h"),
     template!("Sources/DotzukiApp.swift"),
+    template!("Sources/PlayerLayout.swift"),
+    template!("Sources/PlayerRegions.swift"),
+    template!("Sources/Screen.metal"),
     template!("Sources/Info.plist"),
 ];
 
@@ -192,7 +195,13 @@ mod tests {
         assert!(yml.contains("PRODUCT_NAME: \"Moonvale\""));
         assert!(out.join("Include/dotzuki_runner_mobile.h").is_file());
         assert!(out.join("Sources/DotzukiBridge.h").is_file());
-        assert!(out.join("Sources/DotzukiApp.swift").is_file());
+        for source in [
+            "DotzukiApp.swift",
+            "PlayerLayout.swift",
+            "PlayerRegions.swift",
+        ] {
+            assert!(out.join("Sources").join(source).is_file(), "{source}");
+        }
         let swift = fs::read_to_string(out.join("Sources/DotzukiApp.swift")).unwrap();
         for sym in [
             "dotzuki_mobile_create",

@@ -1300,6 +1300,7 @@ dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",
  "dotzuki-engine",
+ "dotzuki-mobile",
  "dotzuki-renderer",
  "dotzuki-runner",
  "image",
