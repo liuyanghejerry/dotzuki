@@ -1,13 +1,13 @@
 # 导出鸿蒙游戏
 
 > 本文是 `export-harmonyos.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit c70887ec6b8aeccf034c2508051efa80fd5d727f）。
+>（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, engine contributors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0 及后续开发版
+> - **Last verified**: v0.13.0
 
 构建公共移动运行时，并把零 Rust 游戏导出为 DevEco Studio 鸿蒙工程。
 
@@ -106,9 +106,10 @@ hvigorw --mode module -p module=entry@default -p product=default \
 
 1. 旋转设备并调整窗口大小，检查游戏画面是否保持比例。点按对话继续，点按菜单行选择。
    检查控件是否避开屏幕开孔、系统栏和底部导航条。
-2. 在折叠屏上进入悬停态。系统上报横向折痕且上下空间足够时，上方显示游戏，下方放置控件。
+2. 在折叠屏上进入[悬停态](../reference/glossary.md#foldable-displays)。系统上报横向
+   [折痕](../reference/glossary.md#foldable-displays)且上下空间足够时，上方显示游戏，下方放置控件。
    点按折痕附近的留白区，再从按住的按钮滑入留白区。两次操作都不应触发选择。
-3. 检查竖向折叠。如果设备支持两条折痕，再检查三折状态。三个分区都可用时，
+3. 检查竖向折痕。如果设备支持两条折痕，再检查两条折痕同时生效的状态。三个分区都可用时，
    中间显示游戏，两侧可分别显示详情和操作。按住方向键展开设备，确认角色停止移动。
 4. 在地图上点按齿轮，调整大小、位置、不透明度、左右交换、浮动方向盘和触觉反馈。
    设置打开时游戏暂停。关闭设置后，尝试同时按住方向键和 A 或 B。

@@ -1,7 +1,7 @@
 # 移动端架构
 
 > 本文是 `mobile-architecture.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+>（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, engine contributors
@@ -126,12 +126,14 @@ SDK linker。华为 NDK 样例定义了生成外壳所采用的 XComponent 和 O
 ## 共享触控控制器
 
 当前原生模板需要配套静态库，提供面板接口与 `dotzuki_mobile_touch_layout`。
-布局接口接收窗口安全矩形、左手模式、鸿蒙模式、虚拟按键三个标志以及最多两条生效的折痕，
+布局接口接收窗口安全矩形、左手模式、鸿蒙模式、虚拟按键三个标志以及最多两条生效的
+[折痕](../reference/glossary.md#foldable-displays)，
 所有尺寸均使用逻辑单位。接口返回游戏、操作区和可选说明区的矩形。
 每个矩形依次包含左边界、上边界、宽度和高度。外壳等比缩放游戏画面，用同一变换映射触点。
 
 Android 通过 Jetpack WindowManager 获取折痕。鸿蒙先把显示器坐标转换为窗口坐标，
-再把像素转换为 vp。横向悬停时，从折痕中心向上至少避让 16 vp、向下至少避让 40 vp，
+再把像素转换为 vp。在[悬停态](../reference/glossary.md#foldable-displays)下，鸿蒙播放器
+从折痕中心向上至少避让 16 vp、向下至少避让 40 vp，
 并覆盖系统报告的整条折痕。iOS 模板使用 SwiftUI 安全区，并在支持的 SDK 上查询
 生效的分隔区与遮挡区。Web 播放器读取 CSS 安全区和视口分段。
 系统未报告折痕时，播放器按连续窗口布局。旋转或折叠设备会保留游戏实例。

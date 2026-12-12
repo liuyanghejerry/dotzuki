@@ -1,7 +1,7 @@
 # 发布与升级游戏
 
 > 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+>（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
@@ -52,8 +52,9 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
    使用本地存档文件的运行器会列出存档槽，并提供**切换到读档**按钮。
 
 打开选项或背包后旋转设备，检查选中行是否保持不变。
-当系统报告水平折痕时，用下方操作区移动和交谈。从按键滑过折痕后再滑回，抬手检查按键是否已释放。
-竖向折叠时，检查画面和操作区是否分处两侧。浏览器未提供视口分段时，播放器使用整个窗口安全区。
+在[悬停态](../reference/glossary.md#foldable-displays)下，用下方操作区移动和交谈。
+从按键滑过横向[折痕](../reference/glossary.md#foldable-displays)后再滑回，抬手检查按键是否已释放。
+有竖向折痕时，检查画面和操作区是否分处两侧。浏览器未提供视口分段时，播放器使用整个窗口安全区。
 
 请检查各语言的长文本。帧内[剧情选项](../assets/mobile-touch/web-choices.png)和
 [战斗指令](../assets/mobile-touch/web-battle.png)每项最多显示八行，超出部分用省略号标记。
@@ -72,7 +73,7 @@ bash scripts/test-foldables.sh ios
 
 鸿蒙测试把模拟的显示和触控事件传给 ArkTS 事件处理器和 C++ 桥接层。
 Swift 测试向 iOS 布局代码传入左右不对称的安全区、摄像头遮挡和折痕。
-两者都调用原生 Rust 运行时，检查布局或输入处理。系统事件的实际投递和渲染效果
+两者都调用原生 Rust 运行时，检查布局或输入处理。系统事件的投递和渲染效果
 仍需在模拟器或设备上验证。
 
 ## 导出网页版
