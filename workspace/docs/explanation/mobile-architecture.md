@@ -146,15 +146,17 @@ into the game's repository.
 ## Shared touch controls
 
 The current native templates require a matching static library with the panel calls and
-`dotzuki_mobile_touch_layout`. The latter accepts a safe window rectangle, three flags
-(left-handed, HarmonyOS, virtual controls), and up to two active creases in logical units.
+`dotzuki_mobile_touch_layout`. The layout function accepts a safe window rectangle,
+three flags (left-handed mode, HarmonyOS, and virtual controls), and up to two active
+[creases](../reference/glossary.md#foldable-displays) in logical units.
 It returns rectangles for the game, controls, and an optional description. Each rectangle
-contains the left edge, top edge, width and height in that order. The shell fits the
+contains the left edge, top edge, width, and height in that order. The shell fits the
 framebuffer into the game rectangle and maps pointer input through the same transform.
 
 Android uses Jetpack WindowManager. HarmonyOS converts display coordinates to window
-coordinates, then converts pixels to vp. At a horizontal crease it excludes at least
-16 vp above the center and 40 vp below, extending the band to cover the reported bounds.
+coordinates, then converts pixels to vp. In [tabletop posture](../reference/glossary.md#foldable-displays),
+the HarmonyOS player reserves at least 16 vp above the center of the crease and
+40 vp below it. The reserved area always covers the reported crease bounds.
 The iOS template uses SwiftUI safe areas and queries active divisions and occlusions on
 supported SDKs. The Web player reads CSS safe-area insets and viewport segments. Without
 reported creases the player lays out one continuous window. Rotating or folding the device

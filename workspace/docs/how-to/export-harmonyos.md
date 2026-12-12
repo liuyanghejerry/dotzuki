@@ -3,7 +3,7 @@
 > - **Audience**: game authors, engine contributors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0 and subsequent development builds
+> - **Last verified**: v0.13.0
 
 Build the common mobile runtime and export a zero-Rust game as a DevEco
 Studio HarmonyOS project.
@@ -109,17 +109,18 @@ threading and ownership contract.
 
 1. Rotate the device and resize the window. The game keeps its aspect ratio.
    Tap dialogue to advance and tap a menu row to select it. Check that the
-   controls clear cutouts, system bars and the navigation indicator.
-2. On a foldable, open the game in tabletop posture. When the system reports
-   a horizontal crease with space on both sides, the upper pane shows the
+   controls avoid cutouts, system bars, and the navigation indicator.
+2. On a foldable, open the game in [tabletop posture](../reference/glossary.md#foldable-displays).
+   When the system reports a horizontal [crease](../reference/glossary.md#foldable-displays)
+   with space on both sides, the upper pane shows the
    game and the lower pane holds the controls. Tap the gap and drag a pressed
    button into it. Neither gesture should select an item.
-3. Check a vertical fold and, if available, two active folds. With three
+3. Check a vertical crease and, if available, two active creases. With three
    usable panes, the middle pane shows the game and the outer panes can show
    details and actions. Unfold the device while holding a direction and
    confirm that movement stops.
 4. On the map, use the gear to adjust size, position, opacity, handedness,
-   floating controls and haptics. Gameplay pauses while settings are open.
+   floating controls, and haptics. Gameplay pauses while settings are open.
    Close settings and try moving while holding A or B.
 
 Re-exporting replaces generated shell sources. Preserve any custom host changes first.

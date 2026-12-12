@@ -20,7 +20,8 @@ with a migration guide under `migration/` (created per release).
 
 - [Phone controls](../how-to/publishing.md#test-the-phone-controls) let players tap nearby
   NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
-  players place commands outside the game image and avoid reported folds and unsafe edges.
+  players place commands outside the game image and avoid reported
+  [creases](../reference/glossary.md#foldable-displays) and unsafe edges.
   Rebuild native libraries with the matching templates. The new ABI v1 symbols are
   `dotzuki_mobile_copy_panel`, `dotzuki_mobile_panel_action`, and `dotzuki_mobile_touch_layout`.
 

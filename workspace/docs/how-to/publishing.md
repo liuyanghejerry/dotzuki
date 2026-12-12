@@ -53,10 +53,12 @@ Existing projects keep their scenes and saves.
    handled. Runners using local files offer a slot picker and a **Switch to Load** button.
 
 Rotate the device while a choice or the bag is open. Check that the selected row stays
-the same. When the system reports a horizontal fold, use the lower controls to move
-and talk. Drag from a button across the crease and back. Lift your finger and check
-that the button stays released. With a vertical fold, check the scene and controls
-on opposite sides. A browser without viewport segments uses the whole safe window.
+the same. In [tabletop posture](../reference/glossary.md#foldable-displays),
+use the lower controls to move and talk. Drag from a button across the horizontal
+[crease](../reference/glossary.md#foldable-displays) and back. Lift your finger
+and check that the button stays released. With a vertical crease, check that the
+scene and controls appear on opposite sides. A browser without viewport segments
+uses the whole safe window.
 
 Check long labels in each language. The [in-frame choices](../assets/mobile-touch/web-choices.png)
 and [battle commands](../assets/mobile-touch/web-battle.png) wrap up to eight lines per
@@ -65,7 +67,7 @@ option, then show an ellipsis. A separate panel scrolls to show the full text.
 ### Replay foldable layouts without a device
 
 From `workspace/` in an engine checkout, run either check with the Rust toolchain.
-The HarmonyOS check needs Linux, Node.js 24 with headers and a C++17 compiler.
+The HarmonyOS check needs Linux, Node.js 24 with headers, and a C++17 compiler.
 The iOS check needs Swift with Foundation on macOS or Linux.
 
 ```bash
@@ -75,7 +77,7 @@ bash scripts/test-foldables.sh ios
 
 The HarmonyOS replay sends simulated display and touch events through the ArkTS
 handlers and the C++ bridge. The Swift replay supplies asymmetric insets, camera
-cutouts and folds to the iOS layout code. Both call the native Rust runtime.
+cutouts, and creases to the iOS layout code. Both call the native Rust runtime.
 They check geometry and input handling. Use a simulator or device to check
 system event delivery and rendering.
 
