@@ -147,9 +147,14 @@ impl VisualState<'_> {
         if self.camera != old.camera || self.level != old.level {
             return DirtyRegion::full(SCREEN_W as u32, SCREEN_H as u32);
         }
+        // Idle maps and menus need no damage calculation or clipping.
+        let overlay_changed = self.overlay != old.overlay;
+        if !overlay_changed && self.player == old.player && self.marker == old.marker {
+            return DirtyRegion::empty();
+        }
         let [player, marker] = self.actors(old, 0, 0);
         let mut area = player.union(&marker);
-        if self.overlay != old.overlay {
+        if overlay_changed {
             area = area
                 .union(&self.overlay.bounds(touch_ui))
                 .union(&old.overlay.bounds(touch_ui));

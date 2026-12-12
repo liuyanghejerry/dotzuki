@@ -1538,8 +1538,8 @@ impl RunnerGame {
         if !self.host.device.active() || self.host.device.editing() {
             return;
         }
-        let merged = self.host.input(input);
-        let input = &merged;
+        let merged = self.host.needs_input_merge().then(|| self.host.input(input));
+        let input = merged.as_ref().unwrap_or(input);
         // Input-only screens can reuse their snapshot while idle. Transitions,
         // cutscenes and whiteouts can open a different screen without input.
         let submitted = self.pending_tap.is_some();

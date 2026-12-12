@@ -307,6 +307,12 @@ impl Buttons {
         self.devices.iter().fold(0, |all, (_, mask)| all | mask)
     }
 
+    /// True when the next frame has no held buttons, press edges or releases.
+    #[inline]
+    pub fn is_idle(&self) -> bool {
+        self.devices.is_empty() && self.pending == 0 && self.previous == 0
+    }
+
     /// Complete device state. Pass zero on disconnect.
     pub fn set(&mut self, source: Source, id: u32, mask: u16) {
         let mask = mask & 0x03ff;
@@ -407,6 +413,24 @@ mod tests {
         assert_eq!(g.feed(p(2, Move, 30., 110), w)[0].scale, 2.);
         assert_eq!(g.feed(p(1, Up, 10., 111), w)[0].kind, Kind::PinchEnd);
         assert!(g.feed(p(2, Up, 30., 112), w).is_empty());
+    }
+    #[test]
+    fn buttons_stay_active_until_taps_and_releases_are_drained() {
+        let mut b = Buttons::default();
+        assert!(b.is_idle());
+        b.set(Source::Touch, 0, 1);
+        b.set(Source::Touch, 0, 0);
+        assert!(!b.is_idle());
+        assert_eq!(b.frame().pressed, 1);
+        assert!(b.is_idle());
+
+        b.set(Source::Keyboard, 0, 2);
+        assert_eq!(b.frame().held, 2);
+        assert!(!b.is_idle());
+        b.set(Source::Keyboard, 0, 0);
+        assert!(!b.is_idle());
+        assert_eq!(b.frame().previous, 2);
+        assert!(b.is_idle());
     }
     #[test]
     fn one_device_cannot_release_another_or_replay_consumed_buttons() {

@@ -48,6 +48,14 @@ impl Host {
     pub fn modal(&self) -> bool {
         self.list.widgets.iter().any(|w| w.modal)
     }
+    /// Even without new button events a modal or a key held across its
+    /// dismissal can require filtering the caller's input.
+    pub fn needs_input_merge(&self) -> bool {
+        !self.buttons.is_idle()
+            || self.pulse != 0
+            || self.suppressed != 0
+            || !self.list.widgets.is_empty()
+    }
     pub fn input(&mut self, legacy: &InputState) -> InputState {
         let f = self.buttons.frame();
         let pulse = core::mem::take(&mut self.pulse);

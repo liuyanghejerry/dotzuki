@@ -85,6 +85,9 @@ fn modal_takes_priority_and_detaches_without_leaking_contacts() {
     let panel: serde_json::Value = serde_json::from_str(g.touch_panel(0).unwrap()).unwrap();
     assert!(!g.panel_action(panel["revision"].as_u64().unwrap() as u32, -1));
     assert!(!g.tap(30., 230.));
+    // The modal also blocks explicit press edges with no host buttons down.
+    g.update(&InputState::from_explicit_channels(0, 0, 1));
+    assert!(g.dialogue_text().is_some());
     g.host_event(Event::Buttons {
         source: Source::Keyboard,
         id: 3,
