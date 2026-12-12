@@ -1,4 +1,7 @@
 export default interface DotzukiContext {
+  regions(input: number[]): number[];
+  panel(after: number): string | undefined;
+  panelAction(revision: number, action: number): void;
   touchConfigure(values: number[]): void;
   touchLayout(): number[];
   touchEvent(kind: number, id: number, x: number, y: number): number;

@@ -26,7 +26,7 @@ struct Options {
     bool mirrored = false, floating = false, haptics = false;
 };
 struct Control { int id; Rect bounds; };
-struct Finger { int control; int bits; };
+struct Finger { int control; int bits; uint8_t pressed = 0; };
 
 // Recognize a single stationary tap that never belonged to a virtual control.
 // Coordinates use the same pt/dp/vp units as Controller. A second finger cancels
@@ -69,13 +69,16 @@ public:
     void layout(Rect area, Options requested, float viewportHeight = 0) {
         reset();
         safe = area;
-        enabled_ = area.w >= 320 && area.h >= 220;
+        enabled_ = area.w >= 220 && area.h >= 160;
         options = requested;
         options.scale = finiteClamp(options.scale, .85f, 1.2f, 1);
         options.inset = finiteClamp(options.inset, 0, 48, 0);
         options.lift = finiteClamp(options.lift, -48, 48, 0);
         options.opacity = finiteClamp(options.opacity, .2f, .7f, .35f);
         if (!enabled_) { controls = {}; fixedPad_ = {}; return; }
+        // Narrow panes need a compact, non-overlapping layout. Preserve
+        // full-size system keys and keep the pad in its own half.
+        const bool compact = area.w < 320 || area.h < 220;
         const float s = std::min(options.scale, std::max(.7f, std::min(area.w / 480, area.h / 300)));
         const float margin = 20;
         // Keep both thumb clusters in their own half, even in compact windows.
@@ -100,6 +103,19 @@ public:
             {3, {area.x + area.w - margin - 64, area.y + 12, 64, 48}},
             {Settings, {area.x + margin, area.y + 12, 48, 48}}
         }};
+        if (compact) {
+            const float size = std::min({area.w / 2 - 12, area.h - 76, 128.f});
+            const float cy = area.y + (area.h + 68) / 2;
+            const float right = area.x + area.w - 6;
+            controls = {{
+                {Pad, circle(area.x + 6 + size / 2, cy, size)},
+                {0, circle(right - 24, cy - 10, 48)},
+                {1, circle(right - 76, cy + 10, 48)},
+                {2, {right - 136, area.y + 6, 64, 48}},
+                {3, {right - 64, area.y + 6, 64, 48}},
+                {Settings, {area.x + 6, area.y + 6, 48, 48}}
+            }};
+        }
         if (options.mirrored) {
             for (auto &control : controls) control.bounds.x = area.x * 2 + area.w - control.bounds.x - control.bounds.w;
         }
@@ -110,6 +126,18 @@ public:
     bool event(int kind, int id, float x, float y) {
         if (kind == 3) { reset(); return false; }
         if (!enabled_ || (kind != 2 && (!std::isfinite(x) || !std::isfinite(y)))) return false;
+        if (!safe.contains(x, y)) {
+            // Leaving the pane permanently drops this pointer, including
+            // sub-frame presses. Other fingers keep their ownership.
+            auto it = fingers_.find(id);
+            if (it != fingers_.end()) {
+                const auto cancelled = it->second;
+                if (cancelled.control == Pad) releasePad();
+                fingers_.erase(it);
+                pendingPresses_.fetch_and(~cancelled.pressed | bits(), std::memory_order_relaxed);
+            }
+            return false;
+        }
         const uint8_t previousBits = bits();
         if (kind == 0) {
             if (fingers_.count(id)) return false;
@@ -163,6 +191,7 @@ public:
         // from a game thread; layout, ownership, and held-state reads stay on UI.
         const uint8_t current = bits();
         const uint8_t rising = current & ~previousBits;
+        finger.pressed |= rising;
         if (rising) {
             uint8_t old = pendingPresses_.load(std::memory_order_relaxed);
             uint8_t next;

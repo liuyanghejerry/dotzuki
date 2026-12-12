@@ -57,8 +57,13 @@ The contract contains these groups:
 | persistence | `export_save`, `import_save` | shell stores UTF-8 JSON in platform-private storage |
 
 Pointer input uses `dotzuki_mobile_pointer_click` to accept framebuffer pixel coordinates.
-The zero-Rust runner uses the same [phone layout](../how-to/publishing.md#test-the-phone-controls)
-to draw menu rows and to resolve taps. It applies the selected action on the next tick.
+The [phone controls](../how-to/publishing.md#test-the-phone-controls) can live in the
+framebuffer or in a separate panel. Calling `dotzuki_mobile_copy_panel` with revision zero
+selects a host-rendered panel for the zero-Rust runner. It returns the UTF-8 byte count for
+a JSON snapshot. Subsequent calls pass the displayed revision and return zero when unchanged.
+The shell sends `dotzuki_mobile_panel_action` the displayed revision and a row index or
+command. The runner rejects stale revisions and processes one action on the next tick.
+Only map taps use framebuffer coordinates in this mode.
 `dotzuki_mobile_cancel_pointer_input` discards pending taps and cancels
 [navigation](../reference/glossary.md#maps).
 The shell serializes pointer calls with ticks. Shells filter letterboxing, virtual controls,
@@ -140,10 +145,24 @@ into the game's repository.
 
 ## Shared touch controls
 
-The native shells keep the framebuffer aspect ratio and place controls above the full window.
-A shared C++ controller owns layout, finger ownership, four-direction selection, dead zones,
-and cancellation. Android uses a transparent View above SurfaceView; HarmonyOS uses Canvas
-above XComponent. Both default to sensor-driven landscape and expose a native controls editor.
+The current native templates require a matching static library with the panel calls and
+`dotzuki_mobile_touch_layout`. The latter accepts a safe window rectangle, three flags
+(left-handed, HarmonyOS, virtual controls), and up to two active creases in logical units.
+It returns rectangles for the game, controls, and an optional description. Each rectangle
+contains the left edge, top edge, width and height in that order. The shell fits the
+framebuffer into the game rectangle and maps pointer input through the same transform.
+
+Android uses Jetpack WindowManager. HarmonyOS converts display coordinates to window
+coordinates, then converts pixels to vp. At a horizontal crease it excludes at least
+16 vp above the center and 40 vp below, extending the band to cover the reported bounds.
+The iOS template uses SwiftUI safe areas and queries active divisions and occlusions on
+supported SDKs. The Web player reads CSS safe-area insets and viewport segments. Without
+reported creases the player lays out one continuous window. Rotating or folding the device
+keeps the same game instance.
+
+Android and HarmonyOS use a shared C++ controller in the controls rectangle. Leaving that
+rectangle cancels the finger until a new press. Both platforms support portrait and landscape
+and provide a native controls editor.
 The shell pauses gameplay during editing and releases touch and game input on focus loss.
 
 The [DotzukiTouch package](../../crates/dotzuki-mobile/controls/README.md) provides the same
@@ -151,7 +170,5 @@ controller as a UIKit overlay for iOS hosts. It does not replace the existing iO
 Hosts forward the input callback and the settings-pause callback to their own runtime.
 The package contains the integration contract and shared-controller test command.
 
-Settings belong to the device shell, not the game save. The ABI remains version 1;
-A/B/Select/Start and four directions retain their existing bit positions. Contextual button
-hiding and physical-controller handoff remain host decisions because the generic ABI does
-not expose a game's UI state.
+The shell stores control settings separately from game saves. ABI version 1 keeps the
+same eight input bits. Custom games can omit panel data and keep their own UI.

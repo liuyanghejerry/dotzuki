@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>__DOTZUKI_TITLE__</title>
 <style>
   html,body{margin:0;height:100%;background:#14161a;color:#e8e8e8;font-family:system-ui,-apple-system,sans-serif}
@@ -30,6 +30,7 @@
     .touch canvas{max-width:min(calc(100vw - 104px),calc(100dvh * 4 / 3))}
     .touch #touch-bar{width:auto}
   }
+__DOTZUKI_PANEL_CSS__
 </style>
 </head>
 <body>
@@ -43,6 +44,7 @@
   <span class="map-hint">__DOTZUKI_STR_MAP_HINT__</span>
 </div>
 <script type="module">
+__DOTZUKI_PANEL_JS__
 const SAVE_KEY = __DOTZUKI_SAVE_KEY__
 const STR = {
   loadingRuntime: __DOTZUKI_STR_LOADING_RUNTIME__,
@@ -160,15 +162,18 @@ try {
   const runner = mod.WasmRunner.fromPack(new Uint8Array(pack), localStorage.getItem(SAVE_KEY))
   const touch = matchMedia('(pointer: coarse)').matches && typeof runner.set_touch_ui === 'function'
   const menu = document.getElementById('menu')
-  let tap = null, menuPressed = false
+  let tap = null, menuPressed = false, panel = null
+  const cancelPointer = () => { tap = null; menuPressed = false; panel?.cancel(); runner.cancel_navigation?.() }
   if (touch) {
     runner.set_touch_ui(true)
     document.body.classList.add('touch')
-    menu.addEventListener('click', () => { menuPressed = true })
+    if (runner.enable_touch_panel && runner.touch_layout) {
+      panel = installPanel(runner, canvas, menu, cancelPointer, __DOTZUKI_ZH__)
+    } else menu.addEventListener('click', () => { menuPressed = true })
     addEventListener('pointerdown', e => { if (!e.isPrimary) tap = null })
   }
   canvas.addEventListener('pointerdown', e => {
-    tap = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null
+    tap = !panel?.blocksMap() && e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null
   })
   canvas.addEventListener('pointermove', e => {
     if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap = null
@@ -180,10 +185,9 @@ try {
     const rect = canvas.getBoundingClientRect()
     const x = (e.clientX - rect.left) * canvas.width / rect.width
     const y = (e.clientY - rect.top) * canvas.height / rect.height
-    if (touch) runner.tap(x, y)
-    else runner.click_to_move?.(x, y)
+    if (touch && !panel?.blocksMap()) runner.tap(x, y)
+    else if (!touch) runner.click_to_move?.(x, y)
   })
-  const cancelPointer = () => { tap = null; menuPressed = false; runner.cancel_navigation?.() }
   if (touch) addEventListener('resize', cancelPointer)
   canvas.addEventListener('pointercancel', cancelPointer)
   canvas.addEventListener('pointerleave', () => { tap = null })
@@ -203,7 +207,7 @@ try {
   addEventListener('pagehide', persist)
   let lastSave = 0
   const frame = (now) => {
-    const bits = input | (menuPressed ? 8 : 0)
+    const bits = input | (menuPressed ? 8 : 0) | (panel?.bits() ?? 0)
     menuPressed = false
     if (retained) {
       runner.advance(bits)
@@ -213,7 +217,8 @@ try {
       image.data.set(runner.tick(bits))
       ctx.putImageData(image, 0, 0)
     }
-    if (touch) {
+    if (panel) panel.update()
+    else if (touch) {
       const disabled = !runner.can_open_menu()
       if (menu.disabled !== disabled) menu.disabled = disabled
     }

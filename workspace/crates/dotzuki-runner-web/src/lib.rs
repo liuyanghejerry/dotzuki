@@ -144,6 +144,23 @@ impl WasmRunner {
         self.game.set_touch_ui(enabled);
     }
 
+    pub fn touch_layout(&self, input: &[f32]) -> Vec<f32> {
+        dotzuki_mobile::adaptive::touch_layout(input).to_vec()
+    }
+
+    /// Enable host-rendered touch panels. Older hosts retain framebuffer UI.
+    pub fn enable_touch_panel(&mut self) {
+        self.game.enable_touch_panel();
+    }
+
+    pub fn touch_panel(&self, after: u32) -> Option<String> {
+        self.game.touch_panel(after).map(str::to_owned)
+    }
+
+    pub fn panel_action(&mut self, revision: u32, action: i32) -> bool {
+        self.game.panel_action(revision, action)
+    }
+
     /// Whether a Menu button can open the pause menu on this frame.
     pub fn can_open_menu(&self) -> bool {
         self.game.can_open_menu()

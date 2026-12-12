@@ -153,6 +153,26 @@ int main() {
     const float withoutBottomInset = c.bounds(Pad).cy();
     c.layout({0, 0, 800, 366}, {}, 400);
     assert(c.bounds(Pad).cy() == withoutBottomInset);
+    // A move into the hinge cancels permanently, without dropping another thumb.
+    for (auto size : {Rect{0, 420, 720, 302}, Rect{382, 20, 248, 650}, Rect{0, 350, 220, 160}}) {
+        c.layout(size, {});
+        for (auto control : c.controls) {
+            auto r = control.bounds;
+            assert(r.w >= 48 && size.contains(r.x, r.y) && size.contains(r.x + r.w, r.y + r.h));
+        }
+        pad = c.bounds(Pad); a = c.bounds(0);
+        c.event(0, 1, pad.cx() + 30, pad.cy());
+        c.event(0, 2, a.cx(), a.cy());
+        assert(c.bits() == 17);
+        c.event(1, 1, pad.cx(), size.y - 1);
+        c.event(1, 1, pad.cx() + 30, pad.cy());
+        assert(c.sample(c.bits()) == 1);
+        c.event(2, 2, a.cx(), a.cy());
+        c.event(0, 3, a.cx(), a.cy());
+        c.event(1, 3, a.cx(), size.y - 2);
+        c.event(2, 3, a.cx(), a.cy());
+        assert(c.sample(c.bits()) == 0);
+    }
     Options invalid; invalid.scale = std::numeric_limits<float>::quiet_NaN();
     c.layout({0, 0, 800, 400}, invalid); assert(std::isfinite(c.bounds(Pad).w));
     c.layout({0, 0, 100, 100}, {}); c.event(0, 1, 0, 0); assert(c.bits() == 0);

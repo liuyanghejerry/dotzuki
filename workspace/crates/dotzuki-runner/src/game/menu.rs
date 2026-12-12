@@ -1395,13 +1395,51 @@ impl RunnerGame {
         }
     }
 
-    fn draw_money(&self, fb: &mut FrameBuffer) {
-        let label = format!(
+    pub(super) fn panel_prompt(&self) -> String {
+        let l = labels(&self.lang);
+        match &self.mode {
+            Mode::Menu(s) => match &s.view {
+                MenuView::Note { text, .. } => text.clone(),
+                MenuView::Bag => self.money_label(),
+                MenuView::BagTarget { .. } => format!("{} · {}", self.money_label(), l.use_on_whom),
+                MenuView::Party => l.party.to_owned(),
+                MenuView::SaveSlots {
+                    mode: SaveSlotMode::Save,
+                } => l.save_slot_prompt.into(),
+                MenuView::SaveSlots { .. } => l.load_slot_prompt.into(),
+                MenuView::Equip { member_idx } => party_info_with_roster(
+                    &self.project,
+                    self.party_state.as_deref(),
+                    self.active_party_roster(),
+                )
+                .get(*member_idx)
+                .map(|p| p.name.clone())
+                .unwrap_or_default(),
+                MenuView::Root => String::new(),
+            },
+            Mode::Shop(s) => s.note.clone().unwrap_or_else(|| {
+                let prompt = if matches!(s.view, ShopView::Sell) {
+                    l.sell_prompt
+                } else {
+                    l.buy_prompt
+                };
+                format!("{} · {}", self.money_label(), prompt)
+            }),
+            _ => String::new(),
+        }
+    }
+
+    fn money_label(&self) -> String {
+        format!(
             "{}: {} {}",
             labels(&self.lang).money,
             self.money,
             self.currency()
-        );
+        )
+    }
+
+    fn draw_money(&self, fb: &mut FrameBuffer) {
+        let label = self.money_label();
         if self.touch_ui {
             super::touch::draw_header(fb, &label);
         } else {

@@ -56,8 +56,8 @@ Side swapping mirrors the entire arrangement. The game framebuffer keeps its asp
 
 The shared controller operates in logical pt/dp/vp coordinates. Native hosts convert device
 insets and pointer coordinates before calling it. The first finger on the stick owns movement
-until release. The thumb cap follows the finger to the rim. Dragging farther keeps the character
-moving. Movement engages at 18% of the pad radius and stops below 12%. Near a diagonal, the
+until release. The thumb cap follows the finger to the rim. Dragging farther within the
+controls area keeps the character moving. Movement engages at 18% of the pad radius and stops below 12%. Near a diagonal, the
 other axis takes over once its displacement exceeds the current axis by a factor of 1.22.
 
 Hold an action with a second finger, or slide from A into the center of B to switch buttons.
@@ -67,7 +67,8 @@ The frame sampler retains short presses and the latest turn between ticks. Resiz
 or canceling a gesture releases the buttons and centers the thumb cap.
 
 A/B contract on press inside their larger hit rectangles. Menu targets measure 64×48 logical
-units. Controls fit safe areas down to 320×220 and turn off in smaller windows. A floating
+units. The compact layout fits areas down to 220×160. The controller turns off below
+either minimum. A finger that leaves the area must lift before it can press again. A floating
 stick starts neutral at touchdown anywhere in its movement-side thumb region, including near
 safe-area edges.
 
@@ -89,10 +90,9 @@ emulator at 2584×1828, with the default layout and mirrored controls at scale 1
 [before](../../../docs/assets/harmony-touch/harmony-dialogue-before.png),
 [after](../../../docs/assets/harmony-touch/harmony-dialogue-after.png), and
 [mirrored](../../../docs/assets/harmony-touch/harmony-dialogue-mirrored.png).
-These captures use the same NPC dialogue. The zero-Rust runner centers choice lists between
-the thumb controls. At 320×220 logical units, virtual controls can still cover part of the
-first row and a page button. Tap an exposed part of the button or use the directional pad.
-Check for overlap again after customizing the controls.
+These captures show the earlier in-frame dialogue. The current mobile templates use
+a separate panel for zero-Rust games. Check both orientations, verify that controls
+stay inside their pane, and slide a held direction into the crease to test cancellation.
 
 Run the shared controller tests from the repository root:
 

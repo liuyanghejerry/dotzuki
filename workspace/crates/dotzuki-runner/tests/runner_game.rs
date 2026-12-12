@@ -695,3 +695,44 @@ fn retained_scrolling_matches_full_frames_in_every_direction() {
     idle(&mut game, 48);
     frames.check(&mut game);
 }
+
+#[test]
+fn external_story_panel_survives_relayout_and_commits_only_the_current_choice() {
+    fn snapshot(game: &RunnerGame) -> serde_json::Value {
+        serde_json::from_str(game.touch_panel(0).unwrap()).unwrap()
+    }
+    fn advance(game: &mut RunnerGame) {
+        let state = snapshot(game);
+        assert_eq!(state["panel"]["text"], game.dialogue_text().unwrap());
+        assert!(game.panel_action(state["revision"].as_u64().unwrap() as u32, -1));
+        frame(game, 0);
+    }
+    let (_tmp, mut game) = boot("panel-story");
+    let mut frames = frames::Frames::new();
+    game.enable_touch_panel();
+    advance(&mut game);
+    assert!(game.tap(136., 120.));
+    idle(&mut game, 35);
+    advance(&mut game);
+    game.debug_place(2, 3, Direction::Down);
+    assert!(game.tap(160., 112.));
+    frame(&mut game, 0);
+    advance(&mut game);
+    frames.check(&mut game);
+    let choice = snapshot(&game);
+    assert_eq!(choice["panel"]["kind"], "choice");
+    assert_eq!(choice["panel"]["rows"].as_array().unwrap().len(), 2);
+    let revision = choice["revision"].as_u64().unwrap() as u32;
+    assert!(!game.tap(160., 168.));
+    assert!(game.panel_action(revision, 1));
+    game.cancel_pointer_input();
+    game.enable_touch_panel();
+    frame(&mut game, 0);
+    assert!(game.touch_panel(revision).is_none());
+    assert!(game.panel_action(revision, 1));
+    frame(&mut game, 0);
+    frames.check(&mut game);
+    assert!(!game.panel_action(revision, 1));
+    assert!(game.dialogue_text().unwrap().contains("Suit yourself"));
+    assert!(!game.flag("TOOK_TORCH"));
+}

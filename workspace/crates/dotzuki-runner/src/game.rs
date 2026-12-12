@@ -367,6 +367,7 @@ pub struct RunnerGame {
     navigation: Navigator,
     pending_destination: Option<(i32, i32)>,
     touch_ui: bool,
+    panel: Option<touch::PanelState>,
     pending_tap: Option<touch::Tap>,
     /// Rejected destination and remaining feedback frames.
     navigation_failure: Option<(i32, i32, u8)>,

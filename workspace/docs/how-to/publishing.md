@@ -35,26 +35,49 @@ Add `--save` to exercise save writing when the game reaches a stable point.
 
 ## Test the phone controls
 
-Android, HarmonyOS, WeChat Mini Game, Xiaohongshu Mini Tool, and Web exports on phones
-share a touch layout.
-Re-export with a matching runtime. Existing projects keep their scenes and saves.
+Re-export the game with a matching runtime. The Web player on touch devices and the
+Android, HarmonyOS, and iOS templates place commands beside or below the game.
+WeChat Mini Game and Xiaohongshu Mini Tool keep their in-frame controls.
+Existing projects keep their scenes and saves.
 
 1. Tap a [map tile](maps.md#click-to-move) to walk. Stand beside an NPC and tap the NPC's
    tile to face them and start a conversation.
-2. Tap the bottom dialogue box to advance one page. When choices appear, tap a row to
+2. Tap the dialogue box to advance one page. When choices appear, tap a row to
    confirm it. Tapping the question or the map behind the choices leaves them open.
-3. Open **Start** (**Menu** on the Web player). Tap **Party** and **Equipment** to inspect
-   a member's gear. Tap **Back** twice to return to the main menu. Open **Bag** and use
-   **Prev** and **Next** to page through long lists without activating a row.
+3. Tap **Start** or **Menu**. Tap **Party** and **Equipment** to inspect
+   a member's gear. Tap **Back** twice to return to the main menu. Open **Bag** and scroll
+   through long lists. In-frame lists have **Prev** and **Next** buttons.
 4. Tap a shop item to buy or sell one. Tap the result message to return to the list.
    In battle, tap a command or skill, then tap each narration box to continue.
 5. Tap **Save**. When the player manages persistence, the menu explains where saves are
    handled. Runners using local files offer a slot picker and a **Switch to Load** button.
 
-Compare the [story choices](../assets/mobile-touch/web-choices.png) and
-[battle commands](../assets/mobile-touch/web-battle.png) in the tutorial game's Web export.
-Check long labels in each language. A single option shows up to eight wrapped lines.
-An ellipsis marks any text beyond that limit.
+Rotate the device while a choice or the bag is open. Check that the selected row stays
+the same. When the system reports a horizontal fold, use the lower controls to move
+and talk. Drag from a button across the crease and back. Lift your finger and check
+that the button stays released. With a vertical fold, check the scene and controls
+on opposite sides. A browser without viewport segments uses the whole safe window.
+
+Check long labels in each language. The [in-frame choices](../assets/mobile-touch/web-choices.png)
+and [battle commands](../assets/mobile-touch/web-battle.png) wrap up to eight lines per
+option, then show an ellipsis. A separate panel scrolls to show the full text.
+
+### Replay foldable layouts without a device
+
+From `workspace/` in an engine checkout, run either check with the Rust toolchain.
+The HarmonyOS check needs Linux, Node.js 24 with headers and a C++17 compiler.
+The iOS check needs Swift with Foundation on macOS or Linux.
+
+```bash
+bash scripts/test-foldables.sh harmony
+bash scripts/test-foldables.sh ios
+```
+
+The HarmonyOS replay sends simulated display and touch events through the ArkTS
+handlers and the C++ bridge. The Swift replay supplies asymmetric insets, camera
+cutouts and folds to the iOS layout code. Both call the native Rust runtime.
+They check geometry and input handling. Use a simulator or device to check
+system event delivery and rendering.
 
 ## Export for the web
 
@@ -102,6 +125,10 @@ Custom player pages can also read prompts, select music, and direct the player o
 |---|---|
 | `map_id()` | Read the current map ID. A dialogue-only project returns `undefined`. |
 | `set_touch_ui(true)` | Enable the phone layout before the first frame. Pass `false` to restore the desktop layout. |
+| `enable_touch_panel()` | Move standard dialogue, choices, menus, shops, and battle commands to a host panel. |
+| `touch_panel(after)` | Read a JSON snapshot with `revision` and `panel`. Start at zero. Pass the displayed revision to receive `undefined` until the next change. |
+| `panel_action(revision, action)` | Select a zero-based row or send −1 to continue, −2 to go back, −3 for the extra action, or −4 for the map menu. |
+| `touch_layout(input)` | Pass the [safe rectangle, flags, and creases](../explanation/mobile-architecture.md#shared-touch-controls) as a `Float32Array`. Receive three window rectangles in CSS pixels. |
 | `tap(x, y)` | Send a single tap in framebuffer pixels. The next update processes an accepted UI action. |
 | `can_open_menu()` | Check whether the player can open the pause menu with Start. |
 | `cancel_navigation()` | Discard a pending tap and stop navigation on focus loss or resize. |

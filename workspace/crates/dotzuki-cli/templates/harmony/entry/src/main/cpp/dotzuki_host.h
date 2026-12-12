@@ -28,6 +28,8 @@ private:
     DotzukiHost(const DotzukiHost &) = delete;
     DotzukiHost &operator=(const DotzukiHost &) = delete;
 
+    static napi_value Panel(napi_env env, napi_callback_info info);
+    static napi_value PanelAction(napi_env env, napi_callback_info info);
     static napi_value Start(napi_env env, napi_callback_info info);
     static napi_value CancelPointer(napi_env env, napi_callback_info info);
     static napi_value PointerClick(napi_env env, napi_callback_info info);

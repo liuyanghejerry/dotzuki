@@ -60,6 +60,7 @@ const TEMPLATES: &[TemplateFile] = &[
     template!("app/src/main/java/com/dotzuki/player/DotzukiAudio.kt"),
     template!("app/src/main/java/com/dotzuki/player/GameSurfaceView.kt"),
     template!("app/src/main/java/com/dotzuki/player/GamepadView.kt"),
+    template!("app/src/main/java/com/dotzuki/player/CommandPanel.kt"),
     template!("app/src/main/java/com/dotzuki/player/MainActivity.kt"),
 ];
 

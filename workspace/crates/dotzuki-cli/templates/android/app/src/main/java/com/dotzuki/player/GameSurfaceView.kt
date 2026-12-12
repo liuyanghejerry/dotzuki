@@ -15,6 +15,7 @@ import kotlin.math.floor
 
 class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     Choreographer.FrameCallback {
+    var onFrame: () -> Unit = {}
     var inputBits: Int = 0
     private var active = false
     private var surfaceReady = false
@@ -59,6 +60,7 @@ class GameSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
             NativeBridge.tick(inputBits)
             accumulator -= STEP_SECONDS
         }
+        onFrame()
         drawGameFrame()
         Choreographer.getInstance().postFrameCallback(this)
     }

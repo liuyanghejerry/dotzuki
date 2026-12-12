@@ -1482,7 +1482,7 @@ impl Battle {
     /// (name, HP bar, MP) below, and the current menu or narration line at
     /// the bottom.
     pub fn draw(&self, fb: &mut FrameBuffer) {
-        self.draw_with_cursor(fb, false, false);
+        self.draw_with_cursor(fb, false, false, false);
     }
 
     /// Highlighted option in the current battle menu.
@@ -1498,11 +1498,24 @@ impl Battle {
         matches!(self.phase, Phase::Skills | Phase::Party | Phase::Items | Phase::ItemTarget { .. })
     }
 
+    pub(crate) fn command_prompt(&self) -> &'static str {
+        match &self.phase {
+            Phase::Root => "What will you do?",
+            Phase::Skills => "Choose a skill!",
+            Phase::Party => "Switch to whom?",
+            Phase::Items => "Use which item?",
+            Phase::ItemTarget { .. } => "Use on whom?",
+            Phase::ForcedSwitch => "Choose your next fighter!",
+            Phase::Narrate { .. } => "",
+        }
+    }
+
     pub(crate) fn draw_with_cursor(
         &self,
         fb: &mut FrameBuffer,
         retain: bool,
         touch_ui: bool,
+        external_panel: bool,
     ) -> Option<ListCursor> {
         // Field.
         fb.fill_rect(
@@ -1520,17 +1533,9 @@ impl Battle {
             Rgba::rgb(0x20, 0x2A, 0x20),
         );
 
-        let prompt = match &self.phase {
-            Phase::Root => "What will you do?",
-            Phase::Skills => "Choose a skill!",
-            Phase::Party => "Switch to whom?",
-            Phase::Items => "Use which item?",
-            Phase::ItemTarget { .. } => "Use on whom?",
-            Phase::ForcedSwitch => "Choose your next fighter!",
-            Phase::Narrate { .. } => "",
-        };
+        let prompt = self.command_prompt();
         // Keep the fighters in place when commands give way to narration.
-        if touch_ui {
+        if touch_ui && !external_panel {
             draw_blob(fb, 256, 28, 56, blob_color(&self.enemy.id));
             draw_blob(fb, 4, 108, 64, blob_color(&self.player().id));
             if self.in_menu() {
@@ -1575,6 +1580,9 @@ impl Battle {
             Rgba::rgb(0x90, 0xA8, 0xC8),
         );
 
+        if external_panel {
+            return None;
+        }
         // Bottom: the current menu (+prompt) or the current narration line.
         if let Phase::Narrate { lines, .. } = &self.phase {
             if let Some(line) = lines.front() {

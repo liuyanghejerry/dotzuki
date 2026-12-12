@@ -194,6 +194,18 @@ fn render_index_html(title: &str, save_key: &str, lang: &str) -> String {
     let s = page_strings(lang);
     let js = |v: &str| serde_json::to_string(v).unwrap();
     INDEX_TEMPLATE
+        .replace(
+            "__DOTZUKI_PANEL_JS__",
+            include_str!("../templates/web-panel.js"),
+        )
+        .replace(
+            "__DOTZUKI_PANEL_CSS__",
+            include_str!("../templates/web-panel.css"),
+        )
+        .replace(
+            "__DOTZUKI_ZH__",
+            if lang == "zh" { "true" } else { "false" },
+        )
         .replace("__DOTZUKI_TITLE__", &escaped)
         .replace("__DOTZUKI_SAVE_KEY__", &key_json)
         .replace("__DOTZUKI_STR_LOADING__", s.loading)

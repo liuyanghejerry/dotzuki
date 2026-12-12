@@ -12,12 +12,38 @@ const PAD_ARROWS: string[] = ['→', '←', '↑', '↓'];
 const PAD_ARROW_X: number[] = [0.38, -0.38, 0, 0];
 const PAD_ARROW_Y: number[] = [0, 0, -0.38, 0.38];
 
+interface GamePanel {
+  kind: string;
+  text: string;
+  rows: string[];
+  selected: number;
+  enabled: boolean;
+  back: boolean;
+  extra: string | null;
+  advance: boolean;
+}
+
+interface Snapshot {
+  revision: number;
+  panel: GamePanel;
+}
+
 @Entry
 @Component
 struct Index {
   private native: DotzukiContext | undefined;
   private inputBits: number = 0;
   private saveTimer: number = -1;
+  private panelTimer: number = -1;
+  private revision: number = 0;
+  private finger: number = -1;
+  private startX: number = 0;
+  private startY: number = 0;
+  @State regions: number[] = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0];
+  @State panel: GamePanel = {
+    kind: 'idle', text: '', rows: [], selected: 0, enabled: false, back: false, extra: null, advance: false
+  };
+  @State pad: boolean = true;
   private saving: boolean = false;
   @StorageLink('touchInsets') @Watch('configure') insets: number[] = [0, 0, 0, 0];
   @StorageLink('gameActive') @Watch('updatePlayback') active: boolean = true;
@@ -33,19 +59,28 @@ struct Index {
   @State viewHeight: number = 0;
   private visible: boolean = true;
   private canvasReady: boolean = false;
+  private saveStore: preferences.Preferences | undefined;
   private optionsStore: preferences.Preferences | undefined;
   private context2d: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private lastSave: string = '';
 
   async startGame(context: DotzukiContext): Promise<void> {
-    const pack = await getContext(this).resourceManager.getRawFileContent('game.dzpk');
-    const store = await preferences.getPreferences(getContext(this), SAVE_STORE);
-    const save = await store.get(SAVE_KEY, '') as string;
+    const host = this.getUIContext().getHostContext();
+    if (!host) throw new Error('dotzuki cannot access the ability context');
+    const pack = await host.resourceManager.getRawFileContent('game.dzpk');
+    this.saveStore = await preferences.getPreferences(host, SAVE_STORE);
+    const save = await this.saveStore.get(SAVE_KEY, '') as string;
     if (!context.start(pack, save)) {
       throw new Error('dotzuki native runtime failed to start');
     }
     this.native = context;
-    this.optionsStore = await preferences.getPreferences(getContext(this), 'dotzuki-touch-v1');
+    this.revision = 0;
+    this.refreshPanel();
+    if (this.panelTimer !== -1) clearInterval(this.panelTimer);
+    this.panelTimer = setInterval(() => {
+      if (this.visible && this.active && !this.editing) this.refreshPanel();
+    }, 33);
+    this.optionsStore = await preferences.getPreferences(host, 'dotzuki-touch-v1');
     this.controlScale = this.optionsStore.getSync('scale', 1) as number;
     this.inset = this.optionsStore.getSync('inset', 0) as number;
     this.lift = this.optionsStore.getSync('lift', 0) as number;
@@ -61,7 +96,8 @@ struct Index {
   }
 
   async persistSave(): Promise<void> {
-    if (this.saving) return;
+    const store = this.saveStore;
+    if (!store || this.saving) return;
     const bytes = this.native?.exportSave();
     if (!bytes || bytes.length === 0) {
       return;
@@ -71,7 +107,6 @@ struct Index {
     if (save === this.lastSave) return;
     this.saving = true;
     try {
-      const store = await preferences.getPreferences(getContext(this), SAVE_STORE);
       await store.put(SAVE_KEY, save);
       await store.flush();
       this.lastSave = save;
@@ -94,7 +129,52 @@ struct Index {
     this.configure();
   }
 
+  refreshPanel(): void {
+    const json = this.native?.panel(this.revision);
+    if (!json) return;
+    const next = JSON.parse(json) as Snapshot;
+    this.finger = -1;
+    this.panel = next.panel;
+    this.revision = next.revision;
+    const pad = this.panel.kind === 'idle' || this.panel.kind === 'map';
+    if (pad !== this.pad) {
+      this.pad = pad;
+      this.configure();
+    }
+  }
+
+  panelTouch(event: TouchEvent, action: number): void {
+    if (!this.active || !this.visible || this.editing || event.type === TouchType.Cancel ||
+        event.touches.length > 1 || event.changedTouches.length !== 1) {
+      this.finger = -1;
+      return;
+    }
+    const p = event.changedTouches[0];
+    // A press that starts in the crease must stay cancelled even if it
+    // moves onto a button within the tap tolerance.
+    if (p.windowX < this.regions[4] || p.windowX >= this.regions[4] + this.regions[6] ||
+        p.windowY < this.regions[5] || p.windowY >= this.regions[5] + this.regions[7]) {
+      this.finger = -1;
+      return;
+    }
+    if (event.type === TouchType.Down) {
+      this.finger = p.id;
+      this.startX = p.windowX;
+      this.startY = p.windowY;
+      return;
+    }
+    if (this.finger !== p.id || Math.hypot(p.windowX - this.startX, p.windowY - this.startY) > 8) {
+      this.finger = -1;
+      return;
+    }
+    if (event.type === TouchType.Up) {
+      this.finger = -1;
+      this.native?.panelAction(this.revision, action);
+    }
+  }
+
   releaseAll(): void {
+    this.finger = -1;
     this.native?.cancelPointer();
     this.native?.touchEvent(3, 0, 0, 0);
     this.inputBits = 0;
@@ -103,15 +183,21 @@ struct Index {
   }
 
   configure(): void {
-    if (!this.native) return;
+    if (!this.native || this.viewWidth <= 0 || this.viewHeight <= 0) return;
     this.releaseAll();
     const left = this.getUIContext().px2vp(this.insets[0]);
     const top = this.getUIContext().px2vp(this.insets[1]);
     const right = this.getUIContext().px2vp(this.insets[2]);
     const bottom = this.getUIContext().px2vp(this.insets[3]);
-    this.native.touchConfigure([left, top, this.viewWidth - left - right,
-      this.viewHeight - top - bottom, this.controlScale, this.inset, this.lift,
-      this.mirrored ? 1 : 0, this.floating ? 1 : 0, this.viewHeight]);
+    const geometry: number[] = [left, top, this.viewWidth - left - right,
+      this.viewHeight - top - bottom, this.mirrored ? 1 : 0, 1, this.pad ? 1 : 0];
+    for (let i = 4; i < this.insets.length; ++i) {
+      geometry.push(this.getUIContext().px2vp(this.insets[i]));
+    }
+    this.regions = this.native.regions(geometry);
+    const r = this.regions;
+    this.native.touchConfigure([r[4], r[5], r[6], r[7], this.controlScale, this.inset, this.lift,
+      this.mirrored ? 1 : 0, this.floating ? 1 : 0, r[5] + r[7]]);
     this.drawControls();
   }
 
@@ -138,10 +224,12 @@ struct Index {
     this.updatePlayback();
     if (this.saveTimer !== -1) clearInterval(this.saveTimer);
     this.saveTimer = -1;
+    if (this.panelTimer !== -1) clearInterval(this.panelTimer);
+    this.panelTimer = -1;
   }
 
   touch(event: TouchEvent): void {
-    if (!this.native || this.editing || !this.active) return;
+    if (!this.native || !this.pad || this.editing || !this.active) return;
     if (event.type === TouchType.Cancel) { this.releaseAll(); return; }
     const kind = event.type === TouchType.Down ? 0 : event.type === TouchType.Up ? 2 : 1;
     let result = this.inputBits;
@@ -149,8 +237,9 @@ struct Index {
     // changedTouches carries the departing ID; touches does not on Up.
     for (const point of event.changedTouches) {
       result = this.native.touchEvent(kind, point.id, point.x, point.y);
-      if ((result & 512) !== 0 && this.viewWidth > 0 && this.viewHeight > 0) {
-        this.native.pointerClick(point.x / this.viewWidth, point.y / this.viewHeight);
+      const r = this.regions;
+      if ((result & 512) !== 0 && r[2] > 0 && r[3] > 0) {
+        this.native.pointerClick((point.x - r[0]) / r[2], (point.y - r[1]) / r[3]);
       }
       openSettings = openSettings || (result & 256) !== 0;
     }
@@ -171,6 +260,7 @@ struct Index {
     if (!this.canvasReady || !this.native) return;
     const ctx = this.context2d;
     ctx.clearRect(0, 0, this.viewWidth, this.viewHeight);
+    if (!this.pad) return;
     const layout = this.native.touchLayout();
     for (let i = 0; i < layout.length; i += 5) {
       const id = layout[i];
@@ -252,15 +342,57 @@ struct Index {
         }
       }.padding(24).width('100%')
     }
-    .width(Math.min(360, this.viewWidth - 48))
-    .height(Math.max(120, this.viewHeight - 48))
+    .width(this.regions[6]).height(this.regions[7])
+    .position({ x: this.regions[4], y: this.regions[5] })
     .backgroundColor('#F01B2433').borderRadius(20)
+  }
+
+  @Builder
+  command(label: string, action: number, selected: boolean, enabled: boolean) {
+    Button({ type: ButtonType.Normal }) {
+      Text(label).fontSize(18).fontColor(selected ? Color.White : '#213E37')
+        .padding(12).width('100%')
+    }
+    .constraintSize({ minHeight: 48 }).width('100%').borderRadius(10)
+    .backgroundColor(selected ? '#216858' : '#FFFDF6').enabled(enabled)
+    .onTouch((event: TouchEvent) => { this.panelTouch(event, action); })
+  }
+
+  @Builder
+  commands() {
+    Column({ space: 6 }) {
+      Scroll() {
+        Column({ space: 6 }) {
+          if (this.panel.advance) {
+            this.command(this.panel.text, -1, false, true)
+          } else {
+            if (this.panel.text.length > 0 && this.regions[10] === 0) {
+              Text(this.panel.text).fontColor('#213E37').fontSize(18).padding(10)
+            }
+            ForEach(this.panel.rows, (row: string, i: number) => {
+              this.command(row, i, this.panel.enabled && this.panel.selected === i, this.panel.enabled)
+            }, (row: string, i: number) => i.toString() + row)
+          }
+          if (this.panel.extra !== null) {
+            this.command(this.panel.extra ?? '', -3, false, true)
+          }
+        }.width('100%')
+      }.layoutWeight(1).width('100%')
+      if (this.panel.advance) {
+        this.command(this.text('Continue  ▸', '继续  ▸'), -1, true, true)
+      } else if (this.panel.back) {
+        this.command(this.text('Back', '返回'), -2, false, true)
+      }
+    }.backgroundColor('#FBF4DF').padding(8)
+    .width(this.regions[6]).height(this.regions[7])
+    .position({ x: this.regions[4], y: this.regions[5] })
   }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
       XComponent({ id: 'dotzuki', type: XComponentType.SURFACE, libraryname: 'entry' })
-        .width('100%').height('100%').backgroundColor(Color.Black)
+        .width(this.regions[2]).height(this.regions[3]).backgroundColor(Color.Black)
+        .position({ x: this.regions[0], y: this.regions[1] })
         .onLoad((context) => { this.startGame(context as DotzukiContext); })
       Canvas(this.context2d)
         .width('100%').height('100%')
@@ -269,6 +401,13 @@ struct Index {
           this.viewWidth = Number(area.width); this.viewHeight = Number(area.height); this.configure();
         })
         .onTouch((event: TouchEvent) => { this.touch(event); })
+      if (this.regions[10] > 0 && this.panel.text.length > 0) {
+        Scroll() {
+          Text(this.panel.text).fontColor('#213E37').fontSize(20).padding(12)
+        }.backgroundColor('#FBF4DF').width(this.regions[10]).height(this.regions[11])
+          .position({ x: this.regions[8], y: this.regions[9] })
+      }
+      if (!this.pad) { this.commands() }
       if (this.editing) { this.settingsPanel() }
     }
     .width('100%').height('100%').backgroundColor(Color.Black)

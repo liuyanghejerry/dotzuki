@@ -22,7 +22,10 @@
 ## 尚未发布
 
 - [手机触控](../how-to/publishing.zh-CN.md#测试手机触控)支持直接点按相邻的 NPC、对话框、
-  剧情选项、暂停菜单、商店和战斗指令。列表居中显示并支持翻页，每行触控区域至少高 32 个帧缓冲像素。
+  剧情选项、暂停菜单、商店和战斗指令。Web 和原生播放器把指令放在游戏画面外，
+  避开系统报告的折痕与不安全边缘。更新模板时请重新构建配套的原生库。
+  ABI v1 新增 `dotzuki_mobile_copy_panel`、`dotzuki_mobile_panel_action`
+  和 `dotzuki_mobile_touch_layout`。
 
 ## v0.13.0
 

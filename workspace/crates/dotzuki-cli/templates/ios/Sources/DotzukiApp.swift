@@ -7,12 +7,15 @@ struct DotzukiApp: App {
     var body: some Scene {
         WindowGroup {
             DotzukiGameView()
-                .ignoresSafeArea()
+                .background(Color.black.ignoresSafeArea())
         }
     }
 }
 
 final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
+    @Published private(set) var snapshot: Snapshot?
+    private var pipeline: MTLRenderPipelineState?
+    private var pending: UInt8 = 0
     private var runner: OpaquePointer?
     private var inputMask: UInt8 = 0
     private var device: MTLDevice?
@@ -26,6 +29,7 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
     override init() {
         super.init()
         bootRunner()
+        refreshPanel()
         startAudio()
     }
 
@@ -80,7 +84,36 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
     }
 
     func setButton(_ bit: UInt8, down: Bool) {
-        if down { inputMask |= bit } else { inputMask &= ~bit }
+        if down { inputMask |= bit; pending |= bit } else { inputMask &= ~bit }
+    }
+
+    func cancelButton(_ bit: UInt8) {
+        pending &= ~bit
+        inputMask &= ~bit
+    }
+
+    func cancelInput() {
+        pending = 0
+        inputMask = 0
+        if let r = runner { dotzuki_mobile_cancel_pointer_input(r) }
+    }
+
+    func action(_ revision: UInt32, _ command: Int32) {
+        if let r = runner { _ = dotzuki_mobile_panel_action(r, revision, command) }
+    }
+
+    private func refreshPanel() {
+        guard let r = runner else { return }
+        let after = snapshot?.revision ?? 0
+        let n = dotzuki_mobile_copy_panel(r, after, nil, 0)
+        guard n > 0 else { return }
+        var bytes = [UInt8](repeating: 0, count: n)
+        let copied = bytes.withUnsafeMutableBufferPointer {
+            dotzuki_mobile_copy_panel(r, after, $0.baseAddress, $0.count)
+        }
+        guard copied == n, let next = try? JSONDecoder().decode(Snapshot.self, from: Data(bytes)) else { return }
+        if next.panel.pad != snapshot?.panel.pad { cancelInput() }
+        snapshot = next
     }
 
     func tapCanvas(normX: Double, normY: Double) {
@@ -106,9 +139,15 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
     func configure(view: MTKView) {
         device = view.device
         queue = device?.makeCommandQueue()
+        let library = device?.makeDefaultLibrary()
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = library?.makeFunction(name: "fullscreen")
+        desc.fragmentFunction = library?.makeFunction(name: "pixelColor")
+        desc.colorAttachments[0].pixelFormat = view.colorPixelFormat
+        pipeline = try? device?.makeRenderPipelineState(descriptor: desc)
         view.delegate = self
         view.preferredFramesPerSecond = 60
-        view.framebufferOnly = false
+        view.framebufferOnly = true
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -119,7 +158,9 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
               let pass = view.currentRenderPassDescriptor
         else { return }
 
-        _ = dotzuki_mobile_tick(r, inputMask)
+        _ = dotzuki_mobile_tick(r, inputMask | pending)
+        pending = 0
+        refreshPanel()
         let w = Int(dotzuki_mobile_width(r))
         let h = Int(dotzuki_mobile_height(r))
         let frameLen = dotzuki_mobile_frame_len(r)
@@ -149,9 +190,12 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
                 bytesPerRow: w * 4
             )
         }
-        if let cmd = queue.makeCommandBuffer(),
+        if let pipeline, let texture, let cmd = queue.makeCommandBuffer(),
            let enc = cmd.makeRenderCommandEncoder(descriptor: pass)
         {
+            enc.setRenderPipelineState(pipeline)
+            enc.setFragmentTexture(texture, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
             cmd.present(drawable)
             cmd.commit()
@@ -169,59 +213,4 @@ struct MetalCanvasView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: MTKView, context: Context) {}
-}
-
-struct DotzukiGameView: View {
-    @StateObject private var host = DotzukiHostController()
-
-    var body: some View {
-        ZStack {
-            Color.black
-            VStack(spacing: 12) {
-                GeometryReader { geo in
-                    MetalCanvasView(host: host)
-                        .aspectRatio(160.0 / 144.0, contentMode: .fit)
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onEnded { value in
-                                    let nx = max(0, min(1, value.location.x / max(1, geo.size.width)))
-                                    let ny = max(0, min(1, value.location.y / max(1, geo.size.height)))
-                                    host.tapCanvas(normX: nx, normY: ny)
-                                }
-                        )
-                }
-                HStack {
-                    VStack(spacing: 6) {
-                        padButton("▲", bit: 1 << 6)
-                        HStack(spacing: 6) {
-                            padButton("◀", bit: 1 << 5)
-                            padButton("▼", bit: 1 << 7)
-                            padButton("▶", bit: 1 << 4)
-                        }
-                    }
-                    Spacer()
-                    HStack(spacing: 12) {
-                        padButton("B", bit: 1 << 1)
-                        padButton("A", bit: 1 << 0)
-                    }
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 20)
-            }
-        }
-    }
-
-    private func padButton(_ label: String, bit: UInt8) -> some View {
-        Text(label)
-            .font(.headline)
-            .frame(width: 48, height: 48)
-            .background(Color.white.opacity(0.18))
-            .foregroundColor(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in host.setButton(bit, down: true) }
-                    .onEnded { _ in host.setButton(bit, down: false) }
-            )
-    }
 }

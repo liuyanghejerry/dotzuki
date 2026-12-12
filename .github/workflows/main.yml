@@ -322,6 +322,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - working-directory: workspace
         run: cargo test -p dotzuki-mobile -p dotzuki-runner-mobile -p dotzuki-cli --locked
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: 24
+      - name: Replay HarmonyOS fold events and gestures
+        if: runner.os == 'Linux'
+        run: bash workspace/scripts/test-foldables.sh harmony
+      - name: Replay Swift safe areas and fold layouts
+        if: runner.os == 'macOS'
+        run: bash workspace/scripts/test-foldables.sh ios
+      - name: Type-check the iOS player with the simulator SDK
+        if: runner.os == 'macOS'
+        working-directory: workspace/crates/dotzuki-cli/templates
+        run: |
+          xcrun --sdk iphonesimulator swiftc -typecheck -parse-as-library \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            -target "$(uname -m)-apple-ios16.0-simulator" \
+            -import-objc-header ios/Sources/DotzukiBridge.h -I mobile ios/Sources/*.swift
 
   package-check:
     runs-on: ubuntu-latest

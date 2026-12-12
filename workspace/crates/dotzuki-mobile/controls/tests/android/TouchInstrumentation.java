@@ -3,6 +3,9 @@ package com.dotzuki.player;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.graphics.Rect;
+import java.util.Collections;
+import java.util.List;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -34,8 +37,16 @@ public final class TouchInstrumentation extends Instrumentation {
                 game = (GameSurfaceView) root.getChildAt(0);
                 pad = (GamepadView) root.getChildAt(1);
                 density = activity.getResources().getDisplayMetrics().density;
-                if (game.getHeight() != pad.getHeight()) throw new AssertionError("controls reserve game height");
+                if (pad.getHeight() != root.getHeight() || game.getHeight() > pad.getHeight()) {
+                    throw new AssertionError("overlay or scene exceeds the window");
+                }
+                boolean priorPad = pad.getShowPad();
+                List<Rect> priorCreases = pad.getCreases();
+                pad.setShowPad(true);
                 checkGestures();
+                if (pad.getHeight() >= 420 * density) checkFold();
+                pad.setCreases(priorCreases);
+                pad.setShowPad(priorPad);
               } catch (Throwable error) { failure[0] = error; }
             });
             if (failure[0] != null) throw failure[0];
@@ -45,6 +56,32 @@ public final class TouchInstrumentation extends Instrumentation {
             result.putString("stream", "FAIL: " + error + "\n");
             finish(Activity.RESULT_CANCELED, result);
         }
+    }
+    private void checkFold() {
+        int mid = pad.getHeight() / 2;
+        pad.setCreases(Collections.singletonList(new Rect(0, mid - 1, pad.getWidth(), mid + 1)));
+        float[] layout = NativeBridge.INSTANCE.touchLayout();
+        float px = layout[1] + layout[3] / 2, py = layout[2] + layout[4] / 2;
+        if (layout[2] <= mid / density || game.getLayoutParams().height >= mid) {
+            throw new AssertionError("tabletop scene or pad crosses the crease");
+        }
+        float x = pad.getWidth() / (2 * density), y = mid / (2 * density);
+        NativeBridge.INSTANCE.touchEvent(0, 4, x, y);
+        if ((NativeBridge.INSTANCE.touchEvent(2, 4, x, y) & 512) != 0) {
+            throw new AssertionError("tabletop scene accepted a map tap");
+        }
+        send(MotionEvent.ACTION_DOWN, new int[]{5}, new float[]{px + 30, py}); expect(16);
+        send(MotionEvent.ACTION_MOVE, new int[]{5}, new float[]{px, mid / density}); expect(0);
+        send(MotionEvent.ACTION_MOVE, new int[]{5}, new float[]{px + 30, py}); expect(0);
+        send(MotionEvent.ACTION_UP, new int[]{5}, new float[]{px + 30, py}); expect(0);
+        send(MotionEvent.ACTION_DOWN, new int[]{6}, new float[]{px + 30, py}); expect(16);
+        pad.setCreases(Collections.singletonList(new Rect(0, -200, pad.getWidth(), -190)));
+        expect(0);
+        NativeBridge.INSTANCE.touchEvent(0, 7, x, y);
+        if ((NativeBridge.INSTANCE.touchEvent(2, 7, x, y) & 512) == 0) {
+            throw new AssertionError("offscreen crease blocked a map tap");
+        }
+        pad.setCreases(Collections.emptyList());
     }
     private void checkGestures() {
         float[] layout = NativeBridge.INSTANCE.touchLayout();

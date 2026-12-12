@@ -57,13 +57,16 @@ Rust 内部，平台能力则从独立的 Kotlin overlay 和回调进入。共�
 | 持久化 | `export_save`、`import_save` | 外壳把 UTF-8 JSON 存入平台私有存储 |
 
 指针输入通过 `dotzuki_mobile_pointer_click` 接收 framebuffer 像素坐标。
-零 Rust 运行器通过同一套[手机布局](../how-to/publishing.zh-CN.md#测试手机触控)绘制菜单和判断触点，
-在下一次 tick 执行选中的操作。
+[手机触控](../how-to/publishing.zh-CN.md#测试手机触控)支持帧内界面或独立面板。
+外壳首次调用 `dotzuki_mobile_copy_panel` 时传入版本号零，零 Rust 运行器随即启用外壳绘制的面板，
+返回 JSON 快照的 UTF-8 字节数。后续传入当前显示的版本号，内容未变化时返回零。
+外壳通过 `dotzuki_mobile_panel_action` 提交显示中的版本号与行号或命令。
+运行器拒绝过期版本，在下一次 tick 执行一个操作。此模式下只有地图点按使用帧缓冲坐标。
 `dotzuki_mobile_cancel_pointer_input` 丢弃待处理的轻触并取消[导航](../reference/glossary.md#maps)。
 外壳将指针调用与 tick 串行执行，并过滤黑边、虚拟按键、拖动与多指手势。
 使用指针的外壳要求 Rust 库导出这两个符号。
 [`MobileGame`](../reference/glossary.md#engine) 实现默认忽略指针，`tick` 的 bitmask 处理按键。
-更新外壳及运行时库前，请阅读[未发布兼容性说明](../release-notes/changelog.zh-CN.md#未发布)。
+更新外壳及运行时库前，请阅读[未发布兼容性说明](../release-notes/changelog.zh-CN.md#尚未发布)。
 
 Android 和 HarmonyOS 外壳调用 `dotzuki_mobile_copy_frame_update` 读取按行紧密排列的
 RGBA 矩形。该接口累计多个游戏帧的变化，返回零字节时外壳跳过显示，音频继续推进。
@@ -122,10 +125,19 @@ SDK linker。华为 NDK 样例定义了生成外壳所采用的 XComponent 和 O
 
 ## 共享触控控制器
 
-原生外壳保持 framebuffer 比例，把控件叠加在完整窗口上。
-共享 C++ 控制器负责布局、触点归属、四向选择、死区与取消。
-Android 在 SurfaceView 上方放置透明 View；HarmonyOS 在 XComponent 上方放置 Canvas。
-两端默认支持随设备旋转切换横屏方向，并提供原生布局编辑器。
+当前原生模板需要配套静态库，提供面板接口与 `dotzuki_mobile_touch_layout`。
+布局接口接收窗口安全矩形、左手模式、鸿蒙模式、虚拟按键三个标志以及最多两条生效的折痕，
+所有尺寸均使用逻辑单位。接口返回游戏、操作区和可选说明区的矩形。
+每个矩形依次包含左边界、上边界、宽度和高度。外壳等比缩放游戏画面，用同一变换映射触点。
+
+Android 通过 Jetpack WindowManager 获取折痕。鸿蒙先把显示器坐标转换为窗口坐标，
+再把像素转换为 vp。横向悬停时，从折痕中心向上至少避让 16 vp、向下至少避让 40 vp，
+并覆盖系统报告的整条折痕。iOS 模板使用 SwiftUI 安全区，并在支持的 SDK 上查询
+生效的分隔区与遮挡区。Web 播放器读取 CSS 安全区和视口分段。
+系统未报告折痕时，播放器按连续窗口布局。旋转或折叠设备会保留游戏实例。
+
+Android 和鸿蒙在操作区内使用共享 C++ 控制器。手指滑出操作区后，该触点失效，必须重新落指。
+两端支持横竖屏并提供原生布局编辑器。
 编辑期间外壳暂停游戏，失焦时释放触点和游戏输入。
 
 [DotzukiTouch package](../../crates/dotzuki-mobile/controls/README.zh-CN.md)
@@ -135,4 +147,4 @@ Android 在 SurfaceView 上方放置透明 View；HarmonyOS 在 XComponent 上�
 
 布局设置属于设备外壳，不写入游戏存档。ABI 保持版本 1，
 A/B/Select/Start 和四方向仍使用原来的输入位。
-通用 ABI 不提供具体游戏的 UI 状态，因此按场景隐藏按钮、切换实体手柄仍由宿主决定。
+自定义游戏可以省略面板数据，保留自己的界面。

@@ -113,6 +113,8 @@ bool DotzukiHost::RegisterXComponent(napi_env env, napi_value exports) {
 
 void DotzukiHost::ExportFunctions(napi_env env, napi_value exports) {
     napi_property_descriptor functions[] = {
+        {"panel", nullptr, Panel, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"panelAction", nullptr, PanelAction, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"cancelPointer", nullptr, CancelPointer, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"pointerClick", nullptr, PointerClick, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -153,6 +155,37 @@ napi_value DotzukiHost::CancelPointer(napi_env env, napi_callback_info) {
     auto &host = Instance();
     std::lock_guard<std::mutex> lock(host.gameMutex_);
     if (host.runner_) dotzuki_mobile_cancel_pointer_input(host.runner_);
+    return Undefined(env);
+}
+
+napi_value DotzukiHost::Panel(napi_env env, napi_callback_info info) {
+    size_t count = 1;
+    napi_value arg, result;
+    uint32_t after = 0;
+    napi_get_cb_info(env, info, &count, &arg, nullptr, nullptr);
+    if (!count || napi_get_value_uint32(env, arg, &after) != napi_ok) return Undefined(env);
+    auto &host = Instance();
+    std::lock_guard<std::mutex> lock(host.gameMutex_);
+    if (!host.runner_) return Undefined(env);
+    const auto size = dotzuki_mobile_copy_panel(host.runner_, after, nullptr, 0);
+    if (!size) return Undefined(env);
+    std::vector<uint8_t> bytes(size);
+    dotzuki_mobile_copy_panel(host.runner_, after, bytes.data(), size);
+    napi_create_string_utf8(env, reinterpret_cast<const char *>(bytes.data()), size, &result);
+    return result;
+}
+
+napi_value DotzukiHost::PanelAction(napi_env env, napi_callback_info info) {
+    size_t count = 2;
+    napi_value args[2];
+    uint32_t revision = 0;
+    int32_t action = 0;
+    napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+    if (count != 2 || napi_get_value_uint32(env, args[0], &revision) != napi_ok ||
+        napi_get_value_int32(env, args[1], &action) != napi_ok) return Undefined(env);
+    auto &host = Instance();
+    std::lock_guard<std::mutex> lock(host.gameMutex_);
+    if (host.runner_ && !host.paused_.load()) dotzuki_mobile_panel_action(host.runner_, revision, action);
     return Undefined(env);
 }
 
