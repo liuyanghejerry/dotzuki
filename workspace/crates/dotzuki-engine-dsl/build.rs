@@ -26,6 +26,9 @@ mod sourcemap {
     include!("src/sourcemap.rs");
 }
 mod codegen {
+    pub mod responsive {
+        include!("src/codegen/responsive.rs");
+    }
     pub mod i18n {
         include!("src/codegen/i18n.rs");
     }

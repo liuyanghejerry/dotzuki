@@ -2,6 +2,10 @@ import { preferences } from '@kit.ArkData';
 import { vibrator } from '@kit.SensorServiceKit';
 import { i18n } from '@kit.LocalizationKit';
 import { util } from '@kit.ArkTS';
+import { window } from '@kit.ArkUI';
+import { KeyCode } from '@kit.InputKit';
+import { systemDateTime } from '@kit.BasicServicesKit';
+import { image } from '@kit.ImageKit';
 import DotzukiContext from '../types/DotzukiContext';
 
 const SAVE_STORE = 'dotzuki-game';
@@ -23,6 +27,34 @@ interface GamePanel {
   advance: boolean;
 }
 
+interface WindowWidget {
+  id: string;
+  bounds: number[];
+  content: number[];
+  font: string;
+  text: string;
+  size: number;
+  align: string;
+  spacing: number;
+  color: string;
+  background: string;
+  modal: boolean;
+  interactive: boolean;
+}
+
+interface WindowSnapshot {
+  revision: number;
+  widgets: WindowWidget[];
+}
+
+interface Service {
+  type: string;
+  ms: number;
+  value: string;
+  initial: string;
+  limit: number;
+}
+
 interface Snapshot {
   revision: number;
   panel: GamePanel;
@@ -36,6 +68,15 @@ struct Index {
   private saveTimer: number = -1;
   private panelTimer: number = -1;
   private revision: number = 0;
+  @State overlayRevision: number = 0;
+  @State widgets: WindowWidget[] = [];
+  @State bitmap: image.PixelMap | undefined = undefined;
+  @State modal: boolean = false;
+  @State textEntry: boolean = false;
+  @State draft: string = '';
+  @State limit: number = 256;
+  private density: number = 1;
+  private tracking: boolean = false;
   private finger: number = -1;
   private startX: number = 0;
   private startY: number = 0;
@@ -74,6 +115,9 @@ struct Index {
       throw new Error('dotzuki native runtime failed to start');
     }
     this.native = context;
+    this.overlayRevision = 0;
+    context.hostEvent('{"type":"capabilities","value":{"text_input":true,"back":true,"keyboard":true,' +
+      '"mouse":true,"gamepad":true,"orientation":true,"haptics":true,"audio_focus":true}}');
     this.revision = 0;
     this.refreshPanel();
     if (this.panelTimer !== -1) clearInterval(this.panelTimer);
@@ -129,7 +173,103 @@ struct Index {
     this.configure();
   }
 
+  uptime(): number {
+    return Math.floor(systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE));
+  }
+
+  refreshHost(): void {
+    if (!this.native) return;
+    if (this.tracking) this.native.hostEvent('{"type":"clock","ms":' + this.uptime() + '}');
+    const data = this.native.hostData(1, this.overlayRevision);
+    if (data) {
+      const json = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(data));
+      const next = JSON.parse(json) as WindowSnapshot;
+      this.overlayRevision = next.revision;
+      this.widgets = next.widgets;
+      this.modal = next.widgets.some((w: WindowWidget) => w.modal);
+      this.bitmap = undefined;
+      if (next.widgets.some((w: WindowWidget) => w.font !== '' && w.font !== 'system')) {
+        const pixels = this.native.hostData(2, 0);
+        const width = Math.ceil(this.viewWidth * this.density);
+        const height = Math.ceil(this.viewHeight * this.density);
+        if (pixels && pixels.byteLength === 4 * width * height) {
+          this.bitmap = image.createPixelMapSync(pixels, { size: { width: width, height: height },
+            pixelFormat: image.PixelMapFormat.RGBA_8888, alphaType: image.AlphaType.UNPREMUL });
+        }
+      }
+    }
+    const bytes = this.native.hostData(0, 0);
+    if (!bytes) return;
+    const req = JSON.parse(util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(bytes))) as Service;
+    if (req.type === 'text_input') {
+      this.releaseAll();
+      this.draft = req.initial;
+      this.limit = req.limit;
+      this.textEntry = true;
+    } else if (req.type === 'dismiss_keyboard') {
+      this.textEntry = false;
+    } else if (req.type === 'haptic') {
+      vibrator.startVibration({ type: 'time', duration: req.ms }, { usage: 'touch' }).catch(() => {});
+    } else if (req.type === 'orientation') {
+      const ctx = this.getUIContext().getHostContext();
+      if (!ctx) return;
+      const orientation = req.value === 'landscape' ? window.Orientation.AUTO_ROTATION_LANDSCAPE :
+        req.value === 'portrait' ? window.Orientation.AUTO_ROTATION_PORTRAIT : window.Orientation.AUTO_ROTATION;
+      window.getLastWindow(ctx).then((w: window.Window) => w.setPreferredOrientation(orientation)).catch(() => {});
+    }
+  }
+
+  finishText(commit: boolean): void {
+    if (!this.textEntry) return;
+    this.textEntry = false;
+    this.native?.hostEvent('{"type":"text","value":' + (commit ? JSON.stringify(this.draft) : 'null') + '}');
+  }
+
+  handleKey(event: KeyEvent): boolean {
+    if (!this.native || this.textEntry || this.editing || !this.active || !this.visible) return false;
+    const code = event.keyCode;
+    if (code === KeyCode.KEYCODE_ESCAPE && event.type === KeyType.Down) return this.onBackPress();
+    let bit = 0;
+    switch (code) {
+      case KeyCode.KEYCODE_BUTTON_A:
+      case KeyCode.KEYCODE_ENTER:
+      case KeyCode.KEYCODE_Z: bit = 1; break;
+      case KeyCode.KEYCODE_BUTTON_B:
+      case KeyCode.KEYCODE_X: bit = 2; break;
+      case KeyCode.KEYCODE_BUTTON_SELECT: bit = 4; break;
+      case KeyCode.KEYCODE_BUTTON_START:
+      case KeyCode.KEYCODE_SPACE: bit = 8; break;
+      case KeyCode.KEYCODE_DPAD_RIGHT: bit = 16; break;
+      case KeyCode.KEYCODE_DPAD_LEFT: bit = 32; break;
+      case KeyCode.KEYCODE_DPAD_UP: bit = 64; break;
+      case KeyCode.KEYCODE_DPAD_DOWN: bit = 128; break;
+      default: return false;
+    }
+    const source = code >= KeyCode.KEYCODE_BUTTON_A ? 'gamepad' : 'keyboard';
+    return this.native.hostEvent('{"type":"buttons","source":"' + source + '","id":' + code +
+      ',"mask":' + (event.type === KeyType.Down ? bit : 0) + '}');
+  }
+
+  overlayTouch(event: TouchEvent): void {
+    if (!this.active || !this.visible || this.editing || this.textEntry) return;
+    if (event.type === TouchType.Cancel) { this.releaseAll(); return; }
+    const phase = event.type === TouchType.Down ? 'down' : event.type === TouchType.Up ? 'up' : 'move';
+    this.tracking = phase !== 'up' || event.touches.length > 0;
+    const source = event.source === SourceType.Mouse ? 'mouse' : 'touch';
+    for (const point of event.changedTouches) {
+      this.native?.hostEvent('{"type":"pointer","source":"' + source + '","id":' + point.id +
+        ',"phase":"' + phase + '","x":' + point.windowX + ',"y":' + point.windowY +
+        ',"ms":' + this.uptime() + '}');
+    }
+  }
+
+  color(s: string, fallback: string): string {
+    if (s.length === 9 && s[0] === '#') return '#' + s.slice(7) + s.slice(1, 7);
+    return s || fallback;
+  }
+
   refreshPanel(): void {
+    this.refreshHost();
     const json = this.native?.panel(this.revision);
     if (!json) return;
     const next = JSON.parse(json) as Snapshot;
@@ -175,6 +315,8 @@ struct Index {
 
   releaseAll(): void {
     this.finger = -1;
+    this.tracking = false;
+    this.native?.hostEvent('{"type":"cancel"}');
     this.native?.cancelPointer();
     this.native?.touchEvent(3, 0, 0, 0);
     this.inputBits = 0;
@@ -196,15 +338,23 @@ struct Index {
     }
     this.regions = this.native.regions(geometry);
     const r = this.regions;
+    this.density = Math.max(0.25, Math.min(4, this.getUIContext().vp2px(1)));
+    this.native.hostEvent('{"type":"viewport","value":{"width":' + this.viewWidth +
+      ',"height":' + this.viewHeight + ',"density":' + this.density +
+      ',"scene":' + JSON.stringify(r.slice(0, 4)) + ',"controls":' + JSON.stringify(r.slice(4, 8)) +
+      ',"details":' + JSON.stringify(r.slice(8, 12)) + ',"tabletop":' + (r[5] > r[1] + r[3] + 0.5) + '}}');
     this.native.touchConfigure([r[4], r[5], r[6], r[7], this.controlScale, this.inset, this.lift,
       this.mirrored ? 1 : 0, this.floating ? 1 : 0, r[5] + r[7]]);
     this.drawControls();
   }
 
   updatePlayback(): void {
-    if (this.active && this.visible && !this.editing) this.native?.resume();
+    const play = this.active && this.visible && !this.editing;
+    this.native?.hostEvent('{"type":"focus","active":' + play + '}');
+    if (play) this.native?.resume();
     else {
       this.releaseAll();
+      this.textEntry = false;
       this.native?.pause();
       this.persistSave();
     }
@@ -213,7 +363,8 @@ struct Index {
   onPageShow(): void { this.visible = true; this.updatePlayback(); }
   onPageHide(): void { this.visible = false; this.updatePlayback(); }
   onBackPress(): boolean {
-    if (!this.editing) return false;
+    if (this.textEntry) { this.finishText(false); return true; }
+    if (!this.editing) return this.native?.hostEvent('{"type":"back"}') ?? false;
     this.editing = false;
     this.releaseAll();
     this.updatePlayback();
@@ -229,7 +380,7 @@ struct Index {
   }
 
   touch(event: TouchEvent): void {
-    if (!this.native || !this.pad || this.editing || !this.active) return;
+    if (!this.native || !this.pad || this.editing || this.textEntry || this.modal || !this.active) return;
     if (event.type === TouchType.Cancel) { this.releaseAll(); return; }
     const kind = event.type === TouchType.Down ? 0 : event.type === TouchType.Up ? 2 : 1;
     let result = this.inputBits;
@@ -382,10 +533,49 @@ struct Index {
         this.command(this.text('Continue  ▸', '继续  ▸'), -1, true, true)
       } else if (this.panel.back) {
         this.command(this.text('Back', '返回'), -2, false, true)
+      } else if (this.panel.kind === 'choice') {
+        Blank().height(48)
       }
     }.backgroundColor('#FBF4DF').padding(8)
     .width(this.regions[6]).height(this.regions[7])
     .position({ x: this.regions[4], y: this.regions[5] })
+  }
+
+  @Builder
+  windowWidgets() {
+    if (this.modal || this.textEntry) {
+      Stack() {}.width('100%').height('100%').hitTestBehavior(HitTestMode.Block)
+    }
+    if (this.bitmap) {
+      Image(this.bitmap).width('100%').height('100%').objectFit(ImageFit.Fill)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    ForEach(this.widgets, (w: WindowWidget) => {
+      Stack({ alignContent: Alignment.TopStart }) {
+        if (!this.bitmap && w.text.length > 0) {
+          Text(w.text).fontColor(this.color(w.color, '#000000')).fontSize(w.size + 'vp')
+            .lineHeight((w.size * 1.2 + w.spacing) + 'vp')
+            .textAlign(w.align === 'center' ? TextAlign.Center : w.align === 'right' ? TextAlign.End : TextAlign.Start)
+            .width(w.content[2]).height(w.content[3]).align(Alignment.TopStart)
+            .position({ x: w.content[0] - w.bounds[0], y: w.content[1] - w.bounds[1] })
+        }
+      }.width(w.bounds[2]).height(w.bounds[3]).clip(true)
+        .position({ x: w.bounds[0], y: w.bounds[1] })
+        .backgroundColor(this.bitmap ? Color.Transparent : this.color(w.background, '#00000000'))
+        .hitTestBehavior(w.interactive ? HitTestMode.Block : HitTestMode.None)
+        .onTouch((event: TouchEvent) => { this.overlayTouch(event); })
+    }, (w: WindowWidget, i: number) => this.overlayRevision.toString() + '-' + i.toString())
+    if (this.textEntry) {
+      Column({ space: 6 }) {
+        TextInput({ text: this.draft }).maxLength(this.limit * 2).defaultFocus(true)
+          .onChange((s: string) => { this.draft = s; }).onSubmit(() => { this.finishText(true); })
+        Row({ space: 8 }) {
+          Button(this.text('Cancel', '取消')).onClick(() => { this.finishText(false); })
+          Button(this.text('OK', '确定')).onClick(() => { this.finishText(true); })
+        }
+      }.padding(8).backgroundColor('#FBF4DF').width(this.regions[6]).constraintSize({ maxHeight: this.regions[7] })
+        .position({ x: this.regions[4], y: this.regions[5] })
+    }
   }
 
   build() {
@@ -401,6 +591,15 @@ struct Index {
           this.viewWidth = Number(area.width); this.viewHeight = Number(area.height); this.configure();
         })
         .onTouch((event: TouchEvent) => { this.touch(event); })
+      // In landscape overlay mode, the virtual controller arbitrates the scene.
+      if (this.panel.kind === 'map' && this.regions[5] <= this.regions[1] + this.regions[3] + 0.5 &&
+          (this.regions[4] >= this.regions[0] + this.regions[2] ||
+           this.regions[0] >= this.regions[4] + this.regions[6] ||
+           this.regions[5] >= this.regions[1] + this.regions[3])) {
+        Stack() {}.width(this.regions[2]).height(this.regions[3])
+          .position({ x: this.regions[0], y: this.regions[1] })
+          .onTouch((event: TouchEvent) => { this.overlayTouch(event); })
+      }
       if (this.regions[10] > 0 && this.panel.text.length > 0) {
         Scroll() {
           Text(this.panel.text).fontColor('#213E37').fontSize(20).padding(12)
@@ -408,9 +607,11 @@ struct Index {
           .position({ x: this.regions[8], y: this.regions[9] })
       }
       if (!this.pad) { this.commands() }
+      this.windowWidgets()
       if (this.editing) { this.settingsPanel() }
     }
     .width('100%').height('100%').backgroundColor(Color.Black)
+    .focusable(true).defaultFocus(true).onKeyEvent((event: KeyEvent) => this.handleKey(event))
     .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
   }
 }

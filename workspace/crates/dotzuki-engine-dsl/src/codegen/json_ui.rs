@@ -39,12 +39,24 @@ pub fn compile_ui(ui: &UiBlock) -> Result<String, String> {
 /// Outputs: `{"schema_version": 2, "screen": "<name>", "elements": [...]}`
 pub fn compile_screen(screen: &ScreenLayout) -> Result<String, String> {
     let version = screen.schema_version.unwrap_or(2);
-    let elements: Vec<Value> = screen.components.iter().map(compile_component).collect();
-    let root = json!({
+    // Opt in per root. Legacy tile renderers can keep reading "elements"
+    // without requiring a tile rect on a window-space widget.
+    let (responsive, elements): (Vec<Value>, Vec<Value>) = screen
+        .components
+        .iter()
+        .map(compile_component)
+        .partition(|v| v.get("region").is_some());
+    let mut root = json!({
         "schema_version": version,
         "screen": screen.name,
         "elements": elements,
     });
+    if !responsive.is_empty() {
+        root["responsive"] = Value::Array(responsive);
+        if let Some(theme) = &screen.theme {
+            root["palette_name"] = json!(theme);
+        }
+    }
     serde_json::to_string_pretty(&root).map_err(|e| format!("JSON serialization failed: {e}"))
 }
 
@@ -245,6 +257,9 @@ pub fn compile_component(comp: &UiComponent) -> Value {
 fn merge_props(obj: &mut Value, props: &ComponentProps) {
     if let Some(ref id) = props.id {
         obj["id"] = json!(id);
+    }
+    if let Some(ref name) = props.on_click {
+        obj["onClick"] = json!(name);
     }
     if let Some(ref w) = props.width {
         obj["width"] = expr_to_json(w);

@@ -271,6 +271,14 @@ original form in Chinese text.
 
 ## Scenes & UI
 
+- **responsive screen**（响应式界面）— a `.gui` screen with at least one root that
+  selects a safe window region. Its layout uses logical window units and can change
+  when the window resizes. See [responsive screens](./dsl/gui.md#responsive-screens).
+- **touch target**（触控热区）— the clipped rectangle that receives a pointer press.
+  A higher interactive widget takes precedence where two targets overlap.
+- **window host**（窗口宿主）— the adapter between a player window and the runner.
+  It supplies geometry, input events, and optional services such as text entry.
+
 - **scene**（场景）— a `.scene` file: a `game_scene` document with
   storylines.
 - **storyline**（剧情线）— a named async statement sequence bound by
@@ -312,7 +320,7 @@ original form in Chinese text.
 - **compiled scene assets**（预编译场景数据）— the compile report and native
   function data that `dotzuki export` stores in a game pack.
 - **`compiled_scenes`** — the optional DZPK index field that identifies the
-  format of the compiled scene assets. The value `1` selects the first format.
+  format of the compiled scene assets. The value `2` includes linked responsive screens.
 - **native scene**（原生场景）— a scene whose storylines the runner can execute
   with its AST interpreter. A scene containing `@run` uses Boa to execute
   its generated JavaScript. See the [CLI export reference](./cli.md).

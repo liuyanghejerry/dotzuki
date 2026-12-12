@@ -1,5 +1,6 @@
 //! Game-independent mobile runtime. Platforms own presentation and persistence.
 //! Games implement MobileGame; export_mobile_abi! supplies the common C boundary.
+use dotzuki_engine::device::{Event, Request};
 use dotzuki_engine::render::{DirtyRegion, FrameBuffer};
 use std::cell::RefCell;
 use std::ffi::CString;
@@ -31,6 +32,22 @@ pub trait MobileGame {
     fn panel_action(&mut self, _revision: u32, _action: i32) -> bool {
         false
     }
+    /// Optional typed host input and device services. All run on the game thread.
+    fn host_event(&mut self, _event: Event) -> bool {
+        false
+    }
+    fn next_request(&mut self) -> Option<Request> {
+        None
+    }
+    fn next_gesture(&mut self) -> Option<dotzuki_engine::interaction::Gesture> {
+        None
+    }
+    fn overlay(&self, _after: u32) -> Option<String> {
+        None
+    }
+    fn render_overlay(&mut self) -> Option<FrameBuffer> {
+        None
+    }
     fn copy_rgba(&self, output: &mut [u8]);
     /// A persistent frame with the damage from the last tick. Games that
     /// implement only `copy_rgba` present the full frame on each tick.
@@ -57,6 +74,9 @@ struct MainState {
     pending: DirtyRegion,
     fraction: f64,
     pcm: Vec<f32>,
+    request: Option<Vec<u8>>,
+    pending_rgba: Option<Vec<u8>>,
+    gesture: Option<Vec<u8>>,
 }
 /// Opaque C handle. Deliberately not Send/Sync: safe Rust callers cannot race
 /// game methods. FFI hosts serialize game calls; only audio_fill may run concurrently.
@@ -78,6 +98,9 @@ impl MobileRuntime {
                 pending: DirtyRegion::full(width, height),
                 fraction: 0.0,
                 pcm: vec![0.0; 1480],
+                request: None,
+                pending_rgba: None,
+                gesture: None,
             }),
             audio: AudioRing::new(),
             width,
@@ -107,6 +130,93 @@ impl MobileRuntime {
         }
         json.len()
     }
+    pub fn host_event(&self, bytes: &[u8]) -> bool {
+        if bytes.len() > 65536 {
+            return false;
+        }
+        let Ok(event) = serde_json::from_slice(bytes) else {
+            return false;
+        };
+        let mut state = self.main.borrow_mut();
+        if matches!(event, Event::Focus { active: false } | Event::Detach) {
+            state.request = None;
+            state.gesture = None;
+        }
+        if matches!(
+            event,
+            Event::Focus { active: false } | Event::AudioFocus { active: false }
+        ) {
+            self.audio.discard_pending();
+        }
+        state.pending_rgba = None;
+        state.game.host_event(event)
+    }
+    /// Reading a short buffer never acknowledges a platform request.
+    pub fn copy_host(&self, channel: u32, after: u32, out: &mut [u8]) -> usize {
+        let mut state = self.main.borrow_mut();
+        match channel {
+            0 => {
+                if state.request.is_none() {
+                    state.request = state
+                        .game
+                        .next_request()
+                        .and_then(|r| serde_json::to_vec(&r).ok());
+                }
+                let Some(data) = &state.request else {
+                    return 0;
+                };
+                let n = data.len();
+                if out.len() >= n {
+                    out[..n].copy_from_slice(data);
+                    state.request = None;
+                }
+                n
+            }
+            1 => {
+                let Some(json) = state.game.overlay(after) else {
+                    return 0;
+                };
+                if out.len() >= json.len() {
+                    out[..json.len()].copy_from_slice(json.as_bytes());
+                }
+                json.len()
+            }
+            2 => {
+                // The native bridges first query the required length, then
+                // copy. Do not rasterize a full-window surface twice.
+                if state.pending_rgba.is_none() {
+                    state.pending_rgba = state.game.render_overlay().map(|fb| fb.data);
+                }
+                let Some(data) = &state.pending_rgba else {
+                    return 0;
+                };
+                let n = data.len();
+                if out.len() >= n {
+                    out[..n].copy_from_slice(data);
+                    state.pending_rgba = None;
+                }
+                n
+            }
+            3 => {
+                if state.gesture.is_none() {
+                    state.gesture = state
+                        .game
+                        .next_gesture()
+                        .and_then(|g| serde_json::to_vec(&g).ok());
+                }
+                let Some(data) = &state.gesture else {
+                    return 0;
+                };
+                let n = data.len();
+                if out.len() >= n {
+                    out[..n].copy_from_slice(data);
+                    state.gesture = None;
+                }
+                n
+            }
+            _ => 0,
+        }
+    }
     pub fn panel_action(&self, revision: u32, action: i32) -> bool {
         self.main.borrow_mut().game.panel_action(revision, action)
     }
@@ -115,6 +225,7 @@ impl MobileRuntime {
     }
     pub fn tick(&self, input: u8) {
         let mut main = self.main.borrow_mut();
+        main.pending_rgba = None;
         main.game.tick(input);
         let damage = main.game.retained_frame().map_or_else(
             || DirtyRegion::full(self.width, self.height),
@@ -343,6 +454,48 @@ macro_rules! export_mobile_abi {
             if let Some(runner) = runner.as_ref() {
                 $crate::ffi_guard((), || runner.cancel_pointer_input());
             }
+        }
+
+        /// # Safety
+        /// Serialize with tick. Supply a live runner and len readable bytes.
+        #[no_mangle]
+        pub unsafe extern "C" fn dotzuki_mobile_host_event(
+            runner: *const $crate::MobileRuntime,
+            input: *const u8,
+            len: usize,
+        ) -> bool {
+            let Some(runner) = (unsafe { runner.as_ref() }) else {
+                return false;
+            };
+            if input.is_null() || len > 65536 {
+                return false;
+            }
+            $crate::ffi_guard(false, || {
+                runner.host_event(unsafe { std::slice::from_raw_parts(input, len) })
+            })
+        }
+
+        /// # Safety
+        /// Serialize with tick. Supply a live runner and null or capacity writable bytes.
+        #[no_mangle]
+        pub unsafe extern "C" fn dotzuki_mobile_copy_host(
+            runner: *const $crate::MobileRuntime,
+            channel: u32,
+            after: u32,
+            output: *mut u8,
+            capacity: usize,
+        ) -> usize {
+            let Some(runner) = (unsafe { runner.as_ref() }) else {
+                return 0;
+            };
+            $crate::ffi_guard(0, || {
+                let out = if output.is_null() || capacity > isize::MAX as usize {
+                    &mut []
+                } else {
+                    unsafe { std::slice::from_raw_parts_mut(output, capacity) }
+                };
+                runner.copy_host(channel, after, out)
+            })
         }
 
         /// Opt in to external UI. A null/short buffer queries the UTF-8 byte count.

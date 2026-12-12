@@ -44,6 +44,7 @@ __DOTZUKI_PANEL_CSS__
   <span class="map-hint">__DOTZUKI_STR_MAP_HINT__</span>
 </div>
 <script type="module">
+__DOTZUKI_HOST_JS__
 __DOTZUKI_PANEL_JS__
 const SAVE_KEY = __DOTZUKI_SAVE_KEY__
 const STR = {
@@ -60,13 +61,23 @@ const say = (t) => { statusEl.textContent = t }
 const KEY_BITS = { ArrowUp: 64, ArrowDown: 128, ArrowLeft: 32, ArrowRight: 16,
   Enter: 8, Backspace: 4, KeyW: 64, KeyS: 128, KeyA: 32, KeyD: 16,
   KeyZ: 1, KeyX: 2, Space: 8, ShiftRight: 4 }
-let input = 0
+let input = 0, host = null
+const keyboard = new Map()
+function physicalKey(e, down) {
+  if (e.target?.closest?.('dialog,input,textarea,select')) return
+  const bit = KEY_BITS[e.key] ?? KEY_BITS[e.code] ?? ({KeyQ:512,KeyE:256})[e.code]
+  if (!bit) return
+  if (down) keyboard.set(e.code,bit)
+  else keyboard.delete(e.code)
+  input = Array.from(keyboard.values()).reduce((a,b) => a | b,0)
+  host?.send({type:'buttons',source:'keyboard',id:0,mask:input})
+  e.preventDefault()
+}
 addEventListener('keydown', (e) => {
-  if (e.code === 'KeyM') { muted = !muted; return }
-  const b = KEY_BITS[e.key] ?? KEY_BITS[e.code]
-  if (b) { input |= b; e.preventDefault() }
+  if (e.code === 'KeyM' && !e.target?.closest?.('dialog')) { muted = !muted; return }
+  physicalKey(e,true)
 })
-addEventListener('keyup', (e) => { const b = KEY_BITS[e.key] ?? KEY_BITS[e.code]; if (b) { input &= ~b; e.preventDefault() } })
+addEventListener('keyup', (e) => physicalKey(e,false))
 
 // ── Audio: WasmRunner.take_audio() yields interleaved stereo f32 @ 44.1 kHz ──
 // FIFO queue (~0.5s cap, oldest chunks dropped) between the rAF clock (push)
@@ -124,6 +135,11 @@ function resampleLinear(input, inFrames, outFrames) {
 
 function initAudio() {
   const actx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: AUDIO_RATE })
+  actx.addEventListener('statechange',()=> {
+    const active = actx.state === 'running'
+    if (!active) { chunks=[]; queueFrames=0 }
+    host?.send({type:'audio_focus',active})
+  })
   const outRate = actx.sampleRate // browsers may ignore the requested rate
   let inDebt = 0
   const node = actx.createScriptProcessor(4096, 0, 2)
@@ -163,16 +179,20 @@ try {
   const touch = matchMedia('(pointer: coarse)').matches && typeof runner.set_touch_ui === 'function'
   const menu = document.getElementById('menu')
   let tap = null, menuPressed = false, panel = null
+  host = installWindowHost(runner,document.body,canvas,{zh:__DOTZUKI_ZH__,
+    focus(active){ if (!active) { chunks=[]; queueFrames=0; keyboard.clear(); input=0 } }
+  })
   const cancelPointer = () => { tap = null; menuPressed = false; panel?.cancel(); runner.cancel_navigation?.() }
   if (touch) {
     runner.set_touch_ui(true)
     document.body.classList.add('touch')
     if (runner.enable_touch_panel && runner.touch_layout) {
-      panel = installPanel(runner, canvas, menu, cancelPointer, __DOTZUKI_ZH__)
+      panel = installPanel(runner, canvas, menu, cancelPointer, __DOTZUKI_ZH__,host)
     } else menu.addEventListener('click', () => { menuPressed = true })
     addEventListener('pointerdown', e => { if (!e.isPrimary) tap = null })
   }
   canvas.addEventListener('pointerdown', e => {
+    if (host) return
     tap = !panel?.blocksMap() && e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null
   })
   canvas.addEventListener('pointermove', e => {
@@ -191,7 +211,7 @@ try {
   if (touch) addEventListener('resize', cancelPointer)
   canvas.addEventListener('pointercancel', cancelPointer)
   canvas.addEventListener('pointerleave', () => { tap = null })
-  addEventListener('blur', () => { input = 0; cancelPointer() })
+  addEventListener('blur', () => { keyboard.clear(); input = 0; cancelPointer() })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { input = 0; cancelPointer() }
   })
@@ -201,13 +221,23 @@ try {
   let refresh = true
   canvas.addEventListener('contextrestored', () => { refresh = true })
   canvas.hidden = false
+  if (host && !panel) {
+    const resize = () => {
+      const r=canvas.getBoundingClientRect()
+      const scene=[r.x,r.y,r.width,r.height]
+      host.layout({width:innerWidth,height:innerHeight,scene,controls:scene,density:Math.min(devicePixelRatio,4)})
+    }
+    new ResizeObserver(resize).observe(canvas)
+    addEventListener('resize',resize)
+  }
   statusEl.hidden = true
   initAudio()
   const persist = () => { const s = runner.export_save(); if (s) { try { localStorage.setItem(SAVE_KEY, s) } catch {} } }
   addEventListener('pagehide', persist)
   let lastSave = 0
   const frame = (now) => {
-    const bits = input | (menuPressed ? 8 : 0) | (panel?.bits() ?? 0)
+    host?.update()
+    const bits = (host ? 0 : input) | (menuPressed ? 8 : 0) | (panel?.bits() ?? 0)
     menuPressed = false
     if (retained) {
       runner.advance(bits)

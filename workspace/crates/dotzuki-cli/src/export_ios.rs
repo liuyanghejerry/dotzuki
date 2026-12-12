@@ -35,6 +35,7 @@ const TEMPLATES: &[TemplateFile] = &[
     template!("Sources/DotzukiBridge.h"),
     template!("Sources/DotzukiApp.swift"),
     template!("Sources/PlayerLayout.swift"),
+    template!("Sources/WindowHost.swift"),
     template!("Sources/PlayerRegions.swift"),
     template!("Sources/Screen.metal"),
     template!("Sources/Info.plist"),
@@ -198,6 +199,7 @@ mod tests {
         for source in [
             "DotzukiApp.swift",
             "PlayerLayout.swift",
+            "WindowHost.swift",
             "PlayerRegions.swift",
         ] {
             assert!(out.join("Sources").join(source).is_file(), "{source}");

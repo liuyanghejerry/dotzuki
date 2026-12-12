@@ -53,6 +53,7 @@ pub mod palette;
 pub mod party_hp_bar;
 #[cfg(feature = "resource")]
 pub mod resource;
+pub mod responsive;
 pub mod sprite;
 pub mod text_renderer;
 pub mod textbox;

@@ -104,6 +104,7 @@ use crate::vfs::join_path;
 use crate::watch::ProjectWatcher;
 
 mod cutscene;
+mod host;
 pub(crate) mod list;
 mod menu;
 mod retained;
@@ -199,6 +200,12 @@ struct ChoiceState {
 struct DelayState {
     engine: SceneVm,
     frames_left: u16,
+    service: Option<ServiceWait>,
+}
+
+enum ServiceWait {
+    Request(String),
+    Editing(String),
 }
 
 /// Live battle state: the battle itself plus the scene engine suspended on
@@ -358,6 +365,7 @@ fn stair_level(map: &RuntimeMap, level: u8, x: i32, y: i32) -> u8 {
 /// with [`update`](Self::update) + [`draw`](Self::draw) — directly (headless)
 /// or via the `dotzuki_app::GameLoop` impl (windowed).
 pub struct RunnerGame {
+    host: host::Host,
     project: LoadedProject,
     /// The current map; `None` in dialogue-only mode (project without maps).
     map: Option<RuntimeMap>,

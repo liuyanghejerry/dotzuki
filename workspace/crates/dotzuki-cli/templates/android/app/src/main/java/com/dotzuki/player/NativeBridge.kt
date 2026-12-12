@@ -20,6 +20,8 @@ object NativeBridge {
     external fun audioFill(output: FloatArray, frames: Int): Int
     external fun exportSave(): ByteArray?
     external fun lastError(): String
+    external fun hostEvent(json: ByteArray): Boolean
+    external fun hostData(channel: Int, after: Int): ByteArray?
     external fun panel(after: Int): ByteArray?
     external fun panelAction(revision: Int, action: Int): Boolean
     external fun regions(input: FloatArray): FloatArray

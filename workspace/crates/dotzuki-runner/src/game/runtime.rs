@@ -86,6 +86,7 @@ impl RunnerGame {
             touch_ui: false,
             panel: None,
             pending_tap: None,
+            host: host::Host::default(),
             navigation_failure: None,
             player_sprite,
             npc_sprites: HashMap::new(),
@@ -713,6 +714,7 @@ impl RunnerGame {
                     self.mode = Mode::Delay(DelayState {
                         engine,
                         frames_left: frames,
+                        service: None,
                     });
                     return;
                 }
@@ -862,6 +864,21 @@ impl RunnerGame {
                     let added = self.join_party(&species, level);
                     engine.set_party(&self.active_party_ids());
                     cmd = self.signal(&mut engine, CommandResult::Bool(added));
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "device" => {
+                    // A boot scene can run before the window attaches. Give the
+                    // host until the next update to advertise its capabilities.
+                    let action = args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    self.mode = Mode::Delay(DelayState {
+                        engine,
+                        frames_left: 0,
+                        service: Some(ServiceWait::Request(action)),
+                    });
+                    return;
                 }
                 Some(ScriptCommand::Custom { ref name, ref args }) if name == "leaveParty" => {
                     let id = args
@@ -1518,6 +1535,11 @@ impl RunnerGame {
     /// Advance the game one frame. Callable without any window (headless
     /// tests, the `run_headless` driver); the `GameLoop` impl forwards here.
     pub fn update(&mut self, input: &InputState) {
+        if !self.host.device.active() || self.host.device.editing() {
+            return;
+        }
+        let merged = self.host.input(input);
+        let input = &merged;
         // Input-only screens can reuse their snapshot while idle. Transitions,
         // cutscenes and whiteouts can open a different screen without input.
         let submitted = self.pending_tap.is_some();
@@ -1531,6 +1553,14 @@ impl RunnerGame {
         self.update_frame(input);
         if refresh {
             self.refresh_panel(submitted);
+        }
+        if self.host.viewport.is_some()
+            && self
+                .mounted_ui
+                .iter()
+                .any(|ui| !ui.responsive.roots.is_empty())
+        {
+            self.refresh_overlay();
         }
     }
 
@@ -1626,8 +1656,29 @@ impl RunnerGame {
                     state.frames_left -= 1;
                 }
                 if state.frames_left == 0 {
+                    let result = match state.service.take() {
+                        None => CommandResult::Void,
+                        Some(ServiceWait::Request(action)) => {
+                            let accepted = self.request_device(&action);
+                            if let Some(key) = action.strip_prefix("text:").filter(|_| accepted)
+                            {
+                                state.service = Some(ServiceWait::Editing(key.to_owned()));
+                                self.mode = Mode::Delay(state);
+                                return;
+                            }
+                            CommandResult::Bool(accepted)
+                        }
+                        Some(ServiceWait::Editing(key)) => {
+                            if self.host.text_committed {
+                                if let Some(value) = self.var(&key) {
+                                    state.engine.set_var(&key, value);
+                                }
+                            }
+                            CommandResult::Bool(self.host.text_committed)
+                        }
+                    };
                     let mut engine = state.engine;
-                    let cmd = self.signal(&mut engine, CommandResult::Void);
+                    let cmd = self.signal(&mut engine, result);
                     self.pump(engine, cmd, false);
                 } else {
                     self.mode = Mode::Delay(state);
@@ -2305,16 +2356,25 @@ impl RunnerGame {
     /// WebAudio). Empty unless [`RunnerOptions::pcm_audio`] is on and a play
     /// command has arrived.
     pub fn render_audio(&mut self, frames: usize) -> Vec<f32> {
+        if !self.host.device.audible() {
+            return Vec::new();
+        }
         self.audio.render_samples(frames)
     }
 
     /// Append interleaved stereo PCM to a host queue when audio has started.
     pub fn append_audio(&mut self, frames: usize, samples: &mut Vec<f32>) {
-        self.audio.append_samples(frames, samples);
+        if self.host.device.audible() {
+            self.audio.append_samples(frames, samples);
+        }
     }
 
     /// Fill caller-owned stereo PCM; returns the number of rendered samples.
     pub fn render_audio_into(&mut self, out: &mut [f32]) -> usize {
+        if !self.host.device.audible() {
+            out.fill(0.);
+            return 0;
+        }
         self.audio.render_samples_into(out)
     }
 

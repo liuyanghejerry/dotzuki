@@ -250,3 +250,25 @@ Java_com_dotzuki_player_NativeBridge_panelAction(JNIEnv *, jobject, jint revisio
     std::lock_guard<std::mutex> lock(game_mutex);
     return runner && dotzuki_mobile_panel_action(runner, revision, action);
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_dotzuki_player_NativeBridge_hostEvent(JNIEnv *env, jobject, jbyteArray json) {
+    std::lock_guard<std::mutex> lock(game_mutex);
+    if (!runner || !json) return false;
+    const auto length = env->GetArrayLength(json);
+    if (length <= 0 || length > 65536) return false;
+    std::vector<uint8_t> bytes(length);
+    env->GetByteArrayRegion(json, 0, length, reinterpret_cast<jbyte *>(bytes.data()));
+    return dotzuki_mobile_host_event(runner, bytes.data(), bytes.size());
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_dotzuki_player_NativeBridge_hostData(JNIEnv *env, jobject, jint channel, jint after) {
+    std::lock_guard<std::mutex> lock(game_mutex);
+    if (!runner) return nullptr;
+    const auto size = dotzuki_mobile_copy_host(runner, channel, after, nullptr, 0);
+    if (!size || size > 64 * 1024 * 1024) return nullptr;
+    std::vector<uint8_t> bytes(size);
+    if (dotzuki_mobile_copy_host(runner, channel, after, bytes.data(), size) != size) return nullptr;
+    return bytes_to_array(env, bytes.data(), size);
+}

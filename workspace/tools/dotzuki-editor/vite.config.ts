@@ -104,6 +104,8 @@ export default defineConfig({
       allow: [
         path.resolve(import.meta.dirname, '.'),
         path.resolve(import.meta.dirname, '../../docs'),
+        ...['web-host.js','web-panel.js','web-panel.css'].map(file =>
+          path.resolve(import.meta.dirname, '../../crates/dotzuki-cli/templates', file)),
       ],
     },
   },

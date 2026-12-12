@@ -153,6 +153,19 @@ fn drawing_glyph(ch: char) -> Option<GlyphInfo> {
     })
 }
 
+#[cfg(not(target_os = "none"))]
+pub(crate) fn visit_pixels(ch: char, mut pixel: impl FnMut(u32, u32)) {
+    if let Some(glyph) = drawing_glyph(ch) {
+        glyph.draw(0, 0, 1, (16, 16), &mut |x, y, bits, width| {
+            for col in 0..width {
+                if bits & (1 << (width - 1 - col)) != 0 {
+                    pixel(x + col, y);
+                }
+            }
+        });
+    }
+}
+
 impl GlyphInfo {
     fn draw(
         &self,

@@ -18,6 +18,13 @@ with a migration guide under `migration/` (created per release).
 
 ## Unreleased
 
+- [Responsive screens](../reference/dsl/gui.md#responsive-screens) add a window-space layer
+  and gesture bindings to Web, Android, HarmonyOS, and iOS players. The editor adds
+  [device preview](../how-to/publishing.md#preview-window-layouts) to Play.
+  Rebuild native libraries for the ABI v1 extensions `dotzuki_mobile_host_event` and
+  `dotzuki_mobile_copy_host`. The compiled scene index uses version 2. Packs keep their
+  source files so a player with a different index version can compile the project.
+
 - [Phone controls](../how-to/publishing.md#test-the-phone-controls) let players tap nearby
   NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
   players place commands outside the game image and avoid reported

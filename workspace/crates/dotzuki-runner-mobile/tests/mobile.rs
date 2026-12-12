@@ -314,3 +314,75 @@ fn optional_panel_uses_revision_and_checked_buffers() {
         assert_eq!((output[3], output[5]), (374., 430.));
     }
 }
+
+#[test]
+fn window_extension_preserves_requests_and_overlay_revisions_across_short_reads() {
+    use dotzuki_runner_mobile::{dotzuki_mobile_copy_host, dotzuki_mobile_host_event};
+    let mut files = fixture_files();
+    files.insert(
+        "data/maps/Town/script.scene".to_string(),
+        br#"
+game_scene Town { @storylines {
+  showScene("Overlay")
+  @speaker("Test") { "Hello" }
+} }
+    "#
+        .to_vec(),
+    );
+    files.insert(
+        "assets/scenes/overlay.gui".to_string(),
+        br#"
+screen Overlay {
+  button("Click") { region = "controls" height = 50 on_click = "haptic:22" font = "pixel" }
+}
+    "#
+        .to_vec(),
+    );
+    let pack = encode_pack(&files, serde_json::json!({}));
+    let runner = unsafe { dotzuki_mobile_create(pack.as_ptr(), pack.len(), std::ptr::null(), 0) };
+    assert!(!runner.is_null());
+    let send = |s: &str| unsafe { dotzuki_mobile_host_event(runner, s.as_ptr(), s.len()) };
+    let read = |channel, after, out: &mut [u8]| unsafe {
+        dotzuki_mobile_copy_host(runner, channel, after, out.as_mut_ptr(), out.len())
+    };
+    assert!(!send("invalid"));
+    assert!(send(r#"{"type":"capabilities","value":{"haptics":true}}"#));
+    assert!(send(
+        r#"{"type":"viewport","value":{"width":320,"height":480,"density":2,"scene":[0,0,320,240],"controls":[0,240,320,240]}}"#
+    ));
+    let n = read(1, 0, &mut []);
+    assert!(n > 0);
+    let mut data = vec![0; n];
+    assert_eq!(read(1, 0, &mut data), n);
+    let list: serde_json::Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(list["widgets"][0]["text"], "Click");
+    assert_eq!(
+        read(1, list["revision"].as_u64().unwrap() as u32, &mut []),
+        0
+    );
+    assert_eq!(read(2, 0, &mut []), 640 * 960 * 4);
+    assert!(send(
+        r#"{"type":"pointer","source":"mouse","phase":"down","id":9,"x":64,"y":250,"ms":100}"#
+    ));
+    assert!(send(
+        r#"{"type":"pointer","source":"mouse","phase":"up","id":9,"x":64,"y":251,"ms":120}"#
+    ));
+    let n = read(0, 0, &mut []);
+    assert!(n > 1);
+    assert_eq!(read(0, 0, &mut [0]), n);
+    let mut data = vec![0; n];
+    assert_eq!(read(0, 0, &mut data), n);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&data).unwrap(),
+        serde_json::json!({"type":"haptic","ms":22})
+    );
+    assert_eq!(read(0, 0, &mut []), 0);
+    let mut gesture = vec![0; read(3, 0, &mut [])];
+    assert!(read(3, 0, &mut gesture) > 0);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&gesture).unwrap()["kind"],
+        "tap"
+    );
+    assert_eq!(read(3, 0, &mut []), 0);
+    unsafe { dotzuki_mobile_destroy(runner) };
+}

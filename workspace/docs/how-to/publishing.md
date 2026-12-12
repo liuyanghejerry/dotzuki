@@ -64,6 +64,22 @@ Check long labels in each language. The [in-frame choices](../assets/mobile-touc
 and [battle commands](../assets/mobile-touch/web-battle.png) wrap up to eight lines per
 option, then show an ellipsis. A separate panel scrolls to show the full text.
 
+### Preview window layouts
+
+1. Build the matching Web runner and open **Play → Device preview** in the editor.
+2. Select a phone, tablet, or foldable. Rotate the device, change the hinge position,
+   and adjust the extra safe inset. In tabletop posture, check that the upper pane
+   contains no required controls. A tri-fold can have two excluded bands.
+3. Enable **Touch targets**. Increase **UI scale**, then change **Pixel density**.
+   Check the [responsive screen](../reference/dsl/gui.md#responsive-screens) for
+   clipped text, small or overlapping targets, and controls behind a camera or crease.
+4. Select a compiled screen for a read-only inspection. Choose **Follow game** to
+   resume touch input. Switch back to the desktop view without restarting the game.
+
+Presets model window geometry. They do not certify sensor or system behavior on a
+particular device. Verify text entry, back navigation, audio interruption, and haptics
+on the platforms you ship.
+
 ### Replay foldable layouts without a device
 
 From `workspace/` in an engine checkout, run either check with the Rust toolchain.

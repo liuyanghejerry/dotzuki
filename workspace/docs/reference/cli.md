@@ -147,7 +147,7 @@ tilesets and audio. (Exports from older CLIs shipped a base64
 `game.bundle.json` instead; current players still boot it.)
 
 When the CLI includes [compiled scene assets](./glossary.md#compiled-scene-assets)
-in a pack, it sets the optional `compiled_scenes` index field to `1`.
+in a pack, it sets the optional `compiled_scenes` index field to `2`.
 The pack retains the original sources and stores the compile report, routes and
 native function offsets under `.dotzuki/compiled-scenes/`. The player inflates
 a native scene on first use and decodes each requested function once. Scenes

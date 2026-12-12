@@ -1212,12 +1212,14 @@ name = "dotzuki-mobile"
 version = "0.13.0"
 dependencies = [
  "dotzuki-engine",
+ "serde_json",
 ]
 
 [[package]]
 name = "dotzuki-renderer"
 version = "0.13.0"
 dependencies = [
+ "ab_glyph",
  "dotzuki-engine",
  "dotzuki-engine-dsl",
  "error-iter",
