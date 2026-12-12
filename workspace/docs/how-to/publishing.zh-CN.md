@@ -1,13 +1,13 @@
 # 发布与升级游戏
 
 > 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
+>（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0 及后续开发版
+> - **Last verified**: v0.13.0
 
 零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
 开始前请核对[项目清单](../reference/project-manifest.zh-CN.md)，并在项目根目录运行下文示例。
@@ -59,6 +59,21 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 请检查各语言的长文本。帧内[剧情选项](../assets/mobile-touch/web-choices.png)和
 [战斗指令](../assets/mobile-touch/web-battle.png)每项最多显示八行，超出部分用省略号标记。
 独立面板可滚动查看全文。
+
+### 预览窗口布局
+
+1. 构建配套的 Web 运行器，在编辑器里打开 **试玩 > 设备预览**。
+2. 在 **模拟设备** 中选择手机、平板或折叠屏。点击 **旋转**，再调整 **安全区附加边距**。
+3. 选择折叠屏后，点击 **悬停** 并调整 **折痕位置**。在[悬停态](../reference/glossary.md#foldable-displays)下，
+   上屏只读，请确保上屏没有必需的控件。使用 **三折叠屏** 时，选择 **三分区** 来测试两条不可操作带。
+4. 打开 **触控热区**，调大 **界面缩放**，再改变 **像素密度**。
+   检查[响应式界面](../reference/dsl/gui.zh-CN.md#响应式界面)的文字是否被裁剪，
+   热区是否过小、重叠，控件是否被摄像头或折痕遮挡。
+5. 如果项目包含响应式界面，在 **响应式界面** 中选择一个界面进行只读预览。
+   选择 **跟随游戏** 恢复触控。切回桌面视图时无需重启游戏。
+
+预设模拟窗口几何形状，无法验证具体设备的传感器或系统行为。
+发布前，请在目标平台验证文字输入、返回、音频中断和触觉反馈。
 
 ### 没有折叠真机时回放布局
 

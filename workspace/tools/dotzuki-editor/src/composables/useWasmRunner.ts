@@ -27,6 +27,10 @@
 // ───────────────────────────────────────────────────────────────────────────
 
 export interface WasmRunner {
+  host_event?(json: string): boolean
+  set_touch_ui?(enabled: boolean): void
+  responsive_screens?(): string
+  touch_layout?(input: Float32Array): Float32Array
   tick(inputBitmask: number): Uint8Array
   advance?(inputBitmask: number): void
   present?(ctx: CanvasRenderingContext2D, full: boolean): boolean

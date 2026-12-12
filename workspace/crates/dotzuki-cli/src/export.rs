@@ -195,6 +195,10 @@ fn render_index_html(title: &str, save_key: &str, lang: &str) -> String {
     let js = |v: &str| serde_json::to_string(v).unwrap();
     INDEX_TEMPLATE
         .replace(
+            "__DOTZUKI_HOST_JS__",
+            include_str!("../templates/web-host.js"),
+        )
+        .replace(
             "__DOTZUKI_PANEL_JS__",
             include_str!("../templates/web-panel.js"),
         )

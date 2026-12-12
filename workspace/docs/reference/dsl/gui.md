@@ -7,7 +7,7 @@ compile to.
 > - **Audience**: game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.7.1
+> - **Last verified**: v0.13.0
 
 Proposals from the legacy GAME_UI_DSL document live in archive/game-ui-dsl.md; this page documents only the implemented surface.
 
@@ -442,6 +442,91 @@ hp_bar {
 The compiled JSON element `type` is `custom:hp_bar`; the game-registered
 implementation renders it.
 
+## Responsive screens
+
+A [responsive screen](../glossary.md#scenes--ui) uses logical window units.
+The game keeps its own pixel resolution. Each top-level element with a `region`
+goes into the compiled `responsive` array. The remaining elements stay in
+`elements` and use the tile renderer. Players without a
+[window host](../glossary.md#scenes--ui) render only the tile layer.
+Keep a keyboard or controller path for required actions on those players.
+
+Save this screen as `assets/scenes/prompt.gui` in a project with the default scene directory.
+
+```dsl
+screen Prompt {
+  container {
+    region = "controls"
+    anchor = "bottom"
+    height = 72
+    layout = "row"
+    gap = 8
+    padding = 8
+    modal = true
+    background = "#fff4df"
+    edit = button(@t("Name", "姓名")) { on_click = "text:name" }
+    go = button(@t("Go", "继续")) { on_click = "a" }
+  }
+}
+```
+
+This entry scene mounts the screen. **Name** opens the host's text editor for the
+save variable `name`. **Go** sends one A press to advance the dialogue and remove the screen.
+
+```dsl
+game_scene Start {
+  @storylines {
+    showScene("Prompt")
+    @speaker("Guide") { "Welcome" }
+    hideScene("Prompt")
+  }
+}
+```
+
+### Regions and layout
+
+| Property | Behavior |
+| --- | --- |
+| `region` | Select `scene`, `controls`, or `details` on a root. An absent pane hides the root. |
+| `layout` | Use `anchor` (default), `row`, `column`, `flex` with `direction`, or `grid` with `columns` from 1 to 128. |
+| `anchor`, `x`, `y` | Align to a corner such as `bottom_right`, an edge such as `top`, or `center`. Offsets move right and down. |
+| `width`, `height` | A number scales with the UI. A percentage string such as `"50%"` refers to the parent. Omit a dimension to fill the slot. |
+| `padding`, `margin`, `gap`, `flex_grow` | Inset content, inset a child, separate cells, or allocate spare space by weight. |
+| `min_width`, `max_width`, `when` | Test the available width. Use `portrait`, `landscape`, or `tabletop` for the window and `wide` or `compact` for the parent. |
+| `min_touch` | A [touch target](../glossary.md#scenes--ui) requests at least 44 units on each axis. A parent can clip it. |
+| `modal` | Block lower targets and game input. Explicit commands from the modal still work. |
+
+In [tabletop posture](../glossary.md#foldable-displays) the upper scene is read-only.
+Place interactive roots in `controls` for that posture. Put informational text in `details`
+only when it can be omitted on a two-pane screen. The host excludes unsafe edges and
+active creases before layout. The renderer clips drawing and hit tests to the same bounds.
+
+### Text and input
+
+Use `value` bindings, `@t`, `font_size`, `line_spacing`, `align`, `color`, and `background`.
+Colors accept `#RRGGBB` or `#RRGGBBAA`. Set `style = "primary"` to apply a named
+[`.style` definition](theme-style.md). Local values override the style.
+With `screen Prompt: sea`, `color = "theme.ink"` reads token `ink` from `@theme sea`.
+
+The default host text uses the system font. A `font = "pixel"` or a custom font switches
+the window layer to a transparent texture. For `font = "Title"`, supply
+`assets/fonts/Title.ttf` or `Title.otf`. The renderer tries the named face, other project
+faces in path order, and the embedded bitmap. `pixel` always selects the bitmap.
+UI scale changes layout and line breaks. Pixel density changes texture resolution.
+A texture above 16,777,216 pixels falls back to native text in the exported players.
+
+Bind `on_click`, `on_hold`, `on_swipe`, `on_drag`, and `on_pinch` to a command.
+The runner accepts `a`, `b`, `select`, `start`, `left`, `right`, `up`, `down`, `l`, and `r`.
+Use `story:inspect` to start the project's `inspect` storyline while idle or exploring.
+[Device requests](scene.md#device-requests) use the same string syntax.
+
+A press keeps its target until release or cancellation. A second finger can start a pinch
+on the same target. A swipe and a drag end are mutually exclusive. The runner invokes
+a drag or pinch command on release. Rust hosts can read intermediate samples with
+`RunnerGame::next_gesture`. Players cancel pending presses on resize and focus loss.
+
+See [device preview](../../how-to/publishing.md#preview-window-layouts) for layout checks.
+
 ## Complete examples
 
 ### Dialog box
@@ -569,16 +654,16 @@ Implemented syntax (pokered UI layout):
 | **Pixel rectangle** | `pixel_rect` | `pixel_rect { rect = {...} }` |
 | **Custom component** | `component` declaration + use | `component hp_bar { current: expr required }` → `hp_bar { current = "{hp}" }` |
 
-`on_click` is the one implemented event property (on `button`); the other
-`on_*` event properties, the `t()` runtime translation function, `dir`/RTL,
-and animation remain proposals.
+Tile buttons support `on_click`. [Responsive screens](#text-and-input) support
+`on_click`, `on_hold`, `on_swipe`, `on_drag`, and `on_pinch`.
+The `t()` runtime translation function, `dir`/RTL, and animation remain proposals.
 
 ## Design principles
 
 The implemented surface follows these principles:
 
 1. **Declarative** — describes "what", not "how"
-2. **Tile coordinates** — absolute positioning on a 20×18 grid
+2. **Coordinates** — tile elements use a 20×18 grid. Responsive screens use logical window units.
 3. **Component-based** — built-in components plus game-defined custom
    components (`custom:*`) via `component` declarations
 4. **Data binding** — `{var}` template variables resolved at runtime

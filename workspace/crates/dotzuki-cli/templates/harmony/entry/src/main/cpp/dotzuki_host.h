@@ -28,6 +28,8 @@ private:
     DotzukiHost(const DotzukiHost &) = delete;
     DotzukiHost &operator=(const DotzukiHost &) = delete;
 
+    static napi_value HostEvent(napi_env env, napi_callback_info info);
+    static napi_value HostData(napi_env env, napi_callback_info info);
     static napi_value Panel(napi_env env, napi_callback_info info);
     static napi_value PanelAction(napi_env env, napi_callback_info info);
     static napi_value Start(napi_env env, napi_callback_info info);
@@ -66,6 +68,7 @@ private:
     DotzukiMobileRunner *runner_ = nullptr;
     OH_NativeXComponent *component_ = nullptr;
     std::atomic<uint8_t> input_ { 0 };
+    std::atomic<int> focusChange_ { -1 };
     std::atomic<bool> paused_ { false };
     std::mutex gameMutex_;
     std::shared_mutex runnerLifetimeMutex_;

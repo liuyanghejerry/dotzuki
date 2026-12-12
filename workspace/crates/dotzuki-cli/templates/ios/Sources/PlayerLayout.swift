@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 struct Snapshot: Decodable {
     let revision: UInt32
@@ -83,6 +84,8 @@ private extension View {
 struct DotzukiGameView: View {
     @StateObject private var host = DotzukiHostController()
     @Environment(\.scenePhase) private var phase
+    @Environment(\.displayScale) private var density
+    @ScaledMetric private var uiScale: CGFloat = 1
     @AppStorage("dotzuki.mirrored") private var mirrored = false
     private var zh: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
     private let paper = Color(red: 0.984, green: 0.957, blue: 0.875)
@@ -92,14 +95,7 @@ struct DotzukiGameView: View {
         GeometryReader { proxy in
             let layout = PlayerRegions(proxy, mirrored: mirrored)
             ZStack(alignment: .topLeading) {
-                MetalCanvasView(host: host)
-                    .overlay {
-                        if !layout.tabletop && host.snapshot?.panel.kind == "map" {
-                            PressSurface { point in
-                                host.tapCanvas(normX: point.x / layout.scene.width, normY: point.y / layout.scene.height)
-                            }.id(NSValue(cgRect: layout.scene))
-                        }
-                    }.placed(layout.scene)
+                MetalCanvasView(host: host).placed(layout.scene)
                 if let state = host.snapshot {
                     commands(state, separate: !layout.details.isEmpty)
                         .padding(8).background(paper).placed(layout.controls)
@@ -109,11 +105,20 @@ struct DotzukiGameView: View {
                             .foregroundStyle(.black).background(paper).placed(layout.details)
                     }
                 }
+                WindowOverlay(host: host.windowHost, controls: layout.controls,
+                              map: !layout.tabletop && host.snapshot?.panel.kind == "map" ? layout.scene : .zero)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
             }
-            .onChange(of: layout) { _ in host.cancelInput() }
-            .onChange(of: phase) { value in
-                if value != .active { host.cancelInput(); host.persistSave() }
+            .onAppear { host.windowHost.layout(proxy.size, layout, density, uiScale) }
+            .onChange(of: WindowMetrics(size: proxy.size, regions: layout, density: density, scale: uiScale)) { m in
+                host.cancelInput()
+                host.windowHost.layout(m.size, m.regions, m.density, m.scale)
             }
+            .onChange(of: phase) { host.focus($0 == .active) }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
+                host.interruption($0)
+            }
+            .accessibilityAction(.escape) { host.windowHost.back() }
         }
     }
 
@@ -149,6 +154,7 @@ struct DotzukiGameView: View {
                 }
                 if p.advance { command(zh ? "继续  ▸" : "Continue  ▸", revision, -1, active: true) }
                 if p.back { command(zh ? "返回" : "Back", revision, -2) }
+                else if p.kind == "choice" { Color.clear.frame(height: 48) }
             }
         }
     }

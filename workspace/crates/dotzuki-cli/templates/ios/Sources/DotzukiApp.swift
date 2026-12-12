@@ -14,6 +14,7 @@ struct DotzukiApp: App {
 
 final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
     @Published private(set) var snapshot: Snapshot?
+    let windowHost = WindowHost()
     private var pipeline: MTLRenderPipelineState?
     private var pending: UInt8 = 0
     private var runner: OpaquePointer?
@@ -29,6 +30,7 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
     override init() {
         super.init()
         bootRunner()
+        windowHost.attach(runner)
         refreshPanel()
         startAudio()
     }
@@ -36,6 +38,7 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
     deinit {
         persistSave()
         audioEngine.stop()
+        windowHost.attach(nil)
         if let r = runner {
             dotzuki_mobile_destroy(r)
         }
@@ -92,7 +95,24 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
         inputMask &= ~bit
     }
 
+    func focus(_ active: Bool) {
+        cancelInput()
+        windowHost.focus(active)
+        if active && windowHost.audible { try? audioEngine.start() }
+        else { audioEngine.pause(); persistSave() }
+    }
+
+    func interruption(_ notification: Notification) {
+        guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let kind = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        let resume = kind == .ended
+        windowHost.audioFocus(resume)
+        if resume && windowHost.active { try? audioEngine.start() }
+        else { audioEngine.pause() }
+    }
+
     func cancelInput() {
+        windowHost.cancel()
         pending = 0
         inputMask = 0
         if let r = runner { dotzuki_mobile_cancel_pointer_input(r) }
@@ -114,13 +134,6 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
         guard copied == n, let next = try? JSONDecoder().decode(Snapshot.self, from: Data(bytes)) else { return }
         if next.panel.pad != snapshot?.panel.pad { cancelInput() }
         snapshot = next
-    }
-
-    func tapCanvas(normX: Double, normY: Double) {
-        guard let r = runner else { return }
-        let w = dotzuki_mobile_width(r)
-        let h = dotzuki_mobile_height(r)
-        dotzuki_mobile_pointer_click(r, Float(normX) * Float(w), Float(normY) * Float(h))
     }
 
     func persistSave() {
@@ -158,6 +171,8 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
               let pass = view.currentRenderPassDescriptor
         else { return }
 
+        guard windowHost.active else { return }
+        windowHost.poll(view.window?.windowScene)
         _ = dotzuki_mobile_tick(r, inputMask | pending)
         pending = 0
         refreshPanel()

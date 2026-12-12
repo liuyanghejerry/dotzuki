@@ -55,6 +55,21 @@ impl MobileGame for RunnerAdapter {
     fn dimensions(&self) -> (u32, u32) {
         (SCREEN_W as u32, SCREEN_H as u32)
     }
+    fn host_event(&mut self, event: dotzuki_engine::device::Event) -> bool {
+        self.game.host_event(event)
+    }
+    fn next_request(&mut self) -> Option<dotzuki_engine::device::Request> {
+        self.game.next_request()
+    }
+    fn next_gesture(&mut self) -> Option<dotzuki_engine::interaction::Gesture> {
+        self.game.next_gesture()
+    }
+    fn overlay(&self, after: u32) -> Option<String> {
+        self.game.overlay_json(after)
+    }
+    fn render_overlay(&mut self) -> Option<FrameBuffer> {
+        self.game.render_overlay()
+    }
     fn pointer_click(&mut self, x: f32, y: f32) -> bool {
         self.game.tap(x, y)
     }

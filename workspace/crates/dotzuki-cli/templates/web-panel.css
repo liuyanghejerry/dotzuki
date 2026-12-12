@@ -44,3 +44,7 @@
     #pad>div{grid-template-columns:repeat(3,44px)}
     #controls button{padding:4px;min-height:44px}
   }
+  /* Keep the same bottom slot across dialogue → choice transitions.
+     A second tap on Continue must never land on a newly visible answer. */
+  #controls:not([data-kind="map"]):not([data-kind="idle"]) #content{flex:1;align-content:center}
+  #controls[data-kind="choice"] #actions:empty{display:flex;min-height:46px}

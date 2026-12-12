@@ -1,9 +1,10 @@
 //! Bounded SPSC PCM queue. Atomic slots avoid aliasing across callback threads.
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 const CAPACITY: usize = 8192;
 pub(crate) struct AudioRing {
     data: Box<[AtomicU32]>,
     read: AtomicUsize,
+    discard: AtomicBool,
     write: AtomicUsize,
 }
 impl AudioRing {
@@ -11,6 +12,7 @@ impl AudioRing {
         Self {
             data: (0..CAPACITY).map(|_| AtomicU32::new(0)).collect(),
             read: AtomicUsize::new(0),
+            discard: AtomicBool::new(false),
             write: AtomicUsize::new(0),
         }
     }
@@ -25,7 +27,18 @@ impl AudioRing {
         self.write.store(w.wrapping_add(n), Ordering::Release);
         n
     }
+    // Only the consumer can move the read cursor. Ask it to discard the
+    // backlog at the next callback after an interruption.
+    pub fn discard_pending(&self) {
+        self.discard.store(true, Ordering::Release);
+    }
     pub fn pop(&self, output: &mut [f32]) -> usize {
+        if self.discard.swap(false, Ordering::AcqRel) {
+            self.read
+                .store(self.write.load(Ordering::Acquire), Ordering::Release);
+            output.fill(0.);
+            return 0;
+        }
         let r = self.read.load(Ordering::Relaxed);
         let w = self.write.load(Ordering::Acquire);
         let n = output.len().min(w.wrapping_sub(r)) & !1;
@@ -40,6 +53,18 @@ impl AudioRing {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn interruption_discards_buffered_audio_on_consumer_thread() {
+        let q = super::AudioRing::new();
+        q.push(&[1., 2.]);
+        q.discard_pending();
+        let mut out = [1.; 2];
+        assert_eq!(q.pop(&mut out), 0);
+        assert_eq!(out, [0., 0.]);
+        q.push(&[3., 4.]);
+        assert_eq!(q.pop(&mut out), 2);
+        assert_eq!(out, [3., 4.]);
+    }
     use super::*;
     #[test]
     fn overflow_preserves_unread_stereo_and_wraps() {

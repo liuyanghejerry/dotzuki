@@ -89,6 +89,27 @@ async function test(browser, url) {
   const [wide, commands] = await pose(852, 393, [])
   assert.ok(commands.x >= 52 && wide.x + wide.width <= 811)
   await shot('landscape')
+
+  // Replaying the same double tap after the panel changes must not choose a row.
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top:54, bottom:34, left:0, right:0 } })
+  const [map] = await pose(393, 852, [])
+  const world = (x,y) => page.touchscreen.tap(map.x+x*map.width/320, map.y+y*map.height/240)
+  await world(176,120)
+  await page.waitForTimeout(200)
+  if (await controls.getAttribute('data-kind') === 'map') {
+    await world(168,120)
+    await page.waitForTimeout(450)
+    await world(176,120)
+  }
+  const next = controls.locator('#actions .primary[data-action="-1"]')
+  await next.waitFor({timeout:4000})
+  const btn = await next.boundingBox()
+  const tap = () => page.touchscreen.tap(btn.x+btn.width/2,btn.y+btn.height/2)
+  await tap()
+  await page.waitForSelector('#controls[data-kind="choice"]')
+  await tap()
+  await page.waitForTimeout(180)
+  assert.equal(await controls.getAttribute('data-kind'),'choice')
   assert.deepEqual(errors, [])
   await page.close()
   const desktop = await browser.newPage()
@@ -98,10 +119,85 @@ async function test(browser, url) {
   await desktop.close()
 }
 
+// Serve a source-only pack through the same export without changing the demo.
+function windowProject() {
+  const sources = {
+    '.dotzuki-editor.json': JSON.stringify({name:'window',dataRoot:'data',game:{entryScene:'start'}}),
+    'assets/scenes/start.scene': `game_scene Start {
+  @storylines {
+    showScene("Overlay")
+    @speaker("Guide") { "Test" }
+    hideScene("Overlay")
+  }
+}`,
+    'assets/scenes/hud.gui': `screen Overlay {
+  container { region = "scene" height = 80 layout = "row" modal = true
+    edit = button("{name}") { on_click = "text:name" on_hold = "haptic:22" }
+    go = button("Go") { on_click = "a" }
+  }
+}`,
+  }
+  const files = {}
+  let offset = 0
+  const body = Object.entries(sources).map(([name,value]) => {
+    const bytes = Buffer.from(value)
+    files[name] = {offset,size:bytes.length}
+    offset += bytes.length
+    return bytes
+  })
+  const index = Buffer.from(JSON.stringify({files}))
+  const header = Buffer.alloc(12)
+  header.write('DZPK')
+  header.writeUInt32LE(1,4)
+  header.writeUInt32LE(index.length,8)
+  return Buffer.concat([header,index,...body])
+}
+
+async function services(browser,url) {
+  const page = await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true})
+  const errors = []
+  page.on('pageerror', err => errors.push(String(err)))
+  page.setDefaultTimeout(7500)
+  await page.addInitScript(() => {
+    window.pulses = []
+    Object.defineProperty(navigator,'vibrate',{value:ms => window.pulses.push(ms)})
+  })
+  await page.route('**/game.dzpk', r => r.fulfill({body:windowProject()}))
+  await page.goto(url)
+  const edit = page.locator('[data-widget="edit"]')
+  await edit.waitFor()
+  await page.keyboard.press('z')
+  await page.waitForTimeout(100)
+  assert.ok(await edit.isVisible(), 'hardware input leaked through modal')
+  const box = await edit.boundingBox()
+  await page.mouse.move(box.x+20,box.y+20)
+  await page.mouse.down()
+  await page.waitForFunction(()=>window.pulses.length)
+  await page.mouse.up()
+  assert.deepEqual(await page.evaluate(()=>window.pulses),[22])
+  assert.equal(await page.locator('dialog').count(),0)
+  await edit.tap()
+  const field = page.locator('dialog input')
+  await field.fill('云舟')
+  await field.press('Enter')
+  await page.waitForFunction(()=>document.querySelector('[data-widget="edit"]')?.textContent === '云舟')
+  await edit.tap()
+  await field.fill('discard')
+  await field.press('Escape')
+  await field.waitFor({state:'detached'})
+  assert.equal(await edit.innerText(),'云舟')
+  await page.locator('[data-widget="go"]').tap()
+  await edit.waitFor({state:'detached'})
+  assert.deepEqual(errors,[])
+  await page.close()
+}
+
 ;(async () => {
   const browser = await chromium.launch({executablePath: process.env.CHROME})
   try {
-    await test(browser, process.argv[2] || 'http://127.0.0.1:8000')
+    const url = process.argv[2] || 'http://127.0.0.1:8000'
+    await test(browser,url)
+    await services(browser,url)
     console.log('Passed portrait, horizontal and vertical folds, two creases, tablet, landscape and desktop')
   } finally { await browser.close() }
 })().catch(err => { console.error(err); process.exitCode = 1 })

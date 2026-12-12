@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{manifest::Manifest, project::compile_project_dsl, scene::NativeScene, ProjectFiles};
 
-pub(crate) const VERSION: u32 = 1;
+// v2 links responsive GUI styles and theme tokens after collecting all screens.
+// A v1 pack still loads through its original sources.
+pub(crate) const VERSION: u32 = 2;
 const INDEX: &str = ".dotzuki/compiled-scenes/index";
 const BODIES: &str = ".dotzuki/compiled-scenes/functions";
 

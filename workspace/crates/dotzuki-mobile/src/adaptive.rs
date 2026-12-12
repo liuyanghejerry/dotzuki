@@ -1,8 +1,7 @@
 //! Window layout shared by exported touch players. All distances are logical
 //! window units (dp, vp, pt or CSS px). Never infer a hinge from a screen ratio.
 
-/// A closed-open rectangle in window coordinates.
-type Rect = [f32; 4];
+use dotzuki_engine::viewport::Rect;
 
 /// Input: safe x/y/width/height, left-handed, HarmonyOS, virtual pad,
 /// followed by zero, one or two active fold rectangles (x/y/width/height).

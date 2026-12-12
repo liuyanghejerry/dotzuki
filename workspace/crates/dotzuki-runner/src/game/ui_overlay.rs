@@ -17,6 +17,7 @@ use crate::save::SaveVar;
 pub(crate) struct MountedUiScreen {
     pub name: String,
     pub layout: ScreenLayout,
+    pub responsive: dotzuki_renderer::responsive::Document,
     pub data: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -60,13 +61,22 @@ impl RunnerGame {
                 return;
             }
         };
+        let responsive = match serde_json::from_str(json) {
+            Ok(doc) => doc,
+            Err(e) => {
+                log::warn!("showScene('{scene_name}'): invalid responsive layout: {e}");
+                return;
+            }
+        };
         self.mounted_ui.retain(|s| s.name != scene_name);
         self.mounted_ui.push(MountedUiScreen {
             name: scene_name.to_string(),
             layout,
+            responsive,
             data: serde_json::Map::new(),
         });
         self.retained.invalidate();
+        self.invalidate_overlay();
     }
 
     /// Unmount the named `.gui` screen (or all mounted screens when `scene_name`
@@ -76,6 +86,7 @@ impl RunnerGame {
             if !self.mounted_ui.is_empty() {
                 self.mounted_ui.clear();
                 self.retained.invalidate();
+                self.invalidate_overlay();
             }
             return;
         }
@@ -83,6 +94,7 @@ impl RunnerGame {
         self.mounted_ui.retain(|s| s.name != scene_name);
         if self.mounted_ui.len() != before {
             self.retained.invalidate();
+            self.invalidate_overlay();
         }
     }
 
@@ -115,11 +127,40 @@ impl RunnerGame {
                     screen.data.insert(k, v);
                 }
                 self.retained.invalidate();
+                self.invalidate_overlay();
             }
             Err(e) => {
                 log::warn!("updateUI('{scene_name}'): invalid JSON data: {e}");
             }
         }
+    }
+
+    pub(super) fn ui_context(
+        &self,
+        data: &serde_json::Map<String, serde_json::Value>,
+    ) -> DataContext {
+        let mut ctx = DataContext::new();
+        ctx.set("__lang", self.lang.as_str());
+        ctx.set("money", DataValue::Int(i64::from(self.money)));
+        for (k, v) in self.flags.iter() {
+            ctx.set(k, DataValue::Bool(*v));
+        }
+        for (k, v) in &self.vars {
+            match v {
+                SaveVar::Number(n) => {
+                    if n.fract() == 0.0 {
+                        ctx.set(k, DataValue::Int(*n as i64));
+                    } else {
+                        ctx.set(k, DataValue::Float(*n));
+                    }
+                }
+                SaveVar::Text(s) => ctx.set(k, DataValue::Str(s.clone())),
+            }
+        }
+        for (k, v) in data {
+            ctx.set(k, json_to_data_value(v));
+        }
+        ctx
     }
 
     /// Render all mounted `.gui` overlays onto `fb`.
@@ -131,27 +172,10 @@ impl RunnerGame {
         let tilesets = TilesetRegistry::default();
         let registry = ElementRegistry::new();
         for screen in &self.mounted_ui {
-            let mut ctx = DataContext::new();
-            ctx.set("__lang", self.lang.as_str());
-            ctx.set("money", DataValue::Int(i64::from(self.money)));
-            for (k, v) in self.flags.iter() {
-                ctx.set(k, DataValue::Bool(*v));
+            if screen.layout.elements.is_empty() && !screen.responsive.roots.is_empty() {
+                continue;
             }
-            for (k, v) in &self.vars {
-                match v {
-                    SaveVar::Number(n) => {
-                        if n.fract() == 0.0 {
-                            ctx.set(k, DataValue::Int(*n as i64));
-                        } else {
-                            ctx.set(k, DataValue::Float(*n));
-                        }
-                    }
-                    SaveVar::Text(s) => ctx.set(k, DataValue::Str(s.clone())),
-                }
-            }
-            for (k, v) in &screen.data {
-                ctx.set(k, json_to_data_value(v));
-            }
+            let ctx = self.ui_context(&screen.data);
             let render_ctx = RenderContext::new(
                 &screen.layout.screen,
                 &screen.layout.theme,

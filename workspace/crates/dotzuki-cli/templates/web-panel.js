@@ -14,7 +14,9 @@ function activeCreases() {
   })
 }
 
-function installPanel(runner, canvas, menu, cancelPointer, zh) {
+export function installPanel(runner, canvas, menu, cancelPointer, zh, host, preview) {
+  const root = preview?.root ?? document.body
+  const events = preview ? root : window
   function element(tag, id, parent) {
     const el = document.createElement(tag)
     if (id) el.id = id
@@ -31,11 +33,12 @@ function installPanel(runner, canvas, menu, cancelPointer, zh) {
   function place(el, x, y, w, h) {
     Object.assign(el.style, { left: x+'px', top: y+'px', width: w+'px', height: h+'px' })
   }
-  document.documentElement.lang = zh ? 'zh-CN' : 'en'
-  document.body.classList.add('adaptive')
-  const safe = element('div', 'safe', document.body)
-  const details = element('aside', 'details', document.body)
-  const controls = element('section', 'controls', document.body)
+  const languageRoot = preview ? root : document.documentElement
+  languageRoot.lang = zh ? 'zh-CN' : 'en'
+  root.classList.add('adaptive')
+  const safe = element('div', 'safe', root)
+  const details = element('aside', 'details', root)
+  const controls = element('section', 'controls', root)
   const content = element('div', 'content', controls)
   const prompt = element('div', 'prompt', content)
   const choices = element('div', 'choices', content)
@@ -51,13 +54,19 @@ function installPanel(runner, canvas, menu, cancelPointer, zh) {
   let finger = null, pulse = 0
   function cancel() { finger = null; pulse = 0 }
   function layout() {
-    const r = safe.getBoundingClientRect()
-    const folds = activeCreases()
-    const rects = runner.touch_layout(new Float32Array([r.left,r.top,r.width,r.height,+mirrored,0,0,...folds]))
+    const metrics = preview?.metrics()
+    const r = metrics?.safe ?? safe.getBoundingClientRect()
+    const folds = metrics?.folds ?? activeCreases()
+    const rects = runner.touch_layout(new Float32Array([r.left,r.top,r.width,r.height,+mirrored,Number(metrics?.harmony ?? false),0,...folds]))
     const [x,y,w,h,cx,cy,cw,ch,dx,dy,dw,dh] = rects
     // Only a real gap between two panes makes the upper display read-only.
     // A clipped crease outside this window leaves an ordinary portrait layout.
     tabletop = cy > y + h + 0.5
+    const viewport = {width:metrics?.width ?? innerWidth,height:metrics?.height ?? innerHeight,
+      scene:[x,y,w,h],controls:[cx,cy,cw,ch],details:[dx,dy,dw,dh],tabletop,
+      ui_scale:(large?1.25:1)*(metrics?.uiScale ?? 1),density:metrics?.density ?? Math.min(devicePixelRatio,4)}
+    host?.layout(viewport)
+    preview?.onLayout(viewport)
     const scale = Math.min(w/canvas.width, h/canvas.height)
     const width = canvas.width*scale, height = canvas.height*scale
     place(canvas, x+(w-width)/2, y+(h-height)/2, width,height)
@@ -70,15 +79,17 @@ function installPanel(runner, canvas, menu, cancelPointer, zh) {
     if (!pad.hidden) {
       pad.style.flexWrap = cw < 270 ? 'wrap' : ''
       prompt.hidden = tabletop || ch < 315
-      prompt.textContent = document.querySelector('.map-hint').textContent
+      prompt.textContent = preview?.hint ?? document.querySelector('.map-hint').textContent
     }
   }
   function reshape() { cancelPointer(); layout() }
-  new ResizeObserver(reshape).observe(safe)
-  addEventListener('resize', reshape)
-  window.screen.orientation?.addEventListener('change', reshape)
-  navigator.devicePosture?.addEventListener('change', reshape)
-  window.visualViewport?.addEventListener('resize', reshape)
+  if (!preview) {
+    new ResizeObserver(reshape).observe(safe)
+    addEventListener('resize', reshape)
+    window.screen.orientation?.addEventListener('change', reshape)
+    navigator.devicePosture?.addEventListener('change', reshape)
+    window.visualViewport?.addEventListener('resize', reshape)
+  }
 
   function update() {
     const json = runner.touch_panel(revision)
@@ -140,16 +151,17 @@ function installPanel(runner, canvas, menu, cancelPointer, zh) {
     return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom &&
       (finger.bit || Math.hypot(e.clientX-finger.x, e.clientY-finger.y) <= 8)
   }
-  addEventListener('pointerdown', e => {
+  events.addEventListener('pointerdown', e => {
     if (!e.isPrimary || e.button !== 0) { cancel(); return }
     const el = e.target.closest('button[data-action]:enabled')
     if (!el) return
+    if (host) runner.cancel_navigation()
     finger = { el, id:e.pointerId, x:e.clientX, y:e.clientY, bit:Number(el.dataset.bit)||0 }
     el.setPointerCapture(e.pointerId)
   })
-  addEventListener('pointermove', e => { if (finger && !valid(e)) cancel() })
-  addEventListener('pointercancel', cancel)
-  addEventListener('pointerup', e => {
+  events.addEventListener('pointermove', e => { if (finger && !valid(e)) cancel() })
+  events.addEventListener('pointercancel', cancel)
+  events.addEventListener('pointerup', e => {
     if (valid(e) && !finger.sent) activate(finger.el)
     finger = null
   })
@@ -158,7 +170,7 @@ function installPanel(runner, canvas, menu, cancelPointer, zh) {
   })
   runner.enable_touch_panel()
   update()
-  return { update, cancel, blocksMap: () => tabletop || pad.hidden, bits() {
+  return { update, cancel, reshape, blocksMap: () => tabletop || pad.hidden, bits() {
     const bits = pulse | (finger?.bit ?? 0)
     if (finger?.bit) finger.sent = true
     pulse = 0

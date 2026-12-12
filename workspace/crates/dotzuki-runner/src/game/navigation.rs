@@ -7,6 +7,9 @@ impl RunnerGame {
     /// so subsequent camera movement cannot shift the clicked destination.
     /// `true` means accepted for planning; an unreachable tile flashes red.
     pub fn click_to_move(&mut self, x: f32, y: f32) -> bool {
+        if self.host.modal() || self.host.device.editing() || !self.host.device.active() {
+            return false;
+        }
         let Some((tx, ty)) = self.pixel_tile(x, y) else {
             return false;
         };

@@ -147,6 +147,7 @@ class CommandPanel(context: Context) : LinearLayout(context) {
             }
             if (!p.isNull("extra")) command(rows, p.getString("extra"), -3, false)
             if (p.getBoolean("back")) command(this, if (zh) "返回" else "Back", -2, true)
+            else if (p.getString("kind") == "choice") addView(View(context), LayoutParams(-1, (56*density).roundToInt()))
         }
         showDescription()
         scroll.scrollTo(0, 0)

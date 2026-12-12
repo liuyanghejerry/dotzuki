@@ -149,6 +149,47 @@ impl WasmRunner {
     }
 
     /// Enable host-rendered touch panels. Older hosts retain framebuffer UI.
+    pub fn host_event(&mut self, json: &str) -> bool {
+        let Ok(event) = serde_json::from_str(json) else {
+            return false;
+        };
+        let handled = self.game.host_event(event);
+        if !self.game.device().audible() {
+            self.audio_buf.clear();
+        }
+        handled
+    }
+
+    pub fn next_request(&mut self) -> Option<String> {
+        serde_json::to_string(&self.game.next_request()?).ok()
+    }
+
+    pub fn next_gesture(&mut self) -> Option<String> {
+        serde_json::to_string(&self.game.next_gesture()?).ok()
+    }
+
+    pub fn overlay(&self, after: u32) -> Option<String> {
+        self.game.overlay_json(after)
+    }
+
+    pub fn overlay_rgba(&mut self) -> Option<Vec<u8>> {
+        Some(self.game.render_overlay()?.data)
+    }
+
+    pub fn preview_rgba(&mut self, name: &str, viewport: &str) -> Option<Vec<u8>> {
+        let v = serde_json::from_str(viewport).ok()?;
+        Some(self.game.render_preview(name, v)?.data)
+    }
+
+    pub fn responsive_screens(&self) -> String {
+        serde_json::to_string(&self.game.responsive_screens()).unwrap()
+    }
+
+    pub fn preview_ui(&self, name: &str, viewport: &str) -> Option<String> {
+        let v = serde_json::from_str(viewport).ok()?;
+        serde_json::to_string(&self.game.preview_ui(name, v)?).ok()
+    }
+
     pub fn enable_touch_panel(&mut self) {
         self.game.enable_touch_panel();
     }

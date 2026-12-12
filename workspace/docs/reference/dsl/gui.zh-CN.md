@@ -1,7 +1,7 @@
 # GUI DSL 参考
 
-> 本文是 `reference/dsl/gui.md` 的中文翻译，同步至引擎版本 v0.7.1
->（源文档 commit 21f509e109fad71c17166a486660ec3bc2807d65）。
+> 本文是 `reference/dsl/gui.md` 的中文翻译，同步至引擎版本 v0.13.0
+>（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.gui` 布局文件与 `ui {}` 块的权威语法参考：每个已实现的组件、属性与绑定，以及它们
@@ -10,7 +10,7 @@
 > - **Audience**: game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.7.1
+> - **Last verified**: v0.13.0
 
 旧版 GAME_UI_DSL 文档中的提案保存在 archive/game-ui-dsl.md；本页只记录已实现的表面。
 
@@ -423,6 +423,88 @@ hp_bar {
 
 编译出的 JSON 元素 `type` 为 `custom:hp_bar`；由游戏注册的实现负责渲染。
 
+## 响应式界面
+
+[响应式界面](../glossary.md#scenes--ui)使用窗口逻辑单位。游戏画面保留自己的像素分辨率。
+编译器将指定 `region` 的顶层元素放进 `responsive` 数组。
+其余元素留在 `elements` 中，沿用 [tile](../glossary.md#maps) 渲染。
+没有[窗口宿主](../glossary.md#scenes--ui)的播放器只绘制 tile 层。
+若项目支持这类播放器，请为必要操作保留键盘或手柄入口。
+
+在采用默认场景目录的项目中，将以下界面保存为 `assets/scenes/prompt.gui`。
+
+```dsl
+screen Prompt {
+  container {
+    region = "controls"
+    anchor = "bottom"
+    height = 72
+    layout = "row"
+    gap = 8
+    padding = 8
+    modal = true
+    background = "#fff4df"
+    edit = button(@t("Name", "姓名")) { on_click = "text:name" }
+    go = button(@t("Go", "继续")) { on_click = "a" }
+  }
+}
+```
+
+以下入口场景会挂载这个界面。点**姓名**打开宿主的文字输入框，编辑存档变量 `name`。
+点**继续**发出一次 A 键操作，推进对话并移除界面。
+
+```dsl
+game_scene Start {
+  @storylines {
+    showScene("Prompt")
+    @speaker("Guide") { "Welcome" }
+    hideScene("Prompt")
+  }
+}
+```
+
+### `region` 属性与布局
+
+| 属性 | 行为 |
+| --- | --- |
+| `region` | 在根元素上选择 `scene`、`controls` 或 `details`。缺少对应分区时，根元素隐藏。 |
+| `layout` | 可用 `anchor`（默认）、`row`、`column`、带 `direction` 的 `flex` 或带 `columns` 的 `grid`。列数为 1 到 128。 |
+| `anchor`、`x`、`y` | 对齐到角（如 `bottom_right`）、边（如 `top`）或中心 `center`。正偏移量向右、向下移动元素。 |
+| `width`、`height` | 数值随界面缩放。百分比字符串（如 `"50%"`）相对父元素计算。省略某一维度会填满分配的空间。 |
+| `padding`、`margin`、`gap`、`flex_grow` | 分别设置内边距、子元素外边距、单元间距和剩余空间的分配权重。 |
+| `min_width`、`max_width`、`when` | 根据可用宽度筛选。窗口条件有 `portrait`、`landscape` 和 `tabletop`，父元素条件有 `wide` 和 `compact`。 |
+| `min_touch` | [触控热区](../glossary.md#scenes--ui)的宽高各请求至少 44 个单位。父元素可以裁剪热区。 |
+| `modal` | 拦截下层热区和游戏输入。弹窗自身绑定的命令仍可执行。 |
+
+在[悬停态](../glossary.md#foldable-displays)下，上方场景区只读。
+请将需要交互的根元素放在 `controls`，将双分区下可以省略的说明文字放在 `details`。
+宿主先排除不安全边缘和生效的折痕，再计算布局。渲染器在相同边界内绘制和检测触控。
+
+### 文字与输入
+
+文字支持 `value` 绑定、`@t`、`font_size`、`line_spacing`、`align`、`color` 和 `background`。
+颜色接受 `#RRGGBB` 或 `#RRGGBBAA`。使用 `style = "primary"` 引用
+[命名样式](theme-style.zh-CN.md)，元素本地属性覆盖样式。
+在 `screen Prompt: sea` 中，`color = "theme.ink"` 读取 `@theme sea` 的 `ink`。
+
+宿主默认用系统字体。使用 `font = "pixel"` 或自定义字体时，窗口层改用透明纹理。
+如需 `font = "Title"`，请提供 `assets/fonts/Title.ttf` 或 `Title.otf`。
+渲染器依次尝试指定字体、按路径排序的其他项目字体和内置点阵字体。
+`pixel` 固定选用点阵字体。界面缩放改变布局和换行，像素密度改变纹理分辨率。
+纹理超过 16,777,216 像素时，导出的播放器回退到原生文字。
+
+将 `on_click`、`on_hold`、`on_swipe`、`on_drag` 和 `on_pinch` 绑定到命令。
+运行器支持 `a`、`b`、`select`、`start`、`left`、`right`、`up`、`down`、`l` 和 `r`。
+在空闲或探索状态下，`story:inspect` 启动项目的 `inspect` 剧情线。
+[设备请求](scene.zh-CN.md#设备请求)使用同样的字符串语法。
+
+按下后，触点保留原目标，直到抬起或取消。在同一目标上按下第二根手指可开始捏合。
+一次手势在结束时只会判定为滑动或拖拽结束中的一种。拖拽和捏合在抬手时触发命令。
+Rust 宿主可通过 `RunnerGame::next_gesture` 读取中间采样。
+窗口改变大小或失焦时，播放器取消未完成的按压。
+
+检查布局的方法见[设备预览](../../how-to/publishing.zh-CN.md#预览窗口布局)。
+
 ## 完整示例
 
 ### 对话框
@@ -550,15 +632,16 @@ screen Party {
 | **像素矩形** | `pixel_rect` | `pixel_rect { rect = {...} }` |
 | **自定义组件** | `component` 声明 + 使用 | `component hp_bar { current: expr required }` → `hp_bar { current = "{hp}" }` |
 
-`on_click` 是唯一已实现的事件属性（位于 `button` 上）；其他 `on_*` 事件属性、`t()`
-运行时翻译函数、`dir`/RTL 与动画仍然是提案。
+tile 层的按钮支持 `on_click`。[响应式界面](#文字与输入)支持 `on_click`、`on_hold`、
+`on_swipe`、`on_drag` 和 `on_pinch`。
+`t()` 运行时翻译函数、`dir`/RTL 与动画仍然是提案。
 
 ## 设计原则
 
 已实现的表面遵循以下原则：
 
 1. **声明式**——描述"是什么"而非"怎么做"
-2. **Tile 坐标**——在 20×18 网格上绝对定位
+2. **坐标**——tile 层的元素使用 20×18 网格。响应式界面使用窗口逻辑单位。
 3. **组件化**——内置组件加通过 `component` 声明定义的游戏自定义组件（`custom:*`）
 4. **数据绑定**——`{var}` 模板变量在运行时解析
 5. **对象字面量**——`{key: value}` 语法用于复杂属性

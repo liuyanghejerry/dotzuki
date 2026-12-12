@@ -113,6 +113,8 @@ bool DotzukiHost::RegisterXComponent(napi_env env, napi_value exports) {
 
 void DotzukiHost::ExportFunctions(napi_env env, napi_value exports) {
     napi_property_descriptor functions[] = {
+        {"hostEvent", nullptr, HostEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"hostData", nullptr, HostData, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"panel", nullptr, Panel, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"panelAction", nullptr, PanelAction, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -156,6 +158,38 @@ napi_value DotzukiHost::CancelPointer(napi_env env, napi_callback_info) {
     std::lock_guard<std::mutex> lock(host.gameMutex_);
     if (host.runner_) dotzuki_mobile_cancel_pointer_input(host.runner_);
     return Undefined(env);
+}
+
+napi_value DotzukiHost::HostEvent(napi_env env, napi_callback_info info) {
+    size_t count = 1;
+    napi_value arg, result;
+    napi_get_cb_info(env, info, &count, &arg, nullptr, nullptr);
+    const auto json = count ? ReadString(env, arg) : std::string();
+    auto &host = Instance();
+    std::lock_guard<std::mutex> lock(host.gameMutex_);
+    const bool consumed = host.runner_ && !json.empty() && dotzuki_mobile_host_event(
+        host.runner_, reinterpret_cast<const uint8_t *>(json.data()), json.size());
+    napi_get_boolean(env, consumed, &result);
+    return result;
+}
+
+napi_value DotzukiHost::HostData(napi_env env, napi_callback_info info) {
+    size_t count = 2;
+    napi_value args[2], result;
+    uint32_t channel, after;
+    napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
+    if (count != 2 || napi_get_value_uint32(env, args[0], &channel) != napi_ok ||
+        napi_get_value_uint32(env, args[1], &after) != napi_ok) return Undefined(env);
+    auto &host = Instance();
+    std::lock_guard<std::mutex> lock(host.gameMutex_);
+    if (!host.runner_) return Undefined(env);
+    const auto size = dotzuki_mobile_copy_host(host.runner_, channel, after, nullptr, 0);
+    if (!size) return Undefined(env);
+    void *bytes = nullptr;
+    if (napi_create_arraybuffer(env, size, &bytes, &result) != napi_ok) return Undefined(env);
+    if (dotzuki_mobile_copy_host(host.runner_, channel, after, static_cast<uint8_t *>(bytes), size) != size)
+        return Undefined(env);
+    return result;
 }
 
 napi_value DotzukiHost::Panel(napi_env env, napi_callback_info info) {
@@ -436,6 +470,13 @@ void DotzukiHost::RenderFrame(uint64_t timestamp) {
     if (!eglMakeCurrent(display_, surface_, surface_, context_)) {
         return;
     }
+    // Never enter the game lock from an audio callback.
+    const int focus = focusChange_.exchange(-1);
+    if (focus >= 0) {
+        const auto *event = focus ? R"({"type":"audio_focus","active":true})"
+                                  : R"({"type":"audio_focus","active":false})";
+        dotzuki_mobile_host_event(runner_, reinterpret_cast<const uint8_t *>(event), std::strlen(event));
+    }
     constexpr double step = 1.0 / 59.7275;
     if (lastTimestamp_ == 0 || timestamp < lastTimestamp_) {
         accumulator_ = step;
@@ -569,10 +610,11 @@ int32_t DotzukiHost::AudioInterrupt(
     OH_AudioInterrupt_Hint hint) {
     auto *host = static_cast<DotzukiHost *>(userData);
     if (type == AUDIOSTREAM_INTERRUPT_FORCE && hint == AUDIOSTREAM_INTERRUPT_HINT_PAUSE) {
+        host->focusChange_.store(0);
         OH_AudioRenderer_Pause(renderer);
-    } else if (hint == AUDIOSTREAM_INTERRUPT_HINT_RESUME &&
-        !host->paused_.load(std::memory_order_acquire)) {
-        OH_AudioRenderer_Start(renderer);
+    } else if (hint == AUDIOSTREAM_INTERRUPT_HINT_RESUME) {
+        host->focusChange_.store(1);
+        if (!host->paused_.load(std::memory_order_acquire)) OH_AudioRenderer_Start(renderer);
     }
     return 0;
 }

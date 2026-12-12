@@ -95,6 +95,7 @@ const RUNNER_ASYNC_FUNCTIONS: &[&str] = &[
     "takeMoney",
     "giveMonster",
     "joinParty",
+    "device",
     "leaveParty",
     "setVar",
     "addVar",
@@ -345,6 +346,10 @@ impl ScriptHost for RunnerHost {
                         level: args
                             .get(1)
                             .map_or(0, |v| v.to_number().clamp(0.0, 255.0) as u8),
+                    },
+                    "device" => ScriptCommand::Custom {
+                        name: "device".into(),
+                        args: vec![serde_json::Value::String(first())],
                     },
                     "leaveParty" => ScriptCommand::Custom {
                         name: "leaveParty".to_string(),
@@ -815,6 +820,16 @@ fn boa_engine() -> ScriptEngine {
                 serde_json::Value::String(member),
                 serde_json::Value::String(slot),
             ],
+        })
+    });
+    engine.register_async_fn("device", |args, ctx| {
+        let action = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        Ok(ScriptCommand::Custom {
+            name: "device".into(),
+            args: vec![serde_json::Value::String(action)],
         })
     });
     engine.register_async_fn("openLinkRoom", |args, ctx| {

@@ -3,6 +3,12 @@
     <!-- Toolbar -->
     <div class="flex flex-wrap items-center gap-3 px-4 py-2 bg-surface border-b border-border shrink-0">
       <span class="text-sm font-semibold text-ink-secondary">🎮 {{ $t('play.title') }}</span>
+      <button v-if="canPreview" data-testid="device-toggle" @click="toggleDevice"
+        class="flex items-center gap-1 px-2 py-1 text-xs rounded-control"
+        :aria-pressed="deviceMode"
+        :class="deviceMode ? 'bg-accent-selected text-accent-ink-strong' : 'bg-raised hover:bg-overlay'">
+        <Smartphone :size="14" />{{ t('device.title') }}
+      </button>
       <button
         @click="restart"
         :disabled="status === 'loading'"
@@ -81,7 +87,9 @@
     </div>
 
     <!-- Stage -->
-    <div class="flex-1 flex flex-col items-center justify-center gap-3 bg-canvas-deep overflow-auto p-4">
+    <DevicePreview v-if="deviceMode && status==='running' && runner && canvasEl" ref="preview"
+      :runner="runner" :source="canvasEl" />
+    <div v-show="!deviceMode || status!=='running'" class="flex-1 flex flex-col items-center justify-center gap-3 bg-canvas-deep overflow-auto p-4">
       <canvas
         v-show="status === 'running'"
         ref="canvasEl"
@@ -112,6 +120,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Smartphone } from '@lucide/vue'
+import DevicePreview from './DevicePreview.vue'
 import { useProjectStore } from '@/stores/project'
 import type { StoryActivityConfig } from '@/types/project'
 import {
@@ -153,6 +163,15 @@ const statusText = computed(() => {
   return t('play.error')
 })
 
+const deviceMode = ref(false)
+const canPreview = ref(false)
+const preview = ref<InstanceType<typeof DevicePreview>>()
+function toggleDevice() {
+  clearKeys()
+  deviceMode.value = !deviceMode.value
+  refreshCanvas = true
+}
+
 let unbindPointer: (() => void) | undefined
 let runner: WasmRunner | null = null
 let ctx: CanvasRenderingContext2D | null = null
@@ -164,7 +183,7 @@ let saveKey = ''
 let rafId = 0
 let lastTime = 0
 let acc = 0
-const pressed = new Set<number>()
+const pressed = new Map<string, number>()
 let saveTimer: number | undefined
 
 // Audio: the graph lives across runner restarts (Restart/Clear save only
@@ -177,20 +196,23 @@ let warnedNoAudio = false
 
 function inputMask(): number {
   let mask = 0
-  for (const bit of pressed) mask |= bit
+  for (const bit of pressed.values()) mask |= bit
   return mask
 }
 
 function clearKeys() {
+  preview.value?.cancel()
   runner?.cancel_navigation?.()
   pressed.clear()
 }
 
 /** Don't steal keys while the user types in an input (e.g. the assistant panel). */
 function isTypingTarget(): boolean {
-  const el = document.activeElement as HTMLElement | null
+  let el = document.activeElement as HTMLElement | null
+  // The device surface isolates the exported host in a shadow root.
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement
   if (!el) return false
-  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable
+  return el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable
 }
 
 function onKeyDown(e: KeyboardEvent) {
@@ -199,7 +221,7 @@ function onKeyDown(e: KeyboardEvent) {
   // Mapped keys never reach the page: no Space scroll, no Backspace history
   // navigation, no Enter re-triggering a focused button.
   e.preventDefault()
-  pressed.add(bit)
+  pressed.set(e.code || e.key, bit)
 }
 
 function onKeyUp(e: KeyboardEvent) {
@@ -208,7 +230,7 @@ function onKeyUp(e: KeyboardEvent) {
   // Always release the bit (avoids stuck keys); only swallow the event when it
   // isn't aimed at a text field.
   if (!isTypingTarget()) e.preventDefault()
-  pressed.delete(bit)
+  pressed.delete(e.code || e.key)
 }
 
 function frame(now: number) {
@@ -221,8 +243,9 @@ function frame(now: number) {
   const mask = inputMask()
   let bytes: Uint8Array | null = null
   while (acc >= STEP_MS) {
-    if (runner.present && runner.advance) runner.advance(mask)
-    else bytes = runner.tick(mask)
+    const bits = mask | (preview.value?.bits() ?? 0)
+    if (runner.present && runner.advance) runner.advance(bits)
+    else bytes = runner.tick(bits)
     if (audioSupported && audio) {
       const samples = runner.take_audio!()
       if (samples.length > 0) audio.push(samples)
@@ -235,6 +258,7 @@ function frame(now: number) {
   } else if (bytes) {
     ctx.putImageData(new ImageData(new Uint8ClampedArray(bytes), WIDTH, HEIGHT), 0, 0)
   }
+  preview.value?.frame()
 }
 
 function startLoop() {
@@ -265,6 +289,8 @@ function onVisibilityChange() {
 
 function destroyRunner() {
   stopLoop()
+  preview.value?.dispose()
+  canPreview.value = false
   if (runner) {
     runner.free()
     runner = null
@@ -289,6 +315,8 @@ async function boot(refreshBundle: boolean, keepSave: boolean) {
     const save = keepSave && saveKey ? localStorage.getItem(saveKey) : null
     runner = await createRunner(bundleFiles!, save, selectedLanguage.value)
     // Older runner pkgs predate take_audio() — skip audio silently (warn once).
+    canPreview.value = !!(runner.host_event && runner.touch_layout && runner.responsive_screens)
+    if (!canPreview.value) deviceMode.value = false
     audioSupported = typeof runner.take_audio === 'function'
     if (!audioSupported && !warnedNoAudio) {
       warnedNoAudio = true

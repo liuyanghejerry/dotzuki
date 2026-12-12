@@ -44,6 +44,10 @@ const system = {
   window: { AvoidAreaType: { TYPE_SYSTEM: 'system', TYPE_CUTOUT: 'camera', TYPE_NAVIGATION_INDICATOR: 'nav' } },
   AppStorage: { setOrCreate(key, value) { storage[key] = value } },
   TouchType: { Down: 0, Move: 1, Up: 2, Cancel: 3 },
+  SourceType: { Mouse: 2 },
+  KeyCode: { KEYCODE_BUTTON_A: 2301, KEYCODE_X: 2040 },
+  KeyType: { Down: 0, Up: 1 },
+  systemDateTime: { TimeType: { ACTIVE: 1 }, getUptime: () => 614 },
 }
 
 function load(path, name) {
@@ -62,19 +66,25 @@ function load(path, name) {
 const app = load('entryability/EntryAbility.ets', 'EntryAbility')
 const page = load('pages/Index.ets', 'Index')
 const calls = []
+const hostEvents = []
 page.native = {
+  hostEvent(json) { hostEvents.push(JSON.parse(json)); return true }, hostData() {},
   regions: native.regions, touchConfigure: native.touchConfigure, touchEvent: native.touchEvent,
   cancelPointer() {}, setInput() {}, panelAction(rev, action) { calls.push([rev, action]) },
 }
 page.viewWidth = 810
 page.viewHeight = 734
-page.getUIContext = () => ({ px2vp: n => n / 2 })
+page.getUIContext = () => ({ px2vp: n => n / 2, vp2px: n => n * 2 })
 function configure() {
   page.insets = storage.touchInsets
   page.configure()
 }
 app.onWindowStageCreate({ getMainWindowSync: () => main, on() {}, loadContent() {} })
 configure()
+assert.deepEqual(hostEvents.at(-1), { type: 'viewport', value: {
+  width: 810, height: 734, density: 2, scene: [28, 16, 776, 348],
+  controls: [28, 420, 776, 298], details: [0, 0, 0, 0], tabletop: true,
+} })
 assert.deepEqual(page.regions, [28, 16, 776, 348, 28, 420, 776, 298, 0, 0, 0, 0])
 for (const y of [100, 364, 390, 419, 719]) {
   assert.equal(native.touchEvent(0, 1, 150, y), 0)
@@ -133,6 +143,21 @@ status = 3
 region.displayId = 7
 events.get('foldDisplayModeChange')()
 assert.equal(storage.touchInsets.length, 4)
+page.overlayTouch({
+  type: 0, source: 2, touches: [], changedTouches: [{windowX: 72,windowY: 512,id: 4}],
+})
+assert.deepEqual(hostEvents.at(-1), {
+  type: 'pointer', source: 'mouse', id:4, phase:'down', x:72, y:512, ms:614,
+})
+assert.equal(page.handleKey({keyCode:2301,type:0}),true)
+assert.deepEqual(hostEvents.at(-1),{type:'buttons',source:'gamepad',id:2301,mask:1})
+page.handleKey({keyCode:2301,type:1})
+assert.equal(hostEvents.at(-1).mask,0)
+page.textEntry=true
+page.draft='输入"测试"'
+assert.equal(page.handleKey({keyCode:2040,type:0}),false)
+page.finishText(true)
+assert.deepEqual(hostEvents.at(-1),{type:'text',value:'输入"测试"'})
 app.onWindowStageDestroy()
 assert.equal(events.size, 0)
 console.log('Passed HarmonyOS replay: insets, folds, window origin, tap cancellation and virtual buttons')

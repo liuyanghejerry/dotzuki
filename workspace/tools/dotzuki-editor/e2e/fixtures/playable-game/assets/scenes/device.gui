@@ -1,0 +1,11 @@
+screen Inspector {
+  container {
+    region = "controls"
+    height = 110
+    layout = "anchor"
+    first = button(@t("First", "首项")) { width = 90 height = 50 on_click = "a" }
+    second = button(@t("Next", "下项")) { width = 110 x = 70 height = 50 on_click = "b" }
+    text("HUD") { y = 90 height = 45 }
+  }
+  button("Top") { region = "scene" height = 50 width = 80 on_click = "a" }
+}

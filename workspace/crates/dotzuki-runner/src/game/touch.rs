@@ -94,6 +94,7 @@ impl RunnerGame {
         // Consecutive pages may have identical text. A confirmed action
         // still retires the old target, even when its label is unchanged.
         if consumed || state.revision == 0 || next != state.current {
+            self.host.cancel_contacts();
             state.revision = state.revision.wrapping_add(1).max(1);
             state.current = next;
             state.json = serde_json::json!({
@@ -110,7 +111,10 @@ impl RunnerGame {
         let Some(state) = self.panel.as_ref() else {
             return false;
         };
-        if revision != state.revision
+        if self.host.modal()
+            || self.host.device.editing()
+            || !self.host.device.active()
+            || revision != state.revision
             || self.pending_tap.is_some()
             || self.transition.is_some()
             || self.flash != 0
@@ -149,6 +153,9 @@ impl RunnerGame {
     /// the touch layout this preserves [`Self::click_to_move`]'s map-only behavior.
     /// A UI action takes effect on the next update and can be cancelled until then.
     pub fn tap(&mut self, x: f32, y: f32) -> bool {
+        if self.host.modal() || self.host.device.editing() || !self.host.device.active() {
+            return false;
+        }
         if !self.touch_ui {
             return self.click_to_move(x, y);
         }
@@ -185,6 +192,7 @@ impl RunnerGame {
 
     /// Discard a pending tap and stop navigation when the host loses input.
     pub fn cancel_pointer_input(&mut self) {
+        self.host.cancel_contacts();
         self.pending_tap = None;
         self.cancel_navigation();
     }

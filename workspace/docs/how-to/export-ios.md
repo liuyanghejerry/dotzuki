@@ -46,6 +46,8 @@ The command writes `<project>/dist/ios/` containing:
 - `Sources/DotzukiApp.swift` — SwiftUI app, `MTKView` renderer,
   `AVAudioEngine` PCM streaming, and `UserDefaults` save persistence.
 - `Sources/PlayerLayout.swift` — touch controls, dialogue, and menu actions.
+- `Sources/WindowHost.swift` — [responsive screens](../reference/dsl/gui.md#responsive-screens),
+  pointer capture, external controllers, text input, and optional window services.
 - `Sources/PlayerRegions.swift` — placement of the game and controls around
   safe-area insets, camera cutouts, and active
   [creases](../reference/glossary.md#foldable-displays).

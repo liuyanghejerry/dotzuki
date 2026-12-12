@@ -1,13 +1,13 @@
 # 变更日志
 
 > 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
+>（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0 及后续开发版
+> - **Last verified**: v0.13.0
 
 引擎版本历史。版本号跟随 workspace 版本（`workspace/Cargo.toml`，所有
 `dotzuki-*` crate 共享）；每个 release 都附带一份 `migration/` 目录下的迁移指
@@ -20,6 +20,11 @@
 - 文档正文不提及 "since vX.Y"——本页是版本历史的唯一所在（doc-standard §10）。
 
 ## 尚未发布
+
+- [响应式界面](../reference/dsl/gui.zh-CN.md#响应式界面)为 Web、Android、鸿蒙和 iOS 播放器
+  增加窗口层和手势绑定。编辑器的试玩活动增加了[设备预览](../how-to/publishing.zh-CN.md#预览窗口布局)。
+  请重新构建原生库，以提供 ABI v1 扩展 `dotzuki_mobile_host_event` 和 `dotzuki_mobile_copy_host`。
+  预编译场景索引使用版本 2。包内保留源码，采用其他索引版本的播放器可重新编译项目。
 
 - [手机触控](../how-to/publishing.zh-CN.md#测试手机触控)支持直接点按相邻的 NPC、对话框、
   剧情选项、暂停菜单、商店和战斗指令。Web 和原生播放器把指令放在游戏画面外，

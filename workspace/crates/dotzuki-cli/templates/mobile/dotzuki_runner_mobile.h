@@ -39,6 +39,15 @@ bool dotzuki_mobile_tick(DotzukiMobileRunner *runner, uint8_t input_bits);
  * False means ignored. Cancel pending input on focus loss or layout changes. */
 bool dotzuki_mobile_pointer_click(DotzukiMobileRunner *runner, float x, float y);
 void dotzuki_mobile_cancel_pointer_input(DotzukiMobileRunner *runner);
+/* Optional window services, serialized with tick. Input is a UTF-8 device
+ * event (at most 64 KiB). Read channel 0 for the next platform request,
+ * 1 for the UI display list after a revision, 2 for transparent RGBA,
+ * or 3 for the next observed gesture. Null/short outputs return the required
+ * size without consuming a request or gesture. */
+bool dotzuki_mobile_host_event(const DotzukiMobileRunner *runner,
+    const uint8_t *input, size_t len);
+size_t dotzuki_mobile_copy_host(const DotzukiMobileRunner *runner,
+    uint32_t channel, uint32_t after, uint8_t *output, size_t capacity);
 /* Optional runner panel extension. First query opts in to host-rendered UI.
  * Pass 0 initially, then the displayed revision. Returns 0 if unchanged,
  * otherwise the JSON byte count. Null/short buffers do not consume updates.

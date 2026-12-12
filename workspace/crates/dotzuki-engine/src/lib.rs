@@ -68,7 +68,9 @@ use alloc_prelude::*;
 
 pub mod battle;
 pub mod camera;
+pub mod device;
 pub mod hash;
+pub mod interaction;
 pub mod items;
 pub mod link;
 pub mod map;
@@ -86,6 +88,7 @@ pub mod tile_meta;
 pub mod tilemap;
 pub mod tileset;
 pub mod trigger_manager;
+pub mod viewport;
 
 use core::fmt::Debug;
 use core::hash::Hash;
