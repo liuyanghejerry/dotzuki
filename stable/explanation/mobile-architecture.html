@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-25fe0980.js";
+            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>Why dotzuki uses one Rust runtime contract and a native shell for each mobile
@@ -236,7 +236,10 @@ The contract contains these groups:</p>
 </table>
 </div>
 <p>Pointer input uses <code>dotzuki_mobile_pointer_click</code> to accept framebuffer pixel coordinates.
-<code>dotzuki_mobile_cancel_pointer_input</code> cancels <a href="../reference/glossary.html#maps">navigation</a>.
+The zero-Rust runner uses the same <a href="../how-to/publishing.html#test-the-phone-controls">phone layout</a>
+to draw menu rows and to resolve taps. It applies the selected action on the next tick.
+<code>dotzuki_mobile_cancel_pointer_input</code> discards pending taps and cancels
+<a href="../reference/glossary.html#maps">navigation</a>.
 The shell serializes pointer calls with ticks. Shells filter letterboxing, virtual controls,
 drags, and multiple fingers. A pointer-enabled shell requires a Rust library that exports
 both symbols.

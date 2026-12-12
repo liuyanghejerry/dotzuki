@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-25fe0980.js";
+            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -207,6 +207,27 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 </code></pre>
 <p>Both commands run without a window or audio device. The second writes the last frame to a PNG.
 Add <code>--save</code> to exercise save writing when the game reaches a stable point.</p>
+<h2 id="test-the-phone-controls"><a class="header" href="#test-the-phone-controls">Test the phone controls</a></h2>
+<p>Android, HarmonyOS, WeChat Mini Game, Xiaohongshu Mini Tool, and Web exports on phones
+share a touch layout.
+Re-export with a matching runtime. Existing projects keep their scenes and saves.</p>
+<ol>
+<li>Tap a <a href="maps.html#click-to-move">map tile</a> to walk. Stand beside an NPC and tap the NPC’s
+tile to face them and start a conversation.</li>
+<li>Tap the bottom dialogue box to advance one page. When choices appear, tap a row to
+confirm it. Tapping the question or the map behind the choices leaves them open.</li>
+<li>Open <strong>Start</strong> (<strong>Menu</strong> on the Web player). Tap <strong>Party</strong> and <strong>Equipment</strong> to inspect
+a member’s gear. Tap <strong>Back</strong> twice to return to the main menu. Open <strong>Bag</strong> and use
+<strong>Prev</strong> and <strong>Next</strong> to page through long lists without activating a row.</li>
+<li>Tap a shop item to buy or sell one. Tap the result message to return to the list.
+In battle, tap a command or skill, then tap each narration box to continue.</li>
+<li>Tap <strong>Save</strong>. When the player manages persistence, the menu explains where saves are
+handled. Runners using local files offer a slot picker and a <strong>Switch to Load</strong> button.</li>
+</ol>
+<p>Compare the <a href="../assets/mobile-touch/web-choices.png">story choices</a> and
+<a href="../assets/mobile-touch/web-battle.png">battle commands</a> in the tutorial game’s Web export.
+Check long labels in each language. A single option shows up to eight wrapped lines.
+An ellipsis marks any text beyond that limit.</p>
 <h2 id="export-for-the-web"><a class="header" href="#export-for-the-web">Export for the web</a></h2>
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web
@@ -215,7 +236,11 @@ python3 -m http.server --directory dist/web
 to share the game. The directory contains <code>index.html</code>, the WebAssembly runner in <code>wasm/</code>,
 and <code>game.dzpk</code>. The page handles keyboard input, WebAudio, and saves in <code>localStorage</code>.
 In the desktop editor, <strong>Play &gt; Export Web</strong> runs the same export with its bundled runner.
-With a standalone CLI, pass the matching WebAssembly package using <code>--runner-pkg</code>.</p>
+With a standalone CLI, pass the matching WebAssembly package using <code>--runner-pkg</code>.
+The player uses the touch layout when the browser reports a coarse primary pointer.
+The desktop layout keeps keyboard controls and click-to-move input.
+For Web exports, <code>--lang zh</code> translates the player page, including the touch hints and
+<strong>Menu</strong> button. In-game labels such as <strong>Back</strong> follow the game’s language.</p>
 <p>Every export target validates the project. Fix any diagnostics before shipping. The
 <code>--force</code> option can write a pack with DSL errors, which the player reports at startup.
 The pack includes the manifest and source files. For a valid project with DSL files, it also
@@ -251,6 +276,10 @@ the pack size. See the <a href="../reference/cli.html">CLI reference</a> for the
 </thead>
 <tbody>
 <tr><td><code>map_id()</code></td><td>Read the current map ID. A dialogue-only project returns <code>undefined</code>.</td></tr>
+<tr><td><code>set_touch_ui(true)</code></td><td>Enable the phone layout before the first frame. Pass <code>false</code> to restore the desktop layout.</td></tr>
+<tr><td><code>tap(x, y)</code></td><td>Send a single tap in framebuffer pixels. The next update processes an accepted UI action.</td></tr>
+<tr><td><code>can_open_menu()</code></td><td>Check whether the player can open the pause menu with Start.</td></tr>
+<tr><td><code>cancel_navigation()</code></td><td>Discard a pending tap and stop navigation on focus loss or resize.</td></tr>
 <tr><td><code>walk_to_tile(x, y)</code></td><td>Plan a walk to an absolute tile on the current map. A return value of <code>true</code> means the request was accepted for planning.</td></tr>
 <tr><td><code>npc_at_pixel(x, y)</code></td><td>Hit-test a pointer in framebuffer pixels. A hit returns an <code>Int32Array</code> with the NPC’s tile coordinates.</td></tr>
 <tr><td><code>interact_at(x, y)</code></td><td>Face and talk to an adjacent NPC. Returns <code>true</code> when the interaction starts.</td></tr>
@@ -282,7 +311,7 @@ dotzuki export --wechat-game .
 <ol>
 <li>Import <code>dist/wechat-game</code> in WeChat DevTools. Select the directory containing
 <code>project.config.json</code>. The default tourist AppID supports local development.</li>
-<li>Tap <strong>A</strong> to advance dialogue. Drag the left stick to walk and turn, or tap a map destination
+<li>Tap the dialogue box or <strong>A</strong> to advance. Drag the stick to walk or tap a destination
 with one finger. The right thumb can hold <strong>A</strong> or <strong>B</strong> while moving and slide into the
 center of the other button to switch. On clients with Web Audio, the first touch enables sound.
 Reach a stable point, switch away, then reopen the game to check the saved position and progress.</li>
@@ -312,8 +341,9 @@ dotzuki export --xiaohongshu .
 <li>Find the upload package at <code>dist/xiaohongshu/game.zip</code>. Its root contains <code>index.html</code>.</li>
 <li>To preview locally with Xiaohongshu’s <code>redapp</code> CLI, extract the ZIP into an empty directory.
 Run <code>redapp dev --dir &lt;extracted-directory&gt;</code> and open the local preview URL.</li>
-<li>Tap <strong>A</strong> to advance dialogue, then use the stick or tap a map tile to move. With Mini Tool
-Storage available, close and reopen the game at a stable point to resume the saved position.</li>
+<li>Tap the dialogue box or <strong>A</strong> to continue. Move with the stick or tap a map tile.
+With Mini Tool Storage available, close and reopen the game at a stable point to resume
+the saved position.</li>
 </ol>
 <p>In the official <code>redapp dev</code> simulator, the tutorial accepted touch input for dialogue and
 battle. Restarting the Mini Tool restored the saved tile and victory flag.

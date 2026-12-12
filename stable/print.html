@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-25fe0980.js";
+            window.path_to_searchindex_js = "searchindex-ce58c69e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-8f77cf8d.js"></script>
@@ -1279,7 +1279,7 @@ for the rule formats.</li>
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>Before you start, read <a href="#game-project-spec--zero-rust-dotzuki-engine-projects">the project manifest</a>,
@@ -1350,7 +1350,8 @@ never rolls, and turning in place is not a step. Absent (or <code>null</code>)
 battle outcomes live in <a href="#battles">battle rules</a>.</p>
 <h2 id="click-to-move"><a class="header" href="#click-to-move">Click to move</a></h2>
 <p><a href="#maps-2">Click to move</a> lets players select a walkable map tile
-in the editor’s <strong>Play</strong> activity, desktop player, Web export, or Android/HarmonyOS export.
+in the editor’s <strong>Play</strong> activity, desktop player, Web, Android, HarmonyOS, WeChat Mini Game,
+or Xiaohongshu Mini Tool.
 The player follows a four-direction route. You can use the existing map format.
 A yellow outline marks the destination. An unreachable destination, or a search that exceeds
 16,384 states, flashes red. Walls and NPCs block routes. Every completed step
@@ -1359,11 +1360,14 @@ still processes stairs, warps, and random encounters.</p>
 cancels <a href="#maps-2">navigation</a> and takes control. Dialogue, menus, battles,
 warps, focus loss, map reload, and save import cancel the route; returning to play does not
 resume it.
-The game ignores clicks during menus or dialogue. Drags, multiple fingers, and virtual controls
+Menus and dialogue never queue map destinations. Drags, multiple fingers, and virtual controls
 do not create goals.</p>
-<p>Routes stay within the current map. Clicking an NPC does not start a conversation; A retains
-its interaction behavior. Ordinary destinations use the player’s collision layer; stair targets
-use the layer after entering that stair. Overlapping floors have no separate layer picker.
+<p>With the <a href="#test-the-phone-controls">phone controls</a>, stop beside an NPC and tap
+their tile to turn and talk. Tapping a distant NPC does not walk you up to them. On desktop,
+face an adjacent NPC and press <strong>A</strong>.</p>
+<p>Routes stay within the current map. Ordinary destinations use the player’s collision layer.
+For a stair tile, the destination uses the layer reached after the step.
+Overlapping floors have no separate layer picker.
 A destination warp may change maps, but a route cannot pass through an intermediate warp.</p>
 <p>Custom Rust games must wire navigation and pointer callbacks into their own game loop.
 Updating dependencies alone does not enable this behavior. For iOS host integration, see
@@ -3090,7 +3094,7 @@ ASCII chars per line for the best display.</li>
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -3111,6 +3115,27 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 </code></pre>
 <p>Both commands run without a window or audio device. The second writes the last frame to a PNG.
 Add <code>--save</code> to exercise save writing when the game reaches a stable point.</p>
+<h2 id="test-the-phone-controls"><a class="header" href="#test-the-phone-controls">Test the phone controls</a></h2>
+<p>Android, HarmonyOS, WeChat Mini Game, Xiaohongshu Mini Tool, and Web exports on phones
+share a touch layout.
+Re-export with a matching runtime. Existing projects keep their scenes and saves.</p>
+<ol>
+<li>Tap a <a href="#click-to-move">map tile</a> to walk. Stand beside an NPC and tap the NPC’s
+tile to face them and start a conversation.</li>
+<li>Tap the bottom dialogue box to advance one page. When choices appear, tap a row to
+confirm it. Tapping the question or the map behind the choices leaves them open.</li>
+<li>Open <strong>Start</strong> (<strong>Menu</strong> on the Web player). Tap <strong>Party</strong> and <strong>Equipment</strong> to inspect
+a member’s gear. Tap <strong>Back</strong> twice to return to the main menu. Open <strong>Bag</strong> and use
+<strong>Prev</strong> and <strong>Next</strong> to page through long lists without activating a row.</li>
+<li>Tap a shop item to buy or sell one. Tap the result message to return to the list.
+In battle, tap a command or skill, then tap each narration box to continue.</li>
+<li>Tap <strong>Save</strong>. When the player manages persistence, the menu explains where saves are
+handled. Runners using local files offer a slot picker and a <strong>Switch to Load</strong> button.</li>
+</ol>
+<p>Compare the <a href="assets/mobile-touch/web-choices.png">story choices</a> and
+<a href="assets/mobile-touch/web-battle.png">battle commands</a> in the tutorial game’s Web export.
+Check long labels in each language. A single option shows up to eight wrapped lines.
+An ellipsis marks any text beyond that limit.</p>
 <h2 id="export-for-the-web"><a class="header" href="#export-for-the-web">Export for the web</a></h2>
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web
@@ -3119,7 +3144,11 @@ python3 -m http.server --directory dist/web
 to share the game. The directory contains <code>index.html</code>, the WebAssembly runner in <code>wasm/</code>,
 and <code>game.dzpk</code>. The page handles keyboard input, WebAudio, and saves in <code>localStorage</code>.
 In the desktop editor, <strong>Play &gt; Export Web</strong> runs the same export with its bundled runner.
-With a standalone CLI, pass the matching WebAssembly package using <code>--runner-pkg</code>.</p>
+With a standalone CLI, pass the matching WebAssembly package using <code>--runner-pkg</code>.
+The player uses the touch layout when the browser reports a coarse primary pointer.
+The desktop layout keeps keyboard controls and click-to-move input.
+For Web exports, <code>--lang zh</code> translates the player page, including the touch hints and
+<strong>Menu</strong> button. In-game labels such as <strong>Back</strong> follow the game’s language.</p>
 <p>Every export target validates the project. Fix any diagnostics before shipping. The
 <code>--force</code> option can write a pack with DSL errors, which the player reports at startup.
 The pack includes the manifest and source files. For a valid project with DSL files, it also
@@ -3155,6 +3184,10 @@ the pack size. See the <a href="#dotzuki-cli-reference">CLI reference</a> for th
 </thead>
 <tbody>
 <tr><td><code>map_id()</code></td><td>Read the current map ID. A dialogue-only project returns <code>undefined</code>.</td></tr>
+<tr><td><code>set_touch_ui(true)</code></td><td>Enable the phone layout before the first frame. Pass <code>false</code> to restore the desktop layout.</td></tr>
+<tr><td><code>tap(x, y)</code></td><td>Send a single tap in framebuffer pixels. The next update processes an accepted UI action.</td></tr>
+<tr><td><code>can_open_menu()</code></td><td>Check whether the player can open the pause menu with Start.</td></tr>
+<tr><td><code>cancel_navigation()</code></td><td>Discard a pending tap and stop navigation on focus loss or resize.</td></tr>
 <tr><td><code>walk_to_tile(x, y)</code></td><td>Plan a walk to an absolute tile on the current map. A return value of <code>true</code> means the request was accepted for planning.</td></tr>
 <tr><td><code>npc_at_pixel(x, y)</code></td><td>Hit-test a pointer in framebuffer pixels. A hit returns an <code>Int32Array</code> with the NPC’s tile coordinates.</td></tr>
 <tr><td><code>interact_at(x, y)</code></td><td>Face and talk to an adjacent NPC. Returns <code>true</code> when the interaction starts.</td></tr>
@@ -3186,7 +3219,7 @@ dotzuki export --wechat-game .
 <ol>
 <li>Import <code>dist/wechat-game</code> in WeChat DevTools. Select the directory containing
 <code>project.config.json</code>. The default tourist AppID supports local development.</li>
-<li>Tap <strong>A</strong> to advance dialogue. Drag the left stick to walk and turn, or tap a map destination
+<li>Tap the dialogue box or <strong>A</strong> to advance. Drag the stick to walk or tap a destination
 with one finger. The right thumb can hold <strong>A</strong> or <strong>B</strong> while moving and slide into the
 center of the other button to switch. On clients with Web Audio, the first touch enables sound.
 Reach a stable point, switch away, then reopen the game to check the saved position and progress.</li>
@@ -3216,8 +3249,9 @@ dotzuki export --xiaohongshu .
 <li>Find the upload package at <code>dist/xiaohongshu/game.zip</code>. Its root contains <code>index.html</code>.</li>
 <li>To preview locally with Xiaohongshu’s <code>redapp</code> CLI, extract the ZIP into an empty directory.
 Run <code>redapp dev --dir &lt;extracted-directory&gt;</code> and open the local preview URL.</li>
-<li>Tap <strong>A</strong> to advance dialogue, then use the stick or tap a map tile to move. With Mini Tool
-Storage available, close and reopen the game at a stable point to resume the saved position.</li>
+<li>Tap the dialogue box or <strong>A</strong> to continue. Move with the stick or tap a map tile.
+With Mini Tool Storage available, close and reopen the game at a stable point to resume
+the saved position.</li>
 </ol>
 <p>In the official <code>redapp dev</code> simulator, the tutorial accepted touch input for dialogue and
 battle. Restarting the Mini Tool restored the saved tile and victory flag.
@@ -8960,7 +8994,7 @@ the engine crates contain no concrete game data and no platform calls
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>Why dotzuki uses one Rust runtime contract and a native shell for each mobile
@@ -9010,7 +9044,10 @@ The contract contains these groups:</p>
 </table>
 </div>
 <p>Pointer input uses <code>dotzuki_mobile_pointer_click</code> to accept framebuffer pixel coordinates.
-<code>dotzuki_mobile_cancel_pointer_input</code> cancels <a href="#maps-2">navigation</a>.
+The zero-Rust runner uses the same <a href="#test-the-phone-controls">phone layout</a>
+to draw menu rows and to resolve taps. It applies the selected action on the next tick.
+<code>dotzuki_mobile_cancel_pointer_input</code> discards pending taps and cancels
+<a href="#maps-2">navigation</a>.
 The shell serializes pointer calls with ticks. Shells filter letterboxing, virtual controls,
 drags, and multiple fingers. A pointer-enabled shell requires a Rust library that exports
 both symbols.
@@ -9852,7 +9889,7 @@ while <code>dotzuki new</code> emits the minimal skeleton.</li>
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -9864,6 +9901,12 @@ with a migration guide under <code>migration/</code> (created per release).</p>
 guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
+</ul>
+<h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
+<ul>
+<li><a href="#test-the-phone-controls">Phone controls</a> let players tap nearby
+NPCs, dialogue, story choices, pause menus, shops, and battle commands. Centered lists
+support paging and touch targets at least 32 framebuffer pixels tall.</li>
 </ul>
 <h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
 <p>Custom builds of <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code> that disable default features
@@ -15522,7 +15565,7 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="地图"><a class="header" href="#地图">地图</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/maps.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+<p>本文是 <code>how-to/maps.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>如何定义地图：Tiled JSON、tileset、<code>objects.json</code> 伴生文件、海拔与 encounters。</p>
@@ -15531,7 +15574,7 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
 </ul>
 </blockquote>
 <p>开始前，请先阅读<a href="#game-project-spec--zero-rust-dotzuki-engine-projects">项目清单</a>——它定义了地图目录以及
@@ -15586,14 +15629,16 @@ encounter 记录（包括 trainer 队伍/队列），再解析单个敌人记录
 sceneless 战斗的结算见<a href="#battles">战斗规则</a>。</p>
 <h2 id="点击移动"><a class="header" href="#点击移动">点击移动</a></h2>
 <p><a href="#maps-2">点击移动</a>允许玩家在编辑器 <strong>Play</strong>、桌面播放器、
-Web 导出或 Android/HarmonyOS 导出中选择可通行的地图格子。
+Web、Android、鸿蒙、微信小游戏和小红书小工具导出中选择可通行的地图格子。
 玩家会沿四方向路径走到该格，地图沿用现有格式。
 黄色方框标记目标；目标不可达或搜索达到 16,384 个状态上限时，目标格短暂显示红框。
 墙壁与 NPC 会阻挡路径；每步仍会触发楼梯、传送和随机遇敌。</p>
 <p>再次点击会替换目标，当前已开始的一步先走完。方向键接管并取消<a href="#maps-2">导航</a>。
 对话、菜单、战斗、传送、失焦、地图重载或读档会取消路径；恢复游戏后不会自动继续。
-菜单与对话中的点击不会排队等待执行。拖动、多指操作及虚拟按键不会生成移动目标。</p>
-<p><a href="#maps-2">寻路</a>仅覆盖当前地图。点击 NPC 不会自动对话；按 A 仍使用原有交互。
+菜单和对话中的点击不会设置地图移动目标。拖动、多指操作及虚拟按键不会生成移动目标。</p>
+<p>使用<a href="#测试手机触控">手机触控</a>时，停在 NPC 旁边，点其所在格即可转身交谈。
+点远处的 NPC 不会自动走到对方身边。桌面玩家可面向相邻的 NPC 按 <strong>A</strong> 交谈。</p>
+<p><a href="#maps-2">寻路</a>仅覆盖当前地图。
 普通目标按玩家所在碰撞层解释；楼梯目标使用进入该楼梯后的层。
 同一屏幕位置的重叠楼层没有额外的选层界面。走上目标传送点可以切图，
 但路径不会穿过中途传送点继续前进。</p>
@@ -17096,7 +17141,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -17104,7 +17149,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -17123,6 +17168,24 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 </code></pre>
 <p>这两条命令都以无头模式运行，无需打开窗口或音频设备。第二条将最后一帧写入 PNG。
 加上 <code>--save</code> 可以测试游戏到达可存档状态时的写入行为。</p>
+<h2 id="测试手机触控"><a class="header" href="#测试手机触控">测试手机触控</a></h2>
+<p>Android、鸿蒙、微信小游戏、小红书小工具和手机浏览器的 Web 导出共用触控布局。
+使用配套运行时重新导出即可，原有场景和存档可以继续使用。</p>
+<ol>
+<li>点<a href="#点击移动">地图格子</a>行走。站到 NPC 的上下左右相邻格，
+点 NPC 所在格即可转身交谈。</li>
+<li>点底部对话框翻一页。出现选项后，直接点对应行确认。点问题文本或背后的地图会保留选项。</li>
+<li>点 <strong>Start</strong>（Web 播放器中点<strong>菜单</strong>），进入<strong>队伍</strong>，点<strong>装备</strong>查看队员的装备。
+点两次<strong>返回</strong>回到主菜单。打开<strong>背包</strong>，长列表可用<strong>上一页</strong>和<strong>下一页</strong>翻页，
+翻页不会执行选项。</li>
+<li>点商店物品买卖一件，再点结果提示回到列表。战斗中可直接点指令或技能，
+再逐次点战斗文字框继续。</li>
+<li>点<strong>存档</strong>。由播放器管理存档时，菜单会显示相关说明。
+使用本地存档文件的运行器会列出存档槽，并提供<strong>切换到读档</strong>按钮。</li>
+</ol>
+<p>可对照教程游戏 Web 导出的<a href="assets/mobile-touch/web-choices.png">剧情选项</a>和
+<a href="assets/mobile-touch/web-battle.png">战斗指令</a>检查布局。
+请检查各语言的长文本。每个选项换行后最多显示八行，超出部分用省略号标记。</p>
 <h2 id="导出网页版"><a class="header" href="#导出网页版">导出网页版</a></h2>
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web
@@ -17131,7 +17194,10 @@ python3 -m http.server --directory dist/web
 该目录包含 <code>index.html</code>、<code>wasm/</code> 下的 WebAssembly 运行器和 <code>game.dzpk</code>。
 页面处理键盘输入和 WebAudio，并将存档写入 <code>localStorage</code>。在桌面编辑器中，
 <strong>试玩 &gt; 导出 Web</strong> 会使用随附的运行器执行同一导出操作。
-如果单独安装了 CLI，请用 <code>--runner-pkg</code> 指定配套的 WebAssembly 包。</p>
+如果单独安装了 CLI，请用 <code>--runner-pkg</code> 指定配套的 WebAssembly 包。
+当浏览器报告主指针精度较低时，播放器启用触控布局。桌面布局保留键盘控制和点击移动。
+Web 导出的 <code>--lang zh</code> 设置播放器页面的语言，包括触控提示和<strong>菜单</strong>按钮。
+<strong>返回</strong>等游戏内文字跟随游戏语言。</p>
 <p>各导出目标都会校验项目。分发前请先修复诊断报告中的问题。用 <code>--force</code> 可以导出含有
 DSL 错误的包，播放器会在启动时报告这些错误。包中保留项目清单和源文件。通过校验且含有
 DSL 文件的项目还会打入<a href="#compiled-scene-assets">预编译场景数据</a>。
@@ -17165,6 +17231,10 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 </thead>
 <tbody>
 <tr><td><code>map_id()</code></td><td>读取当前地图 ID。纯对白项目返回 <code>undefined</code>。</td></tr>
+<tr><td><code>set_touch_ui(true)</code></td><td>在第一帧前启用手机布局。传入 <code>false</code> 可恢复桌面布局。</td></tr>
+<tr><td><code>tap(x, y)</code></td><td>以帧缓冲像素坐标传入一次轻触。运行器在下一帧处理已接受的界面操作。</td></tr>
+<tr><td><code>can_open_menu()</code></td><td>检查玩家能否用 Start 打开暂停菜单。</td></tr>
+<tr><td><code>cancel_navigation()</code></td><td>在失焦或窗口尺寸变化时丢弃待处理的轻触并停止导航。</td></tr>
 <tr><td><code>walk_to_tile(x, y)</code></td><td>寻路到当前地图中的绝对图块坐标。返回 <code>true</code> 表示已接受寻路请求。</td></tr>
 <tr><td><code>npc_at_pixel(x, y)</code></td><td>以帧缓冲像素坐标检测指针下的 NPC。命中时返回含图块坐标的 <code>Int32Array</code>。</td></tr>
 <tr><td><code>interact_at(x, y)</code></td><td>面向并交谈指定相邻图块上的 NPC。开始交互时返回 <code>true</code>。</td></tr>
@@ -17193,7 +17263,7 @@ dotzuki export --wechat-game .
 <ol>
 <li>在微信开发者工具中导入 <code>dist/wechat-game</code>，选择含有 <code>project.config.json</code> 的那一层目录。
 默认的游客 AppID 可用于本地开发。</li>
-<li>点 <strong>A</strong> 推进对白，拖动左侧摇杆行走和转向，也可以单指点地图上的目的地。
+<li>点对话框或 <strong>A</strong> 推进对白，拖动摇杆行走，也可以单指点地图上的目的地。
 移动时可用右手拇指按住 <strong>A</strong> 或 <strong>B</strong>，滑进另一键的中心即可换键。
 支持 Web Audio 的客户端会在首次触摸后播放声音。
 在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。</li>
@@ -17218,7 +17288,7 @@ dotzuki export --xiaohongshu .
 <li>在 <code>dist/xiaohongshu/game.zip</code> 找到可上传的 ZIP，入口 <code>index.html</code> 位于包的根目录。</li>
 <li>使用小红书的 <code>redapp</code> CLI 在本地预览时，将 ZIP 解压到空目录，
 运行 <code>redapp dev --dir &lt;解压目录&gt;</code>，打开命令输出的本地地址。</li>
-<li>点 <strong>A</strong> 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
+<li>点对话框或 <strong>A</strong> 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
 请在可存档的位置关闭游戏，重新打开即可从该位置继续。</li>
 </ol>
 <p>教程游戏已在小红书官方 <code>redapp dev</code> 模拟器中通过触控完成对话和战斗。
@@ -21958,8 +22028,8 @@ provider；JS provider 只编译地图场景。</li>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="移动端架构"><a class="header" href="#移动端架构">移动端架构</a></h1>
 <blockquote>
-<p>本文是 <code>mobile-architecture.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+<p>本文是 <code>mobile-architecture.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -21967,7 +22037,7 @@ provider；JS provider 只编译地图场景。</li>
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
 </ul>
 </blockquote>
 <p>本文解释 dotzuki 为何采用一套 Rust 运行时契约，并为每个移动平台提供原生
@@ -22013,7 +22083,9 @@ Rust 内部，平台能力则从独立的 Kotlin overlay 和回调进入。共�
 </table>
 </div>
 <p>指针输入通过 <code>dotzuki_mobile_pointer_click</code> 接收 framebuffer 像素坐标。
-<code>dotzuki_mobile_cancel_pointer_input</code> 取消<a href="#maps-2">导航</a>。
+零 Rust 运行器通过同一套<a href="#测试手机触控">手机布局</a>绘制菜单和判断触点，
+在下一次 tick 执行选中的操作。
+<code>dotzuki_mobile_cancel_pointer_input</code> 丢弃待处理的轻触并取消<a href="#maps-2">导航</a>。
 外壳将指针调用与 tick 串行执行，并过滤黑边、虚拟按键、拖动与多指手势。
 使用指针的外壳要求 Rust 库导出这两个符号。
 <a href="#engine"><code>MobileGame</code></a> 实现默认忽略指针，<code>tick</code> 的 bitmask 处理按键。
@@ -23054,7 +23126,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
 <p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -23062,7 +23134,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -23073,6 +23145,11 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li>每个版本先列出 <strong>breaking changes</strong>（附其迁移指南的链接），然后是值得注意
 的新增与修复。</li>
 <li>文档正文不提及 “since vX.Y”——本页是版本历史的唯一所在（doc-standard §10）。</li>
+</ul>
+<h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
+<ul>
+<li><a href="#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
+剧情选项、暂停菜单、商店和战斗指令。列表居中显示并支持翻页，每行触控区域至少高 32 个帧缓冲像素。</li>
 </ul>
 <h2 id="v0130-1"><a class="header" href="#v0130-1">v0.13.0</a></h2>
 <p>禁用默认特性的 <code>dotzuki-runner</code> 和 <code>dotzuki-runner-web</code> 自定义构建，

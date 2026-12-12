@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-25fe0980.js";
+            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="移动端架构"><a class="header" href="#移动端架构">移动端架构</a></h1>
 <blockquote>
-<p>本文是 <code>mobile-architecture.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+<p>本文是 <code>mobile-architecture.md</code> 的中文翻译，同步至引擎版本 v0.13.0
+（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -191,7 +191,7 @@
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
 </ul>
 </blockquote>
 <p>本文解释 dotzuki 为何采用一套 Rust 运行时契约，并为每个移动平台提供原生
@@ -237,7 +237,9 @@ Rust 内部，平台能力则从独立的 Kotlin overlay 和回调进入。共�
 </table>
 </div>
 <p>指针输入通过 <code>dotzuki_mobile_pointer_click</code> 接收 framebuffer 像素坐标。
-<code>dotzuki_mobile_cancel_pointer_input</code> 取消<a href="../reference/glossary.html#maps">导航</a>。
+零 Rust 运行器通过同一套<a href="../how-to/publishing.zh-CN.html#测试手机触控">手机布局</a>绘制菜单和判断触点，
+在下一次 tick 执行选中的操作。
+<code>dotzuki_mobile_cancel_pointer_input</code> 丢弃待处理的轻触并取消<a href="../reference/glossary.html#maps">导航</a>。
 外壳将指针调用与 tick 串行执行，并过滤黑边、虚拟按键、拖动与多指手势。
 使用指针的外壳要求 Rust 库导出这两个符号。
 <a href="../reference/glossary.html#engine"><code>MobileGame</code></a> 实现默认忽略指针，<code>tick</code> 的 bitmask 处理按键。

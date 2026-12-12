@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-25fe0980.js";
+            window.path_to_searchindex_js = "../searchindex-ce58c69e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
 <p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -191,7 +191,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -210,6 +210,24 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 </code></pre>
 <p>这两条命令都以无头模式运行，无需打开窗口或音频设备。第二条将最后一帧写入 PNG。
 加上 <code>--save</code> 可以测试游戏到达可存档状态时的写入行为。</p>
+<h2 id="测试手机触控"><a class="header" href="#测试手机触控">测试手机触控</a></h2>
+<p>Android、鸿蒙、微信小游戏、小红书小工具和手机浏览器的 Web 导出共用触控布局。
+使用配套运行时重新导出即可，原有场景和存档可以继续使用。</p>
+<ol>
+<li>点<a href="maps.zh-CN.html#点击移动">地图格子</a>行走。站到 NPC 的上下左右相邻格，
+点 NPC 所在格即可转身交谈。</li>
+<li>点底部对话框翻一页。出现选项后，直接点对应行确认。点问题文本或背后的地图会保留选项。</li>
+<li>点 <strong>Start</strong>（Web 播放器中点<strong>菜单</strong>），进入<strong>队伍</strong>，点<strong>装备</strong>查看队员的装备。
+点两次<strong>返回</strong>回到主菜单。打开<strong>背包</strong>，长列表可用<strong>上一页</strong>和<strong>下一页</strong>翻页，
+翻页不会执行选项。</li>
+<li>点商店物品买卖一件，再点结果提示回到列表。战斗中可直接点指令或技能，
+再逐次点战斗文字框继续。</li>
+<li>点<strong>存档</strong>。由播放器管理存档时，菜单会显示相关说明。
+使用本地存档文件的运行器会列出存档槽，并提供<strong>切换到读档</strong>按钮。</li>
+</ol>
+<p>可对照教程游戏 Web 导出的<a href="../assets/mobile-touch/web-choices.png">剧情选项</a>和
+<a href="../assets/mobile-touch/web-battle.png">战斗指令</a>检查布局。
+请检查各语言的长文本。每个选项换行后最多显示八行，超出部分用省略号标记。</p>
 <h2 id="导出网页版"><a class="header" href="#导出网页版">导出网页版</a></h2>
 <pre><code class="language-bash">dotzuki export --web . --out dist/web
 python3 -m http.server --directory dist/web
@@ -218,7 +236,10 @@ python3 -m http.server --directory dist/web
 该目录包含 <code>index.html</code>、<code>wasm/</code> 下的 WebAssembly 运行器和 <code>game.dzpk</code>。
 页面处理键盘输入和 WebAudio，并将存档写入 <code>localStorage</code>。在桌面编辑器中，
 <strong>试玩 &gt; 导出 Web</strong> 会使用随附的运行器执行同一导出操作。
-如果单独安装了 CLI，请用 <code>--runner-pkg</code> 指定配套的 WebAssembly 包。</p>
+如果单独安装了 CLI，请用 <code>--runner-pkg</code> 指定配套的 WebAssembly 包。
+当浏览器报告主指针精度较低时，播放器启用触控布局。桌面布局保留键盘控制和点击移动。
+Web 导出的 <code>--lang zh</code> 设置播放器页面的语言，包括触控提示和<strong>菜单</strong>按钮。
+<strong>返回</strong>等游戏内文字跟随游戏语言。</p>
 <p>各导出目标都会校验项目。分发前请先修复诊断报告中的问题。用 <code>--force</code> 可以导出含有
 DSL 错误的包，播放器会在启动时报告这些错误。包中保留项目清单和源文件。通过校验且含有
 DSL 文件的项目还会打入<a href="../reference/glossary.html#compiled-scene-assets">预编译场景数据</a>。
@@ -252,6 +273,10 @@ CLI 收集的输入文件每个最多 16 MiB，合计最多 64 MiB。它会跳�
 </thead>
 <tbody>
 <tr><td><code>map_id()</code></td><td>读取当前地图 ID。纯对白项目返回 <code>undefined</code>。</td></tr>
+<tr><td><code>set_touch_ui(true)</code></td><td>在第一帧前启用手机布局。传入 <code>false</code> 可恢复桌面布局。</td></tr>
+<tr><td><code>tap(x, y)</code></td><td>以帧缓冲像素坐标传入一次轻触。运行器在下一帧处理已接受的界面操作。</td></tr>
+<tr><td><code>can_open_menu()</code></td><td>检查玩家能否用 Start 打开暂停菜单。</td></tr>
+<tr><td><code>cancel_navigation()</code></td><td>在失焦或窗口尺寸变化时丢弃待处理的轻触并停止导航。</td></tr>
 <tr><td><code>walk_to_tile(x, y)</code></td><td>寻路到当前地图中的绝对图块坐标。返回 <code>true</code> 表示已接受寻路请求。</td></tr>
 <tr><td><code>npc_at_pixel(x, y)</code></td><td>以帧缓冲像素坐标检测指针下的 NPC。命中时返回含图块坐标的 <code>Int32Array</code>。</td></tr>
 <tr><td><code>interact_at(x, y)</code></td><td>面向并交谈指定相邻图块上的 NPC。开始交互时返回 <code>true</code>。</td></tr>
@@ -280,7 +305,7 @@ dotzuki export --wechat-game .
 <ol>
 <li>在微信开发者工具中导入 <code>dist/wechat-game</code>，选择含有 <code>project.config.json</code> 的那一层目录。
 默认的游客 AppID 可用于本地开发。</li>
-<li>点 <strong>A</strong> 推进对白，拖动左侧摇杆行走和转向，也可以单指点地图上的目的地。
+<li>点对话框或 <strong>A</strong> 推进对白，拖动摇杆行走，也可以单指点地图上的目的地。
 移动时可用右手拇指按住 <strong>A</strong> 或 <strong>B</strong>，滑进另一键的中心即可换键。
 支持 Web Audio 的客户端会在首次触摸后播放声音。
 在可存档的位置切到后台，再打开游戏，检查人物位置和剧情进度。</li>
@@ -305,7 +330,7 @@ dotzuki export --xiaohongshu .
 <li>在 <code>dist/xiaohongshu/game.zip</code> 找到可上传的 ZIP，入口 <code>index.html</code> 位于包的根目录。</li>
 <li>使用小红书的 <code>redapp</code> CLI 在本地预览时，将 ZIP 解压到空目录，
 运行 <code>redapp dev --dir &lt;解压目录&gt;</code>，打开命令输出的本地地址。</li>
-<li>点 <strong>A</strong> 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
+<li>点对话框或 <strong>A</strong> 推进对白，拖动摇杆或点地图移动。如果客户端支持小工具存储，
 请在可存档的位置关闭游戏，重新打开即可从该位置继续。</li>
 </ol>
 <p>教程游戏已在小红书官方 <code>redapp dev</code> 模拟器中通过触控完成对话和战斗。
