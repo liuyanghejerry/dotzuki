@@ -1,7 +1,7 @@
 # Scene DSL 参考（`.scene`）
 
 > 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit e95e2b3639a50cb5fbb228a0a13dd213b965b81c）。
+>（源文档 commit 1ad1417b67747cfe9fb311f99bd837a596712cb4）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.scene` 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -375,6 +375,8 @@ game_scene Welcome {
     }
 }
 ```
+
+[下载 `welcome.scene`](../../assets/mobile-touch/welcome.scene)。
 
 使用 `haptic:20` 请求触觉反馈（1–500 毫秒），使用 `orientation:portrait`、
 `orientation:landscape` 或 `orientation:auto` 请求窗口方向。
