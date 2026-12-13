@@ -3,7 +3,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0 and subsequent development builds
+> - **Last verified**: v0.13.0
 
 Distribute a zero-Rust project as an editable directory or export it with a player.
 Before you start, check the [project manifest](../reference/project-manifest.md) and
@@ -66,9 +66,8 @@ option, then show an ellipsis. A separate panel scrolls to show the full text.
 
 ### Preview window layouts
 
-Use an editor build that includes **Device preview** and its matching Web runner.
-The [changelog](../release-notes/changelog.md#unreleased) lists a development revision
-that supports this check.
+For this check, build the editor and Web runner from the
+[revision verified for **Device preview**](../release-notes/changelog.md#unreleased).
 
 1. Open **Play > Device preview** in the editor.
 2. Under **Simulated device**, select a phone, tablet, or foldable. Choose **Rotate**

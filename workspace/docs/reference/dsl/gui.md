@@ -7,7 +7,7 @@ compile to.
 > - **Audience**: game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0 and subsequent development builds
+> - **Last verified**: v0.13.0
 
 Proposals from the legacy GAME_UI_DSL document live in archive/game-ui-dsl.md; this page documents only the implemented surface.
 
