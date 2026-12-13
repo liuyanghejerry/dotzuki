@@ -3,7 +3,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0-31-g290c3d8
+> - **Last verified**: v0.13.0 and subsequent development builds
 
 Distribute a zero-Rust project as an editable directory or export it with a player.
 Before you start, check the [project manifest](../reference/project-manifest.md) and

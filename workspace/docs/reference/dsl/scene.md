@@ -7,7 +7,7 @@ and compiled by `dotzuki-engine-dsl`.
 > - **Audience**: DSL authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.13.0 and subsequent development builds
 
 This page describes the [Game DSL](../glossary.md) `.scene` file as the code
 implements it; where code and older documents disagree, the code wins.
