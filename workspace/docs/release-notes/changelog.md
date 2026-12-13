@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: Unreleased revision `290c3d89543e` (workspace version v0.13.0)
 
 Engine version history. Version numbers follow the workspace version
 (`workspace/Cargo.toml`, shared by every `dotzuki-*` crate); each release ships
@@ -20,7 +20,7 @@ with a migration guide under `migration/` (created per release).
 
 - [Responsive screens](../reference/dsl/gui.md#responsive-screens) add a window-space layer
   and gesture bindings to Web, Android, HarmonyOS, and iOS players. The editor adds
-  [device preview](../how-to/publishing.md#preview-window-layouts) to Play.
+  [**Device preview**](../how-to/publishing.md#preview-window-layouts) to **Play**.
   Rebuild native libraries for the ABI v1 extensions `dotzuki_mobile_host_event` and
   `dotzuki_mobile_copy_host`. The compiled scene index uses version 2. Packs keep their
   source files so a player with a different index version can compile the project.
