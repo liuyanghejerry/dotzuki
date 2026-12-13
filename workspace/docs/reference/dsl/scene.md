@@ -417,6 +417,8 @@ game_scene Welcome {
 }
 ```
 
+[Download `welcome.scene`](../../assets/mobile-touch/welcome.scene).
+
 Use `haptic:20` to request touch feedback (1–500 ms) or `orientation:portrait`,
 `orientation:landscape`, or `orientation:auto` to request a window orientation.
 The host can approximate feedback or decline the request. A game must remain playable
