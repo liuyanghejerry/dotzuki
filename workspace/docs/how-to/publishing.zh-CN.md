@@ -1,13 +1,13 @@
 # 发布与升级游戏
 
 > 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 9116914b104e9873b39609a50870d0d2a6910c5d）。
+>（源文档 commit 87a1104cdb2a3996e902db48823e1c727b0b8e43）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.13.0（[开发版](../release-notes/changelog.zh-CN.md#尚未发布)）
 
 零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
 开始前请核对[项目清单](../reference/project-manifest.zh-CN.md)，并在项目根目录运行下文示例。
@@ -62,10 +62,7 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 
 ### 预览窗口布局
 
-执行这项检查时，请使用[已验证支持 **设备预览** 的提交](../release-notes/changelog.zh-CN.md#尚未发布)
-构建编辑器和 Web 运行器。
-
-1. 在编辑器里打开 **试玩 > 设备预览**。
+1. 使用同一开发版本的编辑器和 Web 运行器。在编辑器里打开 **试玩 > 设备预览**。
 2. 在 **模拟设备** 中选择手机、平板或折叠屏。点击 **旋转**，再调整 **安全区附加边距**。
 3. 选择折叠屏后，点击 **悬停** 并调整 **折痕位置**。在[悬停态](../reference/glossary.md#foldable-displays)下，
    上屏只读，请确保上屏没有必需的控件。使用 **三折叠屏** 时，选择 **三分区** 来测试两条不可操作带。
