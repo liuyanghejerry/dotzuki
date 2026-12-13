@@ -1,8 +1,8 @@
 # 发布与升级游戏
 
-> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0 的开发版 `290c3d89543e`
+> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
 >（源文档 commit 058b981b570edbd615d1e220358bb5939a95c9c7）。
-> 内容以英文源为准。
+> 内容以英文源为准。发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
