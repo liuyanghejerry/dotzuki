@@ -20,7 +20,7 @@ with a migration guide under `migration/` (created per release).
 
 The v0.13.0 release predates the mobile features below. The verified development
 revision `290c3d89543e` includes them. Its `workspace/Cargo.toml` still declares
-v0.13.0, the engine version shown in the mobile guides.
+v0.13.0, the engine version shown in the [publishing guide](../how-to/publishing.md).
 
 - [Responsive screens](../reference/dsl/gui.md#responsive-screens) add a window-space layer
   and gesture bindings to Web, Android, HarmonyOS, and iOS players. The editor adds
