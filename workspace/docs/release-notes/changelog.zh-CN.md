@@ -1,13 +1,13 @@
 # 变更日志
 
 > 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.13.0 的开发版 `290c3d89543e`
->（源文档 commit 783a7206ffd01186d3b1acdf2daf9f825c8c005e）。
+>（源文档 commit 058b981b570edbd615d1e220358bb5939a95c9c7）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: 未发布的开发版 `290c3d89543e`（工作区版本 v0.13.0）
+> - **Last verified**: v0.13.0（未发布的开发版 `290c3d89543e` 所用的工作区版本）
 
 引擎版本历史。版本号跟随 workspace 版本（`workspace/Cargo.toml`，所有
 `dotzuki-*` crate 共享）；每个 release 都附带一份 `migration/` 目录下的迁移指
