@@ -3,7 +3,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: Unreleased revision `290c3d89543e` (workspace version v0.13.0)
+> - **Last verified**: v0.13.0 (workspace version at unreleased commit `290c3d89543e`)
 
 Distribute a zero-Rust project as an editable directory or export it with a player.
 Before you start, check the [project manifest](../reference/project-manifest.md) and

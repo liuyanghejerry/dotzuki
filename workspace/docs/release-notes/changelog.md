@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: Unreleased revision `290c3d89543e` (workspace version v0.13.0)
+> - **Last verified**: v0.13.0 (workspace version at unreleased commit `290c3d89543e`)
 
 Engine version history. Version numbers follow the workspace version
 (`workspace/Cargo.toml`, shared by every `dotzuki-*` crate); each release ships

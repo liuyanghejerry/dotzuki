@@ -7,7 +7,7 @@ compile to.
 > - **Audience**: game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: Unreleased revision `290c3d89543e` (workspace version v0.13.0)
+> - **Last verified**: v0.13.0 (workspace version at unreleased commit `290c3d89543e`)
 
 Proposals from the legacy GAME_UI_DSL document live in archive/game-ui-dsl.md; this page documents only the implemented surface.
 
