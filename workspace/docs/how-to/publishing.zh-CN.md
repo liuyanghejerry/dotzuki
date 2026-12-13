@@ -1,13 +1,13 @@
 # 发布与升级游戏
 
 > 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit f253a4477777c981af7892aea5574c44be721e91）。
+>（源文档 commit 9116914b104e9873b39609a50870d0d2a6910c5d）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0 及后续开发版
+> - **Last verified**: v0.13.0
 
 零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
 开始前请核对[项目清单](../reference/project-manifest.zh-CN.md)，并在项目根目录运行下文示例。
@@ -62,8 +62,8 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 
 ### 预览窗口布局
 
-请使用支持 **设备预览** 的编辑器和配套的 Web 运行器。
-[变更日志](../release-notes/changelog.zh-CN.md#尚未发布)列出了可用于这项检查的开发版本。
+执行这项检查时，请使用[已验证支持 **设备预览** 的提交](../release-notes/changelog.zh-CN.md#尚未发布)
+构建编辑器和 Web 运行器。
 
 1. 在编辑器里打开 **试玩 > 设备预览**。
 2. 在 **模拟设备** 中选择手机、平板或折叠屏。点击 **旋转**，再调整 **安全区附加边距**。

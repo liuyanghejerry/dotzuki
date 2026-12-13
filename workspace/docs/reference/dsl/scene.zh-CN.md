@@ -1,7 +1,7 @@
 # Scene DSL 参考（`.scene`）
 
 > 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit f253a4477777c981af7892aea5574c44be721e91）。
+>（源文档 commit 9116914b104e9873b39609a50870d0d2a6910c5d）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.scene` 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -10,7 +10,7 @@
 > - **Audience**: DSL authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0 及后续开发版
+> - **Last verified**: v0.13.0
 
 本页按代码实现来描述[游戏 DSL](../glossary.md) 的 `.scene` 文件；当代码与旧文档不一致时，
 以代码为准。`文件:行号` 引用均相对于仓库中的 `crates/dotzuki-engine-dsl/src/`。各构造
