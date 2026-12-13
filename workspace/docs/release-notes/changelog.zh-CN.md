@@ -1,7 +1,7 @@
 # 变更日志
 
 > 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 9116914b104e9873b39609a50870d0d2a6910c5d）。
+>（源文档 commit 15a36b745e445fac018815cfd4438e978dac1ff7）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
@@ -22,7 +22,7 @@
 ## 尚未发布
 
 以下移动端功能在 v0.13.0 发布后加入。经验证，开发版 `290c3d89543e` 包含这些功能。
-该提交的 `workspace/Cargo.toml` 仍声明引擎版本为 v0.13.0，移动端指南标注的也是这个版本号。
+该提交的 `workspace/Cargo.toml` 仍声明引擎版本为 v0.13.0，[发布指南](../how-to/publishing.zh-CN.md)标注的也是这个版本号。
 
 - [响应式界面](../reference/dsl/gui.zh-CN.md#响应式界面)为 Web、Android、鸿蒙和 iOS 播放器
   增加窗口层和手势绑定。编辑器在 **试玩** 中新增[**设备预览**](../how-to/publishing.zh-CN.md#预览窗口布局)。
