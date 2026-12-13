@@ -505,7 +505,8 @@ The renderer clips drawing and hit tests to the same bounds.
 
 Use `value` bindings, `@t`, `font_size`, `line_spacing`, `align`, `color`, and `background`.
 Colors accept `#RRGGBB` or `#RRGGBBAA`. Set `style = "primary"` to apply a named
-[`.style` definition](theme-style.md). Local values override the style.
+[`.style` definition](theme-style.md). When the element and the style both specify a property,
+the element's value takes precedence.
 With `screen Prompt: sea`, `color = "theme.ink"` reads token `ink` from `@theme sea`.
 
 The default host text uses the system font. A `font = "pixel"` or a custom font switches
