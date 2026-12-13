@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-799af8c2.js";
+            window.path_to_searchindex_js = "../searchindex-9a3fb00f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -200,11 +200,14 @@ guide), then notable additions and fixes.</li>
 version history (doc-standard §10).</li>
 </ul>
 <h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
+<p>The v0.13.0 release predates the mobile features below. The verified development
+revision <code>290c3d89543e</code> includes them. Its <code>workspace/Cargo.toml</code> still declares
+v0.13.0, the engine version shown in the <a href="../how-to/publishing.html">publishing guide</a>.</p>
 <ul>
 <li>
 <p><a href="../reference/dsl/gui.html#responsive-screens">Responsive screens</a> add a window-space layer
 and gesture bindings to Web, Android, HarmonyOS, and iOS players. The editor adds
-<a href="../how-to/publishing.html#preview-window-layouts">device preview</a> to Play.
+<a href="../how-to/publishing.html#preview-window-layouts"><strong>Device preview</strong></a> to <strong>Play</strong>.
 Rebuild native libraries for the ABI v1 extensions <code>dotzuki_mobile_host_event</code> and
 <code>dotzuki_mobile_copy_host</code>. The compiled scene index uses version 2. Packs keep their
 source files so a player with a different index version can compile the project.</p>

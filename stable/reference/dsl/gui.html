@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-799af8c2.js";
+            window.path_to_searchindex_js = "../../searchindex-9a3fb00f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-8f77cf8d.js"></script>
@@ -583,14 +583,15 @@ save variable <code>name</code>. <strong>Go</strong> sends one A press to advanc
 </tbody>
 </table>
 </div>
-<p>In <a href="../glossary.html#foldable-displays">tabletop posture</a> the upper scene is read-only.
-Place interactive roots in <code>controls</code> for that posture. Put informational text in <code>details</code>
-only when it can be omitted on a two-pane screen. The host excludes unsafe edges and
-active creases before layout. The renderer clips drawing and hit tests to the same bounds.</p>
+<p>In <a href="../glossary.html#foldable-displays">tabletop posture</a>, the upper scene is read-only,
+so place interactive roots in <code>controls</code>. Reserve <code>details</code> for text that can be omitted
+on a two-pane screen. The host excludes unsafe edges and active creases before layout.
+The renderer clips drawing and hit tests to the same bounds.</p>
 <h3 id="text-and-input"><a class="header" href="#text-and-input">Text and input</a></h3>
 <p>Use <code>value</code> bindings, <code>@t</code>, <code>font_size</code>, <code>line_spacing</code>, <code>align</code>, <code>color</code>, and <code>background</code>.
 Colors accept <code>#RRGGBB</code> or <code>#RRGGBBAA</code>. Set <code>style = "primary"</code> to apply a named
-<a href="theme-style.html"><code>.style</code> definition</a>. Local values override the style.
+<a href="theme-style.html"><code>.style</code> definition</a>. When the element and the style both specify a property,
+the element’s value takes precedence.
 With <code>screen Prompt: sea</code>, <code>color = "theme.ink"</code> reads token <code>ink</code> from <code>@theme sea</code>.</p>
 <p>The default host text uses the system font. A <code>font = "pixel"</code> or a custom font switches
 the window layer to a transparent texture. For <code>font = "Title"</code>, supply

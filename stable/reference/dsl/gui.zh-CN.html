@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-799af8c2.js";
+            window.path_to_searchindex_js = "../../searchindex-9a3fb00f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-8f77cf8d.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="gui-dsl-参考"><a class="header" href="#gui-dsl-参考">GUI DSL 参考</a></h1>
 <blockquote>
 <p>本文是 <code>reference/dsl/gui.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
+（源文档 commit 9116914b104e9873b39609a50870d0d2a6910c5d）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p><code>.gui</code> 布局文件与 <code>ui {}</code> 块的权威语法参考：每个已实现的组件、属性与绑定，以及它们
@@ -564,13 +564,13 @@ component hp_bar {
 </tbody>
 </table>
 </div>
-<p>在<a href="../glossary.html#foldable-displays">悬停态</a>下，上方场景区只读。
-请将需要交互的根元素放在 <code>controls</code>，将双分区下可以省略的说明文字放在 <code>details</code>。
+<p>在<a href="../glossary.html#foldable-displays">悬停态</a>下，上方场景区只读，请将需要交互的根元素放在 <code>controls</code>。
+仅将双分区屏幕上可以省略的说明文字放在 <code>details</code>。
 宿主先排除不安全边缘和生效的折痕，再计算布局。渲染器在相同边界内绘制和检测触控。</p>
 <h3 id="文字与输入"><a class="header" href="#文字与输入">文字与输入</a></h3>
 <p>文字支持 <code>value</code> 绑定、<code>@t</code>、<code>font_size</code>、<code>line_spacing</code>、<code>align</code>、<code>color</code> 和 <code>background</code>。
-颜色接受 <code>#RRGGBB</code> 或 <code>#RRGGBBAA</code>。使用 <code>style = "primary"</code> 引用
-<a href="theme-style.zh-CN.html">命名样式</a>，元素本地属性覆盖样式。
+颜色接受 <code>#RRGGBB</code> 或 <code>#RRGGBBAA</code>。使用 <code>style = "primary"</code> 按名称引用
+<a href="theme-style.zh-CN.html"><code>.style</code> 定义</a>。如果元素和样式都设置了同一属性，则以元素的值为准。
 在 <code>screen Prompt: sea</code> 中，<code>color = "theme.ink"</code> 读取 <code>@theme sea</code> 的 <code>ink</code>。</p>
 <p>宿主默认用系统字体。使用 <code>font = "pixel"</code> 或自定义字体时，窗口层改用透明纹理。
 如需 <code>font = "Title"</code>，请提供 <code>assets/fonts/Title.ttf</code> 或 <code>Title.otf</code>。

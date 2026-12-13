@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-799af8c2.js";
+            window.path_to_searchindex_js = "../../searchindex-9a3fb00f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-8f77cf8d.js"></script>
@@ -521,6 +521,14 @@ The <a href="../glossary.html#scenes--ui">window host</a> owns input method comp
 The scene waits for the result. A commit writes up to 256 Unicode scalar values to the
 save variable <code>name</code>. Cancellation, focus loss, and missing support leave the variable
 unchanged and let the scene continue.</p>
+<pre><code class="language-dsl">game_scene Welcome {
+    @storylines {
+        @command("device", "text:name")
+        @speaker("Guide") { "Welcome!" }
+    }
+}
+</code></pre>
+<p><a href="../../assets/mobile-touch/welcome.scene">Download <code>welcome.scene</code></a>.</p>
 <p>Use <code>haptic:20</code> to request touch feedback (1–500 ms) or <code>orientation:portrait</code>,
 <code>orientation:landscape</code>, or <code>orientation:auto</code> to request a window orientation.
 The host can approximate feedback or decline the request. A game must remain playable
