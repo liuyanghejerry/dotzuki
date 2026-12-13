@@ -1,7 +1,7 @@
 # 发布与升级游戏
 
 > 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
+>（源文档 commit 614290ff4035e94a40cfebae764a185a964bc266）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
@@ -62,7 +62,10 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 
 ### 预览窗口布局
 
-1. 构建配套的 Web 运行器，在编辑器里打开 **试玩 > 设备预览**。
+这项可选检查需要编辑器支持 **设备预览**。如果 **试玩** 中没有这个按钮，
+请使用[已验证的开发版](../release-notes/changelog.zh-CN.md#尚未发布)构建编辑器和 Web 运行器。
+
+1. 在编辑器里打开 **试玩 > 设备预览**。
 2. 在 **模拟设备** 中选择手机、平板或折叠屏。点击 **旋转**，再调整 **安全区附加边距**。
 3. 选择折叠屏后，点击 **悬停** 并调整 **折痕位置**。在[悬停态](../reference/glossary.md#foldable-displays)下，
    上屏只读，请确保上屏没有必需的控件。使用 **三折叠屏** 时，选择 **三分区** 来测试两条不可操作带。

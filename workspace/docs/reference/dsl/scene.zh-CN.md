@@ -1,6 +1,7 @@
 # Scene DSL 参考（`.scene`）
 
-> 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
+> 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.13.0
+>（源文档 commit 9116914b104e9873b39609a50870d0d2a6910c5d）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.scene` 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -365,6 +366,17 @@ game_scene StartTown {
 [窗口宿主](../glossary.md#scenes--ui)负责输入法组词期间的编辑。场景等待输入结果。
 提交时，运行器向存档变量 `name` 写入最多 256 个 Unicode 标量值。
 取消、失焦或宿主不支持文字输入时，变量保持原值，剧情继续。
+
+```dsl
+game_scene Welcome {
+    @storylines {
+        @command("device", "text:name")
+        @speaker("Guide") { "Welcome!" }
+    }
+}
+```
+
+[下载 `welcome.scene`](../../assets/mobile-touch/welcome.scene)。
 
 使用 `haptic:20` 请求触觉反馈（1–500 毫秒），使用 `orientation:portrait`、
 `orientation:landscape` 或 `orientation:auto` 请求窗口方向。

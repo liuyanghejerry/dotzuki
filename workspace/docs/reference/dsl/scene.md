@@ -408,6 +408,17 @@ The scene waits for the result. A commit writes up to 256 Unicode scalar values 
 save variable `name`. Cancellation, focus loss, and missing support leave the variable
 unchanged and let the scene continue.
 
+```dsl
+game_scene Welcome {
+    @storylines {
+        @command("device", "text:name")
+        @speaker("Guide") { "Welcome!" }
+    }
+}
+```
+
+[Download `welcome.scene`](../../assets/mobile-touch/welcome.scene).
+
 Use `haptic:20` to request touch feedback (1–500 ms) or `orientation:portrait`,
 `orientation:landscape`, or `orientation:auto` to request a window orientation.
 The host can approximate feedback or decline the request. A game must remain playable

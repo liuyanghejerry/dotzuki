@@ -496,16 +496,17 @@ game_scene Start {
 | `min_touch` | A [touch target](../glossary.md#scenes--ui) requests at least 44 units on each axis. A parent can clip it. |
 | `modal` | Block lower targets and game input. Explicit commands from the modal still work. |
 
-In [tabletop posture](../glossary.md#foldable-displays) the upper scene is read-only.
-Place interactive roots in `controls` for that posture. Put informational text in `details`
-only when it can be omitted on a two-pane screen. The host excludes unsafe edges and
-active creases before layout. The renderer clips drawing and hit tests to the same bounds.
+In [tabletop posture](../glossary.md#foldable-displays), the upper scene is read-only,
+so place interactive roots in `controls`. Reserve `details` for text that can be omitted
+on a two-pane screen. The host excludes unsafe edges and active creases before layout.
+The renderer clips drawing and hit tests to the same bounds.
 
 ### Text and input
 
 Use `value` bindings, `@t`, `font_size`, `line_spacing`, `align`, `color`, and `background`.
 Colors accept `#RRGGBB` or `#RRGGBBAA`. Set `style = "primary"` to apply a named
-[`.style` definition](theme-style.md). Local values override the style.
+[`.style` definition](theme-style.md). When the element and the style both specify a property,
+the element's value takes precedence.
 With `screen Prompt: sea`, `color = "theme.ink"` reads token `ink` from `@theme sea`.
 
 The default host text uses the system font. A `font = "pixel"` or a custom font switches

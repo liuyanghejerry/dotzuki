@@ -1,7 +1,7 @@
 # GUI DSL 参考
 
 > 本文是 `reference/dsl/gui.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
+>（源文档 commit 9116914b104e9873b39609a50870d0d2a6910c5d）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.gui` 布局文件与 `ui {}` 块的权威语法参考：每个已实现的组件、属性与绑定，以及它们
@@ -476,15 +476,15 @@ game_scene Start {
 | `min_touch` | [触控热区](../glossary.md#scenes--ui)的宽高各请求至少 44 个单位。父元素可以裁剪热区。 |
 | `modal` | 拦截下层热区和游戏输入。弹窗自身绑定的命令仍可执行。 |
 
-在[悬停态](../glossary.md#foldable-displays)下，上方场景区只读。
-请将需要交互的根元素放在 `controls`，将双分区下可以省略的说明文字放在 `details`。
+在[悬停态](../glossary.md#foldable-displays)下，上方场景区只读，请将需要交互的根元素放在 `controls`。
+仅将双分区屏幕上可以省略的说明文字放在 `details`。
 宿主先排除不安全边缘和生效的折痕，再计算布局。渲染器在相同边界内绘制和检测触控。
 
 ### 文字与输入
 
 文字支持 `value` 绑定、`@t`、`font_size`、`line_spacing`、`align`、`color` 和 `background`。
-颜色接受 `#RRGGBB` 或 `#RRGGBBAA`。使用 `style = "primary"` 引用
-[命名样式](theme-style.zh-CN.md)，元素本地属性覆盖样式。
+颜色接受 `#RRGGBB` 或 `#RRGGBBAA`。使用 `style = "primary"` 按名称引用
+[`.style` 定义](theme-style.zh-CN.md)。如果元素和样式都设置了同一属性，则以元素的值为准。
 在 `screen Prompt: sea` 中，`color = "theme.ink"` 读取 `@theme sea` 的 `ink`。
 
 宿主默认用系统字体。使用 `font = "pixel"` 或自定义字体时，窗口层改用透明纹理。

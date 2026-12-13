@@ -1,0 +1,6 @@
+game_scene Welcome {
+    @storylines {
+        @command("device", "text:name")
+        @speaker("Guide") { "Welcome!" }
+    }
+}

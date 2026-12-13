@@ -66,7 +66,11 @@ option, then show an ellipsis. A separate panel scrolls to show the full text.
 
 ### Preview window layouts
 
-1. Build the matching Web runner and open **Play > Device preview** in the editor.
+This optional check requires an editor with **Device preview**. If the button is missing
+from **Play**, build the editor and Web runner from the
+[tested development revision](../release-notes/changelog.md#unreleased).
+
+1. Open **Play > Device preview** in the editor.
 2. Under **Simulated device**, select a phone, tablet, or foldable. Choose **Rotate**
    and adjust **Extra safe inset**.
 3. On a foldable, select **Tabletop** and adjust **Hinge position**. Verify that the

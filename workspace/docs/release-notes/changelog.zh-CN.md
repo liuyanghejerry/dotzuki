@@ -1,7 +1,7 @@
 # 变更日志
 
 > 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 510882afa961c64ef1c7666afcd85ebe0b0a2ff0）。
+>（源文档 commit 15a36b745e445fac018815cfd4438e978dac1ff7）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
@@ -21,8 +21,11 @@
 
 ## 尚未发布
 
+以下移动端功能在 v0.13.0 发布后加入。经验证，开发版 `290c3d89543e` 包含这些功能。
+该提交的 `workspace/Cargo.toml` 仍声明引擎版本为 v0.13.0，[发布指南](../how-to/publishing.zh-CN.md)标注的也是这个版本号。
+
 - [响应式界面](../reference/dsl/gui.zh-CN.md#响应式界面)为 Web、Android、鸿蒙和 iOS 播放器
-  增加窗口层和手势绑定。编辑器的试玩活动增加了[设备预览](../how-to/publishing.zh-CN.md#预览窗口布局)。
+  增加窗口层和手势绑定。编辑器在 **试玩** 中新增[**设备预览**](../how-to/publishing.zh-CN.md#预览窗口布局)。
   请重新构建原生库，以提供 ABI v1 扩展 `dotzuki_mobile_host_event` 和 `dotzuki_mobile_copy_host`。
   预编译场景索引使用版本 2。包内保留源码，采用其他索引版本的播放器可重新编译项目。
 
