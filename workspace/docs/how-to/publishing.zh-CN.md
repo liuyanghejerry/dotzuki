@@ -1,13 +1,13 @@
 # 发布与升级游戏
 
-> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0-31-g290c3d8
->（源文档 commit 178bfb294f3ce3efcfa190d56dac5968fc65e4ef）。
+> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
+>（源文档 commit f253a4477777c981af7892aea5574c44be721e91）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0-31-g290c3d8
+> - **Last verified**: v0.13.0 及后续开发版
 
 零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
 开始前请核对[项目清单](../reference/project-manifest.zh-CN.md)，并在项目根目录运行下文示例。
