@@ -1,7 +1,7 @@
 # GUI DSL 参考
 
 > 本文是 `reference/dsl/gui.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit e95e2b3639a50cb5fbb228a0a13dd213b965b81c）。
+>（源文档 commit 736590a1cd9c3ba8deff568dcfcae62ba9cf2698）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.gui` 布局文件与 `ui {}` 块的权威语法参考：每个已实现的组件、属性与绑定，以及它们
@@ -484,7 +484,7 @@ game_scene Start {
 
 文字支持 `value` 绑定、`@t`、`font_size`、`line_spacing`、`align`、`color` 和 `background`。
 颜色接受 `#RRGGBB` 或 `#RRGGBBAA`。使用 `style = "primary"` 按名称引用
-[`.style` 定义](theme-style.zh-CN.md)。元素自身的属性会覆盖样式中的同名属性。
+[`.style` 定义](theme-style.zh-CN.md)。如果元素和样式都设置了同一属性，则以元素的值为准。
 在 `screen Prompt: sea` 中，`color = "theme.ink"` 读取 `@theme sea` 的 `ink`。
 
 宿主默认用系统字体。使用 `font = "pixel"` 或自定义字体时，窗口层改用透明纹理。
