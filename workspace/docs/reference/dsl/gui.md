@@ -7,7 +7,7 @@ compile to.
 > - **Audience**: game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0 (workspace version at unreleased commit `290c3d89543e`)
+> - **Last verified**: v0.13.0
 
 Proposals from the legacy GAME_UI_DSL document live in archive/game-ui-dsl.md; this page documents only the implemented surface.
 
@@ -496,10 +496,10 @@ game_scene Start {
 | `min_touch` | A [touch target](../glossary.md#scenes--ui) requests at least 44 units on each axis. A parent can clip it. |
 | `modal` | Block lower targets and game input. Explicit commands from the modal still work. |
 
-In [tabletop posture](../glossary.md#foldable-displays) the upper scene is read-only.
-Place interactive roots in `controls` for that posture. Put informational text in `details`
-only when it can be omitted on a two-pane screen. The host excludes unsafe edges and
-active creases before layout. The renderer clips drawing and hit tests to the same bounds.
+In [tabletop posture](../glossary.md#foldable-displays), the upper scene is read-only,
+so place interactive roots in `controls`. Reserve `details` for text that can be omitted
+on a two-pane screen. The host excludes unsafe edges and active creases before layout.
+The renderer clips drawing and hit tests to the same bounds.
 
 ### Text and input
 

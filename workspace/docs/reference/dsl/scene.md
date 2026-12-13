@@ -7,7 +7,7 @@ and compiled by `dotzuki-engine-dsl`.
 > - **Audience**: DSL authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0 (workspace version at unreleased commit `290c3d89543e`)
+> - **Last verified**: v0.13.0
 
 This page describes the [Game DSL](../glossary.md) `.scene` file as the code
 implements it; where code and older documents disagree, the code wins.
@@ -402,8 +402,11 @@ It compiles to the same `await game["name"](args...)` as a bare command
 
 ### Device requests
 
-In a zero-Rust project, this storyline asks the [window host](../glossary.md#scenes--ui)
-for the player's name before the guide greets them.
+The zero-Rust runner accepts `@command("device", "text:name")` in a storyline.
+The [window host](../glossary.md#scenes--ui) owns input method composition.
+The scene waits for the result. A commit writes up to 256 Unicode scalar values to the
+save variable `name`. Cancellation, focus loss, and missing support leave the variable
+unchanged and let the scene continue.
 
 ```dsl
 game_scene Welcome {
@@ -413,11 +416,6 @@ game_scene Welcome {
     }
 }
 ```
-
-The host handles input method composition while the scene waits. When the player submits
-the text, the runner stores up to 256 Unicode scalar values in the save variable `name`.
-If the player cancels, the window loses focus, or the host lacks text input, the runner
-leaves `name` unchanged. The greeting still appears once the window has focus.
 
 Use `haptic:20` to request touch feedback (1–500 ms) or `orientation:portrait`,
 `orientation:landscape`, or `orientation:auto` to request a window orientation.
