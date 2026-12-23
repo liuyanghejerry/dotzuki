@@ -67,9 +67,9 @@
 //! win/run returns to the overworld in place, a loss goes straight to the
 //! whiteout). Warp tiles take priority over the roll on the same tile.
 
+use std::cell::OnceCell;
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
 use std::collections::HashSet;
-use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

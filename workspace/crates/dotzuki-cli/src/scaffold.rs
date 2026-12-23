@@ -59,9 +59,9 @@ Run `dotzuki check <this folder>` to compile-check every DSL file in the project
     )
 }
 
-/// Activity list written into `.dotzuki-editor.json` — the same six the editor
-/// scaffolds (map/script/data/story/assets/tiles), with the same config
-/// shapes and order.
+/// Activity list written into `.dotzuki-editor.json` — the same twelve the
+/// editor scaffolds (`tools/dotzuki-editor/server/scaffold.ts`), with the same
+/// config shapes and order.
 fn activities() -> Vec<Activity> {
     let activity =
         |id: &str, kind: &str, label: &str, icon: &str, config: serde_json::Value| Activity {
@@ -73,7 +73,20 @@ fn activities() -> Vec<Activity> {
             config,
         };
     vec![
-        activity("maps", "map", "Maps", "map", json!({ "mapsDir": "maps" })),
+        activity(
+            "maps",
+            "map",
+            "Maps",
+            "map",
+            json!({ "mapsDir": "maps", "objects": "objects.json" }),
+        ),
+        activity(
+            "story",
+            "story",
+            "Story",
+            "book",
+            json!({ "storiesDir": "stories", "scenesDir": "maps", "locales": ["en", "zh"] }),
+        ),
         activity(
             "scripts",
             "script",
@@ -81,14 +94,40 @@ fn activities() -> Vec<Activity> {
             "code",
             json!({ "scriptsDir": "maps", "extension": ".scene" }),
         ),
-        activity("play", "play", "Play", "play", json!({})),
         activity("data", "data", "Data", "database", json!({ "tables": [] })),
         activity(
-            "story",
-            "story",
-            "Story",
-            "book",
-            json!({ "storiesDir": "stories", "scenesDir": "maps", "locales": ["en", "zh"] }),
+            "characters",
+            "character-sprite",
+            "Characters",
+            "user",
+            json!({}),
+        ),
+        activity(
+            "ui",
+            "ui",
+            "UI",
+            "layout",
+            json!({ "guiRoot": "assets/ui", "width": 320, "height": 240 }),
+        ),
+        activity(
+            "title-screen",
+            "title-screen",
+            "Title Screen",
+            "titlescreen",
+            json!({
+                "guiRoot": "assets/ui",
+                "layoutFile": "title.gui",
+                "bgImage": "gfx/title/background.png",
+                "width": 320,
+                "height": 240
+            }),
+        ),
+        activity(
+            "audio",
+            "audio",
+            "Audio",
+            "audio",
+            json!({ "audioDir": "audio", "musicSubdir": "music", "sfxSubdir": "sfx" }),
         ),
         activity(
             "assets",
@@ -104,6 +143,8 @@ fn activities() -> Vec<Activity> {
             "tiles",
             json!({ "tilesDir": "tiles", "tileSize": 16, "backdropMapsDir": "maps" }),
         ),
+        activity("play", "play", "Play", "play", json!({})),
+        activity("settings", "settings", "Settings", "settings", json!({})),
     ]
 }
 

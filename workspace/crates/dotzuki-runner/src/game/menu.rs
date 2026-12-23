@@ -1541,7 +1541,13 @@ impl RunnerGame {
                     );
                 }
                 if scroll > 0 {
-                    text(fb, "▲", panel_w.saturating_sub(6), 14, Rgba::rgb(0xFF, 0xE6, 0x80));
+                    text(
+                        fb,
+                        "▲",
+                        panel_w.saturating_sub(6),
+                        14,
+                        Rgba::rgb(0xFF, 0xE6, 0x80),
+                    );
                 }
                 if scroll + max_rows < all_lines.len() {
                     text(

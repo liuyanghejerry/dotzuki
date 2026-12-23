@@ -463,11 +463,15 @@ impl ScriptHost for RunnerHost {
                     },
                     "setMusicVolume" => ScriptCommand::Custom {
                         name: "setMusicVolume".to_string(),
-                        args: vec![serde_json::json!(args.first().map_or(1.0, Value::to_number))],
+                        args: vec![serde_json::json!(args
+                            .first()
+                            .map_or(1.0, Value::to_number))],
                     },
                     "setSfxVolume" => ScriptCommand::Custom {
                         name: "setSfxVolume".to_string(),
-                        args: vec![serde_json::json!(args.first().map_or(1.0, Value::to_number))],
+                        args: vec![serde_json::json!(args
+                            .first()
+                            .map_or(1.0, Value::to_number))],
                     },
                     "setAmbientTint" => ScriptCommand::Custom {
                         name: "setAmbientTint".to_string(),

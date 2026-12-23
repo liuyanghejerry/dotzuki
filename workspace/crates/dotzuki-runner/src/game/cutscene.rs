@@ -459,7 +459,12 @@ impl RunnerGame {
         }
     }
 
-    fn tile_free_for_npc(&self, npc_index: usize, tile: (i32, i32), player_tile: (i32, i32)) -> bool {
+    fn tile_free_for_npc(
+        &self,
+        npc_index: usize,
+        tile: (i32, i32),
+        player_tile: (i32, i32),
+    ) -> bool {
         let Some(map) = &self.map else {
             return false;
         };
@@ -474,8 +479,7 @@ impl RunnerGame {
         {
             return false;
         }
-        !(0..map.objects().npcs.len())
-            .any(|j| j != npc_index && self.npc_tile(j) == Some(tile))
+        !(0..map.objects().npcs.len()).any(|j| j != npc_index && self.npc_tile(j) == Some(tile))
     }
 
     /// Check if any visible NPC with `sightRange > 0` currently has unobstructed

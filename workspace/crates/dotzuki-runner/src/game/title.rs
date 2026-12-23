@@ -139,11 +139,7 @@ impl RunnerGame {
             .game
             .as_ref()
             .and_then(|g| g.title_music.clone())
-            .or_else(|| {
-                self.audio
-                    .has_track("title")
-                    .then(|| "title".to_string())
-            })
+            .or_else(|| self.audio.has_track("title").then(|| "title".to_string()))
             .or_else(|| {
                 self.audio
                     .has_track("music/title")
@@ -253,7 +249,8 @@ impl RunnerGame {
             self.play_sfx_cue("cursor");
         }
 
-        let confirmed = input.is_just_pressed(GbButton::A) || input.is_just_pressed(GbButton::Start);
+        let confirmed =
+            input.is_just_pressed(GbButton::A) || input.is_just_pressed(GbButton::Start);
         let cancelled = input.is_just_pressed(GbButton::B);
 
         match state.view {
@@ -401,15 +398,14 @@ impl RunnerGame {
                     let images = self.ui_image_registry();
                     let registry = ElementRegistry::new();
                     let mut ctx = self.ui_context(&serde_json::Map::new());
-                    ctx.set("title", DataValue::Str(self.project.manifest().name.clone()));
+                    ctx.set(
+                        "title",
+                        DataValue::Str(self.project.manifest().name.clone()),
+                    );
                     ctx.set("cursor", DataValue::Int(state.cursor as i64));
-                    let render_ctx = RenderContext::new(
-                        &layout.screen,
-                        &layout.theme,
-                        &fonts,
-                        &tilesets,
-                    )
-                    .with_images(images);
+                    let render_ctx =
+                        RenderContext::new(&layout.screen, &layout.theme, &fonts, &tilesets)
+                            .with_images(images);
                     let mut painter = FrameBufferPainter::new(fb);
                     if render_screen(&layout, &ctx, &render_ctx, &registry, &mut painter).is_ok() {
                         drew_custom_bg = true;
@@ -459,14 +455,7 @@ impl RunnerGame {
             Rgba::rgb(0x10, 0x10, 0x1C),
             fb,
         );
-        embedded_font::draw_text_scaled(
-            title,
-            tx,
-            ty,
-            scale,
-            Rgba::rgb(0xFF, 0xE6, 0x80),
-            fb,
-        );
+        embedded_font::draw_text_scaled(title, tx, ty, scale, Rgba::rgb(0xFF, 0xE6, 0x80), fb);
 
         if self.touch_ui && self.panel.is_some() {
             return;
@@ -569,9 +558,7 @@ impl RunnerGame {
                 }
             }
         }
-        let slug = speaker
-            .to_ascii_lowercase()
-            .replace(' ', "_");
+        let slug = speaker.to_ascii_lowercase().replace(' ', "_");
         (!slug.is_empty()).then_some(slug)
     }
 
@@ -680,11 +667,10 @@ impl RunnerGame {
                     for gx in gx0..=gx1 {
                         let seed = (gx.wrapping_mul(73_856_093) ^ gy.wrapping_mul(19_349_663))
                             .unsigned_abs();
-                        let px_world = gx * cell
-                            + (seed % 19) as i32
+                        let px_world = gx * cell + (seed % 19) as i32
                             - ((t * 2 + (seed % 17) as i32).rem_euclid(cell));
-                        let py_world = gy * cell
-                            + ((t * 5 + (seed / 7 % 23) as i32).rem_euclid(cell));
+                        let py_world =
+                            gy * cell + ((t * 5 + (seed / 7 % 23) as i32).rem_euclid(cell));
                         let sx = px_world - wx_base;
                         let sy = py_world - wy_base;
                         for k in 0..5i32 {
@@ -715,8 +701,7 @@ impl RunnerGame {
                             .unsigned_abs();
                         let sway = (((t + (seed % 31) as i32) / 6).rem_euclid(8) - 4).abs() - 2;
                         let px_world = gx * cell + (seed % 23) as i32 + sway;
-                        let py_world =
-                            gy * cell + ((t + (seed / 5 % 27) as i32).rem_euclid(cell));
+                        let py_world = gy * cell + ((t + (seed / 5 % 27) as i32).rem_euclid(cell));
                         let sx = px_world - wx_base;
                         let sy = py_world - wy_base;
                         for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
@@ -744,10 +729,8 @@ impl RunnerGame {
                     for gx in gx0..=gx1 {
                         let seed = (gx.wrapping_mul(41_943_019) ^ gy.wrapping_mul(67_108_859))
                             .unsigned_abs();
-                        let px_world =
-                            gx * cell + ((t * 6 + (seed % 21) as i32).rem_euclid(cell));
-                        let py_world =
-                            gy * cell + ((t + (seed / 3 % 19) as i32).rem_euclid(cell));
+                        let px_world = gx * cell + ((t * 6 + (seed % 21) as i32).rem_euclid(cell));
+                        let py_world = gy * cell + ((t + (seed / 3 % 19) as i32).rem_euclid(cell));
                         let sx = px_world - wx_base;
                         let sy = py_world - wy_base;
                         for ox in 0..3i32 {
@@ -819,8 +802,7 @@ pub(crate) fn parse_ambient_tint_args(args: &[serde_json::Value]) -> Option<Rgba
                 _ => None,
             }
         };
-        if let (Some(r), Some(g), Some(b), Some(a)) =
-            (num(0, 0), num(1, 0), num(2, 0), num(3, 80))
+        if let (Some(r), Some(g), Some(b), Some(a)) = (num(0, 0), num(1, 0), num(2, 0), num(3, 80))
         {
             return Some(Rgba::new(r, g, b, a));
         }

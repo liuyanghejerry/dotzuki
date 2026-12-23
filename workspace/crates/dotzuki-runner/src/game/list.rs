@@ -217,6 +217,9 @@ mod tests {
         let layout = ListLayout::new(&options, 17, Placement::AboveDialogue);
         assert!(layout.lines.len() > options.len());
         assert!((layout.first..layout.first + layout.visible).contains(&layout.selected));
-        assert_eq!(layout.area.ty + layout.area.th, super::super::DIALOG_AREA.ty);
+        assert_eq!(
+            layout.area.ty + layout.area.th,
+            super::super::DIALOG_AREA.ty
+        );
     }
 }

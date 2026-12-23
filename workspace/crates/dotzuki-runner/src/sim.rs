@@ -21,7 +21,7 @@ use crate::battle::{
     Battle, BattleOutcome, BattleSetup, PartyMemberState, SkillCategory, TypeChart, XorshiftRng,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use crate::game::{RunnerGame, RunnerOptions, SCREEN_H, SCREEN_W};
+use crate::game::{RunnerGame, RunnerOptions};
 use crate::manifest::DEFAULT_RULES_FILE;
 use crate::project::LoadedProject;
 #[cfg(not(target_arch = "wasm32"))]
@@ -292,11 +292,9 @@ fn choose_skill_index(
     // Explicit skill rotation override when provided and affordable.
     if !rotation.is_empty() {
         let wanted = &rotation[(turn as usize) % rotation.len()];
-        if let Some(idx) = player
-            .skills
-            .iter()
-            .position(|s| (s.id == *wanted || s.name.eq_ignore_ascii_case(wanted)) && s.cost <= player.mp)
-        {
+        if let Some(idx) = player.skills.iter().position(|s| {
+            (s.id == *wanted || s.name.eq_ignore_ascii_case(wanted)) && s.cost <= player.mp
+        }) {
             return Some(idx);
         }
     }
@@ -362,7 +360,10 @@ fn move_cursor_to(battle: &mut Battle, target_idx: usize, len: usize) {
 
 /// Run `opts.runs` automated Monte Carlo battles against `opts.encounter_id`
 /// and return structured balance metrics, warnings, and a sample trace.
-pub fn simulate_battle(project: &LoadedProject, opts: &BattleSimOptions) -> Result<BattleSimReport> {
+pub fn simulate_battle(
+    project: &LoadedProject,
+    opts: &BattleSimOptions,
+) -> Result<BattleSimReport> {
     verify_battle_target_exists(project, &opts.encounter_id)?;
     let setup = BattleSetup::from_project(project)?;
     let chart = load_project_chart(project);
@@ -564,10 +565,9 @@ pub fn simulate_battle(project: &LoadedProject, opts: &BattleSimOptions) -> Resu
             }
         }
 
-        let (rem_hp, max_hp) = battle
-            .party()
-            .iter()
-            .fold((0u64, 0u64), |(h, m), c| (h + c.hp as u64, m + c.max_hp as u64));
+        let (rem_hp, max_hp) = battle.party().iter().fold((0u64, 0u64), |(h, m), c| {
+            (h + c.hp as u64, m + c.max_hp as u64)
+        });
         if max_hp > 0 {
             total_hp_pct_sum += (rem_hp as f64 / max_hp as f64) * 100.0;
         }
@@ -973,11 +973,21 @@ pub fn run_playtest_with_frame(
     let has_seed_state = !opts.initial_flags.is_empty()
         || !opts.initial_vars.is_empty()
         || opts.player_pos.is_some();
+    let has_title_screen = project
+        .manifest()
+        .game
+        .as_ref()
+        .is_some_and(|g| g.title_screen);
+    let entry_map = project.entry_map().ok();
 
-    // When initial flags/vars are given without `player_pos` or `opts.map`,
-    // writing a map-less seed save lets `RunnerGame::new` restore flags/vars
-    // first and then run normal entry-map opening dispatch!
-    let preseed_via_disk = has_seed_state && opts.map.is_none() && opts.player_pos.is_none();
+    // When initial flags/vars are given without `player_pos`, `opts.map`, or a
+    // boot Title Screen (`game.titleScreen: true`), writing a map-less seed
+    // save lets `RunnerGame::new` restore flags/vars first and then run normal
+    // entry-map opening dispatch. When `titleScreen: true` is active, we boot
+    // directly onto `entry_map` whenever state overrides are supplied so the
+    // seeded scenario starts in the overworld instead of halting on the title.
+    let preseed_via_disk =
+        has_seed_state && !has_title_screen && opts.map.is_none() && opts.player_pos.is_none();
     if preseed_via_disk {
         let seed_save = GameSave {
             version: SAVE_VERSION,
@@ -1048,10 +1058,18 @@ pub fn run_playtest_with_frame(
         .map(|i| i.starting.iter().map(|(k, v)| (k.clone(), *v)).collect())
         .unwrap_or_default();
 
+    let boot_map = opts.map.clone().or_else(|| {
+        if has_seed_state && has_title_screen {
+            entry_map.clone()
+        } else {
+            None
+        }
+    });
+
     let mut game = RunnerGame::new(
         project,
         RunnerOptions {
-            map: opts.map.clone(),
+            map: boot_map,
             lang: if opts.lang.is_empty() {
                 "en".to_string()
             } else {
@@ -1068,14 +1086,15 @@ pub fn run_playtest_with_frame(
         },
     )?;
 
-    // If `opts.map` or `opts.player_pos` was combined with `initial_flags`/`initial_vars`,
-    // apply via `import_save` / `set_var` / `debug_place`.
+    // If `opts.map`, `opts.player_pos`, or `titleScreen` was combined with
+    // `initial_flags`/`initial_vars`, apply via `import_save` / `set_var` / `debug_place`.
     if !preseed_via_disk && has_seed_state {
         if opts.player_pos.is_some() || !opts.initial_flags.is_empty() {
             let target_map = opts
                 .map
                 .clone()
-                .or_else(|| game.current_map_id().map(str::to_string));
+                .or_else(|| game.current_map_id().map(str::to_string))
+                .or(entry_map);
             let (px, py) = opts.player_pos.unwrap_or_else(|| game.player_tile());
             let resume_save = GameSave {
                 version: SAVE_VERSION,
@@ -1173,10 +1192,8 @@ pub fn run_playtest_with_frame(
         }
 
         if let Some(dir) = &opts.step_screenshots_dir {
-            let mut step_fb = FrameBuffer::new(
-                RenderConfig::new(SCREEN_W as u32, SCREEN_H as u32),
-                Rgba::BLACK,
-            );
+            let (sw, sh) = game.screen_size();
+            let mut step_fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
             game.draw(&mut step_fb);
             let step_path = dir.join(format!("step_{step_idx:02}.png"));
             crate::headless::save_png(&step_fb, &step_path)?;
@@ -1184,10 +1201,8 @@ pub fn run_playtest_with_frame(
         }
     }
 
-    let mut fb = FrameBuffer::new(
-        RenderConfig::new(SCREEN_W as u32, SCREEN_H as u32),
-        Rgba::BLACK,
-    );
+    let (sw, sh) = game.screen_size();
+    let mut fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
     game.draw(&mut fb);
 
     let screenshot_path = if let Some(path) = &opts.screenshot {
@@ -1234,7 +1249,9 @@ pub fn run_playtest_with_frame(
                 let info = base_party_info.iter().find(|(id, ..)| id == &m.id);
                 PartyMemberSnapshot {
                     id: m.id.clone(),
-                    name: info.map(|(_, n, ..)| n.clone()).unwrap_or_else(|| m.id.clone()),
+                    name: info
+                        .map(|(_, n, ..)| n.clone())
+                        .unwrap_or_else(|| m.id.clone()),
                     hp: m.hp,
                     max_hp: info.map(|(_, _, mhp, ..)| *mhp).unwrap_or(m.hp),
                     mp: m.mp,
@@ -1334,7 +1351,11 @@ mod tests {
         cur.into_inner()
     }
 
-    fn build_sim_project(enemy_hp: u32, enemy_atk: u32, hero_skills: serde_json::Value) -> LoadedProject {
+    fn build_sim_project(
+        enemy_hp: u32,
+        enemy_atk: u32,
+        hero_skills: serde_json::Value,
+    ) -> LoadedProject {
         let manifest = serde_json::json!({
             "name": "SimTest",
             "dataRoot": "./data",
@@ -1663,5 +1684,33 @@ mod tests {
         );
         assert_eq!(report.save_snapshot.party.len(), 1);
         assert_eq!(report.save_snapshot.party[0].id, "aria");
+    }
+
+    #[test]
+    fn playtest_with_seeded_state_bypasses_title_screen_and_honors_screen_size() {
+        let vs_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/vertical-slice");
+        let project = LoadedProject::load(&vs_dir).unwrap();
+        let (report, png) = run_playtest_with_frame(
+            project,
+            &PlaytestOptions {
+                steps: parse_playtest_steps("frames:10").unwrap(),
+                player_pos: Some((12, 8)),
+                initial_flags: HashMap::from([("HOMETOWN_INTRO_DONE".to_string(), true)]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert!(!png.is_empty());
+        assert_eq!(report.pixel_stats.width, 320);
+        assert_eq!(report.pixel_stats.height, 240);
+        assert_eq!(report.save_snapshot.map.as_deref(), Some("Hometown"));
+        assert_eq!(report.save_snapshot.player.x, 12);
+        assert_eq!(report.save_snapshot.player.y, 8);
+        assert_eq!(
+            report.save_snapshot.flags.get("HOMETOWN_INTRO_DONE"),
+            Some(&true)
+        );
     }
 }

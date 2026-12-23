@@ -363,7 +363,10 @@ impl BattleSprite {
         anyhow::ensure!(sheet_w > 0 && sheet_h > 0, "empty battle sprite PNG");
         let frame_count = match explicit_frames.filter(|&n| n >= 1 && sheet_w >= n) {
             Some(n) => n,
-            None if sheet_w > sheet_h && sheet_w.is_multiple_of(sheet_h) && sheet_w / sheet_h <= 8 => {
+            None if sheet_w > sheet_h
+                && sheet_w.is_multiple_of(sheet_h)
+                && sheet_w / sheet_h <= 8 =>
+            {
                 sheet_w / sheet_h
             }
             None => 1,
@@ -1394,14 +1397,7 @@ impl BattleSetup {
             }
         };
 
-        let gfx_root = join_path(
-            "",
-            project
-                .manifest()
-                .gfx_root
-                .as_deref()
-                .unwrap_or("gfx"),
-        );
+        let gfx_root = join_path("", project.manifest().gfx_root.as_deref().unwrap_or("gfx"));
         let (equip_slot_field, equip_effect_field) = match &section.equipment {
             Some(eq) => (eq.slot_field.clone(), eq.effect_field.clone()),
             None => (
@@ -1814,14 +1810,23 @@ impl BattleSetup {
             &["battleSprite", "frontSprite", "sprite", "portrait"]
         };
         for &key in field_keys {
-            if let Some(val) = get_str(record, key).map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(val) = get_str(record, key)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 self.push_sprite_candidates(&mut candidates, val, key == "portrait");
             }
         }
         if is_party {
             for stem in [id, slug.as_str()] {
-                candidates.push(join_path(&self.gfx_root, &format!("battle/{stem}_back.png")));
-                candidates.push(join_path(&self.gfx_root, &format!("heroes/{stem}_back.png")));
+                candidates.push(join_path(
+                    &self.gfx_root,
+                    &format!("battle/{stem}_back.png"),
+                ));
+                candidates.push(join_path(
+                    &self.gfx_root,
+                    &format!("heroes/{stem}_back.png"),
+                ));
                 candidates.push(join_path(&self.gfx_root, &format!("battle/{stem}.png")));
                 candidates.push(join_path(&self.gfx_root, &format!("heroes/{stem}.png")));
                 candidates.push(join_path(&self.gfx_root, &format!("monsters/{stem}.png")));
@@ -1882,8 +1887,7 @@ impl BattleSetup {
         for slot in slots {
             if let Some(item_id) = equipment.get(slot) {
                 if let Ok(rec) = self.records.read(&items.dir, item_id) {
-                    if let Some((_, mut bonuses)) =
-                        parse_equip_item(&rec, slot_field, effect_field)
+                    if let Some((_, mut bonuses)) = parse_equip_item(&rec, slot_field, effect_field)
                     {
                         // Only treat `effect` as a passive RON effect if that ID
                         // actually exists in `ruleset.effects`; human-readable
@@ -2616,7 +2620,11 @@ fn draw_element_vfx(fb: &mut FrameBuffer, vfx: &ElementVfx, cx: i32, cy: i32, bo
                     for dx in -2..=2 {
                         if dx * dx + dy * dy <= 4 {
                             let (px, py) = (cx + ox + dx, cy + oy + dy);
-                            if px >= 0 && py >= 0 && px < fb.width() as i32 && py < fb.height() as i32 {
+                            if px >= 0
+                                && py >= 0
+                                && px < fb.width() as i32
+                                && py < fb.height() as i32
+                            {
                                 blend_pixel(fb, px as u32, py as u32, col);
                             }
                         }
@@ -2628,8 +2636,20 @@ fn draw_element_vfx(fb: &mut FrameBuffer, vfx: &ElementVfx, cx: i32, cy: i32, bo
             let r1 = 6 + (elapsed * half) / dur;
             let r2 = (r1 - 8).max(3);
             draw_circle_ring(fb, cx, cy, r1, Rgba::new(0x50, 0xC8, 0xFF, alpha));
-            draw_circle_ring(fb, cx - 6, cy - 4, r2 / 2, Rgba::new(0xB8, 0xF0, 0xFF, alpha));
-            draw_circle_ring(fb, cx + 8, cy + 5, r2 / 2, Rgba::new(0x68, 0xD8, 0xFF, alpha));
+            draw_circle_ring(
+                fb,
+                cx - 6,
+                cy - 4,
+                r2 / 2,
+                Rgba::new(0xB8, 0xF0, 0xFF, alpha),
+            );
+            draw_circle_ring(
+                fb,
+                cx + 8,
+                cy + 5,
+                r2 / 2,
+                Rgba::new(0x68, 0xD8, 0xFF, alpha),
+            );
         }
         VfxKind::Lightning => {
             let top_y = (cy - half - 14).max(2);
@@ -2643,9 +2663,23 @@ fn draw_element_vfx(fb: &mut FrameBuffer, vfx: &ElementVfx, cx: i32, cy: i32, bo
             for w in segs.windows(2) {
                 let (x0, y0) = w[0];
                 let (x1, y1) = w[1];
-                draw_line_blended(fb, x0 - 1, y0, x1 - 1, y1, Rgba::new(0xFF, 0xE8, 0x48, alpha));
+                draw_line_blended(
+                    fb,
+                    x0 - 1,
+                    y0,
+                    x1 - 1,
+                    y1,
+                    Rgba::new(0xFF, 0xE8, 0x48, alpha),
+                );
                 draw_line_blended(fb, x0, y0, x1, y1, Rgba::new(0xFF, 0xFF, 0xFF, alpha));
-                draw_line_blended(fb, x0 + 1, y0, x1 + 1, y1, Rgba::new(0x88, 0xE0, 0xFF, alpha));
+                draw_line_blended(
+                    fb,
+                    x0 + 1,
+                    y0,
+                    x1 + 1,
+                    y1,
+                    Rgba::new(0x88, 0xE0, 0xFF, alpha),
+                );
             }
         }
         VfxKind::Grass => {

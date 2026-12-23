@@ -10,7 +10,25 @@
       "icon": "map",
       "enabled": true,
       "config": {
-        "mapsDir": "maps"
+        "mapsDir": "maps",
+        "tileSize": 16,
+        "blockSize": 4,
+        "objects": "objects.json"
+      }
+    },
+    {
+      "id": "story",
+      "type": "story",
+      "label": "Story",
+      "icon": "book",
+      "enabled": true,
+      "config": {
+        "locales": [
+          "en",
+          "zh"
+        ],
+        "scenesDir": "maps",
+        "storiesDir": "stories"
       }
     },
     {
@@ -23,14 +41,6 @@
         "extension": ".scene",
         "scriptsDir": "maps"
       }
-    },
-    {
-      "id": "play",
-      "type": "play",
-      "label": "Play",
-      "icon": "play",
-      "enabled": true,
-      "config": {}
     },
     {
       "id": "data",
@@ -137,18 +147,49 @@
       }
     },
     {
-      "id": "story",
-      "type": "story",
-      "label": "Story",
-      "icon": "book",
+      "id": "characters",
+      "type": "character-sprite",
+      "label": "Characters",
+      "icon": "user",
+      "enabled": true,
+      "config": {}
+    },
+    {
+      "id": "ui",
+      "type": "ui",
+      "label": "UI",
+      "icon": "layout",
       "enabled": true,
       "config": {
-        "locales": [
-          "en",
-          "zh"
-        ],
-        "scenesDir": "maps",
-        "storiesDir": "stories"
+        "guiRoot": "assets/scenes",
+        "width": 320,
+        "height": 240
+      }
+    },
+    {
+      "id": "title-screen",
+      "type": "title-screen",
+      "label": "Title Screen",
+      "icon": "titlescreen",
+      "enabled": true,
+      "config": {
+        "guiRoot": "assets/scenes",
+        "layoutFile": "title.gui",
+        "bgImage": "gfx/title.png",
+        "width": 320,
+        "height": 240
+      }
+    },
+    {
+      "id": "audio",
+      "type": "audio",
+      "label": "Audio",
+      "icon": "audio",
+      "enabled": true,
+      "config": {
+        "audioDir": "audio",
+        "musicSubdir": "music",
+        "sfxSubdir": "sfx"
       }
     },
     {
@@ -174,6 +215,22 @@
         "tileSize": 16,
         "tilesDir": "tiles"
       }
+    },
+    {
+      "id": "play",
+      "type": "play",
+      "label": "Play",
+      "icon": "play",
+      "enabled": true,
+      "config": {}
+    },
+    {
+      "id": "settings",
+      "type": "settings",
+      "label": "Settings",
+      "icon": "settings",
+      "enabled": true,
+      "config": {}
     }
   ],
   "game": {

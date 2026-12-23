@@ -1377,7 +1377,15 @@ impl Parser {
     fn parse_speech_body(
         &mut self,
         span: SourceSpan,
-    ) -> Result<(Expression, Option<Expression>, Vec<LocalizedText>, SourceSpan), ParseError> {
+    ) -> Result<
+        (
+            Expression,
+            Option<Expression>,
+            Vec<LocalizedText>,
+            SourceSpan,
+        ),
+        ParseError,
+    > {
         self.expect_peek(&Token::LParen)?;
         let name = self.parse_expression()?;
         let mut portrait = None;

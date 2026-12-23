@@ -61,12 +61,9 @@ impl<'a> Overlay<'a> {
                 touch::list_damage_for(matches!(self, Self::Choice(..)), screen_w, screen_h)
             }
             Self::Panel(..) => DirtyRegion::full(screen_w, screen_h),
-            Self::Text(_) => DirtyRegion::new(
-                0,
-                (dialog_area.ty * 8) as i32,
-                screen_w,
-                dialog_area.th * 8,
-            ),
+            Self::Text(_) => {
+                DirtyRegion::new(0, (dialog_area.ty * 8) as i32, screen_w, dialog_area.th * 8)
+            }
             Self::Choice(_, choices, cursor) => {
                 let top = list::ListLayout::new_for(
                     choices,
@@ -76,8 +73,7 @@ impl<'a> Overlay<'a> {
                     screen_h,
                 )
                 .area
-                .ty
-                    * 8;
+                .ty * 8;
                 DirtyRegion::new(0, top as i32, screen_w, screen_h.saturating_sub(top))
             }
             Self::RootMenu(_) => DirtyRegion::new(0, 8, screen_w, list::box_height(4) * 8),
@@ -203,7 +199,9 @@ impl RunnerGame {
                 s.cursor,
             ),
             Mode::Menu(s) if matches!(s.view, menu::MenuView::Root) => Overlay::RootMenu(s.cursor),
-            Mode::Menu(s) if matches!(s.view, menu::MenuView::Party) && s.scroll > 0 => return None,
+            Mode::Menu(s) if matches!(s.view, menu::MenuView::Party) && s.scroll > 0 => {
+                return None
+            }
             Mode::Menu(s) => Overlay::Panel(
                 match s.view {
                     menu::MenuView::Party => Panel::Party,

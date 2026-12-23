@@ -3,23 +3,30 @@ import type { Text, EditorState } from '@codemirror/state'
 
 // Keywords for .scene Game DSL
 const SCENE_KEYWORDS = new Set([
-  'game_scene',
+  'game_scene', 'return',
 ])
 
 const SCENE_DIRECTIVES = new Set([
-  '@storylines', '@storyline', '@trigger', '@speaker', '@say',
+  '@import', '@storylines', '@storyline', '@trigger', '@speaker', '@say',
   '@choice', '@option', '@if', '@else', '@each', '@command',
   '@run', '@load', '@variables', '@ui', '@theme', '@style', '@atlas', '@t',
 ])
 
 const SCENE_BUILTINS = new Set([
-  'startBattle', 'startWildBattle', 'openShop', 'playMusic', 'playSound',
-  'stopMusic', 'fadeOutMusic', 'warpTo', 'fadeScreen', 'delay',
-  'setFlag', 'resetFlag', 'getFlag', 'checkFlag', 'setVar', 'getVar',
-  'joinParty', 'leaveParty', 'giveMonster', 'giveItem', 'takeItem',
-  'setWeather', 'clearWeather', 'showObject', 'hideObject', 'moveNpc',
+  'startBattle', 'startWildBattle', 'openShop', 'heal',
+  'playMusic', 'playSound', 'stopMusic', 'fadeOutMusic', 'setMusicVolume', 'setSfxVolume',
+  'warpTo', 'fadeScreen', 'delay', 'setPortrait', 'clearPortrait',
+  'setFlag', 'resetFlag', 'getFlag', 'checkFlag',
+  'setVar', 'addVar', 'delVar', 'getVar', 'getNumVar', 'getStrVar',
+  'joinParty', 'leaveParty', 'inParty', 'partySize', 'giveMonster',
+  'giveItem', 'takeItem', 'equipItem', 'unequipSlot',
+  'setWeather', 'clearWeather', 'setAmbientTint', 'clearAmbientTint',
+  'showObject', 'hideObject', 'showObjectByName', 'hideObjectByName',
+  'movePlayer', 'movePlayerRelative', 'movePlayerTo',
+  'moveNpc', 'moveNpcTo', 'startNpcMove', 'startNpcMoveTo', 'awaitNpcMove',
+  'followNpc', 'faceNpc', 'facePlayer', 'setNpcPosition', 'setNpcFrame',
   'showEmotionBubble', 'showScene', 'hideScene', 'updateUI',
-  'openLinkRoom', 'closeLinkRoom', 'setJoyIgnore', 'clearJoyIgnore',
+  'openLinkRoom', 'closeLinkRoom', 'isLinkConnected', 'setJoyIgnore', 'clearJoyIgnore',
 ])
 
 export function sceneLanguage() {

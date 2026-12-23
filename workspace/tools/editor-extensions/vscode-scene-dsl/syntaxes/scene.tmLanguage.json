@@ -5,12 +5,20 @@
   "fileTypes": ["scene"],
   "patterns": [
     { "include": "#comments" },
+    { "include": "#import_directive" },
     { "include": "#scene_definition" }
   ],
   "repository": {
     "comments": {
       "match": "//.*$",
       "name": "comment.line.double-slash.scene"
+    },
+    "import_directive": {
+      "match": "(@import)\\s+(\"[^\"]*\")",
+      "captures": {
+        "1": { "name": "keyword.control.import.scene" },
+        "2": { "name": "string.quoted.double.scene" }
+      }
     },
     "scene_definition": {
       "begin": "\\b(game_scene)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{",
@@ -28,6 +36,7 @@
         { "include": "#comments" },
         { "include": "#decorator_with_body" },
         { "include": "#decorator_no_body" },
+        { "include": "#return_statement" },
         { "include": "#assignment" },
         { "include": "#function_call" },
         { "include": "#strings" },
@@ -84,8 +93,12 @@
       "match": "\\b(true|false)\\b",
       "name": "constant.language.boolean.scene"
     },
+    "return_statement": {
+      "match": "\\b(return)\\b",
+      "name": "keyword.control.flow.scene"
+    },
     "operators": {
-      "match": "==",
+      "match": "==|!=|<=|>=|&&|\\|\\||[+\\-*/<>!]",
       "name": "keyword.operator.scene"
     }
   }

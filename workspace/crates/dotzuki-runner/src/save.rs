@@ -681,10 +681,8 @@ mod tests {
     #[test]
     fn resolve_bundle_save_path_falls_back_when_dir_unwritable() {
         assert_eq!(slugify_project_name("Vertical Slice!"), "vertical-slice");
-        let writable_dir = std::env::temp_dir().join(format!(
-            "dotzuki-save-writable-{}",
-            std::process::id()
-        ));
+        let writable_dir =
+            std::env::temp_dir().join(format!("dotzuki-save-writable-{}", std::process::id()));
         std::fs::create_dir_all(&writable_dir).unwrap();
         let resolved = resolve_bundle_save_path(&writable_dir, "Vertical Slice!");
         assert_eq!(resolved, writable_dir.join(DEFAULT_SAVE_FILE));

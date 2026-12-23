@@ -193,7 +193,10 @@ pub fn handle_rpc_request(req: &Value, default_project: &Path) -> Option<Value> 
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             if name.is_empty() {
                 Err((-32602, "tools/call requires a tool 'name'".to_string()))
             } else {
@@ -719,10 +722,7 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
             let mut warns = Vec::new();
             check::validate_record_value(schema, &id, &record, &mut errs, &mut warns);
             if !errs.is_empty() {
-                bail!(
-                    "record validation failed:\n  {}",
-                    errs.join("\n  ")
-                );
+                bail!("record validation failed:\n  {}", errs.join("\n  "));
             }
 
             let dir = resolve_data_dir(&root, &manifest, &schema.dir);
@@ -796,7 +796,11 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
 
         "read_rules" => {
             let path = rules_path_for(&root, &manifest);
-            let rel = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
             if !path.is_file() {
                 return Ok(text_ok(json!({
                     "exists": false,
@@ -806,28 +810,26 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
             }
             let content = fs::read_to_string(&path)?;
             let validation_errors = dotzuki_runner::validate_ruleset(&content);
-            let parsed_summary = dotzuki_rules::Ruleset::from_ron(&content)
-                .ok()
-                .map(|rs| {
-                    json!({
-                        "stats": rs.stats,
-                        "types": rs.types,
-                        "resources": rs.resources,
-                        "type_chart": rs.type_chart.iter().map(|e| json!({
-                            "atk": e.atk,
-                            "def": e.def,
-                            "mult": [e.mult.num, e.mult.den]
-                        })).collect::<Vec<_>>(),
-                        "effects": rs.effects.iter().map(|e| json!({
-                            "id": e.id,
-                            "kind": format!("{:?}", e.kind),
-                            "power": e.power,
-                            "type": e.mtype,
-                            "accuracy": e.accuracy,
-                            "hooks": e.hooks.len()
-                        })).collect::<Vec<_>>()
-                    })
-                });
+            let parsed_summary = dotzuki_rules::Ruleset::from_ron(&content).ok().map(|rs| {
+                json!({
+                    "stats": rs.stats,
+                    "types": rs.types,
+                    "resources": rs.resources,
+                    "type_chart": rs.type_chart.iter().map(|e| json!({
+                        "atk": e.atk,
+                        "def": e.def,
+                        "mult": [e.mult.num, e.mult.den]
+                    })).collect::<Vec<_>>(),
+                    "effects": rs.effects.iter().map(|e| json!({
+                        "id": e.id,
+                        "kind": format!("{:?}", e.kind),
+                        "power": e.power,
+                        "type": e.mtype,
+                        "accuracy": e.accuracy,
+                        "hooks": e.hooks.len()
+                    })).collect::<Vec<_>>()
+                })
+            });
             Ok(text_ok(json!({
                 "exists": true,
                 "path": rel,
@@ -893,9 +895,8 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 bail!("'objects' must be a JSON object");
             }
             // Validate deserialization against the runner's `MapObjects` schema.
-            let parsed: dotzuki_runner::MapObjects =
-                serde_json::from_value(objects_val.clone())
-                    .context("invalid objects.json structure")?;
+            let parsed: dotzuki_runner::MapObjects = serde_json::from_value(objects_val.clone())
+                .context("invalid objects.json structure")?;
 
             let map_dir = maps_dir_for(&root, &manifest).join(&map_id);
             if !map_dir.is_dir() {
@@ -931,7 +932,10 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
             }
 
             let out_path = map_dir.join(OBJECTS_SIDECAR);
-            fs::write(&out_path, serde_json::to_string_pretty(&objects_val)? + "\n")?;
+            fs::write(
+                &out_path,
+                serde_json::to_string_pretty(&objects_val)? + "\n",
+            )?;
             Ok(text_ok(json!({
                 "ok": true,
                 "map": map_id,
@@ -967,11 +971,14 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 .get("party_level")
                 .and_then(Value::as_u64)
                 .map(|n| n.clamp(1, 255) as u8);
-            let party_override = args.get("party_override").and_then(Value::as_array).map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            });
+            let party_override = args
+                .get("party_override")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                });
             let skill_rotation = args
                 .get("skill_rotation")
                 .and_then(Value::as_array)
@@ -1285,10 +1292,7 @@ pub fn build_map_inspection(map_id: &str, map_dir: &Path) -> Result<Value> {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let non_zero = data
-                .iter()
-                .filter(|v| v.as_u64().unwrap_or(0) != 0)
-                .count();
+            let non_zero = data.iter().filter(|v| v.as_u64().unwrap_or(0) != 0).count();
             layer_summaries.push(json!({
                 "name": lname,
                 "non_empty_cells": non_zero,
@@ -1397,8 +1401,13 @@ mod tests {
 
     fn seed_tutorial_project(name: &str) -> (TestDir, PathBuf) {
         let tmp = TestDir::new(name);
-        let proj = crate::scaffold::run("mcp-game", Some(&tmp.0), Some("MCP Game"), Some("your-first-game"))
-            .expect("scaffold tutorial project");
+        let proj = crate::scaffold::run(
+            "mcp-game",
+            Some(&tmp.0),
+            Some("MCP Game"),
+            Some("your-first-game"),
+        )
+        .expect("scaffold tutorial project");
         (tmp, proj)
     }
 
@@ -1497,7 +1506,11 @@ mod tests {
         );
         assert_eq!(ok_rec["result"]["isError"], false, "{ok_rec}");
 
-        let rd_rec = call(5, "read_record", json!({ "table": "monsters", "id": "wolf" }));
+        let rd_rec = call(
+            5,
+            "read_record",
+            json!({ "table": "monsters", "id": "wolf" }),
+        );
         assert!(rd_rec["result"]["content"][0]["text"]
             .as_str()
             .unwrap()

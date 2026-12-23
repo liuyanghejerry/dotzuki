@@ -76,6 +76,7 @@ pub fn render_file_audio(bytes: &[u8], ext_hint: &str, max_seconds: f32) -> Vec<
         fade_out: None,
         // Preview a finite slice: no looping, cap the length.
         loop_audio: false,
+        loop_start: None,
     };
     let ext = if ext_hint.is_empty() {
         None

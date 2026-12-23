@@ -268,7 +268,10 @@ pub fn run(cmd: SimulateCommand) -> Result<()> {
                 return Ok(());
             }
 
-            println!("Playtest Report ({} frames executed)", report.frames_executed);
+            println!(
+                "Playtest Report ({} frames executed)",
+                report.frames_executed
+            );
             println!("──────────────────────────────────────────────────────────");
             println!(
                 "  Map / Pos    : {} @ ({}, {}) facing {} (level {})",

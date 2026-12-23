@@ -39,10 +39,8 @@ struct TestDir(PathBuf);
 impl TestDir {
     fn new(label: &str) -> Self {
         let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "dotzuki-dir1-{label}-{}-{id}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("dotzuki-dir1-{label}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -217,7 +215,8 @@ fn battle_sprites_strips_tweening_vfx_and_entry_transition() {
     );
     files.insert(
         "data/spells/ember.json".into(),
-        br#"{"id":"ember","name":"Ember","type":"attack","power":40,"element":"fire","mpCost":4}"#.to_vec(),
+        br#"{"id":"ember","name":"Ember","type":"attack","power":40,"element":"fire","mpCost":4}"#
+            .to_vec(),
     );
     // Single-frame hero back sprite (24x24, semi-transparent halo + bright cyan core).
     files.insert(
@@ -245,7 +244,10 @@ fn battle_sprites_strips_tweening_vfx_and_entry_transition() {
     let project = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
     let setup = BattleSetup::from_project(&project).unwrap();
     let mut battle = setup
-        .start("slime", Box::new(ScriptedRng::new(vec![0, 10, 0, 50, 10, 1])))
+        .start(
+            "slime",
+            Box::new(ScriptedRng::new(vec![0, 10, 0, 50, 10, 1])),
+        )
         .unwrap();
 
     assert_eq!(battle.player().sprite.as_ref().unwrap().frame_count, 1);
@@ -363,7 +365,10 @@ fn build_wild_test_files() -> HashMap<String, Vec<u8>> {
         }))
         .unwrap(),
     );
-    files.insert("data/maps/Town/map.tmx.json".into(), simple_tmx(6, 6, None, false));
+    files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
     files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
     files.insert(
         "data/maps/Town/script.scene".into(),
@@ -489,7 +494,10 @@ fn wild_battle_level_override_equip_passives_and_learnset_level_up_e2e() {
     press_btn(&mut game, GbButton::A); // Fight
     press_btn(&mut game, GbButton::A); // Slash
     let log = game.battle().unwrap().log().to_vec();
-    assert!(log.iter().any(|l| l.contains("grew to level 2!")), "log: {log:?}");
+    assert!(
+        log.iter().any(|l| l.contains("grew to level 2!")),
+        "log: {log:?}"
+    );
     assert!(
         log.iter().any(|l| l == "Aria learned Star Nova!"),
         "expected learnset unlock narration, got: {log:?}"
@@ -582,7 +590,11 @@ fn scrollable_large_party_menu_and_battle_item_target_picker() {
     press_btn(&mut game, GbButton::Start);
     press_btn(&mut game, GbButton::A); // Party
     let lines = game.menu_lines().unwrap();
-    assert!(lines.len() >= 16, "4 heroes produce >=16 detail lines: {}", lines.len());
+    assert!(
+        lines.len() >= 16,
+        "4 heroes produce >=16 detail lines: {}",
+        lines.len()
+    );
     let mut fb_top = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
     game.draw(&mut fb_top);
     for _ in 0..4 {
@@ -598,8 +610,7 @@ fn scrollable_large_party_menu_and_battle_item_target_picker() {
     press_btn(&mut game, GbButton::B); // Close menu
 
     // Import save with Bryn injured (30/80 HP), then step onto coord trigger (3, 4) to enter battle!
-    let mut save: serde_json::Value =
-        serde_json::from_str(&game.export_save().unwrap()).unwrap();
+    let mut save: serde_json::Value = serde_json::from_str(&game.export_save().unwrap()).unwrap();
     save["party"] = serde_json::json!([
         { "id": "aria", "hp": 100, "mp": 20 },
         { "id": "bryn", "hp": 30, "mp": 15 },
@@ -614,7 +625,10 @@ fn scrollable_large_party_menu_and_battle_item_target_picker() {
         }
         step_frame(&mut game, GbButton::Down.bit_mask());
     }
-    assert!(game.battle().is_some(), "stepping onto (3, 4) must fire coord trigger battle");
+    assert!(
+        game.battle().is_some(),
+        "stepping onto (3, 4) must fire coord trigger battle"
+    );
 
     // Root -> Item (index 2) -> Potion -> opens multi-party target picker ("Use on whom?")
     // with cursor defaulted to injured ally Bryn (index 1)!
@@ -624,7 +638,10 @@ fn scrollable_large_party_menu_and_battle_item_target_picker() {
     press_btn(&mut game, GbButton::A); // Pick Potion -> opens ItemTarget!
     let target_items = game.battle().unwrap().menu_items();
     assert_eq!(target_items.len(), 4);
-    assert!(target_items[1].contains("Bryn 30/80"), "targets: {target_items:?}");
+    assert!(
+        target_items[1].contains("Bryn 30/80"),
+        "targets: {target_items:?}"
+    );
     assert_eq!(
         game.battle().unwrap().cursor(),
         1,
@@ -680,19 +697,28 @@ fn declarative_audio_bgm_dedup_battle_victory_resume_loops_and_volumes() {
         }))
         .unwrap(),
     );
-    files.insert("data/maps/TownA/map.tmx.json".into(), simple_tmx(6, 6, Some("town_bgm"), false));
+    files.insert(
+        "data/maps/TownA/map.tmx.json".into(),
+        simple_tmx(6, 6, Some("town_bgm"), false),
+    );
     files.insert("data/maps/TownA/tileset.png".into(), flat_tileset_png());
     files.insert(
         "data/maps/TownA/objects.json".into(),
         br#"{"warps":[{"x":4,"y":3,"dest_map":"TownB","dest_x":2,"dest_y":3}]}"#.to_vec(),
     );
-    files.insert("data/maps/TownB/map.tmx.json".into(), simple_tmx(6, 6, Some("town_bgm"), false));
+    files.insert(
+        "data/maps/TownB/map.tmx.json".into(),
+        simple_tmx(6, 6, Some("town_bgm"), false),
+    );
     files.insert("data/maps/TownB/tileset.png".into(), flat_tileset_png());
     files.insert(
         "data/maps/TownB/objects.json".into(),
         br#"{"warps":[{"x":4,"y":3,"dest_map":"Field","dest_x":2,"dest_y":3}]}"#.to_vec(),
     );
-    files.insert("data/maps/Field/map.tmx.json".into(), simple_tmx(6, 6, None, false));
+    files.insert(
+        "data/maps/Field/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
     files.insert("data/maps/Field/tileset.png".into(), flat_tileset_png());
     files.insert(
         "data/maps/Field/objects.json".into(),
@@ -713,11 +739,13 @@ fn declarative_audio_bgm_dedup_battle_victory_resume_loops_and_volumes() {
     );
     files.insert(
         "data/heroes/aria.json".into(),
-        br#"{"id":"aria","name":"Aria","hp":80,"atk":50,"def":10,"spd":20,"skills":["slash"]}"#.to_vec(),
+        br#"{"id":"aria","name":"Aria","hp":80,"atk":50,"def":10,"spd":20,"skills":["slash"]}"#
+            .to_vec(),
     );
     files.insert(
         "data/monsters/slime.json".into(),
-        br#"{"id":"slime","name":"Slime","hp":20,"atk":5,"def":5,"spd":5,"skills":["slash"]}"#.to_vec(),
+        br#"{"id":"slime","name":"Slime","hp":20,"atk":5,"def":5,"spd":5,"skills":["slash"]}"#
+            .to_vec(),
     );
     files.insert(
         "data/spells/slash.json".into(),
@@ -827,7 +855,10 @@ fn title_screen_new_game_options_and_three_slot_continue() {
         }))
         .unwrap(),
     );
-    files.insert("data/maps/Town/map.tmx.json".into(), simple_tmx(6, 6, None, false));
+    files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
     files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
 
     let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
@@ -927,11 +958,15 @@ fn custom_screen_walk_sheets_gui_images_tile_anim_weather_and_portraits() {
         }))
         .unwrap(),
     );
-    files.insert("data/maps/Town/map.tmx.json".into(), simple_tmx(12, 10, None, true));
+    files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(12, 10, None, true),
+    );
     files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
     files.insert(
         "data/maps/Town/objects.json".into(),
-        br#"{"npcs":[{"id":1,"name":"Giant","x":5,"y":5,"sprite":"overworld/giant.png"}]}"#.to_vec(),
+        br#"{"npcs":[{"id":1,"name":"Giant","x":5,"y":5,"sprite":"overworld/giant.png"}]}"#
+            .to_vec(),
     );
     // 48x64 player walk sheet (auto-detected 16x16 x 3x4) + 96x128 NPC walk sheet (auto-detected 32x32 x 3x4).
     files.insert(
@@ -1022,7 +1057,10 @@ fn custom_screen_walk_sheets_gui_images_tile_anim_weather_and_portraits() {
     }
     let mut fb_b = FrameBuffer::new(RenderConfig::new(384, 216), Rgba::BLACK);
     game.draw(&mut fb_b);
-    assert_ne!(fb_a.data, fb_b.data, "tile animation + rain must animate across frames");
+    assert_ne!(
+        fb_a.data, fb_b.data,
+        "tile animation + rain must animate across frames"
+    );
 
     let headless_fb = run_headless(
         &mut game,
@@ -1054,7 +1092,10 @@ fn autonomous_npcs_sight_los_and_cross_storyline_subroutines() {
         }))
         .unwrap(),
     );
-    files.insert("data/maps/Field/map.tmx.json".into(), simple_tmx(12, 10, None, false));
+    files.insert(
+        "data/maps/Field/map.tmx.json".into(),
+        simple_tmx(12, 10, None, false),
+    );
     files.insert("data/maps/Field/tileset.png".into(), flat_tileset_png());
     files.insert(
         "data/maps/Field/objects.json".into(),
@@ -1155,8 +1196,14 @@ game_scene Field {
         }
         step_frame(&mut game, 0);
     }
-    assert!(game.flag("HELPER_CALLED"), "imported storyline subroutine must run");
-    assert!(game.flag("LOCAL_SUB_CALLED"), "local storyline subroutine must run");
+    assert!(
+        game.flag("HELPER_CALLED"),
+        "imported storyline subroutine must run"
+    );
+    assert!(
+        game.flag("LOCAL_SUB_CALLED"),
+        "local storyline subroutine must run"
+    );
     assert_eq!(
         game.dialogue_text(),
         Some("Guard: Spotted you, Ranger!"),
@@ -1206,7 +1253,10 @@ fn flagship_vertical_slice_end_to_end_playthrough_and_screenshots() {
     )
     .unwrap();
     assert!(title_shot.is_file());
-    assert!(distinct_colors(&fb_title) > 12, "title screen must render rich backdrop + UI");
+    assert!(
+        distinct_colors(&fb_title) > 12,
+        "title screen must render rich backdrop + UI"
+    );
 
     // 2. Press A on "New Game" -> enters Hometown, triggers `hometown_intro` ONCE,
     //    mounts `QuestHud` with icon, and shows `guide` dialogue portrait!
@@ -1261,10 +1311,7 @@ fn flagship_vertical_slice_end_to_end_playthrough_and_screenshots() {
     dismiss_all_text(&mut game);
     //Wait: dismiss_all_text would pick option 0 ("Recruit Bryn") on ShowChoice!
     assert!(
-        game.party_state()
-            .unwrap()
-            .iter()
-            .any(|m| m.id == "bryn"),
+        game.party_state().unwrap().iter().any(|m| m.id == "bryn"),
         "option 0 recruits Bryn into the party"
     );
 
@@ -1289,7 +1336,10 @@ fn flagship_vertical_slice_end_to_end_playthrough_and_screenshots() {
     }
     assert_eq!(game.active_portrait(), Some("scout"));
     dismiss_all_text(&mut game);
-    assert!(game.battle().is_some(), "Scout encounter starts rival battle");
+    assert!(
+        game.battle().is_some(),
+        "Scout encounter starts rival battle"
+    );
     assert_eq!(game.audio().current_music_id(), Some("battle"));
     assert!(game.battle().unwrap().player().sprite.is_some());
     assert!(game.battle().unwrap().enemy().sprite.is_some());

@@ -79,7 +79,7 @@ fn new_creates_expected_tree_and_manifest() {
     assert_eq!(manifest["dataRoot"], "./data");
     assert_eq!(manifest["gfxRoot"], "./gfx");
 
-    // Same seven activities the editor scaffolds, in the same order.
+    // Same twelve activities the editor scaffolds, in the same order.
     let activities = manifest["activities"].as_array().unwrap();
     let ids: Vec<&str> = activities
         .iter()
@@ -87,11 +87,30 @@ fn new_creates_expected_tree_and_manifest() {
         .collect();
     assert_eq!(
         ids,
-        ["maps", "scripts", "play", "data", "story", "assets", "tiles"]
+        [
+            "maps",
+            "story",
+            "scripts",
+            "data",
+            "characters",
+            "ui",
+            "title-screen",
+            "audio",
+            "assets",
+            "tiles",
+            "play",
+            "settings"
+        ]
     );
     let by_id = |id: &str| activities.iter().find(|a| a["id"] == id).unwrap().clone();
     assert_eq!(by_id("maps")["type"], "map");
     assert_eq!(by_id("maps")["config"]["mapsDir"], "maps");
+    assert_eq!(by_id("maps")["config"]["objects"], "objects.json");
+    assert_eq!(by_id("characters")["type"], "character-sprite");
+    assert_eq!(by_id("ui")["type"], "ui");
+    assert_eq!(by_id("title-screen")["type"], "title-screen");
+    assert_eq!(by_id("audio")["type"], "audio");
+    assert_eq!(by_id("settings")["type"], "settings");
     assert_eq!(by_id("scripts")["type"], "script");
     assert_eq!(by_id("scripts")["config"]["scriptsDir"], "maps");
     assert_eq!(by_id("scripts")["config"]["extension"], ".scene");

@@ -122,13 +122,8 @@ pub fn diagnose_with_options(dir: &Path, strict: bool) -> Result<ProjectDiagnost
     let mut scene_diags = Vec::new();
     let mut warnings = Vec::new();
 
-    let table_index = validate_data_records_and_fks(
-        &manifest,
-        dir,
-        strict,
-        &mut data_diags,
-        &mut warnings,
-    );
+    let table_index =
+        validate_data_records_and_fks(&manifest, dir, strict, &mut data_diags, &mut warnings);
     let map_index = validate_maps(
         &manifest,
         dir,
@@ -205,7 +200,10 @@ pub fn run_with_options(dir: &Path, opts: &CheckOptions) -> Result<()> {
     let diags = diagnose_with_options(dir, opts.strict)?;
 
     if opts.json {
-        println!("{}", serde_json::to_string_pretty(&diags.to_json_summary())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&diags.to_json_summary())?
+        );
         if diags.total() > 0 {
             std::process::exit(1);
         }
@@ -439,9 +437,7 @@ impl LoadedTableIndex {
     }
 
     fn has_records(&self, table_id: &str) -> bool {
-        self.records
-            .get(table_id)
-            .is_some_and(|m| !m.is_empty())
+        self.records.get(table_id).is_some_and(|m| !m.is_empty())
     }
 
     fn contains(&self, table_id: &str, record_id: &str) -> bool {
@@ -485,8 +481,7 @@ fn validate_data_records_and_fks(
                     entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
                 paths.sort();
                 for path in paths {
-                    if !path.is_file()
-                        || path.extension().and_then(|e| e.to_str()) != Some("json")
+                    if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("json")
                     {
                         continue;
                     }
@@ -756,14 +751,8 @@ fn validate_maps(
             }
         };
 
-        let width = tmx_val
-            .get("width")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0) as i32;
-        let height = tmx_val
-            .get("height")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0) as i32;
+        let width = tmx_val.get("width").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let height = tmx_val.get("height").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
         if width <= 0 || height <= 0 {
             diags.push(format!(
                 "map '{}' ({}): invalid dimensions {}x{}",
@@ -857,7 +846,9 @@ fn validate_maps(
 
     let gfx_dir = gfx_dir_path(manifest, root);
     let battle = manifest.battle.as_ref();
-    let enemy_table = battle.and_then(|b| b.enemies.as_ref()).map(|r| r.table.as_str());
+    let enemy_table = battle
+        .and_then(|b| b.enemies.as_ref())
+        .map(|r| r.table.as_str());
     let enc_table = battle
         .and_then(|b| b.encounters.as_ref())
         .map(|r| r.table.as_str());
@@ -1127,7 +1118,9 @@ fn collect_stmt_calls<'a>(stmts: &'a [StoryStmt], out: &mut Vec<SceneCall<'a>>) 
                     collect_stmt_calls(&opt.body, out);
                 }
             }
-            StoryStmt::Each { source, body, span, .. } => {
+            StoryStmt::Each {
+                source, body, span, ..
+            } => {
                 collect_expr_calls(source, span, out);
                 collect_stmt_calls(body, out);
             }
@@ -1148,11 +1141,15 @@ fn validate_scene_references(
 ) {
     let (audio_dir_exists, audio_tracks) = discover_audio_tracks(manifest, root);
     let battle = manifest.battle.as_ref();
-    let enemy_table = battle.and_then(|b| b.enemies.as_ref()).map(|r| r.table.as_str());
+    let enemy_table = battle
+        .and_then(|b| b.enemies.as_ref())
+        .map(|r| r.table.as_str());
     let enc_table = battle
         .and_then(|b| b.encounters.as_ref())
         .map(|r| r.table.as_str());
-    let items_table = battle.and_then(|b| b.items.as_ref()).map(|r| r.table.as_str());
+    let items_table = battle
+        .and_then(|b| b.items.as_ref())
+        .map(|r| r.table.as_str());
 
     let have_battle_records = enemy_table.is_some_and(|t| tables.has_records(t))
         || enc_table.is_some_and(|t| tables.has_records(t));
@@ -1868,7 +1865,8 @@ mod tests {
         let diags = diagnose(&root).unwrap();
         let all: Vec<&String> = diags.all().collect();
         assert!(
-            all.iter().any(|d| d.contains("missing required field 'name'")),
+            all.iter()
+                .any(|d| d.contains("missing required field 'name'")),
             "{all:?}"
         );
         assert!(
@@ -1964,7 +1962,8 @@ mod tests {
         let diags = diagnose(&root).unwrap();
         let all: Vec<&String> = diags.all().collect();
         assert!(
-            all.iter().any(|d| d.contains("targets nonexistent map 'Nowhere'")),
+            all.iter()
+                .any(|d| d.contains("targets nonexistent map 'Nowhere'")),
             "{all:?}"
         );
         assert!(
@@ -1976,11 +1975,13 @@ mod tests {
             "{all:?}"
         );
         assert!(
-            all.iter().any(|d| d.contains("missing sprite 'overworld/elder/sheet.png'")),
+            all.iter()
+                .any(|d| d.contains("missing sprite 'overworld/elder/sheet.png'")),
             "{all:?}"
         );
         assert!(
-            all.iter().any(|d| d.contains("unknown enemy/encounter id 'unicorn'")),
+            all.iter()
+                .any(|d| d.contains("unknown enemy/encounter id 'unicorn'")),
             "{all:?}"
         );
     }
@@ -1991,7 +1992,11 @@ mod tests {
         let root = tmp.0.join("proj");
         for (dir, file, body) in [
             ("monsters", "slime.json", r#"{"id":"slime","name":"Slime"}"#),
-            ("items", "potion.json", r#"{"id":"potion","name":"Potion","healHp":20}"#),
+            (
+                "items",
+                "potion.json",
+                r#"{"id":"potion","name":"Potion","healHp":20}"#,
+            ),
             (
                 "audio/music",
                 "town.json",

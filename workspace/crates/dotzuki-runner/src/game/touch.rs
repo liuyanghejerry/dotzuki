@@ -387,13 +387,7 @@ pub(super) fn draw_header(fb: &mut FrameBuffer, title: &str) {
     let w = embedded_font::measure_text(title);
     let left = fb.width.saturating_sub(WIDTH) / 2;
     fb.fill_rect(left, 2, WIDTH, 20, Rgba::rgb(25, 38, 51));
-    embedded_font::draw_text(
-        title,
-        fb.width.saturating_sub(w) / 2,
-        6,
-        Rgba::WHITE,
-        fb,
-    );
+    embedded_font::draw_text(title, fb.width.saturating_sub(w) / 2, 6, Rgba::WHITE, fb);
 }
 
 #[allow(dead_code)]

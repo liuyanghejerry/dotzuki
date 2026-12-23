@@ -72,11 +72,7 @@ pub struct GameSection {
     #[serde(rename = "scenesDir", default, skip_serializing_if = "Option::is_none")]
     pub scenes_dir: Option<String>,
     /// Whether to show the boot Title Screen (`New Game` / `Continue` / `Options`).
-    #[serde(
-        rename = "titleScreen",
-        default,
-        skip_serializing_if = "is_false_bool"
-    )]
+    #[serde(rename = "titleScreen", default, skip_serializing_if = "is_false_bool")]
     pub title_screen: bool,
     /// Optional BGM track id played while on the Title Screen.
     #[serde(

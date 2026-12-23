@@ -503,7 +503,12 @@ fn compile_choice(
 
         for body_stmt in &opt.body {
             let body_js = compile_story_stmt_in_scope(
-                body_stmt, sourcemap, line, depth + 1, scope, storylines,
+                body_stmt,
+                sourcemap,
+                line,
+                depth + 1,
+                scope,
+                storylines,
             );
             out.push_str(&body_js);
         }
@@ -539,8 +544,7 @@ fn compile_if(
     *line += 1;
 
     for stmt in then_branch {
-        let js =
-            compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope, storylines);
+        let js = compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope, storylines);
         out.push_str(&js);
     }
 
@@ -552,9 +556,8 @@ fn compile_if(
         *line += 1;
 
         for stmt in else_branch {
-            let js = compile_story_stmt_in_scope(
-                stmt, sourcemap, line, depth + 1, scope, storylines,
-            );
+            let js =
+                compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope, storylines);
             out.push_str(&js);
         }
 
@@ -591,8 +594,7 @@ fn compile_each(
     *line += 1;
 
     for stmt in body {
-        let js =
-            compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope, storylines);
+        let js = compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope, storylines);
         out.push_str(&js);
     }
 
@@ -757,8 +759,7 @@ fn compile_named_block(
     scope.extend(declared.iter().cloned());
 
     for stmt in &rest {
-        let js =
-            compile_story_stmt_in_scope(stmt, sourcemap, &mut line, 1, &scope, storylines);
+        let js = compile_story_stmt_in_scope(stmt, sourcemap, &mut line, 1, &scope, storylines);
         out.push_str(&js);
     }
 
