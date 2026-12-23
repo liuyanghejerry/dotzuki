@@ -1,0 +1,51 @@
+game_scene Clearing {
+    @storyline("clearing_enter") {
+        @trigger(map = "Clearing", on_enter = true)
+        @if (!getFlag("CLEARING_VISITED")) {
+            setFlag("CLEARING_VISITED")
+            @say("Aria", portrait = "aria") {
+                @t("Tall grass rustles in the breeze. The Ancient Shrine stands to the east!", "微风吹拂着高草丛，古老的神殿就在东边！")
+            }
+        }
+    }
+
+    @storyline("scout_encounter") {
+        @trigger(map = "Clearing", npc = "Scout")
+        @if (!getFlag("SCOUT_DEFEATED")) {
+            @speaker("Scout Kai", portrait = "scout") {
+                @t("Halt! Show me your strength before approaching the Moon Shrine!", "站住！想靠近月之神殿，先让我看看你的实力！")
+            }
+            result = startBattle("rival")
+            @if (result == "win") {
+                setFlag("SCOUT_DEFEATED")
+                @speaker("Scout Kai", portrait = "scout") {
+                    @t("Impressive! Step up to the Shrine pedestal ahead when you are ready.", "真厉害！准备好就踏上前方神殿石台吧。")
+                }
+            }
+        } @else {
+            @speaker("Scout Kai", portrait = "scout") {
+                @t("The Shrine Guardian hits harder once wounded. Stay sharp!", "神殿守护者在受伤后攻击会更猛烈，小心应对！")
+            }
+        }
+    }
+
+    @storyline("shrine_altar_step") {
+        @trigger(map = "Clearing", coords = [12, 5])
+        @if (!getFlag("CLEARED_SHRINE_BOSS")) {
+            setAmbientTint("night")
+            @say("Aria", portrait = "aria") {
+                @t("Dark mist gathers around the Moon Shrine! Here comes the Guardian!", "暗雾在月之神殿周围凝聚！守护者出现了！")
+            }
+            result = startBattle("shrine_boss")
+            clearAmbientTint()
+            @if (result == "win") {
+                setFlag("CLEARED_SHRINE_BOSS")
+                setVar("questStep", 3)
+                setVar("questTitle", "Moonvale Hero!")
+                @say("Aria", portrait = "aria") {
+                    @t("The shadow lifts! Moonlight shines over Moonvale again.", "暗影消散！月光再次洒满月谷。")
+                }
+            }
+        }
+    }
+}

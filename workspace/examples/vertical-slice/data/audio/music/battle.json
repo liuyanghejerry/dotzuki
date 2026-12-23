@@ -1,0 +1,164 @@
+{
+  "id": "battle",
+  "kind": "music",
+  "tempo": 196,
+  "channels": [
+    {
+      "hw": "pulse1",
+      "commands": [
+        {
+          "type": "note_type",
+          "speed": 12,
+          "param": 178
+        },
+        {
+          "type": "octave",
+          "value": 3
+        },
+        {
+          "type": "note",
+          "pitch": 2,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 5,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 9,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 5,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 4,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 7,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 11,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 7,
+          "length": 2
+        },
+        {
+          "type": "sound_loop",
+          "count": 0,
+          "offset": 0
+        }
+      ]
+    },
+    {
+      "hw": "pulse2",
+      "commands": [
+        {
+          "type": "note_type",
+          "speed": 12,
+          "param": 146
+        },
+        {
+          "type": "octave",
+          "value": 4
+        },
+        {
+          "type": "note",
+          "pitch": 9,
+          "length": 4
+        },
+        {
+          "type": "note",
+          "pitch": 9,
+          "length": 4
+        },
+        {
+          "type": "note",
+          "pitch": 7,
+          "length": 4
+        },
+        {
+          "type": "note",
+          "pitch": 5,
+          "length": 4
+        },
+        {
+          "type": "sound_loop",
+          "count": 0,
+          "offset": 0
+        }
+      ]
+    },
+    {
+      "hw": "wave",
+      "commands": [
+        {
+          "type": "note_type",
+          "speed": 12,
+          "param": 16
+        },
+        {
+          "type": "octave",
+          "value": 5
+        },
+        {
+          "type": "note",
+          "pitch": 2,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 2,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 9,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 2,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 4,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 4,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 7,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 5,
+          "length": 2
+        },
+        {
+          "type": "sound_loop",
+          "count": 0,
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

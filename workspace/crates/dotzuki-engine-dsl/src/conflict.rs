@@ -114,6 +114,7 @@ mod tests {
             map: map.to_string(),
             npc: Some(npc.to_string()),
             on_enter: false,
+            coords: vec![],
             storyline: storyline.to_string(),
             after: after.map(String::from),
         }
@@ -124,6 +125,7 @@ mod tests {
             map: map.to_string(),
             npc: None,
             on_enter: true,
+            coords: vec![],
             storyline: storyline.to_string(),
             after: None,
         }

@@ -9,7 +9,7 @@ use dotzuki_engine_dsl::interpreter::{HostCall, Interpreter, ScriptHost, Value};
 #[cfg(feature = "script-boa")]
 use dotzuki_engine_script::ScriptEngine;
 use dotzuki_engine_script::{CommandResult, SceneFlags, ScriptCommand};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -20,19 +20,24 @@ pub(crate) struct NativeScene<F> {
 
 impl NativeScene<Vec<StoryStmt>> {
     pub(crate) fn from_ast(scene: GameScene) -> Option<Self> {
+        let known_storylines: HashSet<String> =
+            scene.storylines.iter().map(|s| s.name.clone()).collect();
         let variables = scene.variables.map(|v| v.decls).unwrap_or_default();
-        if !variables.iter().all(|d| native_expression(&d.value, true)) {
+        if !variables
+            .iter()
+            .all(|d| native_expression(&d.value, true, &known_storylines))
+        {
             return None;
         }
         let mut functions = BTreeMap::new();
         for story in scene.storylines {
-            if !native_block(&story.statements) {
+            if !native_block(&story.statements, &known_storylines) {
                 return None;
             }
             functions.insert(format!("storyline_{}", story.name), story.statements);
         }
         if let Some(on_load) = scene.on_load {
-            if !native_block(&on_load.statements) {
+            if !native_block(&on_load.statements, &known_storylines) {
                 return None;
             }
             functions.insert(format!("{}OnLoad", scene.name), on_load.statements);
@@ -104,9 +109,18 @@ const RUNNER_ASYNC_FUNCTIONS: &[&str] = &[
     "unequipSlot",
     "openLinkRoom",
     "closeLinkRoom",
+    "setPortrait",
+    "clearPortrait",
+    "setMusicVolume",
+    "setSfxVolume",
+    "setAmbientTint",
+    "clearAmbientTint",
 ];
 
-fn native_call(name: &str, args: &[Expression]) -> bool {
+fn native_call(name: &str, args: &[Expression], known_storylines: &HashSet<String>) -> bool {
+    if known_storylines.contains(name) {
+        return true;
+    }
     if CORE_ASYNC_FUNCTIONS.contains(&name) {
         // When all arguments are literals, validate them eagerly so mismatched
         // types (e.g. delay("2")) keep their Boa coercion fallback; when an
@@ -136,22 +150,32 @@ fn literal_value(expr: &Expression) -> Option<Value> {
     })
 }
 
-fn native_expression(expr: &Expression, synchronous: bool) -> bool {
+fn native_expression(
+    expr: &Expression,
+    synchronous: bool,
+    known_storylines: &HashSet<String>,
+) -> bool {
     use Expression::*;
     match expr {
         Call { callee, args } => {
-            native_call(callee, args)
+            native_call(callee, args, known_storylines)
                 && (!synchronous
                     || (callee != "showRandomText"
+                        && !known_storylines.contains(callee.as_str())
                         && (CORE_STATEFUL_FUNCTIONS.contains(&callee.as_str())
                             || RUNNER_SYNC_FUNCTIONS.contains(&callee.as_str()))))
-                && args.iter().all(|e| native_expression(e, true))
+                && args
+                    .iter()
+                    .all(|e| native_expression(e, true, known_storylines))
         }
         ObjectLit(_) => false,
-        ArrayLit(values) => values.iter().all(|e| native_expression(e, true)),
-        UnaryOp { operand, .. } => native_expression(operand, true),
+        ArrayLit(values) => values
+            .iter()
+            .all(|e| native_expression(e, true, known_storylines)),
+        UnaryOp { operand, .. } => native_expression(operand, true, known_storylines),
         BinaryOp { left, right, .. } => {
-            native_expression(left, true) && native_expression(right, true)
+            native_expression(left, true, known_storylines)
+                && native_expression(right, true, known_storylines)
         }
         TernaryOp {
             condition,
@@ -159,20 +183,26 @@ fn native_expression(expr: &Expression, synchronous: bool) -> bool {
             else_expr,
         } => [condition, then_expr, else_expr]
             .iter()
-            .all(|e| native_expression(e, true)),
+            .all(|e| native_expression(e, true, known_storylines)),
         StringLit(_) | Localized(_) | NumberLit(_) | BoolLit(_) | Variable(_) => true,
     }
 }
 
-fn native_block(body: &[StoryStmt]) -> bool {
+fn native_block(body: &[StoryStmt], known_storylines: &HashSet<String>) -> bool {
     body.iter().all(|stmt| match stmt {
         StoryStmt::Run { .. } => false,
-        StoryStmt::Speaker { name, .. } | StoryStmt::Say { name, .. } => {
-            native_expression(name, true)
+        StoryStmt::Speaker { name, portrait, .. } | StoryStmt::Say { name, portrait, .. } => {
+            native_expression(name, true, known_storylines)
+                && portrait
+                    .as_ref()
+                    .is_none_or(|p| native_expression(p, true, known_storylines))
         }
-        StoryStmt::Assign { value, .. } => native_expression(value, false),
+        StoryStmt::Assign { value, .. } => native_expression(value, false, known_storylines),
         StoryStmt::Command { name, args, .. } => {
-            native_call(name, args) && args.iter().all(|e| native_expression(e, true))
+            native_call(name, args, known_storylines)
+                && args
+                    .iter()
+                    .all(|e| native_expression(e, true, known_storylines))
         }
         StoryStmt::If {
             condition,
@@ -180,14 +210,17 @@ fn native_block(body: &[StoryStmt]) -> bool {
             else_branch,
             ..
         } => {
-            native_expression(condition, true)
-                && native_block(then_branch)
-                && native_block(else_branch)
+            native_expression(condition, true, known_storylines)
+                && native_block(then_branch, known_storylines)
+                && native_block(else_branch, known_storylines)
         }
         StoryStmt::Each { source, body, .. } => {
-            native_expression(source, true) && native_block(body)
+            native_expression(source, true, known_storylines)
+                && native_block(body, known_storylines)
         }
-        StoryStmt::Choice { options, .. } => options.iter().all(|o| native_block(&o.body)),
+        StoryStmt::Choice { options, .. } => options
+            .iter()
+            .all(|o| native_block(&o.body, known_storylines)),
         StoryStmt::Return { .. } => true,
     })
 }
@@ -207,6 +240,7 @@ pub(crate) struct RunnerHost {
     position: (u8, u8),
     rng: dotzuki_engine_script::ScriptRng,
     query: SceneQueryState,
+    pending_portrait: Option<String>,
 }
 
 impl ScriptHost for RunnerHost {
@@ -218,6 +252,19 @@ impl ScriptHost for RunnerHost {
             "en"
         }
     }
+
+    fn get_var(&self, name: &str) -> Option<Value> {
+        match self.query.vars.get(name) {
+            Some(SaveVar::Number(n)) => Some(Value::Number(*n)),
+            Some(SaveVar::Text(s)) => Some(Value::Text(s.clone())),
+            None => None,
+        }
+    }
+
+    fn set_portrait(&mut self, portrait: Option<String>) {
+        self.pending_portrait = portrait;
+    }
+
     fn call(&mut self, name: &str, args: &[Value]) -> Result<HostCall, String> {
         if let Some(command) = dispatch_core_async(name, args)? {
             return Ok(HostCall::Command(command));
@@ -406,6 +453,36 @@ impl ScriptHost for RunnerHost {
                         name: "closeLinkRoom".to_string(),
                         args: Vec::new(),
                     },
+                    "setPortrait" => ScriptCommand::Custom {
+                        name: "setPortrait".to_string(),
+                        args: vec![serde_json::Value::String(first())],
+                    },
+                    "clearPortrait" => ScriptCommand::Custom {
+                        name: "setPortrait".to_string(),
+                        args: vec![serde_json::Value::String(String::new())],
+                    },
+                    "setMusicVolume" => ScriptCommand::Custom {
+                        name: "setMusicVolume".to_string(),
+                        args: vec![serde_json::json!(args.first().map_or(1.0, Value::to_number))],
+                    },
+                    "setSfxVolume" => ScriptCommand::Custom {
+                        name: "setSfxVolume".to_string(),
+                        args: vec![serde_json::json!(args.first().map_or(1.0, Value::to_number))],
+                    },
+                    "setAmbientTint" => ScriptCommand::Custom {
+                        name: "setAmbientTint".to_string(),
+                        args: args
+                            .iter()
+                            .map(|v| match v {
+                                Value::Number(n) => serde_json::json!(*n),
+                                other => serde_json::Value::String(other.to_text()),
+                            })
+                            .collect(),
+                    },
+                    "clearAmbientTint" => ScriptCommand::Custom {
+                        name: "clearAmbientTint".to_string(),
+                        args: Vec::new(),
+                    },
                     _ => return Err(format!("unknown runner call {name}")),
                 };
                 return Ok(HostCall::Command(cmd));
@@ -464,8 +541,18 @@ impl SceneVm {
                 position,
                 rng: Default::default(),
                 query,
+                pending_portrait: None,
             };
             let mut vm = Interpreter::new(host);
+            for (fn_key, fn_body) in &native.functions {
+                if let Some(short) = fn_key.strip_prefix("storyline_") {
+                    let stmts = fn_body
+                        .statements(project.files().as_ref())
+                        .map_err(|e| format!("{scene}::{fn_key}: {e}"))?;
+                    vm.register_function(short, stmts.to_vec());
+                    vm.register_function(fn_key, stmts.to_vec());
+                }
+            }
             vm.load_scene_function(body, &native.variables)?;
             let cmd = vm.tick()?;
             return Ok((Self::Native(Box::new(vm)), cmd));
@@ -524,6 +611,14 @@ impl SceneVm {
             Self::Native(vm) => vm.signal_done(result),
             #[cfg(feature = "script-boa")]
             Self::Boa(vm) => vm.signal_done(result).map_err(|e| e.to_string()),
+        }
+    }
+
+    pub(crate) fn get_flag(&self, flag: &str) -> bool {
+        match self {
+            Self::Native(vm) => vm.host().flags.get(flag),
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => vm.get_flag(flag),
         }
     }
 
@@ -607,6 +702,14 @@ impl SceneVm {
             Self::Native(vm) => vm.host_mut().query.link_connected = connected,
             #[cfg(feature = "script-boa")]
             Self::Boa(vm) => vm.seed_number("__link_connected", if connected { 1.0 } else { 0.0 }),
+        }
+    }
+
+    pub(crate) fn take_portrait(&mut self) -> Option<String> {
+        match self {
+            Self::Native(vm) => vm.host_mut().pending_portrait.take(),
+            #[cfg(feature = "script-boa")]
+            Self::Boa(_) => None,
         }
     }
 
@@ -845,6 +948,64 @@ fn boa_engine() -> ScriptEngine {
     engine.register_async_fn("closeLinkRoom", |_args, _ctx| {
         Ok(ScriptCommand::Custom {
             name: "closeLinkRoom".to_string(),
+            args: Vec::new(),
+        })
+    });
+    engine.register_async_fn("setPortrait", |args, ctx| {
+        let p = match args.first() {
+            Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+            None => String::new(),
+        };
+        Ok(ScriptCommand::Custom {
+            name: "setPortrait".to_string(),
+            args: vec![serde_json::Value::String(p)],
+        })
+    });
+    engine.register_async_fn("clearPortrait", |_args, _ctx| {
+        Ok(ScriptCommand::Custom {
+            name: "setPortrait".to_string(),
+            args: vec![serde_json::Value::String(String::new())],
+        })
+    });
+    engine.register_async_fn("setMusicVolume", |args, ctx| {
+        let vol = match args.first() {
+            Some(v) => v.to_number(ctx)?,
+            None => 1.0,
+        };
+        Ok(ScriptCommand::Custom {
+            name: "setMusicVolume".to_string(),
+            args: vec![serde_json::json!(vol)],
+        })
+    });
+    engine.register_async_fn("setSfxVolume", |args, ctx| {
+        let vol = match args.first() {
+            Some(v) => v.to_number(ctx)?,
+            None => 1.0,
+        };
+        Ok(ScriptCommand::Custom {
+            name: "setSfxVolume".to_string(),
+            args: vec![serde_json::json!(vol)],
+        })
+    });
+    engine.register_async_fn("setAmbientTint", |args, ctx| {
+        let mut json_args = Vec::with_capacity(args.len());
+        for v in args {
+            if v.is_number() {
+                json_args.push(serde_json::json!(v.to_number(ctx)?));
+            } else {
+                json_args.push(serde_json::Value::String(
+                    v.to_string(ctx)?.to_std_string_lossy(),
+                ));
+            }
+        }
+        Ok(ScriptCommand::Custom {
+            name: "setAmbientTint".to_string(),
+            args: json_args,
+        })
+    });
+    engine.register_async_fn("clearAmbientTint", |_args, _ctx| {
+        Ok(ScriptCommand::Custom {
+            name: "clearAmbientTint".to_string(),
             args: Vec::new(),
         })
     });

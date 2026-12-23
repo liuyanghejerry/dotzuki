@@ -298,6 +298,75 @@ pub fn layer_level(layer: &TmxLayer) -> i32 {
         .unwrap_or(0)
 }
 
+/// Resolve a Tiled layer's parallax scroll factor `(parallaxx, parallaxy)`,
+/// defaulting to `(1.0, 1.0)`.
+pub fn layer_scroll_factor(layer: &TmxLayer) -> (f32, f32) {
+    (layer.parallax_x, layer.parallax_y)
+}
+
+/// Resolve a Tiled layer's blend mode from either Tiled's native `"mode"` field
+/// or a custom `"blend"` / `"blend_mode"` property (`"additive"`/`"add"` or
+/// `"multiply"`/`"mul"`). Defaults to [`BlendMode::Normal`].
+pub fn layer_blend_mode(layer: &TmxLayer) -> BlendMode {
+    let parse_mode = |raw: &str| match raw.trim().to_ascii_lowercase().as_str() {
+        "add" | "additive" => Some(BlendMode::Additive),
+        "multiply" | "mul" => Some(BlendMode::Multiply),
+        "normal" => Some(BlendMode::Normal),
+        _ => None,
+    };
+    if let Some(mode) = layer.mode.as_deref().and_then(parse_mode) {
+        return mode;
+    }
+    for prop in &layer.properties {
+        if matches!(prop.name.as_str(), "blend" | "blend_mode" | "blendMode") {
+            if let Some(s) = prop.value.as_str() {
+                if let Some(mode) = parse_mode(s) {
+                    return mode;
+                }
+            }
+        }
+    }
+    BlendMode::Normal
+}
+
+/// Look up a top-level string property on a [`TmxMap`] (e.g. `"music"`).
+pub fn map_property<'a>(tmx: &'a TmxMap, key: &str) -> Option<&'a str> {
+    tmx.properties
+        .iter()
+        .find(|p| p.name == key)
+        .and_then(|p| p.value.as_str())
+}
+
+/// Extract per-GID tile animation sequences from a [`TmxMap`]'s tilesets.
+///
+/// Keys and frame targets are 1-based global Tiled GIDs (`firstgid + local_id`),
+/// and each frame carries `(target_gid, duration_ms)` with `duration_ms >= 1`.
+pub fn extract_tile_animations(tmx: &TmxMap) -> HashMap<u16, Vec<(u16, u32)>> {
+    let mut out = HashMap::new();
+    for ts in &tmx.tilesets {
+        for tile in &ts.tiles {
+            if tile.animation.is_empty() {
+                continue;
+            }
+            let Some(base_gid) = u16::try_from(ts.first_gid.saturating_add(tile.id)).ok() else {
+                continue;
+            };
+            let frames: Vec<(u16, u32)> = tile
+                .animation
+                .iter()
+                .filter_map(|f| {
+                    let gid = u16::try_from(ts.first_gid.saturating_add(f.tile_id)).ok()?;
+                    Some((gid, f.duration.max(1)))
+                })
+                .collect();
+            if !frames.is_empty() {
+                out.insert(base_gid, frames);
+            }
+        }
+    }
+    out
+}
+
 /// Errors that can occur during Tiled map parsing.
 #[derive(Debug, Clone)]
 pub enum TmxError {
@@ -338,6 +407,16 @@ impl std::error::Error for TmxError {}
 // Raw Tiled JSON types (serde)
 // ---------------------------------------------------------------------------
 
+/// One frame of a Tiled tile animation (`tiles[].animation[]`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TmxAnimationFrame {
+    /// Local 0-based tile ID within the owning tileset.
+    #[serde(rename = "tileid")]
+    pub tile_id: u32,
+    /// Frame duration in milliseconds.
+    pub duration: u32,
+}
+
 /// A single tile's custom data extracted from a tileset's `tiles` dictionary.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TmxTile {
@@ -346,6 +425,9 @@ pub struct TmxTile {
     /// Custom string properties attached to this tile (e.g., terrain, collision).
     #[serde(default)]
     pub properties: Vec<TmxProperty>,
+    /// Optional tile animation frame list.
+    #[serde(default)]
+    pub animation: Vec<TmxAnimationFrame>,
 }
 
 /// A key-value custom property from Tiled.
@@ -409,6 +491,18 @@ pub struct TmxLayer {
     #[serde(default = "default_one")]
     pub opacity: f32,
 
+    /// Horizontal camera parallax factor (`1.0` = locked to world camera).
+    #[serde(rename = "parallaxx", default = "default_one")]
+    pub parallax_x: f32,
+
+    /// Vertical camera parallax factor (`1.0` = locked to world camera).
+    #[serde(rename = "parallaxy", default = "default_one")]
+    pub parallax_y: f32,
+
+    /// Optional Tiled 1.11+ layer blend mode (`"normal"`, `"add"`, `"multiply"`).
+    #[serde(default)]
+    pub mode: Option<String>,
+
     /// Custom string properties attached to the layer.
     #[serde(default)]
     pub properties: Vec<TmxProperty>,
@@ -449,6 +543,10 @@ pub struct TmxMap {
     /// Map-level background colour in `#RRGGBB` or `#AARRGGBB` format.
     #[serde(rename = "backgroundcolor")]
     pub background_color: Option<String>,
+
+    /// Map-level custom properties (e.g. `"music"`).
+    #[serde(default)]
+    pub properties: Vec<TmxProperty>,
 }
 
 // ---------------------------------------------------------------------------
@@ -563,8 +661,8 @@ pub fn tmx_to_map_state(tmx: &TmxMap) -> MapRenderState {
                 tilemap,
                 visible: layer.visible,
                 opacity: layer.opacity.clamp(0.0, 1.0),
-                scroll_factor: (1.0, 1.0),
-                blend_mode: BlendMode::Normal,
+                scroll_factor: layer_scroll_factor(layer),
+                blend_mode: layer_blend_mode(layer),
                 z_index: i as i32,
                 no_animation: false,
                 level: layer_level(layer),
@@ -1300,6 +1398,9 @@ mod tests {
             height: 1,
             visible: true,
             opacity: 1.0,
+            parallax_x: 1.0,
+            parallax_y: 1.0,
+            mode: None,
             properties: vec![TmxProperty {
                 name: "collision".into(),
                 value: serde_json::Value::String("impassable".into()),
@@ -1307,6 +1408,48 @@ mod tests {
         };
         let tp = layer.tile_properties();
         assert_eq!(tp.collision, Some(CollisionType::Impassable));
+    }
+
+    #[test]
+    fn parallax_blend_animations_and_map_properties_parse() {
+        let json = r#"{
+  "width": 2, "height": 1, "tilewidth": 16, "tileheight": 16,
+  "properties": [{ "name": "music", "type": "string", "value": "hometown" }],
+  "layers": [
+    {
+      "name": "clouds", "width": 2, "height": 1, "data": [1, 2],
+      "parallaxx": 0.5, "parallaxy": 0.25, "mode": "add"
+    },
+    {
+      "name": "shadow", "width": 2, "height": 1, "data": [1, 1],
+      "properties": [{ "name": "blend", "type": "string", "value": "multiply" }]
+    }
+  ],
+  "tilesets": [
+    {
+      "firstgid": 1, "name": "ts", "tilewidth": 16, "tileheight": 16, "tilecount": 4,
+      "tiles": [
+        {
+          "id": 0,
+          "animation": [
+            { "tileid": 0, "duration": 250 },
+            { "tileid": 2, "duration": 250 }
+          ]
+        }
+      ]
+    }
+  ]
+}"#;
+        let tmx = parse_tmx(json).expect("parse tmx");
+        assert_eq!(map_property(&tmx, "music"), Some("hometown"));
+        let state = tmx_to_map_state(&tmx);
+        assert_eq!(state.layers[0].scroll_factor, (0.5, 0.25));
+        assert_eq!(state.layers[0].blend_mode, BlendMode::Additive);
+        assert_eq!(state.layers[1].scroll_factor, (1.0, 1.0));
+        assert_eq!(state.layers[1].blend_mode, BlendMode::Multiply);
+
+        let anims = extract_tile_animations(&tmx);
+        assert_eq!(anims.get(&1), Some(&vec![(1, 250), (3, 250)]));
     }
 
     #[test]

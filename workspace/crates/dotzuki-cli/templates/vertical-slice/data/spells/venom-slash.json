@@ -1,0 +1,10 @@
+{
+  "id": "venom-slash",
+  "name": "Venom Slash",
+  "type": "attack",
+  "power": 35,
+  "accuracy": 100,
+  "element": "shadow",
+  "vfx": "shadow",
+  "mpCost": 4
+}

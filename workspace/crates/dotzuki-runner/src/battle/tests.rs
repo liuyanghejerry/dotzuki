@@ -13,6 +13,7 @@ fn skill(name: &str, power: u32, accuracy: u32, category: SkillCategory, cost: u
         power,
         accuracy,
         element: None,
+        vfx: None,
         category,
         stat: "attack".to_string(),
         cost,
@@ -56,6 +57,9 @@ fn combatant(
         status: None,
         ability: None,
         held_item: None,
+        passive_effects: Vec::new(),
+        learnset: Vec::new(),
+        sprite: None,
     }
 }
 

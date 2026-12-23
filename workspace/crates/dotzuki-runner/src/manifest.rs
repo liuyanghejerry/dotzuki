@@ -71,6 +71,42 @@ pub struct GameSection {
     /// Root-relative directory of story scenes (default: "assets/scenes").
     #[serde(rename = "scenesDir", default, skip_serializing_if = "Option::is_none")]
     pub scenes_dir: Option<String>,
+    /// Whether to show the boot Title Screen (`New Game` / `Continue` / `Options`).
+    #[serde(
+        rename = "titleScreen",
+        default,
+        skip_serializing_if = "is_false_bool"
+    )]
+    pub title_screen: bool,
+    /// Optional BGM track id played while on the Title Screen.
+    #[serde(
+        rename = "titleMusic",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title_music: Option<String>,
+    /// Configurable logical screen width in pixels (default: 320).
+    #[serde(
+        rename = "screenWidth",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub screen_width: Option<u32>,
+    /// Configurable logical screen height in pixels (default: 240).
+    #[serde(
+        rename = "screenHeight",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub screen_height: Option<u32>,
+    /// Optional default UI/battle SFX cue overrides (`cursor`, `confirm`,
+    /// `cancel`, `hit`, `heal`, `level_up` → track id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sfx: Option<HashMap<String, String>>,
+}
+
+fn is_false_bool(v: &bool) -> bool {
+    !*v
 }
 
 // ── battle section ──────────────────────────────────────────────────────────
@@ -146,6 +182,17 @@ pub struct BattleSection {
     /// `equipSlot`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equipment: Option<BattleEquipment>,
+    /// Default BGM track id played during battles (unless overridden by an
+    /// encounter record's `"music"` field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<String>,
+    /// Optional BGM/fanfare track id played when victory narration begins.
+    #[serde(
+        rename = "victoryMusic",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub victory_music: Option<String>,
 }
 
 /// Optional equipment configuration on [`BattleSection`].
@@ -474,6 +521,24 @@ impl Manifest {
 }
 
 impl Manifest {
+    /// Logical viewport dimensions `(width, height)`, defaulting to `(320, 240)`.
+    /// Clamped to at least `128×96` so tiny/zero values cannot panic layout math.
+    pub fn screen_size(&self) -> (u32, u32) {
+        let w = self
+            .game
+            .as_ref()
+            .and_then(|g| g.screen_width)
+            .unwrap_or(320)
+            .clamp(128, 1920);
+        let h = self
+            .game
+            .as_ref()
+            .and_then(|g| g.screen_height)
+            .unwrap_or(240)
+            .clamp(96, 1080);
+        (w, h)
+    }
+
     /// Scene directory: `game.scenesDir`, or the default when absent.
     pub fn scenes_dir(&self) -> &str {
         self.game

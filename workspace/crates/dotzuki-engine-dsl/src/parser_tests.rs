@@ -2795,3 +2795,28 @@ fn test_parse_gui_with_flex_list() {
         _ => panic!("expected Screen"),
     }
 }
+
+#[test]
+fn test_parse_speaker_portrait_and_coord_triggers() {
+    let src = "game_scene Town {\n  @storyline(\"step_trap\") {\n    @trigger(map = \"Town\", coords = [10, 5])\n    @trigger(map = \"Town\", coord = \"11,6\")\n    @speaker(\"Aria\", portrait = \"aria\") {\n      \"Watch your step!\"\n    }\n  }\n}\n";
+    let tokens = crate::lexer::Lexer::new(src, "test.scene")
+        .tokenize()
+        .expect("lex");
+    let (doc, errors) = parse(tokens);
+    assert!(errors.is_empty(), "errors: {:?}", errors);
+    let Document::Scene(s) = doc.unwrap() else {
+        panic!("expected scene");
+    };
+    assert_eq!(s.storylines.len(), 1);
+    let sl = &s.storylines[0];
+    assert_eq!(sl.triggers.len(), 2);
+    assert_eq!(sl.triggers[0].coords, vec![(10, 5)]);
+    assert_eq!(sl.triggers[1].coords, vec![(11, 6)]);
+    match &sl.statements[0] {
+        StoryStmt::Speaker { name, portrait, .. } => {
+            assert_eq!(name, &Expression::StringLit("Aria".into()));
+            assert_eq!(portrait, &Some(Expression::StringLit("aria".into())));
+        }
+        other => panic!("expected Speaker, got {:?}", other),
+    }
+}

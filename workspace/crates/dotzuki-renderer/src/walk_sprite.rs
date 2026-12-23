@@ -108,8 +108,37 @@ impl WalkSprite {
                 if px < 0 || px >= w {
                     continue;
                 }
-                fb.set_pixel(px as u32, py as u32, c);
+                let (ux, uy) = (px as u32, py as u32);
+                if c.a == 255 {
+                    fb.set_pixel(ux, uy, c);
+                } else {
+                    let dst = fb.get_pixel(ux, uy).unwrap_or(Rgba::TRANSPARENT);
+                    let sa = u32::from(c.a);
+                    let inv = 255 - sa;
+                    let r = ((u32::from(c.r) * sa + u32::from(dst.r) * inv + 127) / 255) as u8;
+                    let g = ((u32::from(c.g) * sa + u32::from(dst.g) * inv + 127) / 255) as u8;
+                    let b = ((u32::from(c.b) * sa + u32::from(dst.b) * inv + 127) / 255) as u8;
+                    let a = (sa + (u32::from(dst.a) * inv + 127) / 255).min(255) as u8;
+                    fb.set_pixel(ux, uy, Rgba::new(r, g, b, a));
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dotzuki_engine::render_config::RenderConfig;
+
+    #[test]
+    fn draw_on_tile_alpha_blends_semi_transparent_pixels() {
+        let sprite = WalkSprite::from_rgba(vec![Rgba::new(200, 0, 0, 128)], 1, 1, 1, 1).unwrap();
+        let mut fb = FrameBuffer::new(RenderConfig::new(4, 4), Rgba::rgb(0, 100, 0));
+        sprite.draw_on_tile(&mut fb, 0, 0, 0, 0, 1);
+        let blended = fb.get_pixel(0, 0).unwrap();
+        assert!(blended.r >= 99 && blended.r <= 101, "r={}", blended.r);
+        assert!(blended.g >= 49 && blended.g <= 51, "g={}", blended.g);
+        assert_eq!(blended.a, 255);
     }
 }

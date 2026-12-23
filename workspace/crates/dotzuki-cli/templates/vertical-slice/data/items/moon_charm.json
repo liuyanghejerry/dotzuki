@@ -1,0 +1,8 @@
+{
+  "id": "moon_charm",
+  "name": "Moon Charm",
+  "equipSlot": "accessory",
+  "defBonus": 2,
+  "price": 75,
+  "effect": "moon-regen"
+}

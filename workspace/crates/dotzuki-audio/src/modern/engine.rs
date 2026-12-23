@@ -100,6 +100,35 @@ impl ModernAudio {
         self.music = None;
     }
 
+    /// Pause the active BGM voice in place and detach its handle so another
+    /// track (e.g. battle BGM) can use the BGM slot without destroying the
+    /// paused stream. Restore later with [`resume_music`](Self::resume_music),
+    /// or discard with [`drop_paused_music`](Self::drop_paused_music).
+    pub fn pause_music(&mut self) -> Option<MusicHandle> {
+        let handle = self.music.take()?;
+        if self.mixer.set_voice_paused(handle.voice_id, true) {
+            Some(handle)
+        } else {
+            None
+        }
+    }
+
+    /// Stop any current BGM and unpause a previously detached [`MusicHandle`].
+    pub fn resume_music(&mut self, handle: MusicHandle, fade_out_current: Option<f32>) -> bool {
+        self.stop_music(fade_out_current);
+        if self.mixer.set_voice_paused(handle.voice_id, false) {
+            self.music = Some(handle);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Permanently stop a detached paused [`MusicHandle`].
+    pub fn drop_paused_music(&mut self, handle: MusicHandle) {
+        self.mixer.stop_voice(handle.voice_id, None);
+    }
+
     // ── SFX ──
 
     /// Fire a one-shot sound effect. Returns the new voice id.

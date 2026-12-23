@@ -1,0 +1,14 @@
+{
+  "id": "goblin",
+  "name": "Goblin",
+  "level": 2,
+  "hp": 52,
+  "atk": 11,
+  "def": 9,
+  "spd": 10,
+  "mp": 10,
+  "exp": 18,
+  "element": "fire",
+  "battleSprite": "battle/goblin.png",
+  "skills": ["slash", "venom-slash"]
+}

@@ -1,0 +1,7 @@
+{
+  "id": "antidote",
+  "name": "Antidote",
+  "cureStatus": "poison",
+  "price": 20,
+  "effect": "Cures poison"
+}

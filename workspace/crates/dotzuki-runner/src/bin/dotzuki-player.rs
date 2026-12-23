@@ -20,10 +20,10 @@ mod player {
     use anyhow::{bail, Context, Result};
     use dotzuki_runner::bundle::decode_bundle_files;
     use dotzuki_runner::pack::{PackFiles, MAGIC};
+    use dotzuki_runner::save::resolve_bundle_save_path;
     use dotzuki_runner::vfs::ProjectFiles;
     use dotzuki_runner::{
         run_headless, HeadlessOptions, LoadedProject, MemoryFiles, RunnerGame, RunnerOptions,
-        DEFAULT_SAVE_FILE, SCREEN_H, SCREEN_W,
     };
 
     const USAGE: &str = "\
@@ -151,12 +151,13 @@ OPTIONS:
         let title = project.manifest().name.clone();
 
         // A bundled project has no disk root, so the runner's default save
-        // location cannot apply — the save lives next to the bundle instead.
+        // location cannot apply — prefer next to the bundle if writable, else
+        // fall back to the OS user-data directory (`~/.local/share/dotzuki/<slug>/`).
         let save_dir = bundle_path
             .parent()
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        let save_file = save_dir.join(DEFAULT_SAVE_FILE);
+        let save_file = resolve_bundle_save_path(&save_dir, &title);
 
         let mut game = RunnerGame::new(
             project,
@@ -187,11 +188,12 @@ OPTIONS:
             return Ok(());
         }
 
+        let (width, height) = game.screen_size();
         dotzuki_app::run(
             dotzuki_app::GameWindowConfig {
                 title,
-                width: SCREEN_W as u32,
-                height: SCREEN_H as u32,
+                width,
+                height,
                 scale: args.scale,
                 resizable: true,
             },

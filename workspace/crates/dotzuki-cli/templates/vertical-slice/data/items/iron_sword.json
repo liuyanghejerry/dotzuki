@@ -1,0 +1,8 @@
+{
+  "id": "iron_sword",
+  "name": "Iron Sword",
+  "equipSlot": "weapon",
+  "atkBonus": 6,
+  "price": 60,
+  "effect": "ATK +6"
+}

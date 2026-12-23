@@ -50,12 +50,24 @@ pub struct StreamInfo {
     pub source_channels: u16,
     /// Total frame count (one frame = one sample per channel), when known.
     pub total_frames: Option<u64>,
+    /// Optional loop start point in source frames (from Vorbis/container
+    /// `LOOPSTART` / `LOOP_START` metadata tags).
+    pub loop_start_frame: Option<u64>,
 }
 
 impl StreamInfo {
     /// Approximate duration in seconds, when the total frame count is known.
     pub fn duration_secs(&self) -> Option<f64> {
         self.total_frames
+            .map(|f| f as f64 / self.sample_rate as f64)
+    }
+
+    /// Loop start point in seconds, when tagged and sample rate is non-zero.
+    pub fn loop_start_secs(&self) -> Option<f64> {
+        if self.sample_rate == 0 {
+            return None;
+        }
+        self.loop_start_frame
             .map(|f| f as f64 / self.sample_rate as f64)
     }
 }
@@ -70,6 +82,59 @@ pub trait SourceDecoder: Send {
     fn info(&self) -> StreamInfo;
     /// Rewind to the very beginning (used for looped playback).
     fn seek_to_start(&mut self) -> Result<(), DecodeError>;
+    /// Seek to an exact source frame index `frame` (used for loop points that
+    /// skip an intro section). Defaults to rewinding and discarding `frame`
+    /// frames.
+    fn seek_to_frame(&mut self, frame: u64) -> Result<(), DecodeError> {
+        self.seek_to_start()?;
+        let mut left = frame as usize;
+        let mut discard = [0.0f32; 1024 * 2];
+        while left > 0 {
+            let chunk = left.min(1024);
+            let got = self.next_frames(&mut discard[..chunk * 2]);
+            if got == 0 {
+                break;
+            }
+            left -= got;
+        }
+        Ok(())
+    }
+}
+
+fn parse_loop_start_tag(raw: &str, sample_rate: u32) -> Option<u64> {
+    let s = raw.trim();
+    if let Some(secs_str) = s.strip_suffix('s').or_else(|| s.strip_suffix('S')) {
+        let secs: f64 = secs_str.trim().parse().ok()?;
+        if secs >= 0.0 && sample_rate > 0 {
+            return Some((secs * sample_rate as f64).round() as u64);
+        }
+        return None;
+    }
+    if let Ok(frames) = s.parse::<u64>() {
+        return Some(frames);
+    }
+    if let Ok(secs) = s.parse::<f64>() {
+        if secs >= 0.0 && sample_rate > 0 {
+            return Some((secs * sample_rate as f64).round() as u64);
+        }
+    }
+    None
+}
+
+fn find_loop_start_in_rev(
+    rev: &symphonia::core::meta::MetadataRevision,
+    sample_rate: u32,
+) -> Option<u64> {
+    for tag in rev.tags() {
+        let key = tag.key.trim();
+        if key.eq_ignore_ascii_case("LOOPSTART") || key.eq_ignore_ascii_case("LOOP_START") {
+            let val_str = tag.value.to_string();
+            if let Some(frame) = parse_loop_start_tag(&val_str, sample_rate) {
+                return Some(frame);
+            }
+        }
+    }
+    None
 }
 
 /// Open a decoder over `source`. `ext_hint` (e.g. `"ogg"`, `"wav"`) helps the
@@ -83,7 +148,7 @@ pub fn open(
     if let Some(ext) = ext_hint {
         hint.with_extension(ext);
     }
-    let probed = symphonia::default::get_probe()
+    let mut probed = symphonia::default::get_probe()
         .format(
             &hint,
             mss,
@@ -92,7 +157,7 @@ pub fn open(
         )
         .map_err(|e| DecodeError::Unsupported(format!("{e}")))?;
 
-    let format = probed.format;
+    let mut format = probed.format;
     // Pick the first non-null audio track (preferring the container's
     // default), decode from it, ignore any other tracks (e.g. video).
     let track_id = format
@@ -117,6 +182,18 @@ pub fn open(
     let src_channels = params.channels.map(|c| c.iter().count()).unwrap_or(0) as u16;
     let total_frames = params.n_frames;
 
+    let mut loop_start_frame = None;
+    if let Some(rev) = format.metadata().current() {
+        loop_start_frame = find_loop_start_in_rev(rev, sample_rate);
+    }
+    if loop_start_frame.is_none() {
+        if let Some(meta) = probed.metadata.get() {
+            if let Some(rev) = meta.current() {
+                loop_start_frame = find_loop_start_in_rev(rev, sample_rate);
+            }
+        }
+    }
+
     let decoder = symphonia::default::get_codecs()
         .make(&params, &DecoderOptions::default())
         .map_err(|e| DecodeError::Unsupported(format!("{e}")))?;
@@ -128,6 +205,7 @@ pub fn open(
         sample_rate,
         src_channels,
         total_frames,
+        loop_start_frame,
         pending: Vec::new(),
         pending_pos: 0,
         eof: false,
@@ -142,6 +220,7 @@ struct SymphoniaDecoder {
     sample_rate: u32,
     src_channels: u16,
     total_frames: Option<u64>,
+    loop_start_frame: Option<u64>,
     /// Decoded-but-unconsumed interleaved stereo samples.
     pending: Vec<f32>,
     pending_pos: usize,
@@ -175,6 +254,7 @@ impl SourceDecoder for SymphoniaDecoder {
             sample_rate: self.sample_rate,
             source_channels: self.src_channels,
             total_frames: self.total_frames,
+            loop_start_frame: self.loop_start_frame,
         }
     }
 
@@ -189,9 +269,60 @@ impl SourceDecoder for SymphoniaDecoder {
                 },
             )
             .map_err(|e| DecodeError::Decode(format!("seek: {e}")))?;
+        self.decoder.reset();
         self.pending.clear();
         self.pending_pos = 0;
         self.eof = false;
+        Ok(())
+    }
+
+    fn seek_to_frame(&mut self, frame: u64) -> Result<(), DecodeError> {
+        if frame == 0 {
+            return self.seek_to_start();
+        }
+        use symphonia::core::formats::SeekMode;
+        use symphonia::core::units::Time;
+        if self.sample_rate > 0 {
+            let sr = u64::from(self.sample_rate);
+            let time = Time::new(frame / sr, (frame % sr) as f64 / sr as f64);
+            if let Ok(seeked) = self.format.seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time,
+                    track_id: Some(self.track_id),
+                },
+            ) {
+                self.decoder.reset();
+                self.pending.clear();
+                self.pending_pos = 0;
+                self.eof = false;
+                if seeked.actual_ts < frame {
+                    let mut skip = (frame - seeked.actual_ts) as usize;
+                    let mut discard = [0.0f32; 1024 * 2];
+                    while skip > 0 {
+                        let chunk = skip.min(1024);
+                        let got = self.next_frames(&mut discard[..chunk * 2]);
+                        if got == 0 {
+                            break;
+                        }
+                        skip -= got;
+                    }
+                }
+                return Ok(());
+            }
+        }
+        // Fallback: rewind to start and discard `frame` frames.
+        self.seek_to_start()?;
+        let mut left = frame as usize;
+        let mut discard = [0.0f32; 1024 * 2];
+        while left > 0 {
+            let chunk = left.min(1024);
+            let got = self.next_frames(&mut discard[..chunk * 2]);
+            if got == 0 {
+                break;
+            }
+            left -= got;
+        }
         Ok(())
     }
 }

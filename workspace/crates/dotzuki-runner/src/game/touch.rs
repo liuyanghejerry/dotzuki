@@ -58,6 +58,10 @@ impl RunnerGame {
     pub(super) fn refresh_panel(&mut self, consumed: bool) {
         let mut next = self.touch_menu().unwrap_or_default();
         next.kind = match &self.mode {
+            Mode::Title(_) => {
+                next.text = self.project.manifest().name.clone();
+                "title"
+            }
             Mode::Choice(s) => {
                 next.text.clone_from(&s.context_text);
                 "choice"
@@ -163,13 +167,14 @@ impl RunnerGame {
             || self.transition.is_some()
             || self.flash > 0
             || self.pending_tap.is_some()
-            || !(0.0..SCREEN_W as f32).contains(&x)
-            || !(0.0..SCREEN_H as f32).contains(&y)
+            || !(0.0..self.screen_w as f32).contains(&x)
+            || !(0.0..self.screen_h as f32).contains(&y)
         {
             return false;
         }
         let (px, py) = (x as u32, y as u32);
-        let advance = (py >= DIALOG_AREA.ty * 8).then_some(Tap::Advance);
+        let dialog_ty = dialog_area_for(self.screen_w, self.screen_h).ty;
+        let advance = (py >= dialog_ty * 8).then_some(Tap::Advance);
         self.pending_tap = match &self.mode {
             Mode::Overworld => {
                 let talk = self
@@ -218,6 +223,7 @@ impl RunnerGame {
             Tap::Right => GbButton::Right,
             Tap::Choose(row) | Tap::Page(row) => {
                 match &mut self.mode {
+                    Mode::Title(s) => s.cursor = row,
                     Mode::Choice(s) => s.cursor = row,
                     Mode::Menu(s) => s.cursor = row,
                     Mode::Shop(s) => s.cursor = row,
@@ -278,6 +284,12 @@ impl RunnerGame {
                 .is_some_and(|inv| inv.values().any(|&n| n > 0))
         };
         match &self.mode {
+            Mode::Title(s) => make(
+                self.title_lines_for(s),
+                s.cursor,
+                s.view != super::title::TitleSubView::Root,
+                true,
+            ),
             Mode::Choice(s) => make(s.options.clone(), s.cursor, false, true),
             Mode::Menu(s) => {
                 let enabled = match s.view {
@@ -350,7 +362,7 @@ impl RunnerGame {
 
     // Reserve the dialogue arrow for boxes that can advance.
     pub(super) fn draw_prompt(&self, fb: &mut FrameBuffer, text: &str) {
-        let mut config = dialog_config();
+        let mut config = dialog_config_for(fb.width, fb.height);
         if self.touch_ui {
             config.cursor.tile = None;
         }
@@ -373,22 +385,30 @@ const PAGER_WIDTH: u32 = 120;
 
 pub(super) fn draw_header(fb: &mut FrameBuffer, title: &str) {
     let w = embedded_font::measure_text(title);
-    fb.fill_rect(LEFT, 2, WIDTH, 20, Rgba::rgb(25, 38, 51));
+    let left = fb.width.saturating_sub(WIDTH) / 2;
+    fb.fill_rect(left, 2, WIDTH, 20, Rgba::rgb(25, 38, 51));
     embedded_font::draw_text(
         title,
-        (SCREEN_W as u32).saturating_sub(w) / 2,
+        fb.width.saturating_sub(w) / 2,
         6,
         Rgba::WHITE,
         fb,
     );
 }
 
+#[allow(dead_code)]
 pub(super) fn list_damage(with_dialogue: bool) -> DirtyRegion {
-    let top = BOTTOM - PAGE - ROW;
+    list_damage_for(with_dialogue, SCREEN_W as u32, SCREEN_H as u32)
+}
+
+pub(super) fn list_damage_for(with_dialogue: bool, screen_w: u32, screen_h: u32) -> DirtyRegion {
+    let bottom = dialog_area_for(screen_w, screen_h).ty * 8 - 8;
+    let top = bottom.saturating_sub(PAGE + ROW);
+    let left = screen_w.saturating_sub(WIDTH) / 2;
     if with_dialogue {
-        DirtyRegion::new(0, top as i32, SCREEN_W as u32, SCREEN_H as u32 - top)
+        DirtyRegion::new(0, top as i32, screen_w, screen_h.saturating_sub(top))
     } else {
-        DirtyRegion::new(LEFT as i32, top as i32, WIDTH, BOTTOM - top)
+        DirtyRegion::new(left as i32, top as i32, WIDTH, bottom.saturating_sub(top))
     }
 }
 
