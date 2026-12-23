@@ -50,13 +50,11 @@ use dotzuki_engine::render::{FrameBuffer, Rgba};
 use dotzuki_engine_script::command::CommandResult;
 use dotzuki_renderer::input::{GbButton, InputState};
 
-use super::{
-    draw_textbox, find_spawn, paginate, parse_facing, Mode, RunnerGame, SCREEN_H, SCREEN_W,
-};
+use super::{draw_textbox, find_spawn, paginate, parse_facing, Mode, RunnerGame};
 use crate::battle::{
     apply_stat_bonus, draw_panel, exp_to_next, get_num, get_str, growth_stat, parse_cure_target,
-    parse_equip_item, parse_revive, text, CureTarget, EquipBonuses, PartyMemberState,
-    BASIC_ATTACK_NAME,
+    parse_equip_item, parse_learnset_entries, parse_revive, text, CureTarget, EquipBonuses,
+    PartyMemberState, BASIC_ATTACK_NAME,
 };
 use crate::manifest::{
     DEFAULT_CURE_FIELD, DEFAULT_CURRENCY, DEFAULT_EQUIP_EFFECT_FIELD, DEFAULT_EQUIP_SLOTS,
@@ -107,6 +105,8 @@ pub enum NoteBack {
 pub struct MenuState {
     pub view: MenuView,
     pub cursor: usize,
+    pub scroll: usize,
+    pub party_member: usize,
 }
 
 impl MenuState {
@@ -114,6 +114,8 @@ impl MenuState {
         Self {
             view: MenuView::Root,
             cursor: 0,
+            scroll: 0,
+            party_member: 0,
         }
     }
 }
@@ -594,7 +596,13 @@ pub fn party_info_with_roster(
                 1,
             ),
             element: get_str(&rec, "element").map(str::to_string),
-            skills: skill_names(&rec, &skills_field, &project.records, skills_dir.as_deref()),
+            skills: skill_names(
+                &rec,
+                &skills_field,
+                level,
+                &project.records,
+                skills_dir.as_deref(),
+            ),
             equipment,
             id: id.clone(),
         });
@@ -602,23 +610,37 @@ pub fn party_info_with_roster(
     out
 }
 
-/// A record's skill display names: the configured skills field's ids,
-/// resolved through the skills table (raw id when the table/record is
-/// missing); the built-in Attack when the list is empty.
+/// A record's skill display names: the configured skills field's ids plus any
+/// `learnset` skills unlocked up to `level`, resolved through the skills table
+/// (raw id when the table/record is missing); the built-in Attack when empty.
 fn skill_names(
     rec: &serde_json::Value,
     field: &str,
+    level: u8,
     records: &crate::records::Records,
     skills_dir: Option<&str>,
 ) -> Vec<String> {
+    let mut ids_seen = Vec::new();
     let mut names = Vec::new();
+    let mut push_id = |id: &str| {
+        if ids_seen.iter().any(|s| s == id) {
+            return;
+        }
+        ids_seen.push(id.to_string());
+        let name = skills_dir
+            .and_then(|dir| records.read(dir, id).ok())
+            .and_then(|r| get_str(&r, "name").map(str::to_string))
+            .unwrap_or_else(|| id.to_string());
+        names.push(name);
+    };
     if let Some(ids) = rec.get(field).and_then(|v| v.as_array()) {
         for id in ids.iter().filter_map(|v| v.as_str()) {
-            let name = skills_dir
-                .and_then(|dir| records.read(dir, id).ok())
-                .and_then(|r| get_str(&r, "name").map(str::to_string))
-                .unwrap_or_else(|| id.to_string());
-            names.push(name);
+            push_id(id);
+        }
+    }
+    for (req_lv, skill_id) in parse_learnset_entries(rec) {
+        if req_lv <= level {
+            push_id(&skill_id);
         }
     }
     if names.is_empty() {
@@ -933,16 +955,46 @@ impl RunnerGame {
                 }
             }
             MenuView::Party => {
-                if input.is_just_pressed(GbButton::Right) {
-                    let count = self.active_party_ids().len();
+                let count = self.active_party_ids().len();
+                let total_lines = self.party_detail_lines().len();
+                let max_rows = self.party_panel_max_rows();
+                let max_scroll = total_lines.saturating_sub(max_rows);
+                if input.is_just_pressed(GbButton::Down) {
+                    if state.scroll < max_scroll {
+                        state.scroll += 1;
+                        state.cursor = state.scroll;
+                        self.play_sfx_cue("cursor");
+                        self.retained.invalidate();
+                    }
                     if count > 0 {
+                        state.party_member = (state.party_member + 1).min(count - 1);
+                    }
+                    MenuView::Party
+                } else if input.is_just_pressed(GbButton::Up) {
+                    if state.scroll > 0 {
+                        state.scroll -= 1;
+                        state.cursor = state.scroll;
+                        self.play_sfx_cue("cursor");
+                        self.retained.invalidate();
+                    }
+                    state.party_member = state.party_member.saturating_sub(1);
+                    MenuView::Party
+                } else if input.is_just_pressed(GbButton::Right) {
+                    if count > 0 {
+                        let pick_member = state.party_member.min(count - 1);
                         state.cursor = 0;
-                        MenuView::Equip { member_idx: 0 }
+                        self.play_sfx_cue("confirm");
+                        MenuView::Equip {
+                            member_idx: pick_member,
+                        }
                     } else {
                         MenuView::Party
                     }
                 } else if confirmed || cancelled {
                     state.cursor = 0;
+                    state.scroll = 0;
+                    state.party_member = 0;
+                    self.play_sfx_cue("cancel");
                     MenuView::Root
                 } else {
                     MenuView::Party
@@ -1228,58 +1280,7 @@ impl RunnerGame {
                 l.close.to_string(),
             ]
             .to_vec(),
-            MenuView::Party => {
-                let members = party_info_with_roster(
-                    &self.project,
-                    self.party_state.as_deref(),
-                    self.active_party_roster(),
-                );
-                if members.is_empty() {
-                    return vec![l.no_party.to_string()];
-                }
-                let mut lines = Vec::new();
-                for m in members {
-                    // Level/EXP show only with a `battle.levels` block — the
-                    // no-levels rows stay byte-identical to v1.
-                    let mut row = match m.exp_to_next {
-                        Some(_) => format!(
-                            "{} Lv {} HP {}/{} MP {}/{}",
-                            m.name, m.level, m.hp, m.max_hp, m.mp, m.max_mp
-                        ),
-                        None => format!(
-                            "{} HP {}/{} MP {}/{}",
-                            m.name, m.hp, m.max_hp, m.mp, m.max_mp
-                        ),
-                    };
-                    if let Some(status) = &m.status {
-                        row.push_str(&format!(" ({status})"));
-                    }
-                    lines.push(row);
-                    let mut stats = format!("ATK {} DEF {} SPD {}", m.attack, m.defense, m.speed);
-                    if let Some(element) = &m.element {
-                        stats.push_str(&format!(" {element}"));
-                    }
-                    lines.push(stats);
-                    if let Some(need) = m.exp_to_next {
-                        lines.push(format!("EXP {}/{need}", m.exp));
-                    }
-                    if !m.equipment.is_empty() {
-                        let mut slots: Vec<&String> = m.equipment.keys().collect();
-                        slots.sort();
-                        let eq_names: Vec<String> = slots
-                            .into_iter()
-                            .filter_map(|s| {
-                                m.equipment
-                                    .get(s)
-                                    .map(|id| item_info(&self.project, id).name)
-                            })
-                            .collect();
-                        lines.push(format!("EQ: {}", eq_names.join(", ")));
-                    }
-                    lines.push(format!("{}: {}", l.skills, m.skills.join(", ")));
-                }
-                lines
-            }
+            MenuView::Party => self.party_detail_lines(),
             MenuView::Bag => {
                 let entries = self.bag_entries();
                 if entries.is_empty() {
@@ -1310,30 +1311,44 @@ impl RunnerGame {
                 let info = item_info(&self.project, item);
                 if info.is_equippable() {
                     let b = &info.equip_bonuses;
-                    let mut diff = Vec::new();
-                    if b.attack != 0 {
-                        diff.push(format!("ATK{:+}", b.attack));
-                    }
-                    if b.defense != 0 {
-                        diff.push(format!("DEF{:+}", b.defense));
-                    }
-                    if b.speed != 0 {
-                        diff.push(format!("SPD{:+}", b.speed));
-                    }
-                    if b.hp != 0 {
-                        diff.push(format!("HP{:+}", b.hp));
-                    }
-                    if b.mp != 0 {
-                        diff.push(format!("MP{:+}", b.mp));
-                    }
-                    let suffix = if diff.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" {}", diff.join(" "))
-                    };
+                    let slot = info.equip_slot.as_deref().unwrap_or("");
                     return members
                         .iter()
-                        .map(|m| format!("{}{}", m.name, suffix))
+                        .map(|m| {
+                            let cur = m
+                                .equipment
+                                .get(slot)
+                                .map(|prev_id| item_info(&self.project, prev_id).equip_bonuses)
+                                .unwrap_or_default();
+                            let d_atk = b.attack - cur.attack;
+                            let d_def = b.defense - cur.defense;
+                            let d_spd = b.speed - cur.speed;
+                            let d_hp = b.hp - cur.hp;
+                            let d_mp = b.mp - cur.mp;
+                            let mut diff = Vec::new();
+                            if d_atk != 0 {
+                                diff.push(format!("ATK{d_atk:+}"));
+                            }
+                            if d_def != 0 {
+                                diff.push(format!("DEF{d_def:+}"));
+                            }
+                            if d_spd != 0 {
+                                diff.push(format!("SPD{d_spd:+}"));
+                            }
+                            if d_hp != 0 {
+                                diff.push(format!("HP{d_hp:+}"));
+                            }
+                            if d_mp != 0 {
+                                diff.push(format!("MP{d_mp:+}"));
+                            }
+                            if diff.is_empty() && m.equipment.contains_key(slot) {
+                                format!("{} (=)", m.name)
+                            } else if diff.is_empty() {
+                                m.name.clone()
+                            } else {
+                                format!("{} {}", m.name, diff.join(" "))
+                            }
+                        })
                         .collect();
                 }
                 members
@@ -1510,20 +1525,94 @@ impl RunnerGame {
                     super::touch::draw_header(fb, l.party);
                     return None;
                 }
-                draw_panel(fb, 8, 8, (SCREEN_W - 16) as u32, (SCREEN_H - 16) as u32);
-                for (i, line) in self.menu_lines_for(state).iter().enumerate() {
+                let panel_w = fb.width.saturating_sub(16).max(64);
+                let panel_h = fb.height.saturating_sub(16).max(48);
+                draw_panel(fb, 8, 8, panel_w, panel_h);
+                let all_lines = self.party_detail_lines();
+                let max_rows = ((panel_h.saturating_sub(24)) / 14).max(1) as usize;
+                let scroll = state.scroll.min(all_lines.len().saturating_sub(max_rows));
+                for (i, line) in all_lines.iter().skip(scroll).take(max_rows).enumerate() {
                     text(
                         fb,
                         line,
                         20,
-                        20 + i as u32 * 12,
+                        20 + i as u32 * 14,
                         Rgba::rgb(0xF0, 0xF0, 0xF0),
+                    );
+                }
+                if scroll > 0 {
+                    text(fb, "▲", panel_w.saturating_sub(6), 14, Rgba::rgb(0xFF, 0xE6, 0x80));
+                }
+                if scroll + max_rows < all_lines.len() {
+                    text(
+                        fb,
+                        "▼",
+                        panel_w.saturating_sub(6),
+                        panel_h.saturating_sub(8),
+                        Rgba::rgb(0xFF, 0xE6, 0x80),
                     );
                 }
             }
             MenuView::Note { text, .. } => draw_textbox(fb, text),
         }
         None
+    }
+
+    pub(crate) fn party_panel_max_rows(&self) -> usize {
+        let panel_h = self.screen_h.saturating_sub(16).max(48);
+        ((panel_h.saturating_sub(24)) / 14).max(1) as usize
+    }
+
+    pub(crate) fn party_detail_lines(&self) -> Vec<String> {
+        let l = labels(&self.lang);
+        let members = party_info_with_roster(
+            &self.project,
+            self.party_state.as_deref(),
+            self.active_party_roster(),
+        );
+        if members.is_empty() {
+            return vec![l.no_party.to_string()];
+        }
+        let mut lines = Vec::new();
+        for m in members {
+            let mut row = match m.exp_to_next {
+                Some(_) => format!(
+                    "{} Lv {} HP {}/{} MP {}/{}",
+                    m.name, m.level, m.hp, m.max_hp, m.mp, m.max_mp
+                ),
+                None => format!(
+                    "{} HP {}/{} MP {}/{}",
+                    m.name, m.hp, m.max_hp, m.mp, m.max_mp
+                ),
+            };
+            if let Some(status) = &m.status {
+                row.push_str(&format!(" ({status})"));
+            }
+            lines.push(row);
+            let mut stats = format!("ATK {} DEF {} SPD {}", m.attack, m.defense, m.speed);
+            if let Some(element) = &m.element {
+                stats.push_str(&format!(" {element}"));
+            }
+            lines.push(stats);
+            if let Some(need) = m.exp_to_next {
+                lines.push(format!("EXP {}/{need}", m.exp));
+            }
+            if !m.equipment.is_empty() {
+                let mut slots: Vec<&String> = m.equipment.keys().collect();
+                slots.sort();
+                let eq_names: Vec<String> = slots
+                    .into_iter()
+                    .filter_map(|s| {
+                        m.equipment
+                            .get(s)
+                            .map(|id| item_info(&self.project, id).name)
+                    })
+                    .collect();
+                lines.push(format!("EQ: {}", eq_names.join(", ")));
+            }
+            lines.push(format!("{}: {}", l.skills, m.skills.join(", ")));
+        }
+        lines
     }
 }
 

@@ -1,0 +1,1372 @@
+//! Comprehensive integration tests for Direction 1:
+//! - Zero-Rust Battle Visuals (PNG sprites, multi-frame horizontal strips,
+//!   smooth HP/MP bar tweening, hit flash/shake, elemental VFX, entry wipe)
+//! - Level-up `learnset` skill unlocking, `startWildBattle` level override,
+//!   equipment `effect` RON filtering + multiple passive effects, scrollable
+//!   `MenuView::Party` (>3 members), net stat delta swap previews, and
+//!   multi-party battle item target picker
+//! - Optional boot Title Screen (`New Game` / 3-slot `Continue` / `Options`),
+//!   declarative map/battle/victory BGM + overworld resume, loop points &
+//!   BGM/SFX volume controls
+//! - Configurable `screenWidth`/`screenHeight`, auto-detected walk sheets,
+//!   `.gui` `ImageRegistry`, Tiled tile animations, overworld weather & ambient
+//!   tint, dialogue portraits, `@trigger(coords = ...)` step triggers,
+//!   autonomous NPC `wander`/`patrol` + `sightRange` LOS encounters,
+//!   cross-`@storyline` subroutine calls & `{var}` persistent fallback
+//! - Flagship `examples/vertical-slice` end-to-end headless playthrough &
+//!   rendered framebuffer verification.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use dotzuki_engine::overworld::types::Direction;
+use dotzuki_engine::render::{FrameBuffer, Rgba};
+use dotzuki_engine::render_config::RenderConfig;
+use dotzuki_renderer::input::{GbButton, InputState};
+use dotzuki_runner::battle::{BattleSetup, ScriptedRng, Side, VfxKind};
+use dotzuki_runner::{
+    run_headless, HeadlessOptions, LoadedProject, MemoryFiles, RunnerAudio, RunnerGame,
+    RunnerOptions,
+};
+
+static NEXT_ID: AtomicU32 = AtomicU32::new(0);
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(label: &str) -> Self {
+        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "dotzuki-dir1-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn png_bytes(w: u32, h: u32, mut paint: impl FnMut(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    let mut img = image::RgbaImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            img.put_pixel(x, y, image::Rgba(paint(x, y)));
+        }
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+fn flat_tileset_png() -> Vec<u8> {
+    png_bytes(64, 16, |x, _y| match x / 16 {
+        0 => [0x38, 0x98, 0x48, 0xFF],
+        1 => [0x20, 0x60, 0xB8, 0xFF],
+        2 => [0x40, 0xA0, 0xF0, 0xFF],
+        _ => [0xC0, 0xA0, 0x70, 0xFF],
+    })
+}
+
+fn simple_tmx(w: u32, h: u32, music: Option<&str>, animated: bool) -> Vec<u8> {
+    let mut ground = vec![1u32; (w * h) as usize];
+    if animated && ground.len() > 2 {
+        ground[1] = 2; // GID 2 animates between GID 2 and GID 3
+    }
+    let collision = vec![0u32; (w * h) as usize];
+    let props = match music {
+        Some(m) => serde_json::json!([{ "name": "music", "type": "string", "value": m }]),
+        None => serde_json::json!([]),
+    };
+    let tiles = if animated {
+        serde_json::json!([
+            {
+                "id": 1,
+                "animation": [
+                    { "tileid": 1, "duration": 200 },
+                    { "tileid": 2, "duration": 200 }
+                ]
+            }
+        ])
+    } else {
+        serde_json::json!([])
+    };
+    serde_json::to_vec(&serde_json::json!({
+        "width": w,
+        "height": h,
+        "tilewidth": 16,
+        "tileheight": 16,
+        "properties": props,
+        "layers": [
+            { "name": "ground", "width": w, "height": h, "data": ground, "visible": true, "opacity": 1.0 },
+            { "name": "collision", "width": w, "height": h, "data": collision, "visible": false, "opacity": 1.0 }
+        ],
+        "tilesets": [
+            {
+                "firstgid": 1,
+                "name": "ts",
+                "tilewidth": 16,
+                "tileheight": 16,
+                "tilecount": 4,
+                "tiles": tiles
+            }
+        ]
+    }))
+    .unwrap()
+}
+
+fn chip_track(id: &str, kind: &str, pitch: u8, looping: bool) -> Vec<u8> {
+    let term = if looping {
+        serde_json::json!({ "type": "sound_loop", "count": 0, "offset": 0 })
+    } else {
+        serde_json::json!({ "type": "sound_ret" })
+    };
+    serde_json::to_vec(&serde_json::json!({
+        "id": id,
+        "kind": kind,
+        "tempo": 240,
+        "channels": [
+            {
+                "hw": "pulse1",
+                "commands": [
+                    { "type": "note_type", "speed": 8, "param": 190 },
+                    { "type": "octave", "value": 4 },
+                    { "type": "note", "pitch": pitch, "length": 4 },
+                    term
+                ]
+            }
+        ]
+    }))
+    .unwrap()
+}
+
+fn step_frame(game: &mut RunnerGame, mask: u16) {
+    let mut input = InputState::new();
+    input.set_from_bitmask(mask);
+    game.update(&input);
+}
+
+fn press_btn(game: &mut RunnerGame, btn: GbButton) {
+    step_frame(game, btn.bit_mask());
+    step_frame(game, 0);
+}
+
+fn dismiss_all_text(game: &mut RunnerGame) {
+    for _ in 0..40 {
+        if game.dialogue_text().is_none() && game.choice_options().is_none() {
+            return;
+        }
+        press_btn(game, GbButton::A);
+    }
+    panic!("text did not finish within 40 A presses");
+}
+
+// ── 1. Battle Sprites, Multi-frame Strips, Tweening, VFX & Entry Wipe ───────
+
+#[test]
+fn battle_sprites_strips_tweening_vfx_and_entry_transition() {
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Battle Visuals",
+            "dataRoot": "./data",
+            "gfxRoot": "./gfx",
+            "activities": [{
+                "id": "data",
+                "type": "data",
+                "enabled": true,
+                "config": {
+                    "tables": [
+                        { "id": "heroes", "dir": "heroes", "fields": ["name", "hp", "atk", "def", "spd", "mp", "skills"] },
+                        { "id": "monsters", "dir": "monsters", "fields": ["name", "hp", "atk", "def", "spd", "mp", "skills"] },
+                        { "id": "spells", "dir": "spells", "fields": ["name", "type", "power", "element", "mpCost"] }
+                    ]
+                }
+            }],
+            "battle": {
+                "party": { "table": "heroes" },
+                "enemies": { "table": "monsters" },
+                "skills": { "table": "spells" },
+                "resource": "mp"
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/heroes/aria.json".into(),
+        br#"{"id":"aria","name":"Aria","hp":80,"atk":18,"def":12,"spd":16,"mp":25,"skills":["ember"]}"#.to_vec(),
+    );
+    files.insert(
+        "data/monsters/slime.json".into(),
+        br#"{"id":"slime","name":"Slime","hp":120,"atk":8,"def":8,"spd":5,"mp":0,"skills":["ember"]}"#.to_vec(),
+    );
+    files.insert(
+        "data/spells/ember.json".into(),
+        br#"{"id":"ember","name":"Ember","type":"attack","power":40,"element":"fire","mpCost":4}"#.to_vec(),
+    );
+    // Single-frame hero back sprite (24x24, semi-transparent halo + bright cyan core).
+    files.insert(
+        "gfx/battle/aria_back.png".into(),
+        png_bytes(24, 24, |x, y| {
+            if (6..18).contains(&x) && (6..18).contains(&y) {
+                [0x10, 0xE8, 0xF8, 0xFF]
+            } else {
+                [0x10, 0xE8, 0xF8, 0x80]
+            }
+        }),
+    );
+    // 2-frame horizontal strip enemy sprite (64x32 => frame_count == 2, frame_w == 32).
+    files.insert(
+        "gfx/battle/slime.png".into(),
+        png_bytes(64, 32, |x, _y| {
+            if x < 32 {
+                [0x30, 0xF0, 0x60, 0xFF]
+            } else {
+                [0xF8, 0x50, 0x30, 0xFF]
+            }
+        }),
+    );
+
+    let project = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let setup = BattleSetup::from_project(&project).unwrap();
+    let mut battle = setup
+        .start("slime", Box::new(ScriptedRng::new(vec![0, 10, 0, 50, 10, 1])))
+        .unwrap();
+
+    assert_eq!(battle.player().sprite.as_ref().unwrap().frame_count, 1);
+    assert_eq!(battle.enemy().sprite.as_ref().unwrap().frame_count, 2);
+    assert_eq!(battle.entry_transition_frames(), 18);
+
+    // Draw during entry wipe and verify non-blank framebuffer.
+    let mut fb = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+    battle.draw(&mut fb);
+    assert!(fb.data.chunks_exact(4).any(|p| p[0] > 200 && p[1] > 200));
+
+    // Fight -> Ember (crit + fire VFX).
+    let mut a_in = InputState::new();
+    a_in.set_from_bitmask(GbButton::A.bit_mask());
+    battle.update(&a_in); // Root -> Fight
+    battle.update(&a_in); // Skills -> Ember
+
+    assert_eq!(battle.active_vfx(), Some(VfxKind::Fire));
+    let actual_enemy_hp = battle.enemy().hp as f32;
+    assert!(actual_enemy_hp < 120.0);
+    // Smooth HP tweening: displayed_hp lags behind the instant drop and drains smoothly!
+    let disp_initial = battle.displayed_hp(Side::Enemy);
+    assert!(
+        disp_initial > actual_enemy_hp + 5.0,
+        "expected gradual HP tween, got disp={disp_initial} vs actual={actual_enemy_hp}"
+    );
+    battle.draw(&mut fb);
+
+    let idle = InputState::new();
+    for _ in 0..40 {
+        battle.update(&idle);
+    }
+    assert!(
+        (battle.displayed_hp(Side::Enemy) - actual_enemy_hp).abs() < 0.5,
+        "HP bar must converge smoothly to actual HP"
+    );
+}
+
+// ── 2. Object-map Learnset Format & draw_blob Fallback ──────────────────────
+
+#[test]
+fn object_map_learnset_format_and_draw_blob_fallback() {
+    let rec = serde_json::json!({
+        "learnset": {
+            "2": ["guard-stance"],
+            "4": "fire-bolt"
+        }
+    });
+    let entries = dotzuki_runner::battle::parse_learnset_entries(&rec);
+    assert_eq!(
+        entries,
+        vec![
+            (2, "guard-stance".to_string()),
+            (4, "fire-bolt".to_string())
+        ]
+    );
+
+    // Project with NO gfx/ PNGs falls back to draw_blob cleanly without errors.
+    let project =
+        LoadedProject::load_with_files(Arc::new(MemoryFiles::new(build_wild_test_files())))
+            .unwrap();
+    let setup = BattleSetup::from_project(&project).unwrap();
+    let battle = setup
+        .start("slime", Box::new(ScriptedRng::new(vec![10, 10, 1])))
+        .unwrap();
+    assert!(battle.player().sprite.is_none());
+    assert!(battle.enemy().sprite.is_none());
+    let mut fb = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+    battle.draw(&mut fb);
+    assert!(distinct_colors(&fb) > 4);
+}
+
+fn build_wild_test_files() -> HashMap<String, Vec<u8>> {
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Wild & Learnset",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } },
+                {
+                    "id": "data",
+                    "type": "data",
+                    "enabled": true,
+                    "config": {
+                        "tables": [
+                            { "id": "heroes", "dir": "heroes", "fields": ["name", "hp", "atk", "def", "spd", "mp", "skills", "learnset"] },
+                            { "id": "monsters", "dir": "monsters", "fields": ["name", "hp", "atk", "def", "spd", "mp", "exp", "skills"] },
+                            { "id": "spells", "dir": "spells", "fields": ["name", "type", "power", "mpCost"] },
+                            { "id": "items", "dir": "items", "fields": ["name", "healHp", "equipSlot", "atkBonus", "defBonus", "effect"] }
+                        ]
+                    }
+                }
+            ],
+            "game": { "entryMap": "Town" },
+            "battle": {
+                "party": { "table": "heroes" },
+                "enemies": { "table": "monsters" },
+                "skills": { "table": "spells" },
+                "items": {
+                    "table": "items",
+                    "healField": "healHp",
+                    "starting": { "iron_sword": 1, "bronze_sword": 1, "regen_ring": 1, "power_helm": 1, "potion": 2 }
+                },
+                "levels": {
+                    "curve": { "base": 10, "exponent": 2 },
+                    "growth": 0.10,
+                    "maxLevel": 20
+                },
+                "resource": "mp",
+                "rules": "data/rules.ron"
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert("data/maps/Town/map.tmx.json".into(), simple_tmx(6, 6, None, false));
+    files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("boot") {
+    @trigger(map = "Town", on_enter = true)
+    equipItem("aria", "iron_sword")
+    equipItem("aria", "regen_ring")
+    equipItem("aria", "power_helm")
+    startWildBattle("slime", 5)
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/rules.ron".into(),
+        br#"Ruleset(
+    stats: ["hp", "atk", "def", "spd"],
+    types: [],
+    resources: ["mp"],
+    effects: [
+        Effect(id: "regen-aura", kind: Item, hooks: [
+            Hook(on: "Residual", do: [
+                HealFraction(num: 1, den: 10, of: MaxHp, target: Target),
+            ]),
+        ]),
+        Effect(id: "battle-focus", kind: Ability, hooks: [
+            Hook(on: "SwitchIn", do: [
+                Boost(stat: "atk", stages: 1, target: Source),
+            ]),
+        ]),
+    ],
+)"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/heroes/aria.json".into(),
+        br#"{
+  "id": "aria",
+  "name": "Aria",
+  "hp": 100,
+  "atk": 40,
+  "def": 20,
+  "spd": 30,
+  "mp": 20,
+  "skills": ["slash"],
+  "learnset": [
+    { "level": 2, "skill": "nova" }
+  ]
+}"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/monsters/slime.json".into(),
+        br#"{"id":"slime","name":"Slime","hp":30,"atk":10,"def":8,"spd":5,"mp":0,"exp":15,"skills":["slash"]}"#.to_vec(),
+    );
+    files.insert(
+        "data/spells/slash.json".into(),
+        br#"{"id":"slash","name":"Slash","type":"attack","power":50,"mpCost":0}"#.to_vec(),
+    );
+    files.insert(
+        "data/spells/nova.json".into(),
+        br#"{"id":"nova","name":"Star Nova","type":"attack","power":75,"mpCost":6}"#.to_vec(),
+    );
+    files.insert(
+        "data/items/iron_sword.json".into(),
+        br#"{"id":"iron_sword","name":"Iron Sword","equipSlot":"weapon","atkBonus":6,"effect":"ATK +6"}"#.to_vec(),
+    );
+    files.insert(
+        "data/items/bronze_sword.json".into(),
+        br#"{"id":"bronze_sword","name":"Bronze Sword","equipSlot":"weapon","atkBonus":4,"effect":"ATK +4"}"#.to_vec(),
+    );
+    files.insert(
+        "data/items/regen_ring.json".into(),
+        br#"{"id":"regen_ring","name":"Regen Ring","equipSlot":"accessory","defBonus":2,"effect":"regen-aura"}"#.to_vec(),
+    );
+    files.insert(
+        "data/items/power_helm.json".into(),
+        br#"{"id":"power_helm","name":"Power Helm","equipSlot":"head","defBonus":3,"effect":"battle-focus"}"#.to_vec(),
+    );
+    files.insert(
+        "data/items/potion.json".into(),
+        br#"{"id":"potion","name":"Potion","healHp":30}"#.to_vec(),
+    );
+    files
+}
+
+#[test]
+fn wild_battle_level_override_equip_passives_and_learnset_level_up_e2e() {
+    let project =
+        LoadedProject::load_with_files(Arc::new(MemoryFiles::new(build_wild_test_files())))
+            .unwrap();
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            headless: true,
+            rng_script: Some(vec![20, 12, 1]),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    let battle = game.battle().expect("wild battle started on boot");
+    // 1. startWildBattle("slime", 5) overrode enemy level to 5 and grew HP: floor(30 * 1.40) == 42!
+    assert_eq!(battle.enemy().level, 5);
+    assert_eq!(battle.enemy().max_hp, 42);
+    // 2. Equipment "effect": "ATK +6" did NOT pollute held_item, while BOTH
+    //    `regen-aura` and `battle-focus` attached to passive_effects and
+    //    `battle-focus` fired its SwitchIn hook (+1 ATK stage)!
+    assert_eq!(battle.player().held_item, None);
+    assert_eq!(
+        battle.player().passive_effects,
+        vec!["regen-aura".to_string(), "battle-focus".to_string()]
+    );
+    assert_eq!(battle.player().stages.attack, 1);
+
+    // Dismiss SwitchIn intro narration ("Aria's Battle Focus!", "Aria's Attack rose!").
+    while !game.battle().unwrap().in_menu() {
+        press_btn(&mut game, GbButton::A);
+    }
+    // Fight -> Slash KOs the Lv5 Slime; Aria gains 15 EXP (>= 10), levels to 2, and learns Star Nova!
+    press_btn(&mut game, GbButton::A); // Fight
+    press_btn(&mut game, GbButton::A); // Slash
+    let log = game.battle().unwrap().log().to_vec();
+    assert!(log.iter().any(|l| l.contains("grew to level 2!")), "log: {log:?}");
+    assert!(
+        log.iter().any(|l| l == "Aria learned Star Nova!"),
+        "expected learnset unlock narration, got: {log:?}"
+    );
+    assert!(
+        game.battle()
+            .unwrap()
+            .player()
+            .skills
+            .iter()
+            .any(|s| s.id == "nova"),
+        "Star Nova must be added to Aria's skills"
+    );
+    while game.battle().is_some() {
+        press_btn(&mut game, GbButton::A);
+    }
+
+    // Open Start Menu -> Party: confirm Star Nova appears in Party details;
+    // then open Bag -> Bronze Sword (atkBonus 4 vs equipped Iron Sword atkBonus 6) -> verify net delta `ATK-2`!
+    press_btn(&mut game, GbButton::Start);
+    press_btn(&mut game, GbButton::A); // Party
+    let party_lines = game.menu_lines().unwrap();
+    assert!(
+        party_lines.iter().any(|l| l.contains("Star Nova")),
+        "Party view must include learned skill: {party_lines:?}"
+    );
+    press_btn(&mut game, GbButton::B); // Back to Root
+    press_btn(&mut game, GbButton::Down); // Bag
+    press_btn(&mut game, GbButton::A);
+    // Select `bronze_sword` (sorted first before `potion`).
+    press_btn(&mut game, GbButton::A);
+    let target_lines = game.menu_lines().unwrap();
+    assert_eq!(
+        target_lines,
+        vec!["Aria ATK-2".to_string()],
+        "equipment preview must display net delta against currently equipped weapon"
+    );
+}
+
+// ── 3. Scrollable 4-Member Party Menu & Multi-Party Battle Item Target Picker ─
+
+#[test]
+fn scrollable_large_party_menu_and_battle_item_target_picker() {
+    let mut files = build_wild_test_files();
+    for (id, name) in [("bryn", "Bryn"), ("cora", "Cora"), ("dax", "Dax")] {
+        files.insert(
+            format!("data/heroes/{id}.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "id": id,
+                "name": name,
+                "hp": 80,
+                "atk": 15,
+                "def": 12,
+                "spd": 12,
+                "mp": 15,
+                "skills": ["slash"]
+            }))
+            .unwrap(),
+        );
+    }
+    // Replace script so we start in overworld with Bryn injured, then trigger a battle.
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("fight_npc") {
+    @trigger(map = "Town", coords = [3, 4])
+    startBattle("slime")
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/monsters/slime.json".into(),
+        br#"{"id":"slime","name":"Slime","hp":200,"atk":10,"def":10,"spd":5,"mp":0,"exp":5,"skills":["slash"]}"#.to_vec(),
+    );
+
+    let project = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            headless: true,
+            rng_script: Some(vec![20, 10, 1]),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Open Start Menu -> Party with 4 heroes: verify scrolling down & rendering works cleanly.
+    press_btn(&mut game, GbButton::Start);
+    press_btn(&mut game, GbButton::A); // Party
+    let lines = game.menu_lines().unwrap();
+    assert!(lines.len() >= 16, "4 heroes produce >=16 detail lines: {}", lines.len());
+    let mut fb_top = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+    game.draw(&mut fb_top);
+    for _ in 0..4 {
+        press_btn(&mut game, GbButton::Down);
+    }
+    let mut fb_scrolled = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+    game.draw(&mut fb_scrolled);
+    assert_ne!(
+        fb_top.data, fb_scrolled.data,
+        "scrolling 4-member Party view must shift rendered lines"
+    );
+    press_btn(&mut game, GbButton::B); // Root
+    press_btn(&mut game, GbButton::B); // Close menu
+
+    // Import save with Bryn injured (30/80 HP), then step onto coord trigger (3, 4) to enter battle!
+    let mut save: serde_json::Value =
+        serde_json::from_str(&game.export_save().unwrap()).unwrap();
+    save["party"] = serde_json::json!([
+        { "id": "aria", "hp": 100, "mp": 20 },
+        { "id": "bryn", "hp": 30, "mp": 15 },
+        { "id": "cora", "hp": 80, "mp": 15 },
+        { "id": "dax", "hp": 80, "mp": 15 }
+    ]);
+    assert!(game.import_save(&save.to_string()));
+    game.debug_place(3, 3, Direction::Down);
+    for _ in 0..12 {
+        if game.battle().is_some() {
+            break;
+        }
+        step_frame(&mut game, GbButton::Down.bit_mask());
+    }
+    assert!(game.battle().is_some(), "stepping onto (3, 4) must fire coord trigger battle");
+
+    // Root -> Item (index 2) -> Potion -> opens multi-party target picker ("Use on whom?")
+    // with cursor defaulted to injured ally Bryn (index 1)!
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A); // Item menu
+    press_btn(&mut game, GbButton::A); // Pick Potion -> opens ItemTarget!
+    let target_items = game.battle().unwrap().menu_items();
+    assert_eq!(target_items.len(), 4);
+    assert!(target_items[1].contains("Bryn 30/80"), "targets: {target_items:?}");
+    assert_eq!(
+        game.battle().unwrap().cursor(),
+        1,
+        "target picker auto-highlights injured ally Bryn"
+    );
+    press_btn(&mut game, GbButton::A); // Confirm target Bryn!
+    assert!(
+        game.battle()
+            .unwrap()
+            .log()
+            .iter()
+            .any(|l| l == "Bryn recovered 30 HP!"),
+        "log: {:?}",
+        game.battle().unwrap().log()
+    );
+    assert_eq!(game.battle().unwrap().party()[1].hp, 60);
+}
+
+// ── 4. Declarative Audio: Auto Map BGM, Battle/Victory/Resume, Loops & Vol ──
+
+#[test]
+fn declarative_audio_bgm_dedup_battle_victory_resume_loops_and_volumes() {
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Audio Hooks",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } },
+                {
+                    "id": "data",
+                    "type": "data",
+                    "enabled": true,
+                    "config": {
+                        "tables": [
+                            { "id": "heroes", "dir": "heroes", "fields": ["name", "hp", "atk", "def", "spd", "skills"] },
+                            { "id": "monsters", "dir": "monsters", "fields": ["name", "hp", "atk", "def", "spd", "skills"] },
+                            { "id": "spells", "dir": "spells", "fields": ["name", "type", "power"] }
+                        ]
+                    }
+                }
+            ],
+            "game": { "entryMap": "TownA" },
+            "battle": {
+                "party": { "table": "heroes" },
+                "enemies": { "table": "monsters" },
+                "skills": { "table": "spells" },
+                "music": "battle_bgm",
+                "victoryMusic": "victory_fanfare"
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert("data/maps/TownA/map.tmx.json".into(), simple_tmx(6, 6, Some("town_bgm"), false));
+    files.insert("data/maps/TownA/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/TownA/objects.json".into(),
+        br#"{"warps":[{"x":4,"y":3,"dest_map":"TownB","dest_x":2,"dest_y":3}]}"#.to_vec(),
+    );
+    files.insert("data/maps/TownB/map.tmx.json".into(), simple_tmx(6, 6, Some("town_bgm"), false));
+    files.insert("data/maps/TownB/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/TownB/objects.json".into(),
+        br#"{"warps":[{"x":4,"y":3,"dest_map":"Field","dest_x":2,"dest_y":3}]}"#.to_vec(),
+    );
+    files.insert("data/maps/Field/map.tmx.json".into(), simple_tmx(6, 6, None, false));
+    files.insert("data/maps/Field/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/Field/objects.json".into(),
+        br#"{"music":"field_bgm"}"#.to_vec(),
+    );
+    files.insert(
+        "data/maps/Field/script.scene".into(),
+        br#"game_scene Field {
+  @storyline("ambush") {
+    @trigger(map = "Field", coords = [3, 3])
+    setMusicVolume(0.4)
+    setSfxVolume(0.7)
+    startBattle("slime")
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/heroes/aria.json".into(),
+        br#"{"id":"aria","name":"Aria","hp":80,"atk":50,"def":10,"spd":20,"skills":["slash"]}"#.to_vec(),
+    );
+    files.insert(
+        "data/monsters/slime.json".into(),
+        br#"{"id":"slime","name":"Slime","hp":20,"atk":5,"def":5,"spd":5,"skills":["slash"]}"#.to_vec(),
+    );
+    files.insert(
+        "data/spells/slash.json".into(),
+        br#"{"id":"slash","name":"Slash","type":"attack","power":50}"#.to_vec(),
+    );
+    for (id, pitch, looping) in [
+        ("town_bgm", 0, true),
+        ("field_bgm", 4, true),
+        ("battle_bgm", 7, true),
+        ("victory_fanfare", 11, false),
+    ] {
+        files.insert(
+            format!("data/audio/music/{id}.json"),
+            chip_track(id, "music", pitch, looping),
+        );
+    }
+    files.insert(
+        "data/audio/sfx/hit.json".into(),
+        chip_track("hit", "sfx", 2, false),
+    );
+    files.insert(
+        "data/audio/loops.json".into(),
+        br#"{"music/orch_town": 1.75}"#.to_vec(),
+    );
+    files.insert(
+        "data/audio/music/boss.ogg.meta.json".into(),
+        br#"{"loopStart": 3.5}"#.to_vec(),
+    );
+
+    let mem = Arc::new(MemoryFiles::new(files));
+    let audio_probe = RunnerAudio::from_files(mem.as_ref(), "data", false);
+    assert_eq!(audio_probe.loop_point("music/orch_town"), Some(1.75));
+    assert_eq!(audio_probe.loop_point("music/boss"), Some(3.5));
+
+    let project = LoadedProject::load_with_files(mem).unwrap();
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            headless: true,
+            pcm_audio: true,
+            rng_script: Some(vec![10, 10, 1]),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Boot on TownA -> auto-plays `town_bgm`.
+    assert_eq!(game.audio().current_music_id(), Some("town_bgm"));
+    // Walk onto warp (4, 3) -> TownB shares `town_bgm` (deduped without restarting).
+    game.debug_place(3, 3, Direction::Right);
+    for _ in 0..32 {
+        step_frame(&mut game, GbButton::Right.bit_mask());
+    }
+    assert_eq!(game.current_map_id(), Some("TownB"));
+    assert_eq!(game.audio().current_music_id(), Some("town_bgm"));
+
+    // Walk onto warp (4, 3) -> Field switches BGM to `field_bgm`.
+    game.debug_place(3, 3, Direction::Right);
+    for _ in 0..32 {
+        step_frame(&mut game, GbButton::Right.bit_mask());
+    }
+    assert_eq!(game.current_map_id(), Some("Field"));
+    assert_eq!(game.audio().current_music_id(), Some("field_bgm"));
+
+    // Step onto (3, 3) in Field -> sets volumes + starts battle -> switches to `battle_bgm`!
+    for _ in 0..10 {
+        step_frame(&mut game, GbButton::Right.bit_mask());
+    }
+    assert!(game.battle().is_some());
+    assert!((game.audio().bgm_volume() - 0.4).abs() < 1e-4);
+    assert!((game.audio().sfx_volume() - 0.7).abs() < 1e-4);
+    assert_eq!(game.audio().current_music_id(), Some("battle_bgm"));
+
+    // Win the battle -> switches to `victory_fanfare` during victory narration!
+    press_btn(&mut game, GbButton::A); // Fight
+    press_btn(&mut game, GbButton::A); // Slash KOs Slime
+    assert_eq!(game.audio().last_played_sfx(), Some("hit"));
+    assert!(game.battle().unwrap().is_victory_narration());
+    assert_eq!(game.audio().current_music_id(), Some("victory_fanfare"));
+
+    // Dismiss victory narration -> battle ends and seamlessly resumes `field_bgm`!
+    while game.battle().is_some() {
+        press_btn(&mut game, GbButton::A);
+    }
+    assert_eq!(game.audio().current_music_id(), Some("field_bgm"));
+}
+
+// ── 5. Title Screen (New Game, 3-Slot Continue & Options) ───────────────────
+
+#[test]
+fn title_screen_new_game_options_and_three_slot_continue() {
+    let tmp = TestDir::new("title-screen");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Crystal Title",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } }
+            ],
+            "game": {
+                "entryMap": "Town",
+                "titleScreen": true
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert("data/maps/Town/map.tmx.json".into(), simple_tmx(6, 6, None, false));
+    files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let project = LoadedProject::load_with_files(Arc::clone(&mem)).unwrap();
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            headless: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // No save exists yet -> ["New Game", "Options"].
+    assert!(game.in_title_screen());
+    assert_eq!(
+        game.title_lines().unwrap(),
+        vec!["New Game".to_string(), "Options".to_string()]
+    );
+
+    // Open Options -> lower BGM volume to 90%, switch language to zh, return to Root.
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A); // Options
+    press_btn(&mut game, GbButton::Left); // BGM 100% -> 90%
+    assert!((game.audio().bgm_volume() - 0.9).abs() < 1e-4);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::Down); // Language row
+    press_btn(&mut game, GbButton::A); // Toggle en -> zh
+    assert_eq!(game.lang(), "zh");
+    press_btn(&mut game, GbButton::B); // Back to Root
+    assert_eq!(
+        game.title_lines().unwrap(),
+        vec!["新游戏".to_string(), "设置".to_string()]
+    );
+
+    // Start New Game, move to (4, 4), and save into Slot 2 (index 1).
+    press_btn(&mut game, GbButton::A);
+    assert!(!game.in_title_screen());
+    assert_eq!(game.current_map_id(), Some("Town"));
+    game.debug_place(4, 4, Direction::Up);
+    game.save_to_slot(1);
+
+    // Reboot with the same save_file: Title Screen now offers ["New Game", "Continue", "Options"]!
+    let project2 = LoadedProject::load_with_files(mem).unwrap();
+    let mut game2 = RunnerGame::new(
+        project2,
+        RunnerOptions {
+            headless: true,
+            save_file: Some(save_file),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(game2.in_title_screen());
+    assert_eq!(
+        game2.title_lines().unwrap(),
+        vec![
+            "New Game".to_string(),
+            "Continue".to_string(),
+            "Options".to_string()
+        ]
+    );
+    // Select Continue -> auto-highlights first occupied slot (Slot 2) -> confirm!
+    press_btn(&mut game2, GbButton::Down);
+    press_btn(&mut game2, GbButton::A); // ContinueSlots
+    let slot_rows = game2.title_lines().unwrap();
+    assert_eq!(slot_rows.len(), 3);
+    assert!(slot_rows[1].contains("2: Town"), "slots: {slot_rows:?}");
+    press_btn(&mut game2, GbButton::A); // Load Slot 2
+    assert!(!game2.in_title_screen());
+    assert_eq!(game2.player_tile(), (4, 4));
+}
+
+// ── 6. Screen Size, Auto Walk Sheets, GUI Images, Tile Anim, Weather & Portraits ─
+
+#[test]
+fn custom_screen_walk_sheets_gui_images_tile_anim_weather_and_portraits() {
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Visual Capabilities",
+            "dataRoot": "./data",
+            "gfxRoot": "./gfx",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } },
+                { "id": "ui", "type": "ui", "enabled": true, "config": { "guiRoot": "assets/scenes" } }
+            ],
+            "game": {
+                "entryMap": "Town",
+                "scenesDir": "assets/scenes",
+                "screenWidth": 384,
+                "screenHeight": 216
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert("data/maps/Town/map.tmx.json".into(), simple_tmx(12, 10, None, true));
+    files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        br#"{"npcs":[{"id":1,"name":"Giant","x":5,"y":5,"sprite":"overworld/giant.png"}]}"#.to_vec(),
+    );
+    // 48x64 player walk sheet (auto-detected 16x16 x 3x4) + 96x128 NPC walk sheet (auto-detected 32x32 x 3x4).
+    files.insert(
+        "gfx/overworld/player/sheet.png".into(),
+        png_bytes(48, 64, |_x, _y| [0xE0, 0x40, 0x50, 0xFF]),
+    );
+    files.insert(
+        "gfx/overworld/giant.png".into(),
+        png_bytes(96, 128, |_x, _y| [0x40, 0x90, 0xF0, 0xC0]),
+    );
+    // Custom icon for .gui image(...) + portrait for @speaker(..., portrait = "aria").
+    files.insert(
+        "gfx/icons/badge.png".into(),
+        png_bytes(16, 16, |_x, _y| [0xFF, 0xD8, 0x20, 0xFF]),
+    );
+    files.insert(
+        "gfx/portraits/aria.png".into(),
+        png_bytes(24, 24, |_x, _y| [0xF0, 0x60, 0x98, 0xFF]),
+    );
+    files.insert(
+        "assets/scenes/hud.gui".into(),
+        br#"screen BadgeHud {
+  panel {
+    rect = {tx: 0, ty: 0, tw: 10, th: 3}
+    image("icons/badge") {
+      rect = {tx: 1, ty: 1, tw: 2, th: 2}
+    }
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("intro") {
+    @trigger(map = "Town", on_enter = true)
+    showScene("BadgeHud")
+    setWeather("rain")
+    setAmbientTint("night")
+    @speaker("Aria", portrait = "aria") {
+      "Stormy night in high resolution!"
+    }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let project = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(game.screen_size(), (384, 216));
+    assert_eq!(game.mounted_ui_names(), vec!["BadgeHud"]);
+    assert_eq!(game.overworld_weather(), Some("rain"));
+    assert!(game.ambient_tint().is_some());
+    assert_eq!(game.active_portrait(), Some("aria"));
+
+    // Verify run_headless produces a 384x216 framebuffer with the golden badge icon
+    // blitted inside (8..24, 8..24) AND the pink portrait blitted inside the dialogue box!
+    let mut fb0 = FrameBuffer::new(RenderConfig::new(384, 216), Rgba::BLACK);
+    game.draw(&mut fb0);
+    assert_eq!(
+        fb0.get_pixel(12, 12),
+        Some(Rgba::new(0xFF, 0xD8, 0x20, 0xFF)),
+        ".gui image('icons/badge') must render golden PNG pixels via ImageRegistry"
+    );
+    assert_eq!(
+        fb0.get_pixel(20, 216 - 48 + 16),
+        Some(Rgba::new(0xF0, 0x60, 0x98, 0xFF)),
+        "dialogue portrait must render beside text"
+    );
+
+    // Dismiss dialogue and advance 15 frames (~250ms > 200ms tile animation duration)
+    // to confirm animated Tiled tile + rain particles update framebuffer pixels!
+    dismiss_all_text(&mut game);
+    let mut fb_a = FrameBuffer::new(RenderConfig::new(384, 216), Rgba::BLACK);
+    game.draw(&mut fb_a);
+    for _ in 0..15 {
+        step_frame(&mut game, 0);
+    }
+    let mut fb_b = FrameBuffer::new(RenderConfig::new(384, 216), Rgba::BLACK);
+    game.draw(&mut fb_b);
+    assert_ne!(fb_a.data, fb_b.data, "tile animation + rain must animate across frames");
+
+    let headless_fb = run_headless(
+        &mut game,
+        &HeadlessOptions {
+            frames: 4,
+            press_a_every: 0,
+            ..HeadlessOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!((headless_fb.width(), headless_fb.height()), (384, 216));
+}
+
+// ── 7. Autonomous NPCs (Wander, Patrol, SightRange LOS) & Cross-Storyline Calls ─
+
+#[test]
+fn autonomous_npcs_sight_los_and_cross_storyline_subroutines() {
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "NPC AI & Subroutines",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } }
+            ],
+            "game": { "entryMap": "Field" }
+        }))
+        .unwrap(),
+    );
+    files.insert("data/maps/Field/map.tmx.json".into(), simple_tmx(12, 10, None, false));
+    files.insert("data/maps/Field/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/Field/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [
+                {
+                    "id": 1,
+                    "name": "Wanderer",
+                    "x": 2,
+                    "y": 2,
+                    "movement": "wander",
+                    "radius": 1,
+                    "moveInterval": 12
+                },
+                {
+                    "id": 2,
+                    "name": "Guard",
+                    "x": 8,
+                    "y": 2,
+                    "facing": "down",
+                    "sightRange": 4,
+                    "sightFlag": "SPOTTED_BY_GUARD",
+                    "talk": "guard_challenge"
+                }
+            ]
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Field/helpers.scene".into(),
+        br#"game_scene Helpers {
+  @storyline("grant_badge") {
+    setFlag("HELPER_CALLED")
+    setVar("rankTitle", "Ranger")
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/maps/Field/script.scene".into(),
+        br#"@import "helpers.scene"
+
+game_scene Field {
+  @storyline("local_sub") {
+    setFlag("LOCAL_SUB_CALLED")
+  }
+
+  @storyline("guard_challenge") {
+    @trigger(map = "Field", npc = "Guard")
+    grant_badge()
+    local_sub()
+    @speaker("Guard") {
+      "Spotted you, {rankTitle}!"
+    }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let project = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Place player safely away at (2, 7) and run 40 idle frames so Wanderer at (2, 2) wanders!
+    game.debug_place(2, 7, Direction::Down);
+    let mut fb_before = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+    game.draw(&mut fb_before);
+    for _ in 0..40 {
+        step_frame(&mut game, 0);
+    }
+    let mut fb_after = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+    game.draw(&mut fb_after);
+    assert_ne!(
+        fb_before.data, fb_after.data,
+        "wandering NPC must autonomously step within its radius"
+    );
+
+    // Place player at (8, 5) — 3 tiles straight ahead of Guard at (8, 2) facing Down (sightRange 4)!
+    game.debug_place(8, 5, Direction::Left);
+    step_frame(&mut game, 0);
+    assert!(
+        game.flag("SPOTTED_BY_GUARD"),
+        "entering Guard's sightRange must immediately set sightFlag"
+    );
+
+    // Advance frames for the "!" alert bubble + 2-tile walk-up approach -> runs `guard_challenge`!
+    for _ in 0..80 {
+        if game.dialogue_text().is_some() {
+            break;
+        }
+        step_frame(&mut game, 0);
+    }
+    assert!(game.flag("HELPER_CALLED"), "imported storyline subroutine must run");
+    assert!(game.flag("LOCAL_SUB_CALLED"), "local storyline subroutine must run");
+    assert_eq!(
+        game.dialogue_text(),
+        Some("Guard: Spotted you, Ranger!"),
+        "{{rankTitle}} persistent variable fallback must interpolate cleanly"
+    );
+}
+
+// ── 8. Flagship `examples/vertical-slice` End-to-End Playthrough & Screenshots ─
+
+#[test]
+fn flagship_vertical_slice_end_to_end_playthrough_and_screenshots() {
+    let vs_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/vertical-slice");
+    let tmp = TestDir::new("vs-playthrough");
+    let save_path = tmp.path().join(".dotzuki-save.json");
+
+    let project = LoadedProject::load(&vs_root).expect("load examples/vertical-slice");
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            headless: true,
+            pcm_audio: true,
+            save_file: Some(save_path),
+            rng_script: Some(vec![10, 12, 1]),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    let shot_dir = std::env::var("DOTZUKI_TEST_SCREENSHOT_DIR")
+        .ok()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| tmp.path().to_path_buf());
+    fs::create_dir_all(&shot_dir).unwrap();
+
+    // 1. Boots onto Title Screen with `hometown` BGM playing; screenshot #1 is non-uniform.
+    assert!(game.in_title_screen());
+    assert_eq!(game.audio().current_music_id(), Some("hometown"));
+    let title_shot = shot_dir.join("01_title.png");
+    let fb_title = run_headless(
+        &mut game,
+        &HeadlessOptions {
+            frames: 2,
+            press_a_every: 0,
+            screenshot: Some(title_shot.clone()),
+            ..HeadlessOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(title_shot.is_file());
+    assert!(distinct_colors(&fb_title) > 12, "title screen must render rich backdrop + UI");
+
+    // 2. Press A on "New Game" -> enters Hometown, triggers `hometown_intro` ONCE,
+    //    mounts `QuestHud` with icon, and shows `guide` dialogue portrait!
+    press_btn(&mut game, GbButton::A);
+    assert!(!game.in_title_screen());
+    assert_eq!(game.current_map_id(), Some("Hometown"));
+    assert!(game.flag("HOMETOWN_INTRO_DONE"));
+    assert_eq!(game.mounted_ui_names(), vec!["QuestHud"]);
+
+    // Advance past the player's "!" emotion cutscene into Guide's portrait dialogue.
+    for _ in 0..35 {
+        if game.dialogue_text().is_some() {
+            break;
+        }
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.active_portrait(), Some("guide"));
+    let dialog_shot = shot_dir.join("02_dialogue_portrait.png");
+    let fb_dialog = run_headless(
+        &mut game,
+        &HeadlessOptions {
+            frames: 1,
+            press_a_every: 0,
+            screenshot: Some(dialog_shot.clone()),
+            ..HeadlessOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(dialog_shot.is_file());
+    assert!(distinct_colors(&fb_dialog) > 16);
+
+    dismiss_all_text(&mut game);
+    // QuestHud stays persistently visible after intro!
+    assert_eq!(game.mounted_ui_names(), vec!["QuestHud"]);
+
+    // 3. Step onto Hometown waystone coord trigger (15, 7) -> receives `moon_charm`!
+    game.debug_place(14, 7, Direction::Right);
+    for _ in 0..12 {
+        step_frame(&mut game, GbButton::Right.bit_mask());
+    }
+    assert!(game.flag("TOUCHED_VILLAGE_RUNE"));
+    assert_eq!(game.active_portrait(), Some("aria"));
+    dismiss_all_text(&mut game);
+    assert_eq!(
+        game.inventory().and_then(|i| i.get("moon_charm")).copied(),
+        Some(1)
+    );
+
+    // 4. Talk to Guide at (11, 6) -> Recruit Bryn + test `shared_inn()` cross-storyline call!
+    game.debug_place(11, 7, Direction::Up);
+    press_btn(&mut game, GbButton::A); // Talk to Guide
+    dismiss_all_text(&mut game);
+    //Wait: dismiss_all_text would pick option 0 ("Recruit Bryn") on ShowChoice!
+    assert!(
+        game.party_state()
+            .unwrap()
+            .iter()
+            .any(|m| m.id == "bryn"),
+        "option 0 recruits Bryn into the party"
+    );
+
+    // 5. Warp east (18, 7) to Clearing -> BGM switches to `clearing`, `clearing_enter` plays once.
+    game.debug_place(17, 7, Direction::Right);
+    for _ in 0..35 {
+        step_frame(&mut game, GbButton::Right.bit_mask());
+    }
+    assert_eq!(game.current_map_id(), Some("Clearing"));
+    assert_eq!(game.audio().current_music_id(), Some("clearing"));
+    dismiss_all_text(&mut game);
+
+    // 6. Step onto (6, 5) into Scout Kai's sightRange -> LOS approach + Rival trainer battle!
+    game.debug_place(6, 5, Direction::Right);
+    step_frame(&mut game, 0);
+    assert!(game.flag("SCOUT_CHALLENGED"));
+    for _ in 0..90 {
+        if game.dialogue_text().is_some() {
+            break;
+        }
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.active_portrait(), Some("scout"));
+    dismiss_all_text(&mut game);
+    assert!(game.battle().is_some(), "Scout encounter starts rival battle");
+    assert_eq!(game.audio().current_music_id(), Some("battle"));
+    assert!(game.battle().unwrap().player().sprite.is_some());
+    assert!(game.battle().unwrap().enemy().sprite.is_some());
+
+    let battle_shot = shot_dir.join("03_battle_sprites.png");
+    let fb_battle = run_headless(
+        &mut game,
+        &HeadlessOptions {
+            frames: 20,
+            press_a_every: 0,
+            screenshot: Some(battle_shot.clone()),
+            ..HeadlessOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(battle_shot.is_file());
+    assert!(distinct_colors(&fb_battle) > 16);
+
+    // Defeat Rival's Goblin -> Aria levels up to Lv 2 and learns Guard Stance,
+    // victory fanfare plays, and Clearing BGM resumes afterward!
+    for _ in 0..30 {
+        if game.battle().is_none() {
+            break;
+        }
+        press_btn(&mut game, GbButton::A);
+    }
+    assert!(game.battle().is_none());
+    assert_eq!(game.audio().current_music_id(), Some("clearing"));
+    dismiss_all_text(&mut game);
+    assert!(game.flag("SCOUT_DEFEATED"));
+    assert_eq!(game.party_state().unwrap()[0].level, 2);
+}
+
+#[test]
+fn readonly_bundle_save_path_falls_back_to_user_data_dir() {
+    let tmp = TestDir::new("readonly-bundle");
+    let writable_dir = tmp.path().join("writable");
+    fs::create_dir_all(&writable_dir).unwrap();
+    assert_eq!(
+        dotzuki_runner::save::resolve_bundle_save_path(&writable_dir, "Moonvale Vertical Slice"),
+        writable_dir.join(".dotzuki-save.json")
+    );
+
+    // Unwritable / read-only bundle directory must fall back to OS user data dir
+    // (`.../dotzuki/moonvale-vertical-slice/.dotzuki-save.json`) instead of crashing!
+    let ro_dir = tmp.path().join("readonly");
+    fs::create_dir_all(&ro_dir).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let resolved =
+            dotzuki_runner::save::resolve_bundle_save_path(&ro_dir, "Moonvale Vertical Slice");
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        if resolved != ro_dir.join(".dotzuki-save.json") {
+            let s = resolved.to_string_lossy();
+            assert!(
+                s.contains("dotzuki") && s.contains("moonvale-vertical-slice"),
+                "expected fallback under dotzuki/moonvale-vertical-slice, got {s}"
+            );
+        }
+    }
+    let missing_ro = tmp.path().join("nonexistent_mount").join("bundle");
+    let fallback =
+        dotzuki_runner::save::resolve_bundle_save_path(&missing_ro, "Moonvale Vertical Slice");
+    let fb_str = fallback.to_string_lossy();
+    assert!(
+        fb_str.contains("dotzuki") && fb_str.contains("moonvale-vertical-slice"),
+        "expected user-data fallback path, got {fb_str}"
+    );
+}
+
+fn distinct_colors(fb: &FrameBuffer) -> usize {
+    use std::collections::HashSet;
+    fb.data
+        .chunks_exact(4)
+        .map(|p| (p[0], p[1], p[2]))
+        .collect::<HashSet<_>>()
+        .len()
+}

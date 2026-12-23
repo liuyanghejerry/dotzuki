@@ -46,7 +46,7 @@
 
 #[cfg(feature = "modern-audio")]
 use std::collections::BTreeMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -59,7 +59,10 @@ use dotzuki_audio::output::CpalOutput;
 use dotzuki_audio::sequencer::Sequencer;
 
 #[cfg(feature = "modern-audio")]
-use dotzuki_audio::modern::{ModernAudio, PlayOptions as ModernPlayOptions};
+use dotzuki_audio::modern::{
+    Bus as ModernBus, ModernAudio, MusicHandle as ModernMusicHandle,
+    PlayOptions as ModernPlayOptions,
+};
 
 use crate::vfs::{join_path, DiskFiles, ProjectFiles};
 
@@ -133,6 +136,10 @@ struct Engine {
     /// takes audible effect and in-stream volume writes don't fight it.
     master_volume: u8,
     fade: Fade,
+    /// User BGM volume (`0.0..=1.0`, default `1.0`).
+    bgm_volume: f32,
+    /// User SFX volume (`0.0..=1.0`, default `1.0`).
+    sfx_volume: f32,
     /// The music track currently requested, for dedup (don't restart BGM
     /// every frame / every map re-entry).
     current_music: Option<String>,
@@ -154,6 +161,18 @@ struct Engine {
 /// byte-identical audio.
 fn render_into(e: &mut Engine, data: &mut [f32]) {
     render_apu_stereo(&mut e.apu, data, SAMPLE_RATE);
+    let has_sfx = (0..4).any(|ch| e.seq.is_sfx_channel_active(ch));
+    let apu_gain = match (e.seq.music_playing, has_sfx) {
+        (true, false) => e.bgm_volume,
+        (false, true) => e.sfx_volume,
+        (true, true) => e.bgm_volume.max(e.sfx_volume),
+        (false, false) => e.bgm_volume,
+    };
+    if (apu_gain - 1.0).abs() > f32::EPSILON {
+        for s in data.iter_mut() {
+            *s *= apu_gain;
+        }
+    }
     #[cfg(feature = "modern-audio")]
     if let Some(modern) = &mut e.modern {
         e.mix_buf.resize(data.len(), 0.0);
@@ -205,7 +224,7 @@ fn update_engine_frame(e: &mut Engine) {
 }
 
 /// Create the shared engine: a powered-on APU plus a fresh sequencer.
-fn new_engine() -> Arc<Mutex<Engine>> {
+fn new_engine_with_volumes(bgm_volume: f32, sfx_volume: f32) -> Arc<Mutex<Engine>> {
     let mut apu = Apu::new();
     apu.write_register(0xFF26, 0x80); // NR52: power on (else register writes are ignored)
     Arc::new(Mutex::new(Engine {
@@ -213,6 +232,8 @@ fn new_engine() -> Arc<Mutex<Engine>> {
         apu,
         master_volume: FULL_VOLUME,
         fade: Fade::None,
+        bgm_volume,
+        sfx_volume,
         current_music: None,
         #[cfg(feature = "modern-audio")]
         modern: None,
@@ -243,6 +264,18 @@ struct FileTrack {
     ext: String,
 }
 
+/// Saved BGM state pushed before entering a temporary audio context (such as
+/// a battle + victory fanfare) and restored on exit.
+struct SavedBgm {
+    requested_music: Option<String>,
+    chip_music: Option<String>,
+    seq_snapshot: Option<Sequencer>,
+    #[cfg(feature = "modern-audio")]
+    modern_music: Option<String>,
+    #[cfg(feature = "modern-audio")]
+    modern_handle: Option<ModernMusicHandle>,
+}
+
 /// Audio for a [`crate::game::RunnerGame`]: an [`AudioLibrary`] plus a lazily
 /// initialised engine, driven either by a cpal output stream (native) or by
 /// PCM pull-rendering (WASM). Silent by default; every method is a safe
@@ -253,6 +286,20 @@ pub struct RunnerAudio {
     /// path (e.g. `"music/town"`), only with the `modern-audio` feature.
     #[cfg(feature = "modern-audio")]
     file_tracks: BTreeMap<String, FileTrack>,
+    /// Optional loop-start overrides in seconds (`track_id` → `loop_start_secs`),
+    /// loaded from `data/audio/loops.json` and `<track>.meta.json`.
+    loop_points: HashMap<String, f64>,
+    /// User BGM bus volume (`0.0..=1.0`, default `1.0`).
+    bgm_volume: f32,
+    /// User SFX bus volume (`0.0..=1.0`, default `1.0`).
+    sfx_volume: f32,
+    /// Logical active music track id (updated even in headless mode without a
+    /// live audio output device so BGM dedup & save/restore remain testable).
+    requested_music: Option<String>,
+    /// Most recent one-shot SFX track id triggered.
+    last_sfx: Option<String>,
+    /// Stack of saved BGM states (e.g. overworld BGM suspended during battle).
+    bgm_stack: Vec<SavedBgm>,
     /// `false` on headless runs — never open a device.
     allow_device: bool,
     /// PCM pull-render mode: play commands create the engine without a
@@ -284,7 +331,8 @@ impl RunnerAudio {
     /// unloadable library yields an empty library — silent mode, not an
     /// error.
     pub fn from_files(files: &dyn ProjectFiles, data_root_rel: &str, allow_device: bool) -> Self {
-        let prefix = join_path(data_root_rel, "audio");
+        let clean_root = join_path("", data_root_rel);
+        let prefix = join_path(&clean_root, "audio");
         let library = load_library(files, &prefix).unwrap_or_else(|e| {
             log::warn!("audio: failed to load {prefix}: {e:#}");
             AudioLibrary::new()
@@ -304,10 +352,17 @@ impl RunnerAudio {
                 file_tracks.len()
             );
         }
+        let loop_points = load_loop_points(files, &prefix);
         Self {
             library,
             #[cfg(feature = "modern-audio")]
             file_tracks,
+            loop_points,
+            bgm_volume: 1.0,
+            sfx_volume: 1.0,
+            requested_music: None,
+            last_sfx: None,
+            bgm_stack: Vec::new(),
             allow_device,
             pcm_render: false,
             engine: None,
@@ -316,6 +371,158 @@ impl RunnerAudio {
             init_failed: false,
             warned_ids: HashSet::new(),
         }
+    }
+
+    /// Logical BGM track id currently playing (if any).
+    pub fn current_music_id(&self) -> Option<&str> {
+        self.requested_music.as_deref()
+    }
+
+    /// Most recently triggered SFX track id (if any).
+    pub fn last_played_sfx(&self) -> Option<&str> {
+        self.last_sfx.as_deref()
+    }
+
+    /// Current BGM bus volume (`0.0..=1.0`).
+    pub fn bgm_volume(&self) -> f32 {
+        self.bgm_volume
+    }
+
+    /// Set BGM bus volume (`0.0..=1.0`).
+    pub fn set_bgm_volume(&mut self, volume: f32) {
+        let vol = volume.clamp(0.0, 1.0);
+        self.bgm_volume = vol;
+        if let Some(engine) = &self.engine {
+            let mut e = engine.lock().unwrap();
+            e.bgm_volume = vol;
+            #[cfg(feature = "modern-audio")]
+            if let Some(modern) = &mut e.modern {
+                modern.set_bus_volume(ModernBus::Bgm, vol);
+            }
+        }
+    }
+
+    /// Current SFX bus volume (`0.0..=1.0`).
+    pub fn sfx_volume(&self) -> f32 {
+        self.sfx_volume
+    }
+
+    /// Set SFX bus volume (`0.0..=1.0`).
+    pub fn set_sfx_volume(&mut self, volume: f32) {
+        let vol = volume.clamp(0.0, 1.0);
+        self.sfx_volume = vol;
+        if let Some(engine) = &self.engine {
+            let mut e = engine.lock().unwrap();
+            e.sfx_volume = vol;
+            #[cfg(feature = "modern-audio")]
+            if let Some(modern) = &mut e.modern {
+                modern.set_bus_volume(ModernBus::Sfx, vol);
+            }
+        }
+    }
+
+    /// Configured loop-start point (in seconds) for `id`, if any.
+    pub fn loop_point(&self, id: &str) -> Option<f64> {
+        self.loop_points.get(id).copied()
+    }
+
+    /// Register or override a loop-start point (in seconds) for `id`.
+    pub fn set_loop_point(&mut self, id: impl Into<String>, secs: f64) {
+        if secs >= 0.0 && secs.is_finite() {
+            self.loop_points.insert(id.into(), secs);
+        }
+    }
+
+    /// Suspend and push the current BGM state so temporary music (e.g. battle
+    /// BGM + victory fanfare) can take over and later resume seamlessly via
+    /// [`pop_bgm_state`](Self::pop_bgm_state).
+    pub fn push_bgm_state(&mut self) {
+        let requested_music = self.requested_music.take();
+        if let Some(engine) = &self.engine {
+            let mut e = engine.lock().unwrap();
+            let chip_music = e.current_music.take();
+            let seq_snapshot = chip_music.as_ref().map(|_| e.seq.clone());
+            if chip_music.is_some() {
+                e.seq.stop_music();
+            }
+            e.fade = Fade::None;
+            e.master_volume = FULL_VOLUME;
+            #[cfg(feature = "modern-audio")]
+            let (modern_music, modern_handle) = {
+                let handle = e.modern.as_mut().and_then(ModernAudio::pause_music);
+                (e.modern_music.take(), handle)
+            };
+            self.bgm_stack.push(SavedBgm {
+                requested_music,
+                chip_music,
+                seq_snapshot,
+                #[cfg(feature = "modern-audio")]
+                modern_music,
+                #[cfg(feature = "modern-audio")]
+                modern_handle,
+            });
+        } else {
+            self.bgm_stack.push(SavedBgm {
+                requested_music,
+                chip_music: None,
+                seq_snapshot: None,
+                #[cfg(feature = "modern-audio")]
+                modern_music: None,
+                #[cfg(feature = "modern-audio")]
+                modern_handle: None,
+            });
+        }
+    }
+
+    /// Pop and resume the most recently pushed BGM state, stopping any
+    /// temporary BGM currently playing.
+    pub fn pop_bgm_state(&mut self) {
+        let Some(saved) = self.bgm_stack.pop() else {
+            return;
+        };
+        if let Some(engine) = &self.engine {
+            #[cfg_attr(not(feature = "modern-audio"), allow(unused_mut))]
+            let mut fallback_play: Option<String> = None;
+            {
+                let mut e = engine.lock().unwrap();
+                e.seq.stop_music();
+                e.current_music = None;
+                e.fade = Fade::None;
+                e.master_volume = FULL_VOLUME;
+                #[cfg(feature = "modern-audio")]
+                {
+                    if let Some(modern) = &mut e.modern {
+                        modern.stop_music(None);
+                    }
+                    e.modern_music = None;
+                }
+
+                if let (Some(id), Some(snap)) = (saved.chip_music, saved.seq_snapshot) {
+                    e.seq.restore_music_from(&snap);
+                    e.current_music = Some(id.clone());
+                    self.requested_music = Some(id);
+                    return;
+                }
+                #[cfg(feature = "modern-audio")]
+                if let Some(id) = saved.modern_music {
+                    if let (Some(modern), Some(handle)) = (&mut e.modern, saved.modern_handle) {
+                        if modern.resume_music(handle, None) {
+                            e.modern_music = Some(id.clone());
+                            self.requested_music = Some(id);
+                            return;
+                        }
+                    }
+                    fallback_play = Some(id);
+                }
+            }
+            if let Some(id) = fallback_play.or(saved.requested_music) {
+                self.play_music(&id);
+            } else {
+                self.requested_music = None;
+            }
+            return;
+        }
+        self.requested_music = saved.requested_music;
     }
 
     /// Number of loaded JSON tracks (0 ⇒ every command is a silent no-op).
@@ -416,7 +623,7 @@ impl RunnerAudio {
         }
         if self.pcm_render {
             log::info!("audio: pcm render mode — engine started without an output device");
-            let engine = new_engine();
+            let engine = new_engine_with_volumes(self.bgm_volume, self.sfx_volume);
             self.engine = Some(Arc::clone(&engine));
             return Some(engine);
         }
@@ -425,7 +632,7 @@ impl RunnerAudio {
         }
         #[cfg(feature = "device-audio")]
         {
-            let engine = new_engine();
+            let engine = new_engine_with_volumes(self.bgm_volume, self.sfx_volume);
             match open_stream(Arc::clone(&engine)) {
                 Some(stream) => {
                     log::info!("audio: output stream started");
@@ -461,7 +668,21 @@ impl RunnerAudio {
     /// advance in PCM render mode too.
     pub fn update_frame(&mut self) {
         if let Some(engine) = &self.engine {
-            update_engine_frame(&mut engine.lock().unwrap());
+            let mut e = engine.lock().unwrap();
+            update_engine_frame(&mut e);
+            let still_playing = e.current_music.is_some() || {
+                #[cfg(feature = "modern-audio")]
+                {
+                    e.modern_music.is_some()
+                }
+                #[cfg(not(feature = "modern-audio"))]
+                {
+                    false
+                }
+            };
+            if !still_playing {
+                self.requested_music = None;
+            }
         }
     }
 
@@ -477,6 +698,14 @@ impl RunnerAudio {
             self.warn_unknown("music", id);
             return;
         }
+        if self.requested_music.as_deref() == Some(id) && self.engine.is_none() {
+            return;
+        }
+        self.requested_music = Some(id.to_string());
+        let bgm_vol = self.bgm_volume;
+        let sfx_vol = self.sfx_volume;
+        #[cfg(feature = "modern-audio")]
+        let loop_start = self.loop_points.get(id).copied();
         let Some(engine) = self.engine() else {
             return;
         };
@@ -484,6 +713,13 @@ impl RunnerAudio {
         if self.library.get(id).is_some() {
             if e.current_music.as_deref() == Some(id) {
                 return;
+            }
+            #[cfg(feature = "modern-audio")]
+            {
+                if let Some(modern) = &mut e.modern {
+                    modern.stop_music(None);
+                }
+                e.modern_music = None;
             }
             e.current_music = Some(id.to_string());
             e.fade = Fade::None;
@@ -504,15 +740,18 @@ impl RunnerAudio {
             // music command owns the music slot.
             e.seq.stop_music();
             e.current_music = None;
-            let modern = e
-                .modern
-                .get_or_insert_with(|| ModernAudio::new(SAMPLE_RATE));
+            let modern = e.modern.get_or_insert_with(|| {
+                let mut m = ModernAudio::new(SAMPLE_RATE);
+                m.set_bus_volume(ModernBus::Bgm, bgm_vol);
+                m.set_bus_volume(ModernBus::Sfx, sfx_vol);
+                m
+            });
+            let opts = ModernPlayOptions {
+                loop_start,
+                ..ModernPlayOptions::default()
+            };
             if modern
-                .play_music_bytes(
-                    track.bytes.clone(),
-                    Some(&track.ext),
-                    ModernPlayOptions::default(),
-                )
+                .play_music_bytes(track.bytes.clone(), Some(&track.ext), opts)
                 .is_ok()
             {
                 e.modern_music = Some(id.to_string());
@@ -522,6 +761,7 @@ impl RunnerAudio {
         }
         #[cfg(not(feature = "modern-audio"))]
         {
+            let _ = (bgm_vol, sfx_vol);
             log::warn!("audio: music track '{id}' exists but modern-audio is not enabled");
         }
     }
@@ -533,6 +773,12 @@ impl RunnerAudio {
             self.warn_unknown("sfx", id);
             return;
         }
+        self.last_sfx = Some(id.to_string());
+        if self.sfx_volume <= 0.0 {
+            return;
+        }
+        let bgm_vol = self.bgm_volume;
+        let sfx_vol = self.sfx_volume;
         let Some(engine) = self.engine() else {
             return;
         };
@@ -546,9 +792,12 @@ impl RunnerAudio {
             let Some(track) = self.file_tracks.get(id) else {
                 return;
             };
-            let modern = e
-                .modern
-                .get_or_insert_with(|| ModernAudio::new(SAMPLE_RATE));
+            let modern = e.modern.get_or_insert_with(|| {
+                let mut m = ModernAudio::new(SAMPLE_RATE);
+                m.set_bus_volume(ModernBus::Bgm, bgm_vol);
+                m.set_bus_volume(ModernBus::Sfx, sfx_vol);
+                m
+            });
             if modern
                 .play_sfx_bytes(
                     track.bytes.clone(),
@@ -562,12 +811,14 @@ impl RunnerAudio {
         }
         #[cfg(not(feature = "modern-audio"))]
         {
+            let _ = (bgm_vol, sfx_vol);
             log::warn!("audio: sfx track '{id}' exists but modern-audio is not enabled");
         }
     }
 
     /// Stop all background music immediately (chiptune and file audio).
     pub fn stop_music(&mut self) {
+        self.requested_music = None;
         let Some(engine) = &self.engine else {
             return;
         };
@@ -590,6 +841,10 @@ impl RunnerAudio {
     /// kind of music is actually playing (chiptune fades through the APU
     /// master volume; file music fades through the modern mixer).
     pub fn fade_out_music(&mut self) {
+        if self.engine.is_none() {
+            self.requested_music = None;
+            return;
+        }
         let Some(engine) = &self.engine else {
             return;
         };
@@ -600,6 +855,7 @@ impl RunnerAudio {
                 modern.stop_music(Some(MODERN_FADE_SECS));
             }
             e.modern_music = None;
+            self.requested_music = None;
             return;
         }
         if e.current_music.is_none() || matches!(e.fade, Fade::Out { .. }) {
@@ -627,12 +883,67 @@ fn load_library(files: &dyn ProjectFiles, prefix: &str) -> anyhow::Result<AudioL
         if path.rsplit('.').next() != Some("json") {
             continue;
         }
+        let file_name = path.rsplit('/').next().unwrap_or(&path);
+        if file_name == "loops.json" || file_name.ends_with(".meta.json") {
+            continue;
+        }
         let bytes = files.read_bytes(&path)?;
         let track: TrackDef =
             serde_json::from_slice(&bytes).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
         lib.insert(track);
     }
     Ok(lib)
+}
+
+/// Load optional loop-start overrides (in seconds) from `<prefix>/loops.json`
+/// (`{ "music/town": 2.5 }` or `{ "music/town": { "loopStart": 2.5 } }`) and
+/// per-track `<track>.meta.json` sidecars (`{ "loopStart": 2.5 }`).
+fn load_loop_points(files: &dyn ProjectFiles, prefix: &str) -> HashMap<String, f64> {
+    let mut out = HashMap::new();
+    let loops_path = join_path(prefix, "loops.json");
+    if let Ok(bytes) = files.read_bytes(&loops_path) {
+        if let Ok(serde_json::Value::Object(map)) = serde_json::from_slice(&bytes) {
+            for (k, v) in map {
+                let secs = v
+                    .as_f64()
+                    .or_else(|| v.get("loopStart").and_then(serde_json::Value::as_f64))
+                    .or_else(|| v.get("loop_start").and_then(serde_json::Value::as_f64));
+                if let Some(s) = secs.filter(|s| *s >= 0.0 && s.is_finite()) {
+                    out.insert(k, s);
+                }
+            }
+        }
+    }
+    for path in files.list(prefix) {
+        if !path.ends_with(".meta.json") {
+            continue;
+        }
+        let Ok(bytes) = files.read_bytes(&path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let secs = val
+            .get("loopStart")
+            .or_else(|| val.get("loop_start"))
+            .and_then(serde_json::Value::as_f64);
+        if let Some(s) = secs.filter(|s| *s >= 0.0 && s.is_finite()) {
+            let mut id = path
+                .strip_prefix(&format!("{prefix}/"))
+                .unwrap_or(&path)
+                .trim_end_matches(".meta.json")
+                .to_string();
+            for ext in [".ogg", ".wav", ".flac", ".mp3"] {
+                if let Some(stripped) = id.strip_suffix(ext) {
+                    id = stripped.to_string();
+                    break;
+                }
+            }
+            out.insert(id, s);
+        }
+    }
+    out
 }
 
 /// File extensions the modern decoder can play.
@@ -683,6 +994,12 @@ mod tests {
             library,
             #[cfg(feature = "modern-audio")]
             file_tracks: BTreeMap::new(),
+            loop_points: HashMap::new(),
+            bgm_volume: 1.0,
+            sfx_volume: 1.0,
+            requested_music: None,
+            last_sfx: None,
+            bgm_stack: Vec::new(),
             allow_device: false,
             pcm_render: true,
             engine: None,

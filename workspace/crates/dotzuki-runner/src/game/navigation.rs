@@ -28,7 +28,7 @@ impl RunnerGame {
     }
 
     fn pixel_tile(&self, x: f32, y: f32) -> Option<(i32, i32)> {
-        if !(0.0..SCREEN_W as f32).contains(&x) || !(0.0..SCREEN_H as f32).contains(&y) {
+        if !(0.0..self.screen_w as f32).contains(&x) || !(0.0..self.screen_h as f32).contains(&y) {
             return None;
         }
         // Match draw(): rounded camera translation, no world zoom in the runner.

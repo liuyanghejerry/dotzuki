@@ -249,7 +249,7 @@ impl RunnerGame {
                 let Some(v) = self.host.viewport else {
                     return false;
                 };
-                let (w, h) = (SCREEN_W as f32, SCREEN_H as f32);
+                let (w, h) = (self.screen_w as f32, self.screen_h as f32);
                 to_surface(fit(v.scene, w, h), g.x, g.y, w, h).is_some_and(|(x, y)| self.tap(x, y))
             }
             Target::Ui(i) => {
@@ -355,6 +355,7 @@ impl RunnerGame {
                 }
                 if !matches!(self.mode, Mode::Menu(_) | Mode::Shop(_))
                     && !matches!(&self.mode, Mode::Battle(s) if s.battle.can_go_back())
+                    && !matches!(&self.mode, Mode::Title(s) if s.view != super::title::TitleSubView::Root)
                 {
                     return false;
                 }
@@ -373,7 +374,7 @@ impl RunnerGame {
                 };
                 let mut hit = self.host.list.hit(v, point.x, point.y);
                 if hit == Target::World {
-                    let scene = fit(v.scene, SCREEN_W as f32, SCREEN_H as f32);
+                    let scene = fit(v.scene, self.screen_w as f32, self.screen_h as f32);
                     if !dotzuki_engine::viewport::contains(scene, point.x, point.y)
                         || (self.panel.is_some() && !self.can_open_menu())
                     {

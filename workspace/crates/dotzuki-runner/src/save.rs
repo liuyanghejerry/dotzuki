@@ -117,6 +117,95 @@ pub fn slot_path(base: &Path, slot: usize) -> PathBuf {
     parent.join(name)
 }
 
+/// Convert a project display name into a filesystem-safe lowercase slug.
+pub fn slugify_project_name(name: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !slug.is_empty() && !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        "dotzuki-game".to_string()
+    } else {
+        slug
+    }
+}
+
+/// Platform user-data save directory (`$XDG_DATA_HOME/dotzuki/<slug>` or
+/// `$HOME/.local/share/dotzuki/<slug>` on Linux, `%APPDATA%/dotzuki/<slug>` on
+/// Windows, `~/Library/Application Support/dotzuki/<slug>` on macOS).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn user_data_save_dir(project_name: &str) -> PathBuf {
+    let slug = slugify_project_name(project_name);
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.trim().is_empty() {
+            return PathBuf::from(xdg).join("dotzuki").join(slug);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        if !appdata.trim().is_empty() {
+            return PathBuf::from(appdata).join("dotzuki").join(slug);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("dotzuki")
+                .join(slug);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("dotzuki")
+                .join(slug);
+        }
+    }
+    std::env::temp_dir().join("dotzuki").join(slug)
+}
+
+/// Resolve the save path for a packaged/bundled game (`dotzuki-player`):
+/// prefers `<bundle_dir>/.dotzuki-save.json` when `bundle_dir` is writable, and
+/// falls back to [`user_data_save_dir`] when the bundle directory is read-only
+/// (e.g. macOS `.app` inside `/Applications`, mounted DMG, or read-only dir).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn resolve_bundle_save_path(bundle_dir: &Path, project_name: &str) -> PathBuf {
+    let probe = bundle_dir.join(format!(".dotzuki-write-probe-{}", std::process::id()));
+    let writable = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => true,
+        Err(_) => false,
+    };
+    if writable {
+        return bundle_dir.join(DEFAULT_SAVE_FILE);
+    }
+    let fallback_dir = user_data_save_dir(project_name);
+    let _ = std::fs::create_dir_all(&fallback_dir);
+    fallback_dir.join(DEFAULT_SAVE_FILE)
+}
+
 /// Saved player state (tile coordinates + facing + elevation level).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerSave {
@@ -587,5 +676,32 @@ mod tests {
         std::fs::write(&path, "{ not json").unwrap();
         assert!(GameSave::load(&path).is_none());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn resolve_bundle_save_path_falls_back_when_dir_unwritable() {
+        assert_eq!(slugify_project_name("Vertical Slice!"), "vertical-slice");
+        let writable_dir = std::env::temp_dir().join(format!(
+            "dotzuki-save-writable-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&writable_dir).unwrap();
+        let resolved = resolve_bundle_save_path(&writable_dir, "Vertical Slice!");
+        assert_eq!(resolved, writable_dir.join(DEFAULT_SAVE_FILE));
+        let _ = std::fs::remove_dir_all(&writable_dir);
+
+        // Non-existent / unwritable bundle directory falls back to user data dir.
+        let missing = Path::new("/nonexistent-dotzuki-readonly-bundle-dir/sub");
+        let fallback = resolve_bundle_save_path(missing, "Vertical Slice!");
+        assert!(
+            fallback
+                .to_string_lossy()
+                .contains("dotzuki/vertical-slice/.dotzuki-save.json")
+                || fallback
+                    .to_string_lossy()
+                    .contains("dotzuki\\vertical-slice\\.dotzuki-save.json"),
+            "unexpected fallback path: {}",
+            fallback.display()
+        );
     }
 }

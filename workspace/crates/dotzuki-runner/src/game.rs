@@ -69,6 +69,7 @@
 
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
 use std::collections::HashSet;
+use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -90,7 +91,8 @@ use dotzuki_ui::FrameBufferPainter;
 
 use crate::audio::RunnerAudio;
 use crate::battle::{
-    Battle, BattleOutcome, BattleRng, BattleSetup, PartyMemberState, ScriptedRng, XorshiftRng,
+    Battle, BattleOutcome, BattleRng, BattleSetup, BattleSprite, PartyMemberState, ScriptedRng,
+    XorshiftRng,
 };
 use crate::manifest::DEFAULT_START_MONEY;
 use crate::map::RuntimeMap;
@@ -108,14 +110,18 @@ mod host;
 pub(crate) mod list;
 mod menu;
 mod retained;
+mod title;
 mod touch;
 mod ui_overlay;
 use cutscene::{
-    direction_toward, relative_delta_steps, waypoint_steps, CutsceneKind, CutsceneState,
-    NpcLiveState, EMOTION_FRAMES,
+    direction_toward, relative_delta_steps, waypoint_steps, ApproachState, CutsceneKind,
+    CutsceneState, NpcLiveState, EMOTION_FRAMES,
 };
 use menu::{MenuState, ShopState, WhiteoutState};
 use retained::RetainedDraw;
+use title::{
+    normalize_overworld_weather, parse_ambient_tint_args, parse_ambient_tint_str, TitleState,
+};
 use ui_overlay::MountedUiScreen;
 
 /// Logical framebuffer width (window mode and headless rendering).
@@ -139,6 +145,7 @@ const DIALOG_LINES_PER_PAGE: usize = 2;
 /// Wrap budget for a dialogue line: the box interior width in pixels
 /// (Fusion Pixel font: Latin 5px, CJK 10px advance — see
 /// `dotzuki_renderer::embedded_font::char_advance`).
+#[allow(dead_code)]
 const DIALOG_WIDTH_PX: usize = (DIALOG_AREA.tw as usize - 2) * 8;
 
 /// Options for booting a [`RunnerGame`].
@@ -184,6 +191,7 @@ pub struct RunnerOptions {
 struct TextState {
     engine: Option<SceneVm>,
     pages: VecDeque<String>,
+    portrait: Option<String>,
 }
 
 /// Live choice state: the scene is paused on `await game.showChoice([...])`;
@@ -217,10 +225,14 @@ enum ServiceWait {
 struct BattleState {
     engine: Option<SceneVm>,
     battle: Battle,
+    battle_bgm_pushed: bool,
+    victory_music_played: bool,
 }
 
 /// Runtime mode — what currently owns input.
 enum Mode {
+    /// Optional boot Title Screen (`game.titleScreen: true`).
+    Title(Box<TitleState>),
     /// Free overworld movement.
     Overworld,
     /// A textbox is on screen.
@@ -231,6 +243,9 @@ enum Mode {
     Delay(DelayState),
     /// A scripted walk or overhead emotion bubble is playing out.
     Cutscene(Box<CutsceneState>),
+    /// An autonomous trainer spotted the player (`sightRange`), showing `"!"`
+    /// and walking up before running their storyline.
+    Approach(ApproachState),
     /// A battle is running (the scene is suspended). Boxed: the battle is
     /// by far the largest mode payload.
     Battle(Box<BattleState>),
@@ -367,6 +382,9 @@ fn stair_level(map: &RuntimeMap, level: u8, x: i32, y: i32) -> u8 {
 pub struct RunnerGame {
     host: host::Host,
     project: LoadedProject,
+    /// Logical viewport dimensions (`game.screenWidth` × `game.screenHeight`, default `320×240`).
+    screen_w: u32,
+    screen_h: u32,
     /// The current map; `None` in dialogue-only mode (project without maps).
     map: Option<RuntimeMap>,
     retained: RetainedDraw,
@@ -393,6 +411,16 @@ pub struct RunnerGame {
     has_active_npc_fx: bool,
     /// Mounted custom `.gui` overlay screens (`showScene` / `hideScene` / `updateUI`).
     mounted_ui: Vec<MountedUiScreen>,
+    /// Lazily decoded `gfx/**/*.png` images for `.gui` `image(...)` elements.
+    ui_images: OnceCell<dotzuki_renderer::layout_engine::types::ImageRegistry>,
+    /// Cached decoded dialogue portrait PNGs (`gfx/portraits/<id>.png`).
+    portraits: HashMap<String, BattleSprite>,
+    /// Pending portrait id armed by `setPortrait(...)` for the next `ShowText`.
+    pending_portrait: Option<String>,
+    /// Active visual overworld weather (`"rain"`, `"snow"`, `"sandstorm"`).
+    overworld_weather: Option<String>,
+    /// Active visual overworld ambient tint (`"night"`, `"sunset"`, `#RRGGBBAA`).
+    ambient_tint: Option<Rgba>,
     /// Active declarative Link Play room id (`openLinkRoom` / `closeLinkRoom`).
     link_room: Option<String>,
     /// Optional host-attached Link Play transport session.
@@ -510,36 +538,152 @@ impl dotzuki_app::GameLoop for RunnerGame {
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
-/// Load an optional 24×32 walk sheet named relative to the project's gfx root.
+/// Load an optional walk sheet named relative to the project's gfx root,
+/// auto-detecting frame dimensions (`16×16`, `24×32`, `32×32`, `48×48`, 3-col
+/// or 4-col, or optional `<sheet>.json` metadata).
 fn load_walk_sheet(project: &LoadedProject, name: &str) -> Option<WalkSprite> {
     use std::path::Component;
-    let path = Path::new(name);
-    if path.extension()?.to_str()? != "png"
-        || !path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    if !path
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
     {
         return None;
     }
-    let rel = join_path(&project.gfx_root_rel(), name);
-    let bytes = project.files().read_bytes(&rel).ok()?;
-    decode_walk_sheet(&bytes, &rel, 24, 32)
-        .map_err(|error| log::warn!("walk sheet {rel}: {error}"))
-        .ok()
+    let gfx_root = project.gfx_root_rel();
+    let has_png = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    let mut candidates = Vec::new();
+    if has_png {
+        candidates.push(join_path(&gfx_root, trimmed));
+        if trimmed.starts_with("gfx/") {
+            candidates.push(trimmed.to_string());
+        }
+    } else {
+        candidates.push(join_path(&gfx_root, &format!("{trimmed}.png")));
+        candidates.push(join_path(&gfx_root, &format!("overworld/{trimmed}.png")));
+        candidates.push(join_path(
+            &gfx_root,
+            &format!("overworld/{trimmed}/sheet.png"),
+        ));
+        candidates.push(join_path(&gfx_root, &format!("{trimmed}/sheet.png")));
+    }
+
+    for rel in candidates {
+        let Ok(bytes) = project.files().read_bytes(&rel) else {
+            continue;
+        };
+        let meta = load_walk_sheet_meta(project, &rel);
+        match decode_walk_sheet_auto(&bytes, &rel, meta) {
+            Ok(sheet) => return Some(sheet),
+            Err(error) => log::warn!("walk sheet {rel}: {error}"),
+        }
+    }
+    None
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct WalkSheetMeta {
+    frame_w: Option<u32>,
+    frame_h: Option<u32>,
+    cols: Option<u32>,
+    rows: Option<u32>,
+}
+
+fn load_walk_sheet_meta(project: &LoadedProject, png_rel: &str) -> WalkSheetMeta {
+    let mut meta_paths = Vec::new();
+    if let Some(stem) = png_rel
+        .strip_suffix(".png")
+        .or_else(|| png_rel.strip_suffix(".PNG"))
+    {
+        meta_paths.push(format!("{stem}.json"));
+    }
+    if let Some((dir, _)) = png_rel.rsplit_once('/') {
+        meta_paths.push(format!("{dir}/sheet.json"));
+    }
+    for path in meta_paths {
+        let Ok(bytes) = project.files().read_bytes(&path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let u = |k1: &str, k2: &str| -> Option<u32> {
+            val.get(k1)
+                .or_else(|| val.get(k2))
+                .and_then(|v| v.as_u64())
+                .map(|n| n as u32)
+                .filter(|&n| n > 0)
+        };
+        return WalkSheetMeta {
+            frame_w: u("frameWidth", "frame_w"),
+            frame_h: u("frameHeight", "frame_h"),
+            cols: u("cols", "columns"),
+            rows: u("rows", "directions"),
+        };
+    }
+    WalkSheetMeta::default()
+}
+
+/// Auto-detect `(frame_w, frame_h)` for a 4-direction RPG walk sheet when no
+/// explicit `<sheet>.json` metadata is provided.
+pub(crate) fn detect_walk_frame_size(w: u32, h: u32, meta: WalkSheetMeta) -> (u32, u32) {
+    if let (Some(fw), Some(fh)) = (meta.frame_w, meta.frame_h) {
+        if fw <= w && fh <= h {
+            return (fw, fh);
+        }
+    }
+    if let (Some(cols), Some(rows)) = (meta.cols, meta.rows) {
+        return ((w / cols.max(1)).max(1), (h / rows.max(1)).max(1));
+    }
+    if h >= 4 && h.is_multiple_of(4) {
+        let fh = h / 4;
+        if let Some(cols) = meta.cols.filter(|&c| c > 0 && w >= c) {
+            return (w / cols, fh);
+        }
+        // Square frames: 3-col (48×64, 96×128, 144×192) or 4-col (64×64, 128×128, 192×192).
+        if w == 3 * fh {
+            return (fh, fh);
+        }
+        if w == 4 * fh {
+            return (fh, fh);
+        }
+        // Tall 3:4 frames (e.g. 72×128 → 24×32 × 3 cols, 36×64 → 12×16 × 3 cols).
+        if w.is_multiple_of(3) && (w / 3) * 4 == fh * 3 {
+            return (w / 3, fh);
+        }
+        if w.is_multiple_of(4) && (w / 4) * 4 == fh * 3 {
+            return (w / 4, fh);
+        }
+        if w.is_multiple_of(3) {
+            return (w / 3, fh);
+        }
+        if w.is_multiple_of(4) {
+            return (w / 4, fh);
+        }
+        return (w, fh);
+    }
+    (w.max(1), h.max(1))
 }
 
 /// Decode a PNG walk sheet from in-memory bytes (the VFS counterpart of
 /// `WalkSprite::load`, which is disk-only).
-fn decode_walk_sheet(
+fn decode_walk_sheet_auto(
     bytes: &[u8],
     path: &str,
-    frame_w: u32,
-    frame_h: u32,
+    meta: WalkSheetMeta,
 ) -> Result<WalkSprite, String> {
     let img = image::load_from_memory(bytes)
         .map_err(|e| format!("decode {path}: {e}"))?
         .to_rgba8();
     let (w, h) = img.dimensions();
+    let (frame_w, frame_h) = detect_walk_frame_size(w, h, meta);
     let pixels = img
         .pixels()
         .map(|p| Rgba::new(p.0[0], p.0[1], p.0[2], p.0[3]))
@@ -656,7 +800,18 @@ fn facing_name(dir: Direction) -> &'static str {
 /// Wrap `text` into pages of at most [`DIALOG_LINES_PER_PAGE`] lines each
 /// (the join of the page's lines with `\n`). Always at least one page.
 fn paginate(text: &str) -> VecDeque<String> {
-    let lines = wrap_lines(text, DIALOG_WIDTH_PX, 4096);
+    paginate_for(text, SCREEN_W as u32, false)
+}
+
+fn paginate_for(text: &str, screen_w: u32, with_portrait: bool) -> VecDeque<String> {
+    let cols = (screen_w / 8).max(16) as usize;
+    let full_budget = (cols.saturating_sub(2)) * 8;
+    let width_px = if with_portrait {
+        full_budget.saturating_sub(48).max(64)
+    } else {
+        full_budget
+    };
+    let lines = wrap_lines(text, width_px, 4096);
     let mut pages: VecDeque<String> = lines
         .chunks(DIALOG_LINES_PER_PAGE)
         .map(|chunk| chunk.join("\n"))
@@ -667,37 +822,41 @@ fn paginate(text: &str) -> VecDeque<String> {
     pages
 }
 
-/// The shared dialogue [`MenuConfig`] (bottom box on the 40×30 tile grid).
-fn dialog_config() -> MenuConfig {
+pub(crate) fn dialog_area_for(screen_w: u32, screen_h: u32) -> TileRect {
+    let cols = (screen_w / 8).max(16);
+    let rows = (screen_h / 8).max(12);
+    TileRect::new(0, rows.saturating_sub(6), cols, 6)
+}
+
+/// The shared dialogue [`MenuConfig`] for `(screen_w, screen_h)`.
+fn dialog_config_for(screen_w: u32, screen_h: u32) -> MenuConfig {
+    let area = dialog_area_for(screen_w, screen_h);
     MenuConfig::new(
-        DIALOG_AREA,
+        area,
         None,
-        TileRect::new(
-            DIALOG_AREA.tx + 1,
-            DIALOG_AREA.ty + 1,
-            DIALOG_AREA.tw - 2,
-            DIALOG_AREA.th - 2,
-        ),
+        TileRect::new(area.tx + 1, area.ty + 1, area.tw - 2, area.th - 2),
         Default::default(),
     )
 }
 
 /// Draw the bottom dialogue textbox with one page of text.
 pub(crate) fn draw_textbox(fb: &mut FrameBuffer, text: &str) {
+    let cfg = dialog_config_for(fb.width, fb.height);
     let mut painter = FrameBufferPainter::new(fb);
-    draw_dialog(text, &[dialog_config()], &mut painter);
+    draw_dialog(text, &[cfg], &mut painter);
 }
 
 /// Centered end card for dialogue-only projects whose entry scene finished:
 /// the game name plus a localized "fin." so the screen isn't a void.
 fn draw_end_card(fb: &mut FrameBuffer, game_name: &str, lang: &str) {
     let fin = if lang == "zh" { "完" } else { "fin." };
-    let cx = SCREEN_W as u32 / 2;
+    let cx = fb.width / 2;
+    let cy = fb.height / 2;
     let name_w = embedded_font::measure_text(game_name);
     embedded_font::draw_text(
         game_name,
         cx.saturating_sub(name_w / 2),
-        100,
+        cy.saturating_sub(20),
         Rgba::rgb(0xf0, 0xf0, 0xf0),
         fb,
     );
@@ -705,7 +864,7 @@ fn draw_end_card(fb: &mut FrameBuffer, game_name: &str, lang: &str) {
     embedded_font::draw_text(
         fin,
         cx.saturating_sub(fin_w / 2),
-        120,
+        cy,
         Rgba::rgb(0x90, 0x90, 0xa8),
         fb,
     );

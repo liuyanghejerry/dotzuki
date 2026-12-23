@@ -1,12 +1,13 @@
 //! Mounted `.gui` screen overlays (`showScene` / `hideScene` / `updateUI`)
 //! rendered via `dotzuki-renderer`'s layout engine.
 
-use dotzuki_engine::render::FrameBuffer;
+use dotzuki_engine::render::{FrameBuffer, Rgba};
 use dotzuki_renderer::layout_engine::deserialize::parse_layout;
 use dotzuki_renderer::layout_engine::registry::ElementRegistry;
-use dotzuki_renderer::layout_engine::renderer::render_layout as render_screen;
+use dotzuki_renderer::layout_engine::renderer::render_layout_no_clear as render_screen;
 use dotzuki_renderer::layout_engine::types::{
-    DataContext, DataValue, FontRegistry, RenderContext, ScreenLayout, TilesetRegistry,
+    DataContext, DataValue, FontRegistry, ImageData, ImageRegistry, RenderContext, ScreenLayout,
+    TilesetRegistry,
 };
 use dotzuki_ui::FrameBufferPainter;
 
@@ -163,6 +164,63 @@ impl RunnerGame {
         ctx
     }
 
+    /// Lazily build and cache the project's full-colour [`ImageRegistry`] from
+    /// all `*.png` assets under `gfxRoot`, registering relative paths (with and
+    /// without `.png`), `gfx/`-prefixed paths, and unambiguous filename stems.
+    pub(crate) fn ui_image_registry(&self) -> &ImageRegistry {
+        self.ui_images.get_or_init(|| {
+            let mut reg = ImageRegistry::default();
+            let gfx_root = self.project.gfx_root_rel();
+            let mut paths = self.project.files().list(&gfx_root);
+            paths.sort();
+            for path in paths {
+                if !path.to_ascii_lowercase().ends_with(".png") {
+                    continue;
+                }
+                let Ok(bytes) = self.project.files().read_bytes(&path) else {
+                    continue;
+                };
+                let Ok(img) = image::load_from_memory(&bytes) else {
+                    continue;
+                };
+                let rgba = img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                let pixels: Vec<Rgba> = rgba
+                    .pixels()
+                    .map(|p| Rgba::new(p.0[0], p.0[1], p.0[2], p.0[3]))
+                    .collect();
+                let data = ImageData::new(w, h, pixels);
+
+                let rel = path
+                    .strip_prefix(&format!("{gfx_root}/"))
+                    .unwrap_or(&path)
+                    .to_string();
+                let rel_no_ext = rel
+                    .strip_suffix(".png")
+                    .or_else(|| rel.strip_suffix(".PNG"))
+                    .unwrap_or(&rel)
+                    .to_string();
+                let full_no_ext = path
+                    .strip_suffix(".png")
+                    .or_else(|| path.strip_suffix(".PNG"))
+                    .unwrap_or(&path)
+                    .to_string();
+                let stem = rel_no_ext
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&rel_no_ext)
+                    .to_string();
+
+                reg.insert(path.clone(), data.clone());
+                reg.insert(full_no_ext, data.clone());
+                reg.insert(rel, data.clone());
+                reg.insert(rel_no_ext, data.clone());
+                reg.entry(stem).or_insert(data);
+            }
+            reg
+        })
+    }
+
     /// Render all mounted `.gui` overlays onto `fb`.
     pub(crate) fn draw_mounted_ui(&self, fb: &mut FrameBuffer) {
         if self.mounted_ui.is_empty() {
@@ -170,6 +228,7 @@ impl RunnerGame {
         }
         let fonts = FontRegistry::default();
         let tilesets = TilesetRegistry::default();
+        let images = self.ui_image_registry();
         let registry = ElementRegistry::new();
         for screen in &self.mounted_ui {
             if screen.layout.elements.is_empty() && !screen.responsive.roots.is_empty() {
@@ -181,7 +240,8 @@ impl RunnerGame {
                 &screen.layout.theme,
                 &fonts,
                 &tilesets,
-            );
+            )
+            .with_images(images);
             let mut painter = FrameBufferPainter::new(fb);
             if let Err(e) =
                 render_screen(&screen.layout, &ctx, &render_ctx, &registry, &mut painter)

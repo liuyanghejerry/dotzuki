@@ -14,9 +14,10 @@ impl RunnerGame {
         } else {
             opts.lang
         };
+        let (screen_w, screen_h) = project.manifest().screen_size();
         let player_sprite = load_walk_sheet(&project, "overworld/player/sheet.png");
 
-        let mut camera = Camera::new(SCREEN_W as f32, SCREEN_H as f32);
+        let mut camera = Camera::new(screen_w as f32, screen_h as f32);
         camera.smooth_factor = 0.0; // locked to the player
 
         #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
@@ -77,6 +78,8 @@ impl RunnerGame {
 
         let mut game = Self {
             project,
+            screen_w,
+            screen_h,
             map: None,
             retained: RetainedDraw::default(),
             camera,
@@ -95,6 +98,11 @@ impl RunnerGame {
             player_emotion: None,
             has_active_npc_fx: false,
             mounted_ui: Vec::new(),
+            ui_images: OnceCell::new(),
+            portraits: HashMap::new(),
+            pending_portrait: None,
+            overworld_weather: None,
+            ambient_tint: None,
             link_room: None,
             link_session: None,
             flags: Rc::default(),
@@ -136,6 +144,20 @@ impl RunnerGame {
             steps_taken: 0,
         };
 
+        // Optional boot Title Screen (`game.titleScreen: true`), unless an
+        // explicit `--map` override was requested.
+        let want_title = game
+            .project
+            .manifest()
+            .game
+            .as_ref()
+            .is_some_and(|g| g.title_screen)
+            && opts.map.is_none();
+        if want_title {
+            game.open_title_screen();
+            return Ok(game);
+        }
+
         // Resume from a valid save unless `--fresh` or `--map` says
         // otherwise. A corrupt/incompatible save logs and falls through to
         // the normal boot. Disk saves are native-only; the WASM shell
@@ -172,6 +194,17 @@ impl RunnerGame {
     }
 
     fn install_map(&mut self, map: RuntimeMap) {
+        if let Some(track) = map.music() {
+            if self.audio.has_track(track) {
+                self.audio.play_music(track);
+            }
+        }
+        if let Some(w) = map.objects().weather.as_deref() {
+            self.overworld_weather = normalize_overworld_weather(Some(w));
+        }
+        if let Some(tint_s) = map.objects().ambient_tint.as_deref() {
+            self.ambient_tint = parse_ambient_tint_str(tint_s);
+        }
         self.npc_sprites.clear();
         for npc in &map.objects().npcs {
             if !npc.sprite.is_empty() && !self.npc_sprites.contains_key(&npc.sprite) {
@@ -506,10 +539,12 @@ impl RunnerGame {
         if self.transition.is_some()
             || matches!(
                 self.mode,
-                Mode::Text(_)
+                Mode::Title(_)
+                    | Mode::Text(_)
                     | Mode::Choice(_)
                     | Mode::Delay(_)
                     | Mode::Cutscene(_)
+                    | Mode::Approach(_)
                     | Mode::Battle(_)
                     | Mode::Shop(_)
             )
@@ -694,10 +729,17 @@ impl RunnerGame {
         loop {
             match cmd {
                 Some(ScriptCommand::ShowText { text }) => {
+                    let explicit = self
+                        .pending_portrait
+                        .take()
+                        .or_else(|| engine.take_portrait());
+                    let portrait = self.resolve_dialogue_portrait(explicit, &text);
                     self.last_text = text.clone();
+                    let pages = paginate_for(&text, self.screen_w, portrait.is_some());
                     self.mode = Mode::Text(TextState {
                         engine: Some(engine),
-                        pages: paginate(&text),
+                        pages,
+                        portrait,
                     });
                     return;
                 }
@@ -766,11 +808,12 @@ impl RunnerGame {
                     log::info!("scene → battle: startBattle({trainer_id})");
                     match self.build_battle(&trainer_id) {
                         Some(battle) => {
-                            // Suspend the scene; Mode::Battle resumes it with
-                            // the outcome when the battle ends.
+                            let pushed = self.enter_battle_bgm(&battle);
                             self.mode = Mode::Battle(Box::new(BattleState {
                                 engine: Some(engine),
                                 battle,
+                                battle_bgm_pushed: pushed,
+                                victory_music_played: false,
                             }));
                             return;
                         }
@@ -780,12 +823,15 @@ impl RunnerGame {
                     }
                 }
                 Some(ScriptCommand::StartWildBattle { species, level }) => {
-                    log::info!("scene → battle: startWildBattle({species}, lv{level}) — level ignored in v1");
-                    match self.build_battle(&species) {
+                    log::info!("scene → battle: startWildBattle({species}, lv{level})");
+                    match self.build_wild_battle(&species, level) {
                         Some(battle) => {
+                            let pushed = self.enter_battle_bgm(&battle);
                             self.mode = Mode::Battle(Box::new(BattleState {
                                 engine: Some(engine),
                                 battle,
+                                battle_bgm_pushed: pushed,
+                                victory_music_played: false,
                             }));
                             return;
                         }
@@ -805,8 +851,10 @@ impl RunnerGame {
                     cmd = self.signal(&mut engine, CommandResult::Void);
                 }
                 Some(ScriptCommand::SetWeather { weather }) => {
-                    log::info!("scene → weather: {weather:?} (applies to the next battle)");
-                    self.pending_weather = weather;
+                    log::info!("scene → weather: {weather:?}");
+                    self.overworld_weather = normalize_overworld_weather(weather.as_deref());
+                    self.pending_weather = self.overworld_weather.clone();
+                    self.retained.invalidate();
                     cmd = self.signal(&mut engine, CommandResult::Void);
                 }
                 Some(ScriptCommand::OpenShop { items }) => {
@@ -1012,6 +1060,48 @@ impl RunnerGame {
                         self.vars.remove(&key);
                         engine.del_var(&key);
                     }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "setPortrait" => {
+                    let p = args
+                        .first()
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string();
+                    self.pending_portrait = (!p.is_empty()).then_some(p);
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "setMusicVolume" => {
+                    if let Some(v) = args.first().and_then(|x| x.as_f64()) {
+                        let vol = if v > 1.0 && v <= 100.0 {
+                            (v / 100.0) as f32
+                        } else {
+                            v as f32
+                        };
+                        self.audio.set_bgm_volume(vol);
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "setSfxVolume" => {
+                    if let Some(v) = args.first().and_then(|x| x.as_f64()) {
+                        let vol = if v > 1.0 && v <= 100.0 {
+                            (v / 100.0) as f32
+                        } else {
+                            v as f32
+                        };
+                        self.audio.set_sfx_volume(vol);
+                    }
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::Custom { ref name, ref args }) if name == "setAmbientTint" => {
+                    self.ambient_tint = parse_ambient_tint_args(args);
+                    self.retained.invalidate();
+                    cmd = self.signal(&mut engine, CommandResult::Void);
+                }
+                Some(ScriptCommand::Custom { ref name, .. }) if name == "clearAmbientTint" => {
+                    self.ambient_tint = None;
+                    self.retained.invalidate();
                     cmd = self.signal(&mut engine, CommandResult::Void);
                 }
                 Some(ScriptCommand::ShowObject { object_index }) => {
@@ -1314,6 +1404,43 @@ impl RunnerGame {
     /// has no `battle` section; a broken section (unknown table ids, bad
     /// records, unparseable rules) logs a clear error and also yields `None`,
     /// so a misconfigured battle can never deadlock the scene VM.
+    fn build_wild_battle(&mut self, species: &str, level: u8) -> Option<Battle> {
+        let mut battle = self.build_battle(species)?;
+        if level > 0 {
+            battle.override_enemy_level(level);
+        }
+        Some(battle)
+    }
+
+    fn enter_battle_bgm(&mut self, battle: &Battle) -> bool {
+        let battle_track = battle
+            .encounter_music()
+            .map(str::to_string)
+            .or_else(|| {
+                self.project
+                    .manifest()
+                    .battle
+                    .as_ref()
+                    .and_then(|b| b.music.clone())
+            })
+            .filter(|id| self.audio.has_track(id));
+        let has_victory = self
+            .project
+            .manifest()
+            .battle
+            .as_ref()
+            .and_then(|b| b.victory_music.as_deref())
+            .is_some_and(|id| self.audio.has_track(id));
+        if battle_track.is_none() && !has_victory {
+            return false;
+        }
+        self.audio.push_bgm_state();
+        if let Some(track) = battle_track {
+            self.audio.play_music(&track);
+        }
+        true
+    }
+
     fn build_battle(&mut self, enemy_id: &str) -> Option<Battle> {
         if self.project.manifest().battle.is_none() {
             log::warn!(
@@ -1473,6 +1600,23 @@ impl RunnerGame {
                 map_changed = true;
             }
         }
+        // Clear cached UI images & portraits so edited PNGs reload cleanly.
+        let mut gfx_changed = false;
+        for path in &paths {
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+            {
+                gfx_changed = true;
+            }
+        }
+        if gfx_changed {
+            self.ui_images = OnceCell::new();
+            self.portraits.clear();
+            self.player_sprite = load_walk_sheet(&self.project, "overworld/player/sheet.png");
+            self.retained.invalidate();
+        }
         if scenes_changed {
             self.reload_scenes();
         }
@@ -1594,10 +1738,19 @@ impl RunnerGame {
 
         // These input-driven panels are frozen between button edges. Actions
         // can change data or replace a panel between two retained draws.
-        if matches!(self.mode, Mode::Menu(_) | Mode::Shop(_) | Mode::Battle(_)) {
-            let action = [GbButton::A, GbButton::B, GbButton::Start]
-                .into_iter()
-                .any(|key| input.is_just_pressed(key));
+        if matches!(
+            self.mode,
+            Mode::Title(_) | Mode::Menu(_) | Mode::Shop(_) | Mode::Battle(_)
+        ) {
+            let action = [
+                GbButton::A,
+                GbButton::B,
+                GbButton::Start,
+                GbButton::Left,
+                GbButton::Right,
+            ]
+            .into_iter()
+            .any(|key| input.is_just_pressed(key));
             if action
                 && !matches!(&self.mode, Mode::Menu(s) if matches!(s.view, menu::MenuView::Root))
             {
@@ -1609,8 +1762,10 @@ impl RunnerGame {
             self.update_overworld(input);
         } else {
             match std::mem::replace(&mut self.mode, Mode::Overworld) {
+            Mode::Title(state) => self.update_title(*state, input),
             Mode::Text(mut state) => {
                 if input.is_just_pressed(GbButton::A) {
+                    self.play_sfx_cue("confirm");
                     state.pages.pop_front();
                     if state.pages.is_empty() {
                         match state.engine {
@@ -1638,10 +1793,17 @@ impl RunnerGame {
                 let n = state.options.len().max(1);
                 if input.is_just_pressed(GbButton::Up) {
                     state.cursor = (state.cursor + n - 1) % n;
+                    if n > 1 {
+                        self.play_sfx_cue("cursor");
+                    }
                 } else if input.is_just_pressed(GbButton::Down) {
                     state.cursor = (state.cursor + 1) % n;
+                    if n > 1 {
+                        self.play_sfx_cue("cursor");
+                    }
                 }
                 if input.is_just_pressed(GbButton::A) {
+                    self.play_sfx_cue("confirm");
                     let cursor = state.cursor;
                     let mut engine = state.engine;
                     log::info!("choice picked: {cursor}");
@@ -1685,9 +1847,30 @@ impl RunnerGame {
                 }
             }
             Mode::Cutscene(state) => self.update_cutscene(*state),
+            Mode::Approach(state) => self.update_approach(state),
             Mode::Battle(mut state) => {
                 state.battle.update(input);
+                for cue in state.battle.take_sfx() {
+                    self.play_sfx_cue(cue);
+                }
+                if !state.victory_music_played && state.battle.is_victory_narration() {
+                    state.victory_music_played = true;
+                    if let Some(v_id) = self
+                        .project
+                        .manifest()
+                        .battle
+                        .as_ref()
+                        .and_then(|b| b.victory_music.clone())
+                    {
+                        if self.audio.has_track(&v_id) {
+                            self.audio.play_music(&v_id);
+                        }
+                    }
+                }
                 if let Some(outcome) = state.battle.outcome() {
+                    if state.battle_bgm_pushed {
+                        self.audio.pop_bgm_state();
+                    }
                     // Battle over: merge the updated active-party state back
                     // (preserving benched/left members) and inventory (win,
                     // lose AND run), then resume the suspended scene.
@@ -1815,7 +1998,12 @@ impl RunnerGame {
             return;
         }
         if input.is_just_pressed(GbButton::Start) {
+            self.play_sfx_cue("confirm");
             self.mode = Mode::Menu(MenuState::new());
+            return;
+        }
+        self.tick_autonomous_npcs();
+        if self.check_line_of_sight_encounters() {
             return;
         }
         if input.is_just_pressed(GbButton::A) {
@@ -1867,10 +2055,43 @@ impl RunnerGame {
             };
             if let Some((dest_map, dest_x, dest_y)) = warp {
                 self.transition = Some(WarpTransition::new(dest_map, dest_x, dest_y));
-            } else {
+            } else if !self.dispatch_coord_trigger(tx, ty) && !self.check_line_of_sight_encounters()
+            {
                 self.roll_encounter(tx, ty);
             }
         }
+    }
+
+    /// Fire the highest-priority `@trigger(coords = [x, y])` route matching `(tx, ty)`
+    /// on the current map (respecting `after` flag prerequisites).
+    fn dispatch_coord_trigger(&mut self, tx: i32, ty: i32) -> bool {
+        let (Ok(cx), Ok(cy)) = (u16::try_from(tx), u16::try_from(ty)) else {
+            return false;
+        };
+        let Some(map) = &self.map else {
+            return false;
+        };
+        let map_id = map.id().to_string();
+        let matches: Vec<String> = self
+            .project
+            .routes()
+            .iter()
+            .filter(|r| {
+                r.map == map_id
+                    && !r.on_enter
+                    && r.coords.contains(&(cx, cy))
+                    && r.after.as_deref().is_none_or(|f| self.flag(f))
+            })
+            .map(|r| r.storyline.clone())
+            .collect();
+        for storyline in matches {
+            if let Some(scene) = self.scene_with_storyline(&map_id, &storyline) {
+                if self.activate(&scene, &storyline) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Roll a random encounter after a completed step onto `(tx, ty)`: when
@@ -1962,9 +2183,12 @@ impl RunnerGame {
     fn start_overworld_battle(&mut self, id: &str) {
         log::info!("random encounter: {id}");
         if let Some(battle) = self.build_battle(id) {
+            let pushed = self.enter_battle_bgm(&battle);
             self.mode = Mode::Battle(Box::new(BattleState {
                 engine: None,
                 battle,
+                battle_bgm_pushed: pushed,
+                victory_music_played: false,
             }));
         }
     }
@@ -2011,7 +2235,8 @@ impl RunnerGame {
         self.last_text = text.clone();
         self.mode = Mode::Text(TextState {
             engine: None,
-            pages: paginate(&text),
+            pages: paginate_for(&text, self.screen_w, false),
+            portrait: None,
         });
     }
 
@@ -2070,7 +2295,8 @@ impl RunnerGame {
             self.last_text = talk.clone();
             self.mode = Mode::Text(TextState {
                 engine: None,
-                pages: paginate(&talk),
+                pages: paginate_for(&talk, self.screen_w, false),
+                portrait: None,
             });
         }
     }
@@ -2099,20 +2325,21 @@ impl RunnerGame {
         fb.clear(Rgba::BLACK);
         let camera = self.camera_pixels();
         let level = self.actor.elevation() as i32;
-        let size = (
-            fb.width.min(SCREEN_W as u32),
-            fb.height.min(SCREEN_H as u32),
-        );
+        let size = (fb.width.min(self.screen_w), fb.height.min(self.screen_h));
+        let elapsed_ms = self.frame_count * 1000 / 60;
         let (cx, cy) = (camera.0 + origin.0, camera.1 + origin.1);
-        if let Err(e) = map.render_filtered(fb, camera, origin, size, |l| l <= level) {
+        if let Err(e) = map.render_filtered_at(fb, camera, origin, size, elapsed_ms, |l| l <= level)
+        {
             log::warn!("map render: {e:#}");
         }
         self.draw_live_npcs(fb, cx, cy);
         self.draw_player(fb, cx, cy);
         self.draw_player_emotion(fb, cx, cy);
-        if let Err(e) = map.render_filtered(fb, camera, origin, size, |l| l > level) {
+        if let Err(e) = map.render_filtered_at(fb, camera, origin, size, elapsed_ms, |l| l > level)
+        {
             log::warn!("map render: {e:#}");
         }
+        self.draw_weather_and_tint(fb, origin);
         self.draw_navigation_marker(fb, cx, cy);
     }
 
@@ -2124,6 +2351,13 @@ impl RunnerGame {
     }
 
     fn draw_overlay(&self, fb: &mut FrameBuffer, retain: bool) -> Option<list::ListCursor> {
+        if let Mode::Title(state) = &self.mode {
+            self.draw_title(fb, state);
+            if let Some(list) = self.touch_list() {
+                list.draw(fb);
+            }
+            return None;
+        }
         self.draw_mounted_ui(fb);
         let mut cursor = None;
         match &self.mode {
@@ -2131,7 +2365,7 @@ impl RunnerGame {
                 if self.panel.is_some() => {}
             Mode::Text(state) => {
                 if let Some(page) = state.pages.front() {
-                    draw_textbox(fb, page);
+                    self.draw_textbox_with_portrait(fb, page, state.portrait.as_deref());
                 }
             }
             Mode::Choice(state) => {
@@ -2182,7 +2416,7 @@ impl RunnerGame {
         // The whiteout's blackout phase covers everything.
         if let Mode::Whiteout(state) = &self.mode {
             if state.blackout > 0 {
-                fb.fill_rect(0, 0, SCREEN_W as u32, SCREEN_H as u32, Rgba::BLACK);
+                fb.fill_rect(0, 0, fb.width, fb.height, Rgba::BLACK);
             }
         }
         cursor
@@ -2224,8 +2458,8 @@ impl RunnerGame {
         let cx = self.actor.px() + (tile / 2) as f32;
         let cy = self.actor.py() + (tile / 2) as f32;
         self.camera.follow_target(Vec2::new(
-            cx - SCREEN_W as f32 / 2.0,
-            cy - SCREEN_H as f32 / 2.0,
+            cx - self.screen_w as f32 / 2.0,
+            cy - self.screen_h as f32 / 2.0,
         ));
     }
 
@@ -2246,9 +2480,26 @@ impl RunnerGame {
         self.map.as_ref().map(RuntimeMap::id)
     }
 
-    /// A persistent story flag's value (defaults to `false`).
+    /// A persistent story flag's value (defaults to `false`). Consults any
+    /// actively suspended scene VM first so synchronous `setFlag(...)` calls
+    /// inside an in-flight storyline are immediately visible.
     pub fn flag(&self, name: &str) -> bool {
+        if let Some(vm) = self.active_scene_vm() {
+            return vm.get_flag(name);
+        }
         self.flags.get(name).copied().unwrap_or(false)
+    }
+
+    fn active_scene_vm(&self) -> Option<&SceneVm> {
+        match &self.mode {
+            Mode::Text(s) => s.engine.as_ref(),
+            Mode::Choice(s) => Some(&s.engine),
+            Mode::Delay(s) => Some(&s.engine),
+            Mode::Cutscene(s) => Some(&s.engine),
+            Mode::Battle(s) => s.engine.as_ref(),
+            Mode::Shop(s) => Some(&s.engine),
+            _ => None,
+        }
     }
 
     /// The text page currently on screen, if a textbox is open (including
