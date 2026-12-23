@@ -1,5 +1,6 @@
 <template>
-  <div class="flex h-full">
+  <BattleRulesEditor v-if="isRulesView" />
+  <div v-else class="flex h-full">
     <div class="flex-1 flex flex-col min-w-0">
       <!-- Toolbar -->
       <div v-if="currentTable" class="flex items-center gap-3 px-5 py-3 border-b border-border bg-surface-deep shrink-0">
@@ -83,6 +84,7 @@ const { localize } = useLocalize()
 import DataTable from '@/components/data/DataTable.vue'
 import DataForm from '@/components/data/DataForm.vue'
 import DataGenerator from './DataGenerator.vue'
+import BattleRulesEditor from './BattleRulesEditor.vue'
 
 const showAi = ref(false)
 
@@ -93,6 +95,7 @@ const {
   saving,
   error,
   currentTable,
+  isRulesView,
   newRecord,
   saveRecord,
   deleteRecord,

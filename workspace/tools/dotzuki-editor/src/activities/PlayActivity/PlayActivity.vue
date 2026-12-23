@@ -64,10 +64,22 @@
         class="px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay disabled:opacity-50"
       >{{ exporting === 'android' ? $t('play.exporting') : $t('play.exportAndroid') }}</button>
       <button
+        @click="exportGame('ios')"
+        :disabled="exporting !== null"
+        data-testid="export-ios"
+        class="px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay disabled:opacity-50"
+      >{{ exporting === 'ios' ? $t('play.exporting') : $t('play.exportIos') }}</button>
+      <button
         @click="exportGame('harmony')"
         :disabled="exporting !== null"
         class="px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay disabled:opacity-50"
       >{{ exporting === 'harmony' ? $t('play.exporting') : $t('play.exportHarmony') }}</button>
+      <button
+        @click="toggleDebugDrawer"
+        data-testid="play-debug-toggle"
+        class="px-2 py-1 text-xs rounded-control"
+        :class="debugOpen ? 'bg-accent text-white' : 'bg-raised hover:bg-overlay'"
+      >🛠 {{ $t('play.debug') }}</button>
       <span
         class="text-xs"
         :class="status === 'error' ? 'text-danger-ink' : status === 'running' ? 'text-success-ink' : 'text-ink-muted'"
@@ -86,33 +98,270 @@
       <button class="ml-auto text-ink-muted hover:text-ink" @click="exportResult = null">×</button>
     </div>
 
-    <!-- Stage -->
-    <DevicePreview v-if="deviceMode && status==='running' && runner && canvasEl" ref="preview"
-      :runner="runner" :source="canvasEl" />
-    <div v-show="!deviceMode || status!=='running'" class="flex-1 flex flex-col items-center justify-center gap-3 bg-canvas-deep overflow-auto p-4">
-      <canvas
-        v-show="status === 'running'"
-        ref="canvasEl"
+    <!-- Stage + Collapsible Playtest Debug & Inspector Drawer -->
+    <div class="flex-1 flex min-h-0 overflow-hidden">
+      <DevicePreview v-if="deviceMode && status==='running' && runner && canvasEl" ref="preview"
+        :runner="runner" :source="canvasEl" class="flex-1 min-w-0" />
+      <div v-show="!deviceMode || status!=='running'" class="flex-1 min-w-0 flex flex-col items-center justify-center gap-3 bg-canvas-deep overflow-auto p-4">
+        <canvas
+          v-show="status === 'running'"
+          ref="canvasEl"
           @contextrestored="refreshCanvas = true"
-        :width="WIDTH"
-        :height="HEIGHT"
-        tabindex="0"
-        style="touch-action: none"
-        @blur="clearKeys"
-        class="w-[960px] h-[720px] max-w-full bg-black [image-rendering:pixelated] outline-none focus:ring-2 focus:ring-accent-strong"
-      ></canvas>
+          :width="WIDTH"
+          :height="HEIGHT"
+          tabindex="0"
+          style="touch-action: none"
+          @blur="clearKeys"
+          class="w-[960px] h-[720px] max-w-full bg-black [image-rendering:pixelated] outline-none focus:ring-2 focus:ring-accent-strong"
+        ></canvas>
 
-      <div v-if="status === 'error'" class="max-w-xl text-center">
-        <p class="text-sm text-danger-ink whitespace-pre-wrap">{{ errorMessage }}</p>
-        <button
-          @click="restart"
-          class="mt-3 px-3 py-1 text-sm rounded-control bg-accent hover:bg-accent-strong"
-        >{{ $t('play.retry') }}</button>
+        <div v-if="status === 'error'" class="max-w-xl text-center">
+          <p class="text-sm text-danger-ink whitespace-pre-wrap">{{ errorMessage }}</p>
+          <button
+            @click="restart"
+            class="mt-3 px-3 py-1 text-sm rounded-control bg-accent hover:bg-accent-strong"
+          >{{ $t('play.retry') }}</button>
+        </div>
+
+        <div v-if="status === 'loading'" class="text-sm text-ink-faint">{{ $t('play.loading') }}</div>
+
+        <p class="text-xs text-ink-faint text-center">{{ $t('play.keyHelp') }}</p>
       </div>
 
-      <div v-if="status === 'loading'" class="text-sm text-ink-faint">{{ $t('play.loading') }}</div>
+      <!-- Collapsible Playtest Debug & Inspector Drawer -->
+      <aside
+        v-if="debugOpen"
+        data-testid="play-debug-drawer"
+        class="w-80 shrink-0 border-l border-border bg-surface flex flex-col overflow-hidden"
+      >
+        <div class="px-3 py-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+          <span class="text-xs font-semibold text-ink-body truncate">🛠 {{ $t('play.debugTitle') }}</span>
+          <div class="flex items-center gap-1">
+            <button
+              @click="refreshDebugSave"
+              class="px-1.5 py-0.5 text-micro rounded-control bg-raised hover:bg-overlay text-ink-secondary"
+              title="Refresh"
+            >↻</button>
+            <button
+              @click="debugOpen = false"
+              class="px-1 text-xs text-ink-faint hover:text-ink-body"
+            >✕</button>
+          </div>
+        </div>
 
-      <p class="text-xs text-ink-faint text-center">{{ $t('play.keyHelp') }}</p>
+        <div class="px-3 py-2 border-b border-border flex items-center gap-2 bg-surface-deep shrink-0">
+          <button
+            @click="applyDebugSaveLive"
+            :disabled="!debugSave"
+            class="flex-1 px-2 py-1 text-xs rounded-control bg-accent text-white hover:bg-accent-strong disabled:opacity-40"
+          >{{ $t('play.applyLive') }}</button>
+          <button
+            @click="hotReloadWithDebugSave"
+            class="flex-1 px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay text-ink-secondary"
+          >⚡ {{ $t('play.hotReload') }}</button>
+        </div>
+
+        <div v-if="!debugSave" class="p-4 text-xs text-ink-faint leading-relaxed">
+          {{ $t('play.noSaveYet') }}
+        </div>
+
+        <div v-else class="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
+          <!-- 1. Map & Position Warp -->
+          <section class="space-y-1.5">
+            <h3 class="text-micro font-semibold uppercase tracking-wider text-ink-muted">{{ $t('play.warpSection') }}</h3>
+            <div class="space-y-1.5 rounded-control border border-border bg-canvas p-2">
+              <label class="block text-micro text-ink-faint">
+                {{ $t('play.warpMap') }}
+                <select
+                  v-model="debugSave.map"
+                  class="w-full mt-0.5 px-1.5 py-1 bg-inset border border-border rounded-control text-xs text-ink font-mono"
+                >
+                  <option v-if="debugSave.map && !availableMaps.includes(debugSave.map)" :value="debugSave.map">
+                    {{ debugSave.map }}
+                  </option>
+                  <option v-for="m in availableMaps" :key="m" :value="m">{{ m }}</option>
+                </select>
+              </label>
+              <div class="grid grid-cols-3 gap-1.5">
+                <label class="text-micro text-ink-faint">x
+                  <input type="number" v-model.number="debugSave.player.x" class="w-full mt-0.5 px-1.5 py-0.5 bg-inset border border-border rounded-control text-xs text-ink font-mono" />
+                </label>
+                <label class="text-micro text-ink-faint">y
+                  <input type="number" v-model.number="debugSave.player.y" class="w-full mt-0.5 px-1.5 py-0.5 bg-inset border border-border rounded-control text-xs text-ink font-mono" />
+                </label>
+                <label class="text-micro text-ink-faint">dir
+                  <select v-model="debugSave.player.facing" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-xs text-ink">
+                    <option value="down">down</option>
+                    <option value="up">up</option>
+                    <option value="left">left</option>
+                    <option value="right">right</option>
+                  </select>
+                </label>
+              </div>
+              <button
+                @click="warpAndReload"
+                class="w-full px-2 py-1 text-xs rounded-control bg-accent text-white hover:bg-accent-strong"
+              >↦ {{ $t('play.warpReload') }}</button>
+            </div>
+          </section>
+
+          <!-- 2. Story Flags -->
+          <section class="space-y-1.5">
+            <h3 class="text-micro font-semibold uppercase tracking-wider text-ink-muted">{{ $t('play.flagsSection') }}</h3>
+            <div class="rounded-control border border-border bg-canvas p-2 space-y-1.5">
+              <form @submit.prevent="addDebugFlag" class="flex items-center gap-1">
+                <input
+                  v-model="newFlagKey"
+                  :placeholder="$t('play.addFlagPlaceholder')"
+                  class="flex-1 min-w-0 px-1.5 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono placeholder-ink-faint"
+                />
+                <button type="submit" :disabled="!newFlagKey.trim()" class="px-2 py-0.5 text-tiny rounded-control bg-raised hover:bg-overlay text-ink-secondary disabled:opacity-40">
+                  {{ $t('play.addFlag') }}
+                </button>
+              </form>
+              <div v-if="!Object.keys(debugSave.flags).length" class="text-micro text-ink-faint">{{ $t('common.none') }}</div>
+              <div
+                v-for="fk in Object.keys(debugSave.flags).sort()"
+                :key="fk"
+                class="flex items-center justify-between gap-2 py-0.5"
+              >
+                <label class="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
+                  <input type="checkbox" v-model="debugSave.flags[fk]" @change="applyDebugSaveLive" />
+                  <span class="font-mono text-tiny text-ink-body truncate">{{ fk }}</span>
+                </label>
+                <button @click="delete debugSave.flags[fk]; applyDebugSaveLive()" class="text-ink-disabled hover:text-danger-ink">×</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 3. Variables -->
+          <section class="space-y-1.5">
+            <h3 class="text-micro font-semibold uppercase tracking-wider text-ink-muted">{{ $t('play.varsSection') }}</h3>
+            <div class="rounded-control border border-border bg-canvas p-2 space-y-1.5">
+              <form @submit.prevent="setDebugVar" class="flex items-center gap-1">
+                <input
+                  v-model="newVarKey"
+                  :placeholder="$t('play.addVarKey')"
+                  class="w-24 px-1.5 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono placeholder-ink-faint"
+                />
+                <input
+                  v-model="newVarVal"
+                  :placeholder="$t('play.addVarVal')"
+                  class="flex-1 min-w-0 px-1.5 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono placeholder-ink-faint"
+                />
+                <button type="submit" :disabled="!newVarKey.trim()" class="px-2 py-0.5 text-tiny rounded-control bg-raised hover:bg-overlay text-ink-secondary disabled:opacity-40">
+                  {{ $t('play.addVar') }}
+                </button>
+              </form>
+              <div v-if="!Object.keys(debugSave.vars).length" class="text-micro text-ink-faint">{{ $t('common.none') }}</div>
+              <div
+                v-for="vk in Object.keys(debugSave.vars).sort()"
+                :key="vk"
+                class="flex items-center gap-1.5"
+              >
+                <span class="font-mono text-tiny text-ink-muted truncate w-24">{{ vk }}</span>
+                <input
+                  :value="String(debugSave.vars[vk])"
+                  @change="updateVarValue(vk, ($event.target as HTMLInputElement).value)"
+                  class="flex-1 min-w-0 px-1.5 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono"
+                />
+                <button @click="delete debugSave.vars[vk]; applyDebugSaveLive()" class="text-ink-disabled hover:text-danger-ink">×</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4. Money & Inventory -->
+          <section class="space-y-1.5">
+            <h3 class="text-micro font-semibold uppercase tracking-wider text-ink-muted">{{ $t('play.economySection') }}</h3>
+            <div class="rounded-control border border-border bg-canvas p-2 space-y-2">
+              <label class="flex items-center justify-between gap-2 text-tiny text-ink-muted">
+                <span>{{ $t('play.money') }}</span>
+                <input
+                  type="number"
+                  min="0"
+                  v-model.number="debugSave.money"
+                  @change="applyDebugSaveLive"
+                  class="w-24 px-1.5 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink text-right font-mono"
+                />
+              </label>
+              <form @submit.prevent="addDebugItem" class="flex items-center gap-1">
+                <input
+                  v-model="newItemId"
+                  :placeholder="$t('play.addItemId')"
+                  class="flex-1 min-w-0 px-1.5 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono placeholder-ink-faint"
+                />
+                <input
+                  type="number"
+                  min="1"
+                  v-model.number="newItemQty"
+                  :placeholder="$t('play.addItemQty')"
+                  class="w-12 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink text-right font-mono"
+                />
+                <button type="submit" :disabled="!newItemId.trim()" class="px-2 py-0.5 text-tiny rounded-control bg-raised hover:bg-overlay text-ink-secondary disabled:opacity-40">
+                  {{ $t('play.addItem') }}
+                </button>
+              </form>
+              <div
+                v-for="(item, ii) in debugSave.inventory"
+                :key="item.id + '-' + ii"
+                class="flex items-center justify-between gap-1.5 text-tiny"
+              >
+                <span class="font-mono text-ink-body truncate flex-1">{{ item.id }}</span>
+                <input
+                  type="number"
+                  min="1"
+                  v-model.number="item.count"
+                  @change="applyDebugSaveLive"
+                  class="w-14 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink text-right font-mono"
+                />
+                <button @click="debugSave.inventory.splice(ii, 1); applyDebugSaveLive()" class="text-ink-disabled hover:text-danger-ink">×</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 5. Party Inspector -->
+          <section class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-micro font-semibold uppercase tracking-wider text-ink-muted">{{ $t('play.partySection') }}</h3>
+              <button
+                v-if="debugSave.party.length"
+                @click="fullHealDebugParty"
+                class="px-2 py-0.5 text-micro rounded-control bg-success-hover text-white hover:bg-success"
+              >💚 {{ $t('play.healAll') }}</button>
+            </div>
+            <div class="space-y-1.5">
+              <div v-if="!debugSave.party.length" class="text-micro text-ink-faint rounded-control border border-border bg-canvas p-2">
+                {{ $t('common.none') }}
+              </div>
+              <div
+                v-for="(m, mi) in debugSave.party"
+                :key="m.id + '-' + mi"
+                class="rounded-control border border-border bg-canvas p-2 space-y-1.5"
+              >
+                <div class="flex items-center justify-between">
+                  <span class="font-mono font-semibold text-tiny text-ink">{{ m.id }}</span>
+                  <button
+                    v-if="m.status"
+                    @click="m.status = null; applyDebugSaveLive()"
+                    class="px-1.5 py-0.5 text-micro rounded-pill bg-warning-surface text-warning-ink-strong"
+                  >{{ m.status }} ×</button>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5">
+                  <label class="text-micro text-ink-faint">Lv
+                    <input type="number" min="1" max="100" v-model.number="m.level" @change="applyDebugSaveLive" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                  </label>
+                  <label class="text-micro text-ink-faint">HP
+                    <input type="number" min="0" v-model.number="m.hp" @change="applyDebugSaveLive" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                  </label>
+                  <label class="text-micro text-ink-faint">MP
+                    <input type="number" min="0" v-model.number="m.mp" @change="applyDebugSaveLive" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                  </label>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </aside>
     </div>
   </div>
 </template>
@@ -330,6 +579,7 @@ async function boot(refreshBundle: boolean, keepSave: boolean) {
     ctx = canvasEl.value?.getContext('2d') ?? null
     refreshCanvas = true
     canvasEl.value?.focus()
+    if (debugOpen.value) refreshDebugSave()
     startLoop()
   } catch (e) {
     destroyRunner()
@@ -362,9 +612,171 @@ function toggleMute() {
 }
 
 // ── Export (dotzuki export via POST /api/export) ──
-type ExportTarget = 'web' | 'native' | 'android' | 'harmony' | 'wechat-game' | 'xiaohongshu'
+type ExportTarget = 'web' | 'native' | 'android' | 'ios' | 'harmony' | 'wechat-game' | 'xiaohongshu'
 const exporting = ref<ExportTarget | null>(null)
 const exportResult = ref<{ ok: boolean; message: string } | null>(null)
+
+// ── Playtest Debug & Inspector Drawer state ──
+interface DebugPartyMember {
+  id: string
+  hp: number
+  mp: number
+  status?: string | null
+  level: number
+  exp?: number
+}
+interface DebugSaveState {
+  version: number
+  map: string
+  player: { x: number; y: number; facing: string }
+  flags: Record<string, boolean>
+  vars: Record<string, string | number>
+  inventory: Array<{ id: string; count: number }>
+  money: number
+  party: DebugPartyMember[]
+}
+
+const debugOpen = ref(false)
+const debugSave = ref<DebugSaveState | null>(null)
+const availableMaps = ref<string[]>([])
+const newFlagKey = ref('')
+const newVarKey = ref('')
+const newVarVal = ref('')
+const newItemId = ref('')
+const newItemQty = ref(1)
+
+function discoverBundleMaps(files: Record<string, string> | null): string[] {
+  if (!files) return []
+  const maps = new Set<string>()
+  for (const key of Object.keys(files)) {
+    const m = /(?:^|\/)maps\/([^/]+)\/(?:map\.tmx\.json|objects\.json|map\.json)$/.exec(key)
+    if (m?.[1]) maps.add(m[1])
+  }
+  return [...maps].sort()
+}
+
+function normalizeDebugSave(raw: any): DebugSaveState {
+  return {
+    version: Number(raw?.version) || 3,
+    map: String(raw?.map ?? availableMaps.value[0] ?? 'StartTown'),
+    player: {
+      x: Number(raw?.player?.x) || 0,
+      y: Number(raw?.player?.y) || 0,
+      facing: String(raw?.player?.facing ?? 'down'),
+    },
+    flags: raw?.flags && typeof raw.flags === 'object' ? { ...raw.flags } : {},
+    vars: raw?.vars && typeof raw.vars === 'object' ? { ...raw.vars } : {},
+    inventory: Array.isArray(raw?.inventory)
+      ? raw.inventory.map((i: any) => ({ id: String(i.id), count: Math.max(1, Number(i.count) || 1) }))
+      : [],
+    money: Math.max(0, Number(raw?.money) || 0),
+    party: Array.isArray(raw?.party)
+      ? raw.party.map((p: any) => ({
+          id: String(p.id),
+          hp: Math.max(0, Number(p.hp) || 0),
+          mp: Math.max(0, Number(p.mp) || 0),
+          status: p.status ?? null,
+          level: Math.max(1, Number(p.level) || 1),
+          exp: Number(p.exp) || 0,
+        }))
+      : [],
+  }
+}
+
+function refreshDebugSave() {
+  availableMaps.value = discoverBundleMaps(bundleFiles)
+  let rawJson: string | null | undefined = null
+  try { rawJson = runner?.export_save() } catch { /* fallback to localStorage */ }
+  if (!rawJson && saveKey) rawJson = localStorage.getItem(saveKey)
+  if (!rawJson) {
+    if (bundleFiles) {
+      debugSave.value = normalizeDebugSave({})
+    }
+    return
+  }
+  try {
+    debugSave.value = normalizeDebugSave(JSON.parse(rawJson))
+  } catch {
+    /* ignore malformed save */
+  }
+}
+
+function toggleDebugDrawer() {
+  debugOpen.value = !debugOpen.value
+  if (debugOpen.value) refreshDebugSave()
+}
+
+function applyDebugSaveLive() {
+  if (!debugSave.value) return
+  const serialized = JSON.stringify(debugSave.value)
+  if (saveKey) localStorage.setItem(saveKey, serialized)
+  try { runner?.import_save(serialized) } catch { /* runner will pick it up on reload if import_save unsupported */ }
+}
+
+function warpAndReload() {
+  if (!debugSave.value) return
+  const serialized = JSON.stringify(debugSave.value)
+  if (saveKey) localStorage.setItem(saveKey, serialized)
+  void boot(false, true)
+}
+
+function hotReloadWithDebugSave() {
+  if (debugSave.value && saveKey) {
+    localStorage.setItem(saveKey, JSON.stringify(debugSave.value))
+  } else {
+    persistSave()
+  }
+  void boot(true, true)
+}
+
+function addDebugFlag() {
+  if (!debugSave.value || !newFlagKey.value.trim()) return
+  debugSave.value.flags[newFlagKey.value.trim()] = true
+  newFlagKey.value = ''
+  applyDebugSaveLive()
+}
+
+function setDebugVar() {
+  if (!debugSave.value || !newVarKey.value.trim()) return
+  const raw = newVarVal.value.trim()
+  const num = Number(raw)
+  debugSave.value.vars[newVarKey.value.trim()] = raw !== '' && Number.isFinite(num) ? num : raw
+  newVarKey.value = ''
+  newVarVal.value = ''
+  applyDebugSaveLive()
+}
+
+function updateVarValue(key: string, val: string) {
+  if (!debugSave.value) return
+  const trimmed = val.trim()
+  const num = Number(trimmed)
+  debugSave.value.vars[key] = trimmed !== '' && Number.isFinite(num) ? num : val
+  applyDebugSaveLive()
+}
+
+function addDebugItem() {
+  if (!debugSave.value || !newItemId.value.trim()) return
+  const id = newItemId.value.trim()
+  const qty = Math.max(1, Math.floor(Number(newItemQty.value) || 1))
+  const existing = debugSave.value.inventory.find(i => i.id === id)
+  if (existing) existing.count += qty
+  else debugSave.value.inventory.push({ id, count: qty })
+  newItemId.value = ''
+  newItemQty.value = 1
+  applyDebugSaveLive()
+}
+
+function fullHealDebugParty() {
+  if (!debugSave.value) return
+  for (const m of debugSave.value.party) {
+    m.hp = Math.max(m.hp, 9999)
+    m.mp = Math.max(m.mp, 999)
+    m.status = null
+  }
+  applyDebugSaveLive()
+  // Re-read after import_save so runner clamps hp/mp to each member's actual max_hp/max_mp!
+  refreshDebugSave()
+}
 
 /**
  * Toolbar: export — the server shells out to the dotzuki CLI, so the result

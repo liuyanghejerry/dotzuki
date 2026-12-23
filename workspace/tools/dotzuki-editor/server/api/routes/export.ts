@@ -22,7 +22,7 @@ import { fileURLToPath } from 'url'
 import { sendJson, sendError, readBody } from '../http'
 import { getProjectRoot, configFile } from '../projectConfig'
 
-const TARGETS = new Set(['web', 'native', 'android', 'harmony', 'wechat-game', 'xiaohongshu'])
+const TARGETS = new Set(['web', 'native', 'android', 'harmony', 'ios', 'wechat-game', 'xiaohongshu'])
 
 /** Source builds compile the player on the first export. */
 const EXPORT_TIMEOUT_MS = 10 * 60 * 1000
@@ -77,12 +77,12 @@ export function registerExport(server: any) {
       } catch {
         return sendError(
           res,
-          'Request body must be JSON ({ "target": "web" | "native" | "android" | "harmony" | "wechat-game" | "xiaohongshu" })',
+          'Request body must be JSON ({ "target": "web" | "native" | "android" | "harmony" | "ios" | "wechat-game" | "xiaohongshu" })',
           400,
         )
       }
       if (!TARGETS.has(target)) {
-        return sendError(res, `Unknown export target '${target}' (expected web|native|android|harmony|wechat-game|xiaohongshu)`, 400)
+        return sendError(res, `Unknown export target '${target}' (expected web|native|android|harmony|ios|wechat-game|xiaohongshu)`, 400)
       }
 
       const cli = findDotzukiCli()
@@ -105,6 +105,9 @@ export function registerExport(server: any) {
         if (library) args.push('--mobile-lib', library)
       } else if (target === 'harmony') {
         const library = process.env.DOTZUKI_HARMONY_MOBILE_LIB || process.env.DOTZUKI_MOBILE_LIB
+        if (library) args.push('--mobile-lib', library)
+      } else if (target === 'ios') {
+        const library = process.env.DOTZUKI_IOS_MOBILE_LIB || process.env.DOTZUKI_MOBILE_LIB
         if (library) args.push('--mobile-lib', library)
       }
       const dir = path.join(root, 'dist', target)

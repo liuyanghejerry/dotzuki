@@ -607,4 +607,48 @@ describe('useMapActivity entity sidecar (objects.json) signs', () => {
     store.undo()
     expect(store.objects!.signs![0]).toMatchObject({ x: 0, y: 0 })
   })
+
+  it('loadObjects falls back to legacy map.json when objects.json returns 404', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: any) => {
+      const url = String(input)
+      if (url.endsWith('/objects.json')) return new Response('{}', { status: 404 })
+      if (url.endsWith('/map.json')) {
+        return new Response(JSON.stringify({
+          npcs: [{ id: 1, x: 4, y: 5, talk: 'Elder' }],
+          warps: [],
+          signs: [{ x: 1, y: 2, text: 'Legacy sign' }],
+        }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+    const store = useMapActivity()
+    await store.loadObjects('LegacyMap')
+    expect(store.objects!.npcs).toHaveLength(1)
+    expect(store.objects!.signs).toEqual([{ x: 1, y: 2, text: 'Legacy sign' }])
+  })
+
+  it('manages random encounter zones and shifts them on resize', () => {
+    const store = useMapActivity()
+    store.tmx = makeMap()
+    store.objects = { npcs: [], warps: [] }
+
+    store.setEncounterRate(24)
+    const zi = store.addEncounterZone(0, 0, 2, 2)
+    expect(zi).toBe(0)
+    store.addEncounterZoneEntry(0, 'slime', 10)
+    expect(store.objects.encounters).toEqual({
+      rate: 24,
+      zones: [{ x: 0, y: 0, w: 2, h: 2, table: [{ id: 'slime', weight: 10 }] }],
+    })
+
+    store.resizeMap(4, 4, 'right', 'bottom') // offset (2,2)
+    expect(store.objects.encounters!.zones[0]).toMatchObject({ x: 2, y: 2, w: 2, h: 2 })
+    store.undo()
+    expect(store.objects.encounters!.zones[0]).toMatchObject({ x: 0, y: 0, w: 2, h: 2 })
+
+    store.removeEncounterZoneEntry(0, 0)
+    expect(store.objects.encounters!.zones[0].table).toEqual([])
+    store.removeEncounterZone(0)
+    expect(store.objects.encounters!.zones).toEqual([])
+  })
 })

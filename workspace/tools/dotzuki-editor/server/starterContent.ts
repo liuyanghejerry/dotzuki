@@ -508,7 +508,7 @@ export function starterFiles(templateId: string, dataRoot: string): StarterFile[
   // Demo map + its tileset and script (all templates, including `empty`).
   files.push(
     { rel: at('maps', START_MAP, 'map.tmx.json'), content: startTownTmx() },
-    { rel: at('maps', START_MAP, 'map.json'), content: startTownMeta() },
+    { rel: at('maps', START_MAP, 'objects.json'), content: startTownMeta() },
     { rel: at('maps', START_MAP, 'script.scene'), content: START_TOWN_SCENE },
     { rel: at('maps', START_MAP, 'tileset.png'), content: renderAtlas() },
     {

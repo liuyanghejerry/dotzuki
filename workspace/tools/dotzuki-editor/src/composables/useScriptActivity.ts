@@ -101,6 +101,76 @@ export const useScriptActivity = defineStore('scriptActivity', () => {
     }
   }
 
+  async function createFile(rawName: string): Promise<boolean> {
+    let rel = rawName.trim().replace(/^\/+/, '')
+    if (!rel) return false
+    if (!/\.(scene|js)$/i.test(rel)) rel += '.scene'
+    const baseDir = files.value[0]?.path.includes('/')
+      ? files.value[0].path.slice(0, files.value[0].path.indexOf('/'))
+      : 'assets/scenes'
+    const fullRel = rel.includes('/') ? rel : `${baseDir}/${rel}`
+    const stem = rel.replace(/^.*\//, '').replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]/g, '_') || 'NewScene'
+    const starter = `@storyline("${stem}")\ngame_scene ${stem}:\n    say(@t("Hello!", "你好！"))\n`
+    const ok = await saveFile(fullRel, starter)
+    if (!ok) return false
+    await fetchFiles()
+    const hit = files.value.find(f => f.path === fullRel || f.displayPath === rel || f.path.endsWith('/' + rel))
+    await loadFile(hit ? hit.path : fullRel)
+    return true
+  }
+
+  async function renameFile(fromPath: string, rawTo: string): Promise<boolean> {
+    let to = rawTo.trim().replace(/^\/+/, '')
+    if (!to) return false
+    if (!/\.(scene|js)$/i.test(to)) {
+      const ext = /\.js$/i.test(fromPath) ? '.js' : '.scene'
+      to += ext
+    }
+    if (!to.includes('/') && fromPath.includes('/')) {
+      to = fromPath.slice(0, fromPath.lastIndexOf('/') + 1) + to
+    }
+    if (to === fromPath) return false
+    error.value = null
+    try {
+      const resp = await fetch('api/scripts-rename?scope=project', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: fromPath, to }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to rename script')
+      await fetchFiles()
+      if (activeFile.value === fromPath) activeFile.value = body.to ?? to
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to rename script'
+      return false
+    }
+  }
+
+  async function deleteFile(filePath: string): Promise<boolean> {
+    error.value = null
+    try {
+      const resp = await fetch('api/scripts-delete?scope=project', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file: filePath }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to delete script')
+      if (activeFile.value === filePath) {
+        activeFile.value = ''
+        content.value = ''
+        originalContent.value = ''
+      }
+      await fetchFiles()
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to delete script'
+      return false
+    }
+  }
+
   return {
     files,
     activeFile,
@@ -116,5 +186,8 @@ export const useScriptActivity = defineStore('scriptActivity', () => {
     fetchFiles,
     loadFile,
     saveFile,
+    createFile,
+    renameFile,
+    deleteFile,
   }
 })

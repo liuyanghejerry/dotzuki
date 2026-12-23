@@ -26,6 +26,7 @@ import type { ChangeTarget } from './changeSet'
 import { scaffoldProject } from '../scaffold'
 import { createMap, createMapTmx } from '../api/mapCreate'
 import { getProjectRoot, setProjectRootDir, resetConfigCache } from '../api/projectConfig'
+import { validateRulesRonText } from '../rulesEngine'
 
 export interface ApplyChangeRequest {
   target: ChangeTarget
@@ -124,15 +125,18 @@ function mapDirAbs(project: ProjectContext, name: string): string {
 function removeCreatedDir(abs: string, t: ChangeTarget): void {
   if (!fs.existsSync(abs)) return
   if (!fs.statSync(abs).isDirectory()) throw new Error('not a directory: ' + abs)
-  const marker = t.kind === 'project-scaffold'
-    ? path.join(abs, '.dotzuki-editor.json')
-    : path.join(abs, 'map.json')
-  if (!fs.existsSync(marker)) throw new Error('refusing to delete: directory was not created by this proposal')
-  if (t.kind === 'project-scaffold' && t.name) {
-    let cfgName: unknown
-    try { cfgName = JSON.parse(fs.readFileSync(marker, 'utf-8'))?.name }
-    catch { throw new Error('refusing to delete: unreadable project config') }
-    if (cfgName !== t.name) throw new Error('refusing to delete: project name mismatch')
+  if (t.kind === 'project-scaffold') {
+    const marker = path.join(abs, '.dotzuki-editor.json')
+    if (!fs.existsSync(marker)) throw new Error('refusing to delete: directory was not created by this proposal')
+    if (t.name) {
+      let cfgName: unknown
+      try { cfgName = JSON.parse(fs.readFileSync(marker, 'utf-8'))?.name }
+      catch { throw new Error('refusing to delete: unreadable project config') }
+      if (cfgName !== t.name) throw new Error('refusing to delete: project name mismatch')
+    }
+  } else {
+    const hasMarker = fs.existsSync(path.join(abs, 'map.json')) || fs.existsSync(path.join(abs, 'objects.json'))
+    if (!hasMarker) throw new Error('refusing to delete: directory was not created by this proposal')
   }
   fs.rmSync(abs, { recursive: true, force: true })
 }
@@ -154,9 +158,17 @@ function resolveTargetPath(project: ProjectContext, t: ChangeTarget): string {
     case 'map':
       if (!t.map) throw new Error('map target needs map')
       return project.mapObjectsPath(t.map)
+    case 'map-tiles':
+      if (!t.map) throw new Error('map-tiles target needs map')
+      return project.mapTmxPath(t.map)
     case 'map-tilemap':
       if (!t.map) throw new Error('map-tilemap target needs map')
       return project.mapTmxPath(t.map)
+    case 'rules':
+      return project.rulesAbsPath()
+    case 'audio':
+      if (!t.file && !t.path) throw new Error('audio target needs file')
+      return project.audioTrackPath(t.file ?? String(t.path).replace(/^audio\//, ''))
     case 'project-config':
       return project.configFile()
     case 'project-scaffold':
@@ -203,6 +215,20 @@ export function applyChange(project: ProjectContext, req: ApplyChangeRequest): A
   if (req.target.kind === 'map-create') return applyMapCreate(project, abs, req)
   if (req.target.kind === 'map-tilemap') return restoreMapTilemap(project, req.target, req.after)
 
+  if (req.target.kind === 'rules') {
+    const diags = validateRulesRonText(req.after)
+    if (diags.length > 0) {
+      throw new Error(`Invalid rules.ron: ${diags.join('; ')}`)
+    }
+  }
+  if (req.target.kind === 'audio') {
+    let parsed: any
+    try { parsed = JSON.parse(req.after) } catch { throw new Error('Audio track must be valid JSON') }
+    if (!parsed?.id || (parsed.kind !== 'music' && parsed.kind !== 'sfx') || !Array.isArray(parsed.channels)) {
+      throw new Error('Audio track requires string "id", "kind" ("music"|"sfx"), and "channels" array')
+    }
+  }
+
   const backup = fs.existsSync(abs) && fs.statSync(abs).isFile() ? fs.readFileSync(abs, 'utf-8') : null
   const relPath = path.relative(project.root, abs)
 
@@ -213,8 +239,12 @@ export function applyChange(project: ProjectContext, req: ApplyChangeRequest): A
     return { ok: false, conflict: true, backup, path: relPath }
   }
 
+  const finalAfter = req.target.kind === 'gui' && /\.(theme|style)$/i.test(req.target.name ?? '')
+    ? req.after.trimEnd()
+    : req.after
+
   fs.mkdirSync(path.dirname(abs), { recursive: true })
-  fs.writeFileSync(abs, req.after, 'utf-8')
+  fs.writeFileSync(abs, finalAfter, 'utf-8')
   if (req.target.kind === 'project-config') { resetConfigCache(); project.resetConfigCache() }
   return { ok: true, backup, path: relPath }
 }

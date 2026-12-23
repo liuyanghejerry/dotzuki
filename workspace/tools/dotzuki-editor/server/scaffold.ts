@@ -174,7 +174,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     },
     icon: 'blank',
     tables: [],
-    map: { mapsDir: 'maps' },
+    map: { mapsDir: 'maps', objects: 'objects.json' },
     assets: { roots: ['gfx'] },
   },
   {
@@ -186,7 +186,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     },
     icon: 'sword',
     tables: WUXIA_TABLES,
-    map: { mapsDir: 'maps', tileSize: 16, blockSize: 4 },
+    map: { mapsDir: 'maps', tileSize: 16, blockSize: 4, objects: 'objects.json' },
     assets: { roots: ['gfx'], extensions: ['.png', '.jpg', '.gif'] },
   },
   {
@@ -198,7 +198,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     },
     icon: 'star',
     tables: DOTZUKI_TABLES,
-    map: { mapsDir: 'maps', tileSize: 16, blockSize: 4 },
+    map: { mapsDir: 'maps', tileSize: 16, blockSize: 4, objects: 'objects.json' },
     assets: { roots: ['gfx'], extensions: ['.png', '.jpg', '.gif'] },
     // Battle-ready out of the box: Aria + Bryn (the whole heroes table is
     // the party, with switching) vs. any monster via
@@ -240,17 +240,27 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
  */
 export function activitiesFor(tpl: ProjectTemplate) {
   return [
-    { id: 'maps', type: 'map', label: 'Maps', icon: 'map', enabled: true, config: tpl.map },
-    { id: 'scripts', type: 'script', label: 'Scripts', icon: 'code', enabled: true,
-      config: { scriptsDir: 'maps', extension: '.scene' } },
-    { id: 'play', type: 'play', label: 'Play', icon: 'play', enabled: true, config: {} },
-    { id: 'data', type: 'data', label: 'Data', icon: 'database', enabled: true,
-      config: { tables: tpl.tables } },
+    { id: 'maps', type: 'map', label: 'Maps', icon: 'map', enabled: true,
+      config: { ...tpl.map, objects: (tpl.map as any).objects ?? 'objects.json' } },
     { id: 'story', type: 'story', label: 'Story', icon: 'book', enabled: true,
       config: { storiesDir: 'stories', scenesDir: 'maps', locales: ['en', 'zh'] } },
+    { id: 'scripts', type: 'script', label: 'Scripts', icon: 'code', enabled: true,
+      config: { scriptsDir: 'maps', extension: '.scene' } },
+    { id: 'data', type: 'data', label: 'Data', icon: 'database', enabled: true,
+      config: { tables: tpl.tables } },
+    { id: 'characters', type: 'character-sprite', label: 'Characters', icon: 'user', enabled: true,
+      config: {} },
+    { id: 'ui', type: 'ui', label: 'UI', icon: 'layout', enabled: true,
+      config: { guiRoot: 'assets/ui', width: 320, height: 240 } },
+    { id: 'title-screen', type: 'title-screen', label: 'Title Screen', icon: 'titlescreen', enabled: true,
+      config: { guiRoot: 'assets/ui', layoutFile: 'title.gui', bgImage: 'gfx/title/background.png', width: 320, height: 240 } },
+    { id: 'audio', type: 'audio', label: 'Audio', icon: 'audio', enabled: true,
+      config: { audioDir: 'audio', musicSubdir: 'music', sfxSubdir: 'sfx' } },
     { id: 'assets', type: 'assets', label: 'Assets', icon: 'image', enabled: true, config: tpl.assets },
     { id: 'tiles', type: 'tiles', label: 'Tiles', icon: 'tiles', enabled: true,
       config: { tilesDir: 'tiles', tileSize: 16, backdropMapsDir: 'maps' } },
+    { id: 'play', type: 'play', label: 'Play', icon: 'play', enabled: true, config: {} },
+    { id: 'settings', type: 'settings', label: 'Settings', icon: 'settings', enabled: true, config: {} },
   ]
 }
 

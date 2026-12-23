@@ -460,10 +460,21 @@ const mapTabs = computed(() => subTabs.value.filter(t => t.type === 'map'))
 const buildingTabs = computed(() => subTabs.value.filter(t => t.type === 'building'))
 const artTabs = computed(() => subTabs.value.filter(t => t.type === 'art'))
 const artDirty = ref<Record<string, boolean>>({})
+const initializingArt = ref(false)
 function openArtTab(name: string): void {
   const id = `art:${name}`
   if (!subTabs.value.some(t => t.id === id)) subTabs.value.push({ id, type: 'art', label: name })
   activeSubTab.value = id
+}
+async function initAndOpenArt(name: string): Promise<void> {
+  if (!name || initializingArt.value) return
+  initializingArt.value = true
+  try {
+    const ok = await store.initMapArt(name, 1)
+    if (ok) openArtTab(name)
+  } finally {
+    initializingArt.value = false
+  }
 }
 function editArtAsset(id: string): void {
   const group = tilesStore.groups.find(g => g.id === id)
@@ -972,6 +983,70 @@ function afterObjectEdit(): void {
   drawMap()
 }
 
+// ── Random encounter zone selection & candidate IDs ──
+const selectedZoneIndex = ref<number>(0)
+const encounterCandidates = ref<string[]>([])
+
+const encounterZones = computed(() => objects.value?.encounters?.zones ?? [])
+const selectedEncounterZone = computed(() =>
+  encounterZones.value[selectedZoneIndex.value] ?? null,
+)
+const encounterRateValue = computed({
+  get: () => objects.value?.encounters?.rate ?? 16,
+  set: (v: number) => store.setEncounterRate(v),
+})
+
+function addZoneHere(): void {
+  const map = tmx.value
+  if (!map) return
+  const w = Math.min(4, map.width)
+  const h = Math.min(4, map.height)
+  const x = Math.max(0, Math.floor((map.width - w) / 2))
+  const y = Math.max(0, Math.floor((map.height - h) / 2))
+  const idx = store.addEncounterZone(x, y, w, h)
+  if (idx >= 0) {
+    selectedZoneIndex.value = idx
+    if (encounterCandidates.value.length > 0) {
+      store.addEncounterZoneEntry(idx, encounterCandidates.value[0], 10)
+    }
+    afterEdit()
+  }
+}
+
+function removeZoneAt(idx: number): void {
+  store.removeEncounterZone(idx)
+  if (selectedZoneIndex.value >= encounterZones.value.length) {
+    selectedZoneIndex.value = Math.max(0, encounterZones.value.length - 1)
+  }
+  afterEdit()
+}
+
+async function loadEncounterCandidates(): Promise<void> {
+  const battle = project.config?.battle
+  const dataAct = project.config?.activities.find(a => a.type === 'data')
+  const declared = new Set(((dataAct?.config as { tables?: Array<{ id: string }> } | undefined)?.tables ?? []).map(t => t.id))
+  const tableCandidates = [
+    battle?.encounters?.table,
+    battle?.enemies?.table,
+    'encounters',
+    'enemies',
+    'monsters',
+  ].filter((x): x is string => typeof x === 'string' && declared.has(x))
+  const uniqTables = [...new Set(tableCandidates)]
+  const ids = new Set<string>()
+  for (const tid of uniqTables) {
+    try {
+      const resp = await fetch(`api/data/list/${encodeURIComponent(tid)}`)
+      if (!resp.ok) continue
+      const recs = (await resp.json()) as Array<Record<string, unknown>>
+      for (const r of recs) {
+        if (r?.id) ids.add(String(r.id))
+      }
+    } catch { /* best-effort */ }
+  }
+  encounterCandidates.value = [...ids]
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // Tileset
 // ───────────────────────────────────────────────────────────────────────────
@@ -1358,6 +1433,22 @@ function drawMap(): void {
 function drawEntities(ctx: CanvasRenderingContext2D, cell: number, cellH: number): void {
   const o = objects.value
   if (!o) return
+  const zones = o.encounters?.zones ?? []
+  zones.forEach((z, zi) => {
+    const zx = z.x * cell
+    const zy = z.y * cellH
+    const zw = Math.max(1, z.w) * cell
+    const zh = Math.max(1, z.h) * cellH
+    const isSel = zi === selectedZoneIndex.value
+    ctx.fillStyle = isSel ? 'rgba(16, 185, 129, 0.28)' : 'rgba(16, 185, 129, 0.14)'
+    ctx.fillRect(zx, zy, zw, zh)
+    ctx.save()
+    ctx.setLineDash([4, 3])
+    ctx.lineWidth = isSel ? 2.5 : 1.5
+    ctx.strokeStyle = isSel ? '#34d399' : 'rgba(16, 185, 129, 0.75)'
+    ctx.strokeRect(zx + 1, zy + 1, Math.max(1, zw - 2), Math.max(1, zh - 2))
+    ctx.restore()
+  })
   const fontPx = Math.max(8, Math.floor(Math.min(cell, cellH) * 0.5))
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
@@ -1926,6 +2017,7 @@ onMounted(async () => {
   // via sidebar clicks, which go through openMapTab() with save/restore.
   store.fetchList()
   tilesStore.loadGroups()
+  void loadEncounterCandidates()
   try {
     const response = await fetch('api/connection-sets')
     const data = await response.json()

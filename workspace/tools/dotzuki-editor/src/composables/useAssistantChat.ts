@@ -33,6 +33,13 @@ export type { DiffOp, AssistantProposal } from './useProposals'
 export type AssistantPhase = 'idle' | 'thinking' | 'tool' | 'writing' | 'error'
 
 export interface PlanStep { title: string; status: 'pending' | 'active' | 'done' | string }
+export interface PlaytestPreview {
+  screenshotBase64: string
+  frames?: number
+  map?: string
+  player?: { x?: number; y?: number; facing?: string }
+  nonBlackRatio?: number
+}
 
 // Legacy all-or-nothing boolean key (pre per-kind switches) — migrated on load.
 const LEGACY_AUTOAPPLY_KEY = 'jrpg-assistant-autoapply'
@@ -48,6 +55,7 @@ const tray = useProposals()
 // The agent's current working checklist (update_plan). Module-level so it
 // survives panel toggles; persisted as part of the per-thread snapshot.
 const plan = ref<PlanStep[]>([])
+const playtestPreview = ref<PlaytestPreview | null>(null)
 // Prompt inspector (opt-in, default off): collects the data-debug-* parts the
 // server streams when a request goes out with `debug: true`. Module-level so
 // it survives panel toggles; session-only (never written to localStorage).
@@ -118,6 +126,9 @@ export function useAssistantChat() {
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('jrpg:backdrop-updated', { detail: part.data }))
         }
+      }
+      else if (part?.type === 'data-playtest' && part.data?.screenshotBase64) {
+        playtestPreview.value = part.data as PlaytestPreview
       }
     },
     onFinish: ({ message }: any) => {
@@ -250,6 +261,7 @@ export function useAssistantChat() {
     chat.messages.value = []
     tray.clear()
     plan.value = []
+    playtestPreview.value = null
     inspector.clearTurns()
     chat.clearError()
     persistCurrent()
@@ -257,7 +269,7 @@ export function useAssistantChat() {
 
   return {
     messages: chat.messages, status: chat.status, busy, error,
-    phase, activeTool, stopped, plan, autoApplyKinds, inspector,
+    phase, activeTool, stopped, plan, playtestPreview, autoApplyKinds, inspector,
     proposals: tray.proposals, send, stop, clear, runOnboarding,
     threads: threadStore.threads, activeThreadId: threadStore.activeThreadId,
     newThread, switchThread, deleteThread,

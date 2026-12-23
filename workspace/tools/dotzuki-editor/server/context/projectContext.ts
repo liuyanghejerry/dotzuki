@@ -68,7 +68,7 @@ export interface StoryRecord {
 
 /** A resolvable reference the chat surface can @-mention. */
 export interface MentionTarget {
-  kind: 'character' | 'quest' | 'arc' | 'scene' | 'data' | 'gui' | 'map'
+  kind: 'character' | 'quest' | 'arc' | 'scene' | 'data' | 'gui' | 'map' | 'rules' | 'audio'
   /** Cross-reference key (record id, scene stem, gui name, map name). */
   id: string
   /** Human label for the picker (display name when available). */
@@ -429,21 +429,28 @@ export class ProjectContext {
     return this.listRecords(tableId).find(r => String(r[idField]) === String(id)) ?? null
   }
 
-  // ── GUI layouts (.gui) ────────────────────────────────────────────────────
+  // ── GUI layouts (.gui / .theme / .style) ──────────────────────────────────
 
   private guiRoot(): string | null {
-    const gc = this.activity('ui')?.config as { guiRoot?: string } | undefined
-    return gc?.guiRoot ? path.resolve(this.root, gc.guiRoot) : null
+    const uiCfg = this.activity('ui')?.config as { guiRoot?: string } | undefined
+    if (uiCfg?.guiRoot) return path.resolve(this.root, uiCfg.guiRoot)
+    const titleCfg = this.activity('title-screen')?.config as { guiRoot?: string } | undefined
+    if (titleCfg?.guiRoot) return path.resolve(this.root, titleCfg.guiRoot)
+    if (this.activity('ui') || this.activity('title-screen')) {
+      return path.resolve(this.root, 'assets/ui')
+    }
+    return null
   }
 
-  private guiExt(): string {
-    return (this.activity('ui')?.config as { extension?: string } | undefined)?.extension ?? '.gui'
+  private guiExts(): string[] {
+    const primary = (this.activity('ui')?.config as { extension?: string } | undefined)?.extension ?? '.gui'
+    return [...new Set([primary, '.gui', '.theme', '.style'])]
   }
 
-  /** List `.gui` layout files (root-relative paths) under the ui activity's guiRoot. */
+  /** List `.gui`, `.theme`, and `.style` files (guiRoot-relative paths) under guiRoot. */
   listGui(): string[] {
     const root = this.guiRoot()
-    const ext = this.guiExt()
+    const exts = this.guiExts()
     if (!root || !fs.existsSync(root)) return []
     const out: string[] = []
     const walk = (dir: string, rel: string) => {
@@ -451,20 +458,99 @@ export class ProjectContext {
         const full = path.join(dir, name)
         const childRel = rel ? `${rel}/${name}` : name
         if (fs.statSync(full).isDirectory()) { walk(full, childRel); continue }
-        if (name.endsWith(ext)) out.push(childRel)
+        if (exts.some(ext => name.endsWith(ext))) out.push(childRel)
       }
     }
     walk(root, '')
     return out
   }
 
-  /** Read a `.gui` file by its guiRoot-relative name. */
+  /** Read a `.gui` / `.theme` / `.style` file by its guiRoot-relative name. */
   readGui(name: string): string {
-    const root = this.guiRoot()
-    if (!root) throw new Error('No ui activity / guiRoot configured')
+    const root = this.guiRoot() ?? path.resolve(this.root, 'assets/ui')
     const abs = path.resolve(root, name)
     if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('access denied')
     if (!fs.existsSync(abs)) throw new Error('not found: ' + name)
+    return fs.readFileSync(abs, 'utf-8')
+  }
+
+  // ── Battle rules (rules.ron) ──────────────────────────────────────────────
+
+  /** Project-root-relative path to `rules.ron` (`battle.rules ?? "data/rules.ron"`). */
+  rulesRelPath(): string {
+    const cfg = this.config() as unknown as { battle?: { rules?: string } }
+    return String(cfg.battle?.rules ?? 'data/rules.ron').replace(/^\.\//, '')
+  }
+
+  /** Absolute sandboxed path to `rules.ron`. */
+  rulesAbsPath(): string {
+    const abs = path.resolve(this.root, this.rulesRelPath())
+    if (abs !== this.root && !abs.startsWith(this.root + path.sep)) throw new Error('access denied')
+    return abs
+  }
+
+  /** Read `rules.ron` if it exists on disk, else null. */
+  readRulesOrNull(): string | null {
+    const abs = this.rulesAbsPath()
+    return fs.existsSync(abs) && fs.statSync(abs).isFile() ? fs.readFileSync(abs, 'utf-8') : null
+  }
+
+  // ── Audio tracks (data/audio/{music,sfx}/*.json) ──────────────────────────
+
+  private audioDirs(): { root: string; music: string; sfx: string } {
+    const ac = (this.activity('audio')?.config ?? {}) as { audioDir?: string; musicSubdir?: string; sfxSubdir?: string }
+    return {
+      root: this.resolveData(ac.audioDir ?? 'audio'),
+      music: ac.musicSubdir ?? 'music',
+      sfx: ac.sfxSubdir ?? 'sfx',
+    }
+  }
+
+  /** List file-based chiptune audio tracks under `<dataRoot>/<audioDir>/`. */
+  listAudio(): Array<{ file: string; id: string; kind: string; name: string | null }> {
+    const { root, music, sfx } = this.audioDirs()
+    if (!fs.existsSync(root)) return []
+    const out: Array<{ file: string; id: string; kind: string; name: string | null }> = []
+    for (const [kind, sub] of [['music', music], ['sfx', sfx]] as const) {
+      const dir = path.join(root, sub)
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue
+      for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.json')).sort()) {
+        const rel = `${sub}/${f}`
+        try {
+          const parsed = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8'))
+          out.push({
+            file: rel,
+            id: String(parsed.id ?? f.replace(/\.json$/, '')),
+            kind: String(parsed.kind ?? kind),
+            name: typeof parsed.name === 'string' ? parsed.name : null,
+          })
+        } catch {
+          out.push({ file: rel, id: f.replace(/\.json$/, ''), kind, name: null })
+        }
+      }
+    }
+    return out
+  }
+
+  /** Resolve a track path (`music/Town.json` or bare id `Town` + kind) inside audioRoot. */
+  audioTrackPath(fileOrId: string, defaultKind: 'music' | 'sfx' = 'music'): string {
+    const { root, music, sfx } = this.audioDirs()
+    let rel = String(fileOrId).trim().replace(/\\/g, '/').replace(/^\/+/, '')
+    if (!rel.endsWith('.json')) rel += '.json'
+    if (!rel.includes('/')) {
+      const sub = defaultKind === 'sfx' ? sfx : music
+      rel = `${sub}/${rel}`
+    }
+    const abs = path.resolve(root, rel)
+    if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('access denied')
+    return abs
+  }
+
+  /** Read one audio track JSON string by `file` (`music/Town.json`) or bare `id`. */
+  readAudio(fileOrId: string): string {
+    const hit = this.listAudio().find(t => t.file === fileOrId || t.id === fileOrId)
+    const abs = this.audioTrackPath(hit ? hit.file : fileOrId)
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error('audio track not found: ' + fileOrId)
     return fs.readFileSync(abs, 'utf-8')
   }
 
@@ -490,10 +576,116 @@ export class ProjectContext {
     return path.join(dir, path.basename(String(name)), 'objects.json')
   }
 
-  /** Current `objects.json` text for a map, or null if the file does not exist. */
+  /** Current `objects.json` (falling back to legacy `map.json`) text for a map, or null. */
   readMapObjectsOrNull(name: string): string | null {
     const f = this.mapObjectsPath(name)
-    return fs.existsSync(f) && fs.statSync(f).isFile() ? fs.readFileSync(f, 'utf-8') : null
+    if (fs.existsSync(f) && fs.statSync(f).isFile()) return fs.readFileSync(f, 'utf-8')
+    const legacy = path.join(path.dirname(f), 'map.json')
+    return fs.existsSync(legacy) && fs.statSync(legacy).isFile() ? fs.readFileSync(legacy, 'utf-8') : null
+  }
+
+  /**
+   * Build an LLM-readable inspection of a map: dimensions, layer summaries,
+   * ASCII walkability & entity grid, warps/NPCs/signs/encounters, and available
+   * building groups from the tile library.
+   */
+  inspectMap(name: string): Record<string, unknown> {
+    const tmxAbs = this.mapTmxPath(name)
+    const dir = path.dirname(tmxAbs)
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+      throw new Error(`Map "${name}" not found`)
+    }
+    const objRaw = this.readMapObjectsOrNull(name)
+    let objects: any = { npcs: [], warps: [], signs: [] }
+    if (objRaw) {
+      try { objects = JSON.parse(objRaw) } catch { /* keep default */ }
+    }
+
+    // Available building groups (if tiles activity exists)
+    const availableGroups: Array<{ id: string; name: string; w: number; h: number }> = []
+    const tc = this.activity('tiles')?.config as { tilesDir?: string } | undefined
+    if (tc?.tilesDir) {
+      const gIdx = path.join(this.resolveData(tc.tilesDir), 'groups', 'groups.json')
+      if (fs.existsSync(gIdx)) {
+        try {
+          for (const g of JSON.parse(fs.readFileSync(gIdx, 'utf-8')).groups ?? []) {
+            availableGroups.push({ id: g.id, name: g.name ?? g.id, w: g.w, h: g.h })
+          }
+        } catch { /* ignore */ }
+      }
+    }
+
+    if (!fs.existsSync(tmxAbs)) {
+      return {
+        map: name,
+        hasTmx: false,
+        hasBackdrop: fs.existsSync(path.join(dir, 'source.png')),
+        objects,
+        availableGroups,
+      }
+    }
+
+    const tmx = JSON.parse(fs.readFileSync(tmxAbs, 'utf-8'))
+    const W = Number(tmx.width) || 0
+    const H = Number(tmx.height) || 0
+    const cells = W * H
+    const collision = new Array<boolean>(cells).fill(false)
+    const stairs = new Array<number>(cells).fill(0)
+    const ground = new Array<number>(cells).fill(0)
+    const layers: Array<{ name: string; nonEmptyCells: number }> = []
+
+    for (const l of tmx.layers ?? []) {
+      const data: number[] = Array.isArray(l.data) ? l.data : []
+      layers.push({ name: l.name, nonEmptyCells: data.filter((x: number) => (x || 0) !== 0).length })
+      if (l.name === 'collision') {
+        for (let i = 0; i < Math.min(cells, data.length); i++) collision[i] = (data[i] || 0) !== 0
+      } else if (l.name === 'stairs') {
+        for (let i = 0; i < Math.min(cells, data.length); i++) stairs[i] = (data[i] || 0) & 0x1fffffff
+      } else if (l.name === 'ground' || ground.every(g => g === 0)) {
+        for (let i = 0; i < Math.min(cells, data.length); i++) ground[i] = (data[i] || 0) & 0x1fffffff
+      }
+    }
+
+    const npcs: any[] = Array.isArray(objects.npcs) ? objects.npcs : []
+    const warps: any[] = Array.isArray(objects.warps) ? objects.warps : []
+    const signs: any[] = Array.isArray(objects.signs) ? objects.signs : []
+    const zones: any[] = Array.isArray(objects.encounters?.zones) ? objects.encounters.zones : []
+
+    const visW = Math.min(W, 96)
+    const visH = Math.min(H, 96)
+    const rows: string[] = []
+    for (let y = 0; y < visH; y++) {
+      let row = ''
+      for (let x = 0; x < visW; x++) {
+        const idx = y * W + x
+        if (npcs.some(n => n.x === x && n.y === y)) row += 'N'
+        else if (warps.some(w => w.x === x && w.y === y)) row += 'W'
+        else if (signs.some(s => s.x === x && s.y === y)) row += 'S'
+        else if (stairs[idx] === 1) row += '^'
+        else if (stairs[idx] === 2) row += 'v'
+        else if (collision[idx]) row += '#'
+        else if (zones.some(z => x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h)) row += 'E'
+        else if (ground[idx] === 0) row += ' '
+        else row += '.'
+      }
+      rows.push(`${String(y).padStart(2, '0')} | ${row}`)
+    }
+    const walkableCells = collision.filter(b => !b).length
+    return {
+      map: name,
+      hasTmx: true,
+      width: W,
+      height: H,
+      tilewidth: tmx.tilewidth ?? 16,
+      tileheight: tmx.tileheight ?? 16,
+      walkableCells,
+      blockedCells: cells - walkableCells,
+      layers,
+      legend: "'.'=walkable, '#'=blocked(collision), ' '=empty(gid 0), 'N'=NPC, 'W'=Warp, 'S'=Sign, 'E'=EncounterZone, '^'=StairUp, 'v'=StairDown",
+      asciiGrid: rows.join('\n'),
+      objects,
+      availableGroups,
+    }
   }
 
   /** Absolute path to a map's authored tilemap (`map.tmx.json`). Same traversal
@@ -623,10 +815,9 @@ export class ProjectContext {
     return this.resolveData(this.resolveSceneRel(scene))
   }
 
-  /** Absolute path for a `.gui` layout, refusing anything escaping guiRoot. */
+  /** Absolute path for a `.gui` / `.theme` / `.style` layout, refusing anything escaping guiRoot. */
   guiAbsPath(name: string): string {
-    const root = this.guiRoot()
-    if (!root) throw new Error('No ui activity / guiRoot configured')
+    const root = this.guiRoot() ?? path.resolve(this.root, 'assets/ui')
     const abs = path.resolve(root, name)
     if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('access denied')
     return abs
@@ -689,7 +880,7 @@ export class ProjectContext {
 
     const tryKinds: Array<MentionTarget['kind']> = kindHint
       ? [normalizeKind(kindHint)]
-      : ['character', 'quest', 'arc', 'scene', 'data', 'gui', 'map']
+      : ['character', 'quest', 'arc', 'scene', 'data', 'gui', 'map', 'rules', 'audio']
 
     for (const kind of tryKinds) {
       const hit = this.findMention(kind, key)
@@ -710,12 +901,25 @@ export class ProjectContext {
         return s ? { kind, id: s.stem, label: s.stem } : null
       }
       case 'gui': {
-        const g = this.listGui().find(x => x === key || x.replace(this.guiExt(), '') === key)
+        const g = this.listGui().find(x => x === key || x.replace(/\.(gui|theme|style)$/, '') === key)
         return g ? { kind, id: g, label: g } : null
       }
       case 'map': {
-        const m = this.listMaps().find(x => x === key)
+        const cleanKey = key.replace(/\/objects\.json$/, '')
+        const m = this.listMaps().find(x => x === cleanKey)
         return m ? { kind, id: m, label: m } : null
+      }
+      case 'rules': {
+        if (key === 'rules' || key === 'rules.ron' || key === this.rulesRelPath()) {
+          if (this.readRulesOrNull() !== null || (this.config() as any).battle) {
+            return { kind: 'rules', id: 'rules.ron', label: `Battle Rules (${this.rulesRelPath()})` }
+          }
+        }
+        return null
+      }
+      case 'audio': {
+        const a = this.listAudio().find(x => x.id === key || x.file === key)
+        return a ? { kind: 'audio', id: a.file, label: a.name ?? a.id } : null
       }
       case 'data': {
         for (const t of this.dataTables()) {
@@ -745,7 +949,18 @@ export class ProjectContext {
       }
     }
     for (const g of this.listGui()) out.push({ kind: 'gui', id: g, label: g })
-    for (const m of this.listMaps()) out.push({ kind: 'map', id: m, label: m })
+    for (const m of this.listMaps()) {
+      out.push({ kind: 'map', id: m, label: m })
+      if (this.readMapObjectsOrNull(m) !== null) {
+        out.push({ kind: 'map', id: `${m}/objects.json`, label: `${m} (objects.json)` })
+      }
+    }
+    if (this.readRulesOrNull() !== null || (this.config() as any).battle) {
+      out.push({ kind: 'rules', id: 'rules.ron', label: `Battle Rules (${this.rulesRelPath()})` })
+    }
+    for (const a of this.listAudio()) {
+      out.push({ kind: 'audio', id: a.file, label: a.name ? `${a.name} (${a.id})` : a.id })
+    }
     return out.filter(t => t.id)
   }
 }
@@ -756,8 +971,10 @@ function normalizeKind(hint: string): MentionTarget['kind'] {
   if (h.startsWith('quest')) return 'quest'
   if (h.startsWith('arc')) return 'arc'
   if (h.startsWith('scene')) return 'scene'
-  if (h.startsWith('gui') || h.startsWith('ui')) return 'gui'
+  if (h.startsWith('gui') || h.startsWith('ui') || h.startsWith('theme') || h.startsWith('style')) return 'gui'
   if (h.startsWith('map')) return 'map'
+  if (h.startsWith('rule')) return 'rules'
+  if (h.startsWith('audio') || h.startsWith('music') || h.startsWith('sfx')) return 'audio'
   return 'data'
 }
 

@@ -117,7 +117,15 @@ describe('POST /api/project/create', () => {
     expect(script.config.extension).toBe('.scene')
     const tiles = cfg.activities.find((a: any) => a.type === 'tiles')
     expect(tiles.config.tilesDir).toBe('tiles')
-    // Every template gets the Story Designer activity.
+    // Every template gets the full 12-activity studio surface out of the box.
+    expect(cfg.activities.map((a: any) => a.id)).toEqual([
+      'maps', 'story', 'scripts', 'data', 'characters', 'ui',
+      'title-screen', 'audio', 'assets', 'tiles', 'play', 'settings',
+    ])
+    const mapAct = cfg.activities.find((a: any) => a.type === 'map')
+    expect(mapAct.config.objects).toBe('objects.json')
+    const charsAct = cfg.activities.find((a: any) => a.id === 'characters')
+    expect(charsAct.type).toBe('character-sprite')
     const story = cfg.activities.find((a: any) => a.type === 'story')
     expect(story).toBeDefined()
     expect(story.config).toEqual({ storiesDir: 'stories', scenesDir: 'maps', locales: ['en', 'zh'] })
@@ -135,14 +143,14 @@ describe('POST /api/project/create', () => {
     const res = await createProject({ name: 'Demo', template: id, dir: `demo-${id}` })
     expect(res.status).toBe(200)
     const mapDir = path.join(ROOT, `demo-${id}`, 'data', 'maps', 'StartTown')
-    for (const f of ['map.tmx.json', 'map.json', 'script.scene', 'tileset.png', 'tileset.tiles.json']) {
+    for (const f of ['map.tmx.json', 'objects.json', 'script.scene', 'tileset.png', 'tileset.tiles.json']) {
       expect(fs.existsSync(path.join(mapDir, f)), f).toBe(true)
     }
     // The Scripts pane lists per-map scenes under data/maps/.
     const scene = fs.readFileSync(path.join(mapDir, 'script.scene'), 'utf-8')
     expect(scene).toContain('game_scene StartTown')
 
-    const meta = JSON.parse(fs.readFileSync(path.join(mapDir, 'map.json'), 'utf-8'))
+    const meta = JSON.parse(fs.readFileSync(path.join(mapDir, 'objects.json'), 'utf-8'))
     expect(meta).toMatchObject({ name: 'StartTown', warps: [], npcs: [] })
     // The signpost tile at (13,9) gets a demo sign (face it, press A to read).
     expect(meta.signs).toEqual([{ x: 13, y: 9, text: 'StartTown — population: you (for now)' }])

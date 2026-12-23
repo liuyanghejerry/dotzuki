@@ -1,0 +1,151 @@
+// ───────────────────────────────────────────────────────────────────────────
+// Studio & Rules API route tests — /api/rules, /api/rules/validate,
+// /api/rules/update-chart, /api/studio/check, /api/studio/simulate-battle,
+// /api/studio/playtest, POST /api/map-art (init), and POST /api/sprites/apply-walk-sheet.
+// ───────────────────────────────────────────────────────────────────────────
+import { describe, expect, it } from 'vitest'
+import fs from 'fs'
+import path from 'path'
+import { registerRules } from './rules'
+import { registerMapArt } from './mapArt'
+import { registerSprites } from './sprites'
+import { scaffoldProject } from '../../scaffold'
+import { encodePNG, decodePNG, newImg } from '../../spriteSheet/image'
+import { makeServer, mockReq, call, useTempProject } from '../testUtils'
+
+const root = useTempProject('jrpg-rules-')
+
+describe('Battle Rules & Closed-Loop Studio routes (/api/rules, /api/studio/*)', () => {
+  it('GET /api/rules returns parsed type_chart + effects, and PUT /api/rules validates before saving', async () => {
+    scaffoldProject(root(), { name: 'StudioGame', templateId: 'dotzuki' })
+    const server = makeServer()
+    registerRules(server)
+
+    const getRes = await call(server.routes, '/api/rules', mockReq('GET', undefined, '/api/rules'))
+    expect(getRes.status).toBe(200)
+    const body = getRes.json()
+    expect(body.exists).toBe(true)
+    expect(body.diagnostics).toEqual([])
+    expect(body.parsed.types).toContain('Fire')
+    expect(body.parsed.effects.some((e: any) => e.id === 'venom-sting')).toBe(true)
+
+    // Invalid RON is rejected with 400 and leaves disk intact
+    const badPut = await call(server.routes, '/api/rules', mockReq('PUT', { content: 'Ruleset(unclosed' }, '/api/rules'))
+    expect(badPut.status).toBe(400)
+    expect(badPut.json().diagnostics.length).toBeGreaterThan(0)
+
+    // Update type chart via POST /api/rules/update-chart preserving Effect hooks!
+    const updRes = await call(
+      server.routes,
+      '/api/rules/update-chart',
+      mockReq('POST', {
+        content: body.content,
+        types: ['Fire', 'Ice', 'Wind', 'None'],
+        type_chart: [
+          { atk: 'Fire', def: 'Ice', mult: [2, 1] },
+          { atk: 'Wind', def: 'Fire', mult: [2, 1] },
+        ],
+      }, '/api/rules/update-chart'),
+    )
+    expect(updRes.status).toBe(200)
+    const updated = updRes.json()
+    expect(updated.parsed.types).toEqual(['Fire', 'Ice', 'Wind', 'None'])
+    expect(updated.content).toContain('Effect(id: "venom-sting"')
+
+    // Save updated RON
+    const okPut = await call(server.routes, '/api/rules', mockReq('PUT', { content: updated.content }, '/api/rules'))
+    expect(okPut.status).toBe(200)
+    expect(fs.readFileSync(path.join(root(), 'data/rules.ron'), 'utf-8')).toContain('"Wind"')
+  })
+
+  it('POST /api/studio/check and /api/studio/simulate-battle verify integrity and Monte Carlo balance', async () => {
+    scaffoldProject(root(), { name: 'SimGame', templateId: 'dotzuki' })
+    const server = makeServer()
+    registerRules(server)
+
+    const checkRes = await call(server.routes, '/api/studio/check', mockReq('POST', {}, '/api/studio/check'))
+    expect(checkRes.status).toBe(200)
+    expect(checkRes.json().ok).toBe(true)
+
+    const simRes = await call(
+      server.routes,
+      '/api/studio/simulate-battle',
+      mockReq('POST', { encounter: 'bug-catcher', runs: 30, seed: 42 }, '/api/studio/simulate-battle'),
+    )
+    expect(simRes.status).toBe(200)
+    const sim = simRes.json()
+    expect(sim.runs).toBe(30)
+    expect(sim.win_rate).toBeGreaterThanOrEqual(0)
+    expect(sim.win_rate).toBeLessThanOrEqual(1)
+
+    // Inject a broken foreign key in encounters and confirm /api/studio/check catches it!
+    fs.writeFileSync(
+      path.join(root(), 'data/encounters/bug-catcher.json'),
+      JSON.stringify({ id: 'bug-catcher', name: 'Bug Catcher', enemies: ['nonexistent-dragon'], trainer: true, money: 10 }),
+    )
+    const brokenCheck = await call(server.routes, '/api/studio/check', mockReq('POST', {}, '/api/studio/check'))
+    expect(brokenCheck.json().ok).toBe(false)
+    expect(brokenCheck.json().data_diagnostics.join('\n')).toContain('nonexistent-dragon')
+  })
+
+  it('POST /api/map-art initializes art.json + ground.png when absent, and /api/sprites/apply-walk-sheet writes 24×32×4 walk sheet', async () => {
+    scaffoldProject(root(), { name: 'ArtAndSprite', templateId: 'dotzuki' })
+    const server = makeServer()
+    registerMapArt(server)
+    registerSprites(server)
+
+    const initArt = await call(
+      server.routes,
+      '/api/map-art',
+      mockReq('POST', { pixelsPerUnit: 1 }, '/api/map-art?name=StartTown'),
+    )
+    expect(initArt.status).toBe(200)
+    expect(fs.existsSync(path.join(root(), 'data/maps/StartTown/art.json'))).toBe(true)
+    expect(fs.existsSync(path.join(root(), 'data/maps/StartTown/ground.png'))).toBe(true)
+
+    // Apply a 3-frame strip as the player overworld walk sheet -> 72×128 (3 cols × 4 rows of 24×32)
+    const strip = newImg(96, 32)
+    for (let i = 0; i < strip.data.length; i += 4) {
+      strip.data[i] = 220; strip.data[i + 1] = 80; strip.data[i + 2] = 60; strip.data[i + 3] = 255
+    }
+    const b64 = encodePNG(strip).toString('base64')
+    const walkRes = await call(
+      server.routes,
+      '/api/sprites/apply-walk-sheet',
+      mockReq('POST', { targetId: 'player', sheetBase64: b64 }, '/api/sprites/apply-walk-sheet'),
+    )
+    expect(walkRes.status).toBe(200)
+    expect(walkRes.json()).toMatchObject({
+      ok: true,
+      targetId: 'player',
+      spritePath: 'overworld/player/sheet.png',
+      width: 72,
+      height: 128,
+    })
+    const outPng = decodePNG(fs.readFileSync(path.join(root(), 'gfx/overworld/player/sheet.png')))
+    expect(outPng.width).toBe(72)
+    expect(outPng.height).toBe(128)
+  })
+
+  it('POST /api/studio/playtest executes a headless playtest and returns a rendered PNG + save snapshot when CLI is built', async () => {
+    const { findDotzukiCli } = await import('./export')
+    if (!findDotzukiCli()) return
+    scaffoldProject(root(), { name: 'HeadlessPlay', templateId: 'dotzuki' })
+    const server = makeServer()
+    registerRules(server)
+
+    const res = await call(
+      server.routes,
+      '/api/studio/playtest',
+      mockReq('POST', { steps: 'frames:30,press:A,frames:15' }, '/api/studio/playtest'),
+    )
+    expect(res.status).toBe(200)
+    const payload = res.json()
+    expect(payload.report.frames_executed).toBeGreaterThanOrEqual(45)
+    expect(payload.report.save_snapshot.map).toBe('StartTown')
+    expect(typeof payload.screenshotBase64).toBe('string')
+    const shot = decodePNG(Buffer.from(payload.screenshotBase64, 'base64'))
+    expect(shot.width).toBe(320)
+    expect(shot.height).toBe(240)
+  })
+})

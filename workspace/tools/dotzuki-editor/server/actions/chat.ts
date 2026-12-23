@@ -76,6 +76,7 @@ export async function streamChat(opts: StreamChatOptions): Promise<void> {
         if (type === 'proposal') writer.write({ type: 'data-proposal', data: payload as any, transient: true })
         else if (type === 'plan') writer.write({ type: 'data-plan', data: payload as any, transient: true })
         else if (type === 'backdrop') writer.write({ type: 'data-backdrop', data: payload as any, transient: true })
+        else if (type === 'playtest') writer.write({ type: 'data-playtest', data: payload as any, transient: true })
       }
       const ctx = {
         actionId: 'assistant', input: {}, profile: opts.profile, apiKey: opts.apiKey,

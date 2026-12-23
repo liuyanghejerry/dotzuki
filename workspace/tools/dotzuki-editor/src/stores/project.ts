@@ -2,14 +2,31 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { ProjectConfig, ActivityDef } from '@/types'
 
+const BUILTIN_SETTINGS_ACTIVITY: ActivityDef = {
+  id: 'settings',
+  label: { en: 'Settings', zh: '设置' },
+  icon: 'settings',
+  type: 'settings',
+  enabled: true,
+  config: {},
+}
+
 export const useProjectStore = defineStore('project', () => {
   const config = ref<ProjectConfig | null>(null)
   const loading = ref(false)
   const error = ref<string | null>(null)
 
-  const enabledActivities = computed(() =>
-    config.value?.activities.filter(a => a.enabled !== false) ?? []
-  )
+  const enabledActivities = computed<ActivityDef[]>(() => {
+    if (!config.value) return []
+    const list = config.value.activities.filter(a => a.enabled !== false)
+    if (!list.some(a => a.type === 'settings')) {
+      const fallbackId = config.value.activities.some(a => a.id === 'settings')
+        ? '__builtin_settings__'
+        : 'settings'
+      return [...list, { ...BUILTIN_SETTINGS_ACTIVITY, id: fallbackId }]
+    }
+    return list
+  })
 
   async function loadConfig() {
     loading.value = true
@@ -30,6 +47,7 @@ export const useProjectStore = defineStore('project', () => {
 
   function getActivity(id: string): ActivityDef | undefined {
     return config.value?.activities.find(a => a.id === id)
+      ?? enabledActivities.value.find(a => a.id === id)
   }
 
   return { config, loading, error, enabledActivities, loadConfig, getActivity }

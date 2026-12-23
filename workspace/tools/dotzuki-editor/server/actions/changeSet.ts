@@ -14,7 +14,7 @@ export interface DiffOp { type: DiffOpType; text: string }
 /** What a proposal targets — enough for the client to apply it via the matching
  *  existing mutation endpoint, and to label/group it in the review tray. */
 export interface ChangeTarget {
-  kind: 'story' | 'data' | 'scene' | 'gui' | 'map' | 'map-tilemap' | 'project-config' | 'project-scaffold' | 'map-create'
+  kind: 'story' | 'data' | 'scene' | 'gui' | 'map' | 'map-tiles' | 'map-tilemap' | 'rules' | 'audio' | 'project-config' | 'project-scaffold' | 'map-create'
   /** story: the kind (characters/quests/arcs). */
   storyKind?: string
   /** data: the table id. */
@@ -25,7 +25,9 @@ export interface ChangeTarget {
   scene?: string
   /** gui: the layout name. */
   name?: string
-  /** map / map-tilemap / map-create: the map directory name. */
+  /** audio: the audio track relative file (e.g. "music/Town.json"). */
+  file?: string
+  /** map / map-tiles / map-tilemap / map-create: the map directory name. */
   map?: string
   /** project-scaffold: target directory (slug under the editor root, or absolute). */
   dir?: string

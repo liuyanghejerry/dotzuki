@@ -20,6 +20,7 @@ import { registerAssets } from './server/api/routes/assets'
 import { registerAudio } from './server/api/routes/audio'
 import { registerPlay } from './server/api/routes/play'
 import { registerExport } from './server/api/routes/export'
+import { registerRules } from './server/api/routes/rules'
 
 // ──────────────────────────────────────────────────────────────
 // The editor is configured via a .dotzuki-editor.json file in the user's project
@@ -75,6 +76,7 @@ function apiPlugin(): Plugin {
       registerAudio(server)
       registerPlay(server)
       registerExport(server)
+      registerRules(server)
     },
   }
 }
