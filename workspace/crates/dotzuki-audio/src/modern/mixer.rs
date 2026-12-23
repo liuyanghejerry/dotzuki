@@ -55,6 +55,10 @@ pub struct PlayOptions {
     pub fade_out: Option<f32>,
     /// Loop the source forever (BGM). Default `false`.
     pub loop_audio: bool,
+    /// Optional loop start point in seconds. When `Some`, looping rewinds here
+    /// instead of `0.0` (overriding any container `LOOPSTART` tag); when
+    /// `None`, falls back to the stream's `LOOPSTART` tag or `0.0`.
+    pub loop_start: Option<f64>,
 }
 
 impl Default for PlayOptions {
@@ -65,6 +69,7 @@ impl Default for PlayOptions {
             fade_in: None,
             fade_out: None,
             loop_audio: false,
+            loop_start: None,
         }
     }
 }
@@ -139,8 +144,11 @@ struct Voice {
     base: usize,
     eof: bool,
     finished: bool,
+    paused: bool,
     fade_in: Option<Fade>,
     fade_out: Option<Fade>,
+    /// Loop start point in source frames (`0` = full-track loop).
+    loop_start_frame: u64,
     /// Length of one loop in source frames (recorded at the first EOF;
     /// 0 = unknown/not looping).
     loop_len: f64,
@@ -154,7 +162,14 @@ impl Voice {
         opts: &PlayOptions,
         sample_rate: u32,
     ) -> Self {
-        let src_rate = source.info().sample_rate.max(1) as f64;
+        let info = source.info();
+        let src_rate = info.sample_rate.max(1) as f64;
+        let loop_start_frame = opts
+            .loop_start
+            .filter(|&s| s > 0.0)
+            .map(|s| (s * src_rate).round() as u64)
+            .or(info.loop_start_frame)
+            .unwrap_or(0);
         Self {
             id,
             bus,
@@ -168,8 +183,10 @@ impl Voice {
             base: 0,
             eof: false,
             finished: false,
+            paused: false,
             fade_in: opts.fade_in.map(|s| Fade::new(0.0, 1.0, s, sample_rate)),
             fade_out: None,
+            loop_start_frame,
             loop_len: 0.0,
         }
     }
@@ -178,10 +195,11 @@ impl Voice {
     fn ensure_frames(&mut self, f: usize) {
         // Drop a long-consumed prefix to bound memory.
         if f > self.base + CACHE_CAP_FRAMES {
-            let drop_frames = f - CACHE_CAP_FRAMES;
-            let drop = drop_frames * 2;
-            self.cache.drain(..drop.min(self.cache.len()));
-            self.base = drop_frames;
+            let drop_delta = f - (self.base + CACHE_CAP_FRAMES / 2);
+            let drop_samples = (drop_delta * 2).min(self.cache.len());
+            let dropped_frames = drop_samples / 2;
+            self.cache.drain(..dropped_frames * 2);
+            self.base += dropped_frames;
         }
         let mut buf = vec![0.0f32; DECODE_CHUNK_FRAMES * 2];
         while self.base + self.cache.len() / 2 < f + 2 {
@@ -195,7 +213,7 @@ impl Voice {
                     // exact source-frame position, independent of cache
                     // eviction). The rewind itself happens in
                     // `render_frame`, which folds `frac` back by this.
-                    self.loop_len = self.frac;
+                    self.loop_len = (self.base + self.cache.len() / 2) as f64;
                 }
                 self.eof = true;
                 break;
@@ -210,8 +228,9 @@ impl Voice {
         if have == 0 {
             return (0.0, 0.0);
         }
-        let i0 = f.min(have - 1);
-        let i1 = (f + 1).min(have - 1);
+        let rel = f.saturating_sub(self.base);
+        let i0 = rel.min(have - 1);
+        let i1 = (rel + 1).min(have - 1);
         let l = self.cache[i0 * 2] * (1.0 - t) + self.cache[i1 * 2] * t;
         let r = self.cache[i0 * 2 + 1] * (1.0 - t) + self.cache[i1 * 2 + 1] * t;
         (l, r)
@@ -219,16 +238,19 @@ impl Voice {
 
     /// Render one output frame; sets `finished` at end of stream.
     fn render_frame(&mut self) -> (f32, f32) {
-        if self.finished {
+        if self.finished || self.paused {
             return (0.0, 0.0);
         }
-        // Looping: fold the source position back into the current pass.
+        // Looping: fold the source position back to `loop_start_frame`.
         if self.eof && self.loop_audio && self.loop_len > 0.0 && self.frac >= self.loop_len {
-            self.frac -= self.loop_len;
-            if self.source.seek_to_start().is_ok() {
+            let ls = (self.loop_start_frame as f64).min((self.loop_len - 1.0).max(0.0));
+            let span = (self.loop_len - ls).max(1.0);
+            self.frac = ls + (self.frac - self.loop_len) % span;
+            let ls_u64 = ls as u64;
+            if self.source.seek_to_frame(ls_u64).is_ok() {
                 self.eof = false;
                 self.cache.clear();
-                self.base = 0;
+                self.base = ls_u64 as usize;
             } else {
                 self.finished = true;
             }
@@ -377,10 +399,19 @@ impl Mixer {
     pub fn stop_voice(&mut self, id: u64, fade_seconds: Option<f32>) {
         if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
             match fade_seconds {
-                Some(s) if s > 0.0 => v.start_fade_out(s, self.sample_rate),
+                Some(s) if s > 0.0 && !v.paused => v.start_fade_out(s, self.sample_rate),
                 _ => v.finished = true,
             }
         }
+    }
+
+    /// Pause or resume a voice in place (retaining its exact playback offset).
+    pub fn set_voice_paused(&mut self, id: u64, paused: bool) -> bool {
+        if let Some(v) = self.voices.iter_mut().find(|v| v.id == id && !v.finished) {
+            v.paused = paused;
+            return true;
+        }
+        false
     }
 
     /// Whether a voice with this id is still playing.
@@ -509,6 +540,7 @@ mod tests {
                 sample_rate: 44_100,
                 source_channels: 2,
                 total_frames: Some(0),
+                loop_start_frame: None,
             }
         }
         fn seek_to_start(&mut self) -> Result<(), crate::modern::decode::DecodeError> {
@@ -756,5 +788,73 @@ mod tests {
         let mut out = vec![0.0f32; 100 * 2];
         mx.render_into(&mut out);
         assert!(out.iter().all(|&s| (s - 0.5).abs() < 1e-4));
+    }
+
+    /// A 2-section source: frames `0..intro` emit `0.2`, frames `intro..total`
+    /// emit `0.8`. Verifies `loop_start` skips the `0.2` intro on every loop!
+    struct IntroLoopSource {
+        pos: usize,
+        intro: usize,
+        total: usize,
+    }
+
+    impl SourceDecoder for IntroLoopSource {
+        fn next_frames(&mut self, out: &mut [f32]) -> usize {
+            let avail = self.total.saturating_sub(self.pos);
+            let n = (out.len() / 2).min(avail);
+            for i in 0..n {
+                let val = if self.pos + i < self.intro { 0.2 } else { 0.8 };
+                out[i * 2] = val;
+                out[i * 2 + 1] = val;
+            }
+            self.pos += n;
+            n
+        }
+        fn info(&self) -> crate::modern::decode::StreamInfo {
+            crate::modern::decode::StreamInfo {
+                sample_rate: 1000,
+                source_channels: 2,
+                total_frames: Some(self.total as u64),
+                loop_start_frame: Some(self.intro as u64),
+            }
+        }
+        fn seek_to_start(&mut self) -> Result<(), crate::modern::decode::DecodeError> {
+            self.pos = 0;
+            Ok(())
+        }
+        fn seek_to_frame(&mut self, frame: u64) -> Result<(), crate::modern::decode::DecodeError> {
+            self.pos = (frame as usize).min(self.total);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn loop_start_skips_intro_section_on_rewind() {
+        let mut mx = Mixer::new(1000);
+        mx.play(
+            Box::new(IntroLoopSource {
+                pos: 0,
+                intro: 300,
+                total: 1000,
+            }),
+            Bus::Bgm,
+            &PlayOptions {
+                loop_audio: true,
+                ..PlayOptions::default()
+            },
+        );
+        // Render 1700 frames: 0..300 is intro (0.2), 300..1000 is body (0.8),
+        // 1000..1700 is loop #2 (must stay 0.8, NEVER returning to 0.2!).
+        let mut out = vec![0.0f32; 1700 * 2];
+        mx.render_into(&mut out);
+        assert!((out[100 * 2] - 0.2).abs() < 1e-4, "intro played once");
+        assert!((out[500 * 2] - 0.8).abs() < 1e-4, "body played");
+        for f in 1005..1695 {
+            assert!(
+                (out[f * 2] - 0.8).abs() < 1e-3,
+                "frame {f} after loop rewind must stay in loop body (0.8), got {}",
+                out[f * 2]
+            );
+        }
     }
 }

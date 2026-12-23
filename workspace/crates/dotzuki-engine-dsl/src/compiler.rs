@@ -28,6 +28,8 @@ pub struct RouteEntry {
     pub npc: Option<String>,
     #[serde(rename = "onEnter", skip_serializing_if = "is_false", default)]
     pub on_enter: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coords: Vec<(u16, u16)>,
     pub storyline: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
@@ -254,16 +256,19 @@ fn compile_dsl_file_opt_with_components(
                 .as_ref()
                 .map(|v| v.decls.iter().map(|d| d.name.clone()).collect())
                 .unwrap_or_default();
+            let storyline_names: crate::hash::HashSet<String> =
+                scene.storylines.iter().map(|s| s.name.clone()).collect();
             for storyline in &scene.storylines {
                 let sb = ast::StorylineBlock {
                     statements: storyline.statements.clone(),
                     span: storyline.span.clone(),
                 };
-                let story_js = js_storyline::compile_storyline_with_vars(
+                let story_js = js_storyline::compile_storyline_with_context(
                     &storyline.name,
                     &sb,
                     &mut sm,
                     &module_vars,
+                    &storyline_names,
                 );
                 js.push_str(&story_js);
                 js.push('\n');
@@ -273,6 +278,7 @@ fn compile_dsl_file_opt_with_components(
                         map: trigger.map.clone(),
                         npc: trigger.npc.clone(),
                         on_enter: trigger.on_enter,
+                        coords: trigger.coords.clone(),
                         storyline: storyline.name.clone(),
                         after: trigger.after.clone(),
                     });
@@ -280,7 +286,13 @@ fn compile_dsl_file_opt_with_components(
             }
 
             if let Some(ref onload) = scene.on_load {
-                let onload_js = js_storyline::compile_onload(&name, onload, &mut sm);
+                let onload_js = js_storyline::compile_onload_with_context(
+                    &name,
+                    onload,
+                    &mut sm,
+                    &module_vars,
+                    &storyline_names,
+                );
                 js.push_str(&onload_js);
                 js.push('\n');
             }
@@ -701,13 +713,20 @@ fn compile_scene_with_imports(
         .as_ref()
         .map(|v| v.decls.iter().map(|d| d.name.clone()).collect())
         .unwrap_or_default();
+    let storyline_names: crate::hash::HashSet<String> =
+        scene.storylines.iter().map(|s| s.name.clone()).collect();
     for storyline in &scene.storylines {
         let sb = ast::StorylineBlock {
             statements: storyline.statements.clone(),
             span: storyline.span.clone(),
         };
-        let story_js =
-            js_storyline::compile_storyline_with_vars(&storyline.name, &sb, &mut sm, &module_vars);
+        let story_js = js_storyline::compile_storyline_with_context(
+            &storyline.name,
+            &sb,
+            &mut sm,
+            &module_vars,
+            &storyline_names,
+        );
         js.push_str(&story_js);
         js.push('\n');
         for trigger in &storyline.triggers {
@@ -715,13 +734,20 @@ fn compile_scene_with_imports(
                 map: trigger.map.clone(),
                 npc: trigger.npc.clone(),
                 on_enter: trigger.on_enter,
+                coords: trigger.coords.clone(),
                 storyline: storyline.name.clone(),
                 after: trigger.after.clone(),
             });
         }
     }
     if let Some(ref onload) = scene.on_load {
-        let onload_js = js_storyline::compile_onload(&name, onload, &mut sm);
+        let onload_js = js_storyline::compile_onload_with_context(
+            &name,
+            onload,
+            &mut sm,
+            &module_vars,
+            &storyline_names,
+        );
         js.push_str(&onload_js);
         js.push('\n');
     }
@@ -1606,6 +1632,7 @@ game_scene MultiScene {
                 map: "ProfLab".into(),
                 npc: Some("Prof".into()),
                 on_enter: false,
+                coords: vec![],
                 storyline: "prof_ask".into(),
                 after: None,
             },
@@ -1613,6 +1640,7 @@ game_scene MultiScene {
                 map: "CityMart".into(),
                 npc: None,
                 on_enter: true,
+                coords: vec![],
                 storyline: "mart_pickup".into(),
                 after: Some("prof_ask".into()),
             },

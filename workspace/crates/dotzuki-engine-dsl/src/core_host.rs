@@ -50,12 +50,15 @@ pub fn unknown_host_functions(
     scene: &GameScene,
     is_extension: impl Fn(&str) -> bool,
 ) -> Vec<UnknownHostFunction> {
+    let storyline_names: crate::hash::HashSet<&str> =
+        scene.storylines.iter().map(|s| s.name.as_str()).collect();
+    let is_known = |name: &str| storyline_names.contains(name) || is_extension(name);
     let mut unknown = Vec::new();
     for storyline in &scene.storylines {
-        collect_unknown(&storyline.statements, &is_extension, &mut unknown);
+        collect_unknown(&storyline.statements, &is_known, &mut unknown);
     }
     if let Some(on_load) = &scene.on_load {
-        collect_unknown(&on_load.statements, &is_extension, &mut unknown);
+        collect_unknown(&on_load.statements, &is_known, &mut unknown);
     }
     unknown
 }
@@ -67,8 +70,22 @@ fn collect_unknown(
 ) {
     for statement in statements {
         match statement {
-            StoryStmt::Speaker { name, span, .. } | StoryStmt::Say { name, span, .. } => {
+            StoryStmt::Speaker {
+                name,
+                portrait,
+                span,
+                ..
+            }
+            | StoryStmt::Say {
+                name,
+                portrait,
+                span,
+                ..
+            } => {
                 collect_expression(name, span, is_extension, unknown);
+                if let Some(p) = portrait {
+                    collect_expression(p, span, is_extension, unknown);
+                }
                 continue;
             }
             StoryStmt::Choice { options, .. } => {

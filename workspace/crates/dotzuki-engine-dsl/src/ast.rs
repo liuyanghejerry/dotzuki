@@ -224,6 +224,8 @@ pub enum StoryStmt {
     /// interactive talk; it does NOT express cutscene speech.
     Speaker {
         name: Expression,
+        #[serde(default)]
+        portrait: Option<Expression>,
         texts: Vec<LocalizedText>,
         span: SourceSpan,
     },
@@ -233,6 +235,8 @@ pub enum StoryStmt {
     /// the author marks it explicitly so `@speaker` stays unambiguous.
     Say {
         name: Expression,
+        #[serde(default)]
+        portrait: Option<Expression>,
         texts: Vec<LocalizedText>,
         span: SourceSpan,
     },
