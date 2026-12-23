@@ -7,11 +7,13 @@ mod export_ios;
 mod export_native;
 mod export_wechat;
 mod export_xiaohongshu;
+mod mcp;
 mod midi;
 mod player;
 mod run;
 mod runner_pkg;
 mod scaffold;
+mod sim_cmd;
 mod templates;
 mod wasi_runtime;
 
@@ -51,10 +53,27 @@ enum Commands {
         #[arg(long)]
         template: Option<String>,
     },
-    /// Compile-check a project's DSL files and report diagnostics
+    /// Compile-check a project's DSL files, data records, maps and cross-references
     Check {
         /// Project root containing .dotzuki-editor.json
         dir: PathBuf,
+        /// Promote advisory cross-reference warnings to blocking errors
+        #[arg(long)]
+        strict: bool,
+        /// Emit structured JSON diagnostics on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// Headless Monte Carlo battle simulator and scripted playtest state oracle
+    Simulate {
+        #[command(subcommand)]
+        command: sim_cmd::SimulateCommand,
+    },
+    /// Start the Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio
+    Mcp {
+        /// Default project root containing .dotzuki-editor.json (defaults to current dir)
+        #[arg(long)]
+        project: Option<PathBuf>,
     },
     /// Export a project to a distributable form
     #[command(group = ArgGroup::new("target").required(true).multiple(false))]
@@ -175,12 +194,16 @@ enum Commands {
 }
 
 fn main() -> anyhow::Result<()> {
-    // A plain stderr logger: hot-reload events, save warnings and battle
-    // diagnostics are otherwise silent (the log crate has no backend here).
-    // `RUST_LOG` overrides the default "info" filter.
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-
     let cli = Cli::parse();
+    // Keep stdout 100% pure JSON-RPC in `dotzuki mcp` mode (env_logger writes to
+    // stderr, and we quiet default info noise during MCP stdio sessions).
+    let default_log = if matches!(cli.command, Commands::Mcp { .. }) {
+        "warn"
+    } else {
+        "info"
+    };
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_log)).init();
+
     match cli.command {
         Commands::New {
             name,
@@ -190,7 +213,11 @@ fn main() -> anyhow::Result<()> {
         } => {
             scaffold::run(&name, dir.as_deref(), title.as_deref(), template.as_deref())?;
         }
-        Commands::Check { dir } => check::run(&dir)?,
+        Commands::Check { dir, strict, json } => {
+            check::run_with_options(&dir, &check::CheckOptions { strict, json })?
+        }
+        Commands::Simulate { command } => sim_cmd::run(command)?,
+        Commands::Mcp { project } => mcp::run(project)?,
         Commands::Export {
             dir,
             web: _,

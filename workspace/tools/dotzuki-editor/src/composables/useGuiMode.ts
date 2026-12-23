@@ -1,22 +1,25 @@
 import { StreamLanguage, foldService, type StringStream } from '@codemirror/language'
 import type { Text, EditorState } from '@codemirror/state'
 
-// Keywords for .gui DSL
+// Keywords for .gui / .theme / .style DSL
 const GUI_COMPONENTS = new Set([
-  'screen', 'panel', 'container', 'text', 'button', 'tile', 'divider',
+  'screen', 'component', 'theme', 'style', 'extends', 'required',
+  'panel', 'container', 'text', 'button', 'tile', 'divider',
   'flex_list', 'list', 'image', 'input', 'dropdown',
   'cursor', 'bracket', 'pixel_rect', 'group',
 ])
 
 const GUI_PROPERTIES = new Set([
-  'rect', 'style', 'value', 'color', 'font', 'wrap', 'line_spacing',
+  'rect', 'style', 'value', 'color', 'font', 'wrap', 'line_spacing', 'scale',
   'tile_id', 'tiles', 'repeat', 'orientation', 'cursor', 'selected',
   'max_visible', 'footer', 'item_template', 'item_layout', 'gap',
-  'padding', 'clip', 'flip_x', 'flip_y', 'palette', 'visible', 'align',
+  'padding', 'margin', 'clip', 'flip_x', 'flip_y', 'palette', 'visible', 'align',
   'on_click', 'source', 'layout',
-  // primitives / cursor / theme
+  // primitives / cursor / theme / style tokens
   'position', 'col', 'row', 'col_step', 'row_step', 'glyph', 'with_arrow',
   'left', 'right', 'top', 'bottom', 'width', 'height', 'field', 'prefix',
+  'bg_color', 'ink', 'border_color', 'cursor_color', 'text_mode',
+  'int', 'string', 'bool', 'expr',
 ])
 
 export function guiLanguage() {
@@ -47,6 +50,11 @@ export function guiLanguage() {
       // Operators
       if (stream.match(/[|&!=<>+\-*/%?:,;]+/)) {
         return 'operator'
+      }
+
+      // Directives (@theme, @style, @t)
+      if (stream.match(/@(theme|style|t)\b/)) {
+        return 'keyword'
       }
 
       // Identifiers and keywords

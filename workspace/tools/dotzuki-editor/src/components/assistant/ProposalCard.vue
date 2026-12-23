@@ -70,14 +70,17 @@ function onApply() {
     <div class="flex items-start gap-2 px-2.5 py-2">
       <span
         class="mt-0.5 text-[9px] uppercase tracking-wide px-1 rounded-control shrink-0"
-        :class="proposal.target.kind === 'story' ? 'bg-indigo-100 text-indigo-700'
+        :class="proposal.target.kind === 'story' ? 'bg-ai-surface text-ai-ink-strong'
           : proposal.target.kind === 'data' ? 'bg-success-surface text-success-ink-strong'
           : proposal.target.kind === 'scene' ? 'bg-warning-surface text-warning-ink-strong'
+          : proposal.target.kind === 'rules' ? 'bg-danger-surface text-danger-ink-strong'
+          : proposal.target.kind === 'audio' ? 'bg-ai-surface text-ai-ink'
+          : proposal.target.kind === 'map-tiles' ? 'bg-accent-surface text-accent-ink-strong'
           : proposal.target.kind === 'project-config' ? 'bg-ai-surface text-ai-ink-strong'
           : proposal.target.kind === 'project-scaffold' ? 'bg-accent-surface text-accent-ink-strong'
-          : proposal.target.kind === 'map-create' ? 'bg-teal-100 text-teal-700'
-          : proposal.target.kind === 'map-tilemap' ? 'bg-rose-100 text-rose-700'
-          : 'bg-sky-100 text-sky-700'"
+          : proposal.target.kind === 'map-create' ? 'bg-success-surface text-success-ink'
+          : proposal.target.kind === 'map-tilemap' ? 'bg-danger-surface text-danger-ink-strong'
+          : 'bg-accent-surface text-accent-ink'"
       >{{ proposal.target.kind }}</span>
       <div class="min-w-0 flex-1">
         <div class="text-xs text-ink font-medium truncate">{{ proposal.title }}</div>

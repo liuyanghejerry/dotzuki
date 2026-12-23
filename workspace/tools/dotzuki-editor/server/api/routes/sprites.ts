@@ -11,6 +11,7 @@ import { resolveApiKey } from '../../ai'
 import { generateAnimatedSprite, testImageProvider, makeGenImage } from '../../spriteSheet/generate'
 import { buildAsepriteJSON } from '../../spriteSheet/aseprite'
 import { encodePNG, decodePNG } from '../../spriteSheet/image'
+import { convertToRunnerWalkSheet } from '../../walkSheet'
 import { listPresets, presetByNameLookup } from '../../spriteSheet/presets'
 import { listDirections, directionByKey } from '../../spriteSheet/direction'
 
@@ -336,6 +337,50 @@ export function registerSprites(server: any) {
         if (fs.existsSync(absDir)) frames = fs.readdirSync(absDir).filter(f => /\.png$/i.test(f)).sort()
         sendJson(res, { ...result, dir: dirRel, frames })
       } catch (e) { sendError(res, (e as Error).message, 500) }
+    })
+
+    // ── POST /api/sprites/apply-walk-sheet — export/resize any sheet to gfx/overworld/<targetId>/sheet.png ──
+    server.middlewares.use('/api/sprites/apply-walk-sheet', async (req, res) => {
+      if (req.method !== 'POST') return nextMiddleware(req, res)
+      try {
+        const body = JSON.parse(await readBody(req))
+        const targetId = String(body.targetId || 'player').trim()
+        if (!/^[A-Za-z0-9_-]+$/.test(targetId)) {
+          return sendError(res, 'targetId must contain only letters, digits, _ or - (e.g. "player" or an NPC id)', 400)
+        }
+        let srcImg = null
+        let manifest = null
+        if (body.sheetBase64) {
+          const clean = String(body.sheetBase64).replace(/^data:image\/\w+;base64,/, '')
+          srcImg = decodePNG(Buffer.from(clean, 'base64'))
+        } else if (body.sourceDir) {
+          const srcDir = resolveGfxSafe(String(body.sourceDir))
+          const sheetAbs = path.join(srcDir, 'sheet.png')
+          if (!fs.existsSync(sheetAbs)) return sendError(res, `Source sheet not found in ${body.sourceDir}`, 404)
+          srcImg = decodePNG(fs.readFileSync(sheetAbs))
+          const manPath = path.join(srcDir, 'manifest.json')
+          if (fs.existsSync(manPath)) {
+            try { manifest = JSON.parse(fs.readFileSync(manPath, 'utf-8')) } catch { /* optional */ }
+          }
+        } else {
+          return sendError(res, 'Provide sourceDir or sheetBase64', 400)
+        }
+
+        const walkSheet = convertToRunnerWalkSheet(srcImg, manifest)
+        const spriteRel = path.posix.join('overworld', targetId, 'sheet.png')
+        const absOut = resolveGfxSafe(spriteRel)
+        fs.mkdirSync(path.dirname(absOut), { recursive: true })
+        fs.writeFileSync(absOut, encodePNG(walkSheet))
+        sendJson(res, {
+          ok: true,
+          targetId,
+          spritePath: spriteRel,
+          width: walkSheet.width,
+          height: walkSheet.height,
+        })
+      } catch (e) {
+        sendError(res, (e as Error).message, 500)
+      }
     })
 
     // ── Fallthrough ──

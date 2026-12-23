@@ -1,0 +1,1667 @@
+//! Headless Monte Carlo battle simulator and scripted playtest state oracle.
+//!
+//! Powers `dotzuki simulate battle`, `dotzuki simulate playtest`, `dotzuki mcp`,
+//! and the in-editor AI Co-Pilot verification loop without modifying the live
+//! game/battle state machines.
+
+use std::collections::{BTreeMap, HashMap};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+
+use anyhow::{bail, Context, Result};
+use dotzuki_engine::render::FrameBuffer;
+#[cfg(not(target_arch = "wasm32"))]
+use dotzuki_engine::render::Rgba;
+#[cfg(not(target_arch = "wasm32"))]
+use dotzuki_engine::render_config::RenderConfig;
+use dotzuki_renderer::input::{GbButton, InputState};
+use serde::{Deserialize, Serialize};
+
+use crate::battle::{
+    Battle, BattleOutcome, BattleSetup, PartyMemberState, SkillCategory, TypeChart, XorshiftRng,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::game::{RunnerGame, RunnerOptions, SCREEN_H, SCREEN_W};
+use crate::manifest::DEFAULT_RULES_FILE;
+use crate::project::LoadedProject;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::save::{GameSave, PartyMemberSave, PlayerSave, SaveVar, SAVE_VERSION};
+use crate::vfs::join_path;
+
+/// Default seed for reproducible Monte Carlo battle simulations.
+pub const DEFAULT_SIM_SEED: u64 = 0xD072_5140_0000_0001;
+
+/// Configuration for [`simulate_battle`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BattleSimOptions {
+    /// Encounter record id (from `battle.encounters`) or enemy record id
+    /// (from `battle.enemies`).
+    pub encounter_id: String,
+    /// Number of Monte Carlo battles to run (default 200).
+    #[serde(default = "default_runs")]
+    pub runs: u32,
+    /// Maximum player turns per battle before declaring a timeout/stall (default 100).
+    #[serde(default = "default_max_turns")]
+    pub max_turns: u32,
+    /// Base deterministic PRNG seed (run `i` mixes `seed` with `i`).
+    #[serde(default = "default_seed")]
+    pub seed: u64,
+    /// Optional explicit active party roster ids (overrides `battle.party`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub party_override: Option<Vec<String>>,
+    /// Optional uniform level override applied to all participating party members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub party_level: Option<u8>,
+    /// Optional per-member level overrides (`member_id` → `level`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub member_levels: HashMap<String, u8>,
+    /// Optional deterministic skill id rotation; empty uses the smart heuristic AI.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_rotation: Vec<String>,
+}
+
+fn default_runs() -> u32 {
+    200
+}
+fn default_max_turns() -> u32 {
+    100
+}
+fn default_seed() -> u64 {
+    DEFAULT_SIM_SEED
+}
+
+impl Default for BattleSimOptions {
+    fn default() -> Self {
+        Self {
+            encounter_id: String::new(),
+            runs: default_runs(),
+            max_turns: default_max_turns(),
+            seed: default_seed(),
+            party_override: None,
+            party_level: None,
+            member_levels: HashMap::new(),
+            skill_rotation: Vec::new(),
+        }
+    }
+}
+
+/// One serialized step from [`dotzuki_rules::TraceSink`] captured on the sample run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraceStepReport {
+    /// Synthesized runtime `EffectId`.
+    pub effect_id: u32,
+    /// Engine battle stack event (`DamagingHit`, `Residual`, `SwitchIn`, …).
+    pub event: String,
+    /// Primitive RON op executed.
+    pub op: String,
+    /// Relay value before the op ran.
+    pub before: String,
+    /// Relay value after the op ran.
+    pub after: String,
+}
+
+/// Aggregated Monte Carlo battle balance report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BattleSimReport {
+    /// Target encounter or enemy id simulated.
+    pub encounter_id: String,
+    /// Total battles simulated.
+    pub runs: u32,
+    /// Max turns cap per battle.
+    pub max_turns: u32,
+    /// Deterministic base seed used.
+    pub seed: u64,
+    /// Raw win count.
+    pub wins: u32,
+    /// Raw party-wipe loss count.
+    pub wipes: u32,
+    /// Raw timeout / stall count.
+    pub timeouts: u32,
+    /// Fraction of runs won (`0.0..=1.0`).
+    pub win_rate: f64,
+    /// Fraction of runs lost by party wipe (`0.0..=1.0`).
+    pub wipe_rate: f64,
+    /// Fraction of runs exceeding `max_turns` or stalling (`0.0..=1.0`).
+    pub timeout_rate: f64,
+    /// Minimum turns taken across all runs.
+    pub turns_min: u32,
+    /// Mean turns taken across all runs.
+    pub turns_avg: f64,
+    /// Median (P50) turns taken.
+    pub turns_p50: u32,
+    /// 95th-percentile turns taken.
+    pub turns_p95: u32,
+    /// Maximum turns taken across all runs.
+    pub turns_max: u32,
+    /// Mean remaining total party HP percentage (`0.0..=100.0`) across runs.
+    pub avg_remaining_hp_pct: f64,
+    /// Total times each skill id (or `"item:<label>"` / `"switch:<name>"`) was used.
+    pub skill_usage_counts: BTreeMap<String, u32>,
+    /// Automated balance heuristic warnings.
+    pub balance_warnings: Vec<String>,
+    /// Narration lines from the sample run (run 0).
+    pub sample_log: Vec<String>,
+    /// `dotzuki_rules` effect-stack interpreter trace from the sample run (run 0).
+    pub sample_trace: Vec<TraceStepReport>,
+}
+
+/// Mix a base seed and run index via SplitMix64 so adjacent runs get
+/// uncorrelated `XorshiftRng` streams.
+fn run_seed(base: u64, run_idx: u32) -> u64 {
+    let mut z = base.wrapping_add((run_idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    let out = z ^ (z >> 31);
+    if out == 0 {
+        0x9E37_79B9_7F4A_7C15
+    } else {
+        out
+    }
+}
+
+/// Load the project's type chart for player-side heuristic skill scoring.
+fn load_project_chart(project: &LoadedProject) -> TypeChart {
+    let Some(section) = &project.manifest().battle else {
+        return TypeChart::default();
+    };
+    let rules_rel = section.rules.as_deref().unwrap_or(DEFAULT_RULES_FILE);
+    let rules_rel = join_path("", rules_rel);
+    let Ok(bytes) = project.files().read_bytes(&rules_rel) else {
+        return TypeChart::default();
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return TypeChart::default();
+    };
+    dotzuki_rules::Ruleset::from_ron(text)
+        .map(|r| TypeChart::from_ruleset(&r))
+        .unwrap_or_default()
+}
+
+/// Verify `target_id` actually names an encounter or enemy record (preventing
+/// silent fallback to the first enemy record when an agent typos an ID).
+fn verify_battle_target_exists(project: &LoadedProject, target_id: &str) -> Result<()> {
+    if target_id.trim().is_empty() {
+        bail!("encounter_id must not be empty");
+    }
+    let section = project
+        .manifest()
+        .battle
+        .as_ref()
+        .context("manifest has no battle section")?;
+    if let Some(enc) = &section.encounters {
+        if let Some(dir) = project.table_dir_rel(&enc.table) {
+            if project.records.contains(&dir, target_id) {
+                return Ok(());
+            }
+        }
+    }
+    if let Some(enemies) = &section.enemies {
+        if let Some(dir) = project.table_dir_rel(&enemies.table) {
+            if project.records.contains(&dir, target_id) {
+                return Ok(());
+            }
+        }
+    }
+    bail!(
+        "unknown encounter or enemy id '{}' — not found in battle.encounters or battle.enemies",
+        target_id
+    )
+}
+
+fn send_button(battle: &mut Battle, btn: GbButton) {
+    let mut input = InputState::new();
+    input.set_from_bitmask(btn.bit_mask());
+    battle.update(&input);
+}
+
+fn drain_narration(battle: &mut Battle) {
+    let mut safety = 0u32;
+    while !battle.in_menu() && battle.outcome().is_none() && safety < 512 {
+        send_button(battle, GbButton::A);
+        safety += 1;
+    }
+}
+
+/// Build an optional initial `PartyMemberState` vector when level overrides
+/// are supplied. Passing `hp: u32::MAX, mp: u32::MAX` lets `start_with_roster`
+/// recompute grown stats and clamp HP/MP to full max pools.
+fn build_level_overrides(
+    setup: &BattleSetup,
+    opts: &BattleSimOptions,
+) -> Result<Option<Vec<PartyMemberState>>> {
+    if opts.party_level.is_none() && opts.member_levels.is_empty() {
+        return Ok(None);
+    }
+    let probe = setup.start_with_roster(
+        &opts.encounter_id,
+        Box::new(XorshiftRng::seed(1)),
+        None,
+        None,
+        opts.party_override.as_deref(),
+    )?;
+    let states = probe
+        .party()
+        .iter()
+        .map(|c| {
+            let level = opts
+                .member_levels
+                .get(&c.id)
+                .copied()
+                .or(opts.party_level)
+                .unwrap_or(c.level)
+                .max(1);
+            PartyMemberState {
+                id: c.id.clone(),
+                hp: u32::MAX,
+                mp: u32::MAX,
+                status: None,
+                level,
+                exp: 0,
+                equipment: c.equipment.clone(),
+            }
+        })
+        .collect();
+    Ok(Some(states))
+}
+
+/// Choose the best skill index (`0..player.skills.len()`) for the active
+/// combatant, returning `None` if no skill is currently affordable.
+fn choose_skill_index(
+    battle: &Battle,
+    chart: &TypeChart,
+    rotation: &[String],
+    turn: u32,
+) -> Option<usize> {
+    let player = battle.player();
+    let enemy = battle.enemy();
+
+    // Low HP (< 35%): prioritize an affordable healing skill.
+    let low_hp = player.max_hp > 0 && player.hp * 100 < player.max_hp * 35;
+    if low_hp {
+        if let Some((idx, _)) = player
+            .skills
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.cost <= player.mp && s.category == SkillCategory::Heal)
+            .max_by_key(|(_, s)| s.power)
+        {
+            return Some(idx);
+        }
+    }
+
+    // Explicit skill rotation override when provided and affordable.
+    if !rotation.is_empty() {
+        let wanted = &rotation[(turn as usize) % rotation.len()];
+        if let Some(idx) = player
+            .skills
+            .iter()
+            .position(|s| (s.id == *wanted || s.name.eq_ignore_ascii_case(wanted)) && s.cost <= player.mp)
+        {
+            return Some(idx);
+        }
+    }
+
+    // Smart tactical scoring across all affordable skills.
+    player
+        .skills
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.cost <= player.mp)
+        .max_by(|(ia, a), (ib, b)| {
+            let score = |s: &crate::battle::Skill| -> f64 {
+                let acc = (s.accuracy.min(100) as f64) / 100.0;
+                match s.category {
+                    SkillCategory::Heal => {
+                        if player.hp * 100 < player.max_hp * 50 {
+                            (s.power.max(1) as f64) * 1.1
+                        } else {
+                            0.1
+                        }
+                    }
+                    SkillCategory::Buff | SkillCategory::Debuff => {
+                        if turn == 0 && player.hp * 100 >= player.max_hp * 70 {
+                            22.0 * acc
+                        } else {
+                            2.0 * acc
+                        }
+                    }
+                    SkillCategory::Damage => {
+                        if s.power == 0 && s.ron {
+                            if enemy.status.is_none() && turn == 0 {
+                                28.0 * acc
+                            } else {
+                                1.5 * acc
+                            }
+                        } else {
+                            let (num, den) =
+                                chart.mult(s.element.as_deref(), enemy.element.as_deref());
+                            let mult = (num as f64) / (den.max(1) as f64);
+                            (s.power.max(1) as f64) * mult * acc
+                        }
+                    }
+                }
+            };
+            score(a)
+                .partial_cmp(&score(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| ib.cmp(ia)) // ties prefer earlier skill
+        })
+        .map(|(idx, _)| idx)
+}
+
+fn move_cursor_to(battle: &mut Battle, target_idx: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let cur = battle.cursor() % len;
+    let steps = (target_idx + len - cur) % len;
+    for _ in 0..steps {
+        send_button(battle, GbButton::Down);
+    }
+}
+
+/// Run `opts.runs` automated Monte Carlo battles against `opts.encounter_id`
+/// and return structured balance metrics, warnings, and a sample trace.
+pub fn simulate_battle(project: &LoadedProject, opts: &BattleSimOptions) -> Result<BattleSimReport> {
+    verify_battle_target_exists(project, &opts.encounter_id)?;
+    let setup = BattleSetup::from_project(project)?;
+    let chart = load_project_chart(project);
+    let runs = opts.runs.max(1);
+    let max_turns = opts.max_turns.max(1);
+    let party_template = build_level_overrides(&setup, opts)?;
+
+    let mut wins = 0u32;
+    let mut wipes = 0u32;
+    let mut timeouts = 0u32;
+    let mut turn_counts = Vec::with_capacity(runs as usize);
+    let mut total_hp_pct_sum = 0.0f64;
+    let mut skill_usage_counts: BTreeMap<String, u32> = BTreeMap::new();
+    let mut mp_exhaustion_combatant: Option<String> = None;
+    let mut sample_log = Vec::new();
+    let mut sample_trace = Vec::new();
+
+    for run_idx in 0..runs {
+        if run_idx == 0 {
+            let _ = dotzuki_rules::take_trace();
+            dotzuki_rules::enable_trace();
+        }
+
+        let rng = Box::new(XorshiftRng::seed(run_seed(opts.seed, run_idx)));
+        let mut battle = setup.start_with_roster(
+            &opts.encounter_id,
+            rng,
+            party_template.as_deref(),
+            None,
+            opts.party_override.as_deref(),
+        )?;
+        battle.begin();
+        drain_narration(&mut battle);
+
+        let mut turns = 0u32;
+        let mut stalled = false;
+
+        while battle.outcome().is_none() && turns < max_turns {
+            drain_narration(&mut battle);
+            if battle.outcome().is_some() {
+                break;
+            }
+
+            let root_items = battle.menu_items();
+            if root_items.is_empty() {
+                break;
+            }
+
+            // ForcedSwitch menu: first item is not "Fight" (party labels instead).
+            if root_items[0] != "Fight" {
+                let selectable = root_items.iter().position(|s| !s.starts_with("× "));
+                if let Some(idx) = selectable {
+                    move_cursor_to(&mut battle, idx, root_items.len());
+                    send_button(&mut battle, GbButton::A);
+                    drain_narration(&mut battle);
+                    continue;
+                } else {
+                    stalled = true;
+                    break;
+                }
+            }
+
+            let player = battle.player();
+            let low_hp = player.max_hp > 0 && player.hp * 100 < player.max_hp * 35;
+            let has_heal_skill = player
+                .skills
+                .iter()
+                .any(|s| s.cost <= player.mp && s.category == SkillCategory::Heal);
+            let item_menu_pos = root_items.iter().position(|s| s == "Item");
+
+            // Try using a battle healing item when HP < 35% and no heal skill is available.
+            let mut acted = false;
+            if low_hp && !has_heal_skill {
+                if let Some(item_pos) = item_menu_pos {
+                    let has_stock = battle.inventory().values().any(|&c| c > 0);
+                    if has_stock {
+                        move_cursor_to(&mut battle, item_pos, root_items.len());
+                        send_button(&mut battle, GbButton::A);
+                        let item_entries = battle.menu_items();
+                        if !item_entries.is_empty() {
+                            let label = item_entries[0]
+                                .split(" ×")
+                                .next()
+                                .unwrap_or(&item_entries[0])
+                                .to_string();
+                            let log_len_before = battle.log().len();
+                            send_button(&mut battle, GbButton::A);
+                            // If this item opened `ItemTarget` (a revive item while no one is fainted
+                            // or waiting for target), check whether we are still in a menu or narrated
+                            // "It won't have any effect."
+                            if battle.in_menu() {
+                                // In ItemTarget: if a fainted ally exists, pick them, else back out.
+                                let targets = battle.menu_items();
+                                if let Some(t_idx) =
+                                    targets.iter().position(|t| !t.starts_with("× "))
+                                {
+                                    move_cursor_to(&mut battle, t_idx, targets.len());
+                                    send_button(&mut battle, GbButton::A);
+                                    *skill_usage_counts
+                                        .entry(format!("item:{label}"))
+                                        .or_insert(0) += 1;
+                                    turns += 1;
+                                    acted = true;
+                                } else {
+                                    send_button(&mut battle, GbButton::B); // back to Items
+                                    send_button(&mut battle, GbButton::B); // back to Root
+                                }
+                            } else {
+                                let ineffective = battle.log()[log_len_before..]
+                                    .iter()
+                                    .any(|l| l.contains("won't have any effect"));
+                                drain_narration(&mut battle);
+                                if !ineffective {
+                                    *skill_usage_counts
+                                        .entry(format!("item:{label}"))
+                                        .or_insert(0) += 1;
+                                    turns += 1;
+                                    acted = true;
+                                }
+                            }
+                        } else {
+                            send_button(&mut battle, GbButton::B);
+                        }
+                    }
+                }
+            }
+
+            if acted {
+                drain_narration(&mut battle);
+                continue;
+            }
+
+            // Pick a skill via heuristic / rotation.
+            if let Some(skill_idx) =
+                choose_skill_index(&battle, &chart, &opts.skill_rotation, turns)
+            {
+                let skill_id = battle.player().skills[skill_idx].id.clone();
+                let skill_count = battle.player().skills.len();
+                // Root -> Fight (index 0)
+                move_cursor_to(&mut battle, 0, root_items.len());
+                send_button(&mut battle, GbButton::A);
+                move_cursor_to(&mut battle, skill_idx, skill_count);
+                send_button(&mut battle, GbButton::A);
+                *skill_usage_counts.entry(skill_id).or_insert(0) += 1;
+                turns += 1;
+                drain_narration(&mut battle);
+            } else {
+                // Active combatant has no affordable skill! Check if we can switch to a
+                // living teammate who still has affordable skills.
+                let active = battle.active_index();
+                let switch_target = battle.party().iter().enumerate().position(|(i, c)| {
+                    i != active && c.hp > 0 && c.skills.iter().any(|s| s.cost <= c.mp)
+                });
+                if let Some(target_idx) = switch_target {
+                    move_cursor_to(&mut battle, 1, root_items.len()); // Party
+                    send_button(&mut battle, GbButton::A);
+                    let party_len = battle.party().len();
+                    move_cursor_to(&mut battle, target_idx, party_len);
+                    let ally_id = battle.party()[target_idx].id.clone();
+                    send_button(&mut battle, GbButton::A);
+                    *skill_usage_counts
+                        .entry(format!("switch:{ally_id}"))
+                        .or_insert(0) += 1;
+                    turns += 1;
+                    drain_narration(&mut battle);
+                } else {
+                    if mp_exhaustion_combatant.is_none() {
+                        mp_exhaustion_combatant = Some(battle.player().id.clone());
+                    }
+                    stalled = true;
+                    break;
+                }
+            }
+        }
+
+        if run_idx == 0 {
+            sample_log = battle.log().iter().take(80).cloned().collect();
+            if let Some(sink) = dotzuki_rules::take_trace() {
+                sample_trace = sink
+                    .events
+                    .into_iter()
+                    .map(|ev| TraceStepReport {
+                        effect_id: ev.effect.0,
+                        event: format!("{:?}", ev.event),
+                        op: format!("{:?}", ev.op),
+                        before: format!("{:?}", ev.before),
+                        after: format!("{:?}", ev.after),
+                    })
+                    .collect();
+            }
+        }
+
+        match battle.outcome() {
+            Some(BattleOutcome::Win) => wins += 1,
+            Some(BattleOutcome::Lose) => wipes += 1,
+            Some(BattleOutcome::Run) | None => {
+                let _ = stalled;
+                timeouts += 1;
+            }
+        }
+
+        let (rem_hp, max_hp) = battle
+            .party()
+            .iter()
+            .fold((0u64, 0u64), |(h, m), c| (h + c.hp as u64, m + c.max_hp as u64));
+        if max_hp > 0 {
+            total_hp_pct_sum += (rem_hp as f64 / max_hp as f64) * 100.0;
+        }
+        turn_counts.push(turns);
+    }
+
+    turn_counts.sort_unstable();
+    let turns_min = turn_counts.first().copied().unwrap_or(0);
+    let turns_max = turn_counts.last().copied().unwrap_or(0);
+    let turns_sum: u64 = turn_counts.iter().map(|&t| t as u64).sum();
+    let turns_avg = turns_sum as f64 / runs as f64;
+    let p_idx = |pct: f64| -> usize {
+        let idx = ((turn_counts.len() as f64 - 1.0) * pct).round() as usize;
+        idx.min(turn_counts.len().saturating_sub(1))
+    };
+    let turns_p50 = turn_counts.get(p_idx(0.50)).copied().unwrap_or(0);
+    let turns_p95 = turn_counts.get(p_idx(0.95)).copied().unwrap_or(0);
+
+    let win_rate = wins as f64 / runs as f64;
+    let wipe_rate = wipes as f64 / runs as f64;
+    let timeout_rate = timeouts as f64 / runs as f64;
+    let avg_remaining_hp_pct = total_hp_pct_sum / runs as f64;
+
+    let mut balance_warnings = Vec::new();
+    if wins == 0 {
+        balance_warnings.push("Win rate 0% — encounter likely overtuned".to_string());
+    } else if win_rate < 0.30 {
+        balance_warnings.push(format!(
+            "Low win rate ({:.1}%) — encounter may be overly punishing",
+            win_rate * 100.0
+        ));
+    }
+    if win_rate >= 0.98 && turns_avg <= 1.2 {
+        balance_warnings.push(format!(
+            "Avg TTK {:.1} turns — trivial encounter",
+            turns_avg
+        ));
+    }
+    if win_rate >= 0.95 && avg_remaining_hp_pct >= 92.0 && turns_avg <= 2.0 {
+        balance_warnings.push(format!(
+            "Party finishes at {:.1}% HP on average — negligible resource pressure",
+            avg_remaining_hp_pct
+        ));
+    }
+    if turns_avg > 25.0 {
+        balance_warnings.push(format!(
+            "High average duration ({:.1} turns) — encounter may feel spongey",
+            turns_avg
+        ));
+    }
+    if timeout_rate > 0.05 {
+        balance_warnings.push(format!(
+            "Timeout > 5% ({:.1}%) — possible stall loop",
+            timeout_rate * 100.0
+        ));
+    }
+    if let Some(combatant_id) = mp_exhaustion_combatant {
+        balance_warnings.push(format!(
+            "Combatant '{combatant_id}' ran out of MP with no 0-cost fallback skill — add a 0-cost basic attack skill"
+        ));
+    }
+
+    Ok(BattleSimReport {
+        encounter_id: opts.encounter_id.clone(),
+        runs,
+        max_turns,
+        seed: opts.seed,
+        wins,
+        wipes,
+        timeouts,
+        win_rate,
+        wipe_rate,
+        timeout_rate,
+        turns_min,
+        turns_avg,
+        turns_p50,
+        turns_p95,
+        turns_max,
+        avg_remaining_hp_pct,
+        skill_usage_counts,
+        balance_warnings,
+        sample_log,
+        sample_trace,
+    })
+}
+
+// ── Scripted Headless Playtest & State Oracle ───────────────────────────────
+
+/// A single high-level input step for [`run_playtest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PlaytestStep {
+    /// Advance `frames` idle frames with no buttons held.
+    Frames { frames: u32 },
+    /// Tap `mask` for 1 frame followed by `settle_frames` idle frames (default 1)
+    /// so consecutive `press:A` steps register distinct `just_pressed` edges.
+    Press { mask: u16, settle_frames: u32 },
+    /// Hold `mask` continuously for `frames` frames.
+    Hold { mask: u16, frames: u32 },
+    /// Advance `frames` frames, tapping `A` every `cadence` frames (default 15)
+    /// to page through dialogue/choices automatically.
+    AutoAdvance { frames: u32, cadence: u32 },
+}
+
+/// Parse a `+`-joined button chord (`"A"`, `"Right"`, `"Down+B"`, `"Start"`).
+pub fn parse_button_chord(spec: &str) -> Result<u16> {
+    let mut mask = 0u16;
+    for part in spec.split('+') {
+        let btn = match part.trim().to_ascii_lowercase().as_str() {
+            "a" => GbButton::A,
+            "b" => GbButton::B,
+            "start" => GbButton::Start,
+            "select" => GbButton::Select,
+            "up" | "u" => GbButton::Up,
+            "down" | "d" => GbButton::Down,
+            "left" | "l" => GbButton::Left,
+            "right" | "r" => GbButton::Right,
+            other => bail!(
+                "unknown button '{other}' (expected A, B, Start, Select, Up, Down, Left, Right)"
+            ),
+        };
+        mask |= btn.bit_mask();
+    }
+    if mask == 0 {
+        bail!("empty button specification");
+    }
+    Ok(mask)
+}
+
+/// Parse a concise step DSL string into [`PlaytestStep`]s.
+///
+/// Supported step tokens (separated by `,`, `;`, or newlines):
+/// - `frames:60` / `wait:60`
+/// - `press:A` / `tap:A` / `press:A:4`
+/// - `hold:Right:16` / `hold:Down+B:32`
+/// - `move:Right:3` (holds direction for `3 * 16` frames)
+/// - `auto_advance:120` / `auto:120` / `auto_advance:120:20`
+pub fn parse_playtest_steps(spec: &str) -> Result<Vec<PlaytestStep>> {
+    let mut out = Vec::new();
+    for raw in spec.split([',', ';', '\n']) {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = token.split(':').map(str::trim).collect();
+        match parts[0].to_ascii_lowercase().as_str() {
+            "frames" | "wait" => {
+                if parts.len() != 2 {
+                    bail!("expected 'frames:<N>', got '{token}'");
+                }
+                let frames: u32 = parts[1]
+                    .parse()
+                    .with_context(|| format!("invalid frame count in '{token}'"))?;
+                out.push(PlaytestStep::Frames { frames });
+            }
+            "press" | "tap" => {
+                if parts.len() < 2 || parts.len() > 3 {
+                    bail!("expected 'press:<Button>[:<settle_frames>]', got '{token}'");
+                }
+                let mask = parse_button_chord(parts[1])?;
+                let settle_frames = if parts.len() == 3 {
+                    parts[2]
+                        .parse()
+                        .with_context(|| format!("invalid settle frames in '{token}'"))?
+                } else {
+                    1
+                };
+                out.push(PlaytestStep::Press {
+                    mask,
+                    settle_frames,
+                });
+            }
+            "hold" => {
+                if parts.len() != 3 {
+                    bail!("expected 'hold:<Button>:<frames>', got '{token}'");
+                }
+                let mask = parse_button_chord(parts[1])?;
+                let frames: u32 = parts[2]
+                    .parse()
+                    .with_context(|| format!("invalid frame count in '{token}'"))?;
+                out.push(PlaytestStep::Hold { mask, frames });
+            }
+            "move" | "walk" => {
+                if parts.len() != 3 {
+                    bail!("expected 'move:<Direction>:<tiles>', got '{token}'");
+                }
+                let mask = parse_button_chord(parts[1])?;
+                let tiles: u32 = parts[2]
+                    .parse()
+                    .with_context(|| format!("invalid tile count in '{token}'"))?;
+                out.push(PlaytestStep::Hold {
+                    mask,
+                    frames: tiles.saturating_mul(16),
+                });
+            }
+            "auto_advance" | "auto" => {
+                if parts.len() < 2 || parts.len() > 3 {
+                    bail!("expected 'auto_advance:<frames>[:<cadence>]', got '{token}'");
+                }
+                let frames: u32 = parts[1]
+                    .parse()
+                    .with_context(|| format!("invalid frame count in '{token}'"))?;
+                let cadence = if parts.len() == 3 {
+                    parts[2]
+                        .parse()
+                        .with_context(|| format!("invalid cadence in '{token}'"))?
+                } else {
+                    15
+                };
+                out.push(PlaytestStep::AutoAdvance { frames, cadence });
+            }
+            _ => bail!(
+                "unknown playtest step '{token}' (expected frames:N, press:BTN, hold:BTN:N, move:DIR:TILES, or auto_advance:N)"
+            ),
+        }
+    }
+    Ok(out)
+}
+
+/// Framebuffer pixel statistics used to detect blank-screen or stuck-fade bugs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PixelStats {
+    pub width: u32,
+    pub height: u32,
+    pub non_black_pixels: u32,
+    pub total_pixels: u32,
+    pub non_black_pixel_ratio: f64,
+    pub distinct_colors_sampled: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blank_screen_warning: Option<String>,
+}
+
+/// Compute [`PixelStats`] over a rendered [`FrameBuffer`].
+pub fn analyze_framebuffer(fb: &FrameBuffer) -> PixelStats {
+    let total_pixels = fb.width() * fb.height();
+    let mut non_black_pixels = 0u32;
+    let mut sampled_colors = std::collections::HashSet::new();
+    for (idx, px) in fb.data.chunks_exact(4).enumerate() {
+        if px[0] > 4 || px[1] > 4 || px[2] > 4 {
+            non_black_pixels += 1;
+        }
+        if idx % 13 == 0 {
+            sampled_colors.insert([px[0] >> 2, px[1] >> 2, px[2] >> 2]);
+        }
+    }
+    let non_black_pixel_ratio = if total_pixels == 0 {
+        0.0
+    } else {
+        non_black_pixels as f64 / total_pixels as f64
+    };
+    let blank_screen_warning = if non_black_pixel_ratio < 0.01 {
+        Some(
+            "Rendered frame is >99% black — possible blank-screen bug, missing tileset, or mid-fade blackout"
+                .to_string(),
+        )
+    } else {
+        None
+    };
+    PixelStats {
+        width: fb.width(),
+        height: fb.height(),
+        non_black_pixels,
+        total_pixels,
+        non_black_pixel_ratio,
+        distinct_colors_sampled: sampled_colors.len(),
+        blank_screen_warning,
+    }
+}
+
+/// Encode a [`FrameBuffer`] as an 8-bit RGBA PNG in memory.
+pub fn encode_png_bytes(fb: &FrameBuffer) -> Result<Vec<u8>> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::write_buffer_with_format(
+        &mut buf,
+        &fb.data,
+        fb.width(),
+        fb.height(),
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .context("failed to encode framebuffer PNG")?;
+    Ok(buf.into_inner())
+}
+
+/// Options for [`run_playtest`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlaytestOptions {
+    /// Sequence of high-level playtest steps (defaults to `auto_advance:180` when empty).
+    #[serde(default)]
+    pub steps: Vec<PlaytestStep>,
+    /// Optional map override (`None` boots `game.entryMap`).
+    #[serde(default)]
+    pub map: Option<String>,
+    /// Optional starting player tile `(x, y)` override (places player in overworld).
+    #[serde(default)]
+    pub player_pos: Option<(i32, i32)>,
+    /// UI/script language (`"en"` or `"zh"`, default `"en"`).
+    #[serde(default)]
+    pub lang: String,
+    /// Persistent flags seeded prior to boot.
+    #[serde(default)]
+    pub initial_flags: HashMap<String, bool>,
+    /// Persistent cross-scene variables seeded prior to boot.
+    #[serde(default)]
+    pub initial_vars: HashMap<String, SaveVar>,
+    /// Optional deterministic RNG seed for encounters/battles during the playtest.
+    #[serde(default)]
+    pub seed: Option<u64>,
+    /// Optional PNG output path for the final frame.
+    #[serde(default)]
+    pub screenshot: Option<PathBuf>,
+    /// Optional directory for intermediate per-step screenshots (`step_00.png`, …).
+    #[serde(default)]
+    pub step_screenshots_dir: Option<PathBuf>,
+}
+
+/// Enriched party member state in [`PlaytestSnapshot`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PartyMemberSnapshot {
+    pub id: String,
+    pub name: String,
+    pub hp: u32,
+    pub max_hp: u32,
+    pub mp: u32,
+    pub max_mp: u32,
+    pub level: u8,
+    pub exp: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub equipment: HashMap<String, String>,
+}
+
+/// Complete game state snapshot captured at the end of [`run_playtest`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaytestSnapshot {
+    pub map: Option<String>,
+    pub player: PlayerSave,
+    pub money: u32,
+    pub flags: BTreeMap<String, bool>,
+    pub vars: BTreeMap<String, SaveVar>,
+    pub party: Vec<PartyMemberSnapshot>,
+    pub bag: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_dialogue: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choice_options: Option<Vec<String>>,
+    pub in_battle: bool,
+    pub whiteout_active: bool,
+}
+
+/// Structured result returned by [`run_playtest`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaytestReport {
+    pub frames_executed: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshot_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub step_screenshots: Vec<String>,
+    pub pixel_stats: PixelStats,
+    pub save_snapshot: PlaytestSnapshot,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct TempSaveGuard(PathBuf);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl TempSaveGuard {
+    fn new() -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!(
+            "dotzuki-playtest-save-{}-{n}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        Self(path)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for TempSaveGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Drive [`RunnerGame`] through `opts.steps`, returning both the structured
+/// [`PlaytestReport`] and the raw PNG bytes of the final rendered frame.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_playtest_with_frame(
+    project: LoadedProject,
+    opts: &PlaytestOptions,
+) -> Result<(PlaytestReport, Vec<u8>)> {
+    use crate::battle::BattleRng as _;
+
+    let tmp_save = TempSaveGuard::new();
+    let has_seed_state = !opts.initial_flags.is_empty()
+        || !opts.initial_vars.is_empty()
+        || opts.player_pos.is_some();
+
+    // When initial flags/vars are given without `player_pos` or `opts.map`,
+    // writing a map-less seed save lets `RunnerGame::new` restore flags/vars
+    // first and then run normal entry-map opening dispatch!
+    let preseed_via_disk = has_seed_state && opts.map.is_none() && opts.player_pos.is_none();
+    if preseed_via_disk {
+        let seed_save = GameSave {
+            version: SAVE_VERSION,
+            map: None,
+            player: PlayerSave {
+                x: 0,
+                y: 0,
+                facing: "down".to_string(),
+                level: 0,
+            },
+            heal_point: None,
+            flags: opts.initial_flags.clone(),
+            lang: Some(if opts.lang.is_empty() {
+                "en".to_string()
+            } else {
+                opts.lang.clone()
+            }),
+            party: None,
+            inventory: None,
+            money: None,
+            party_roster: None,
+            object_states: HashMap::new(),
+            vars: opts.initial_vars.clone(),
+            play_time_secs: 0,
+        };
+        seed_save.write(&tmp_save.0)?;
+    }
+
+    let rng_script = opts.seed.map(|s| {
+        let mut gen = XorshiftRng::seed(s);
+        (0..512).map(|_| gen.byte()).collect::<Vec<u8>>()
+    });
+
+    // Collect base combatant metadata before moving `project` into `RunnerGame`,
+    // so `save_snapshot.party` always includes names & max_hp/max_mp even when
+    // no battle has occurred yet.
+    let base_party_info: Vec<(String, String, u32, u32, u8)> =
+        if let Ok(setup) = BattleSetup::from_project(&project) {
+            let enemy_probe = project
+                .manifest()
+                .battle
+                .as_ref()
+                .and_then(|b| b.enemies.as_ref())
+                .and_then(|e| project.table_dir_rel(&e.table))
+                .and_then(|dir| project.records.ids(&dir).first().cloned())
+                .unwrap_or_default();
+            if !enemy_probe.is_empty() {
+                setup
+                    .start(&enemy_probe, Box::new(XorshiftRng::seed(1)))
+                    .map(|b| {
+                        b.party()
+                            .iter()
+                            .map(|c| (c.id.clone(), c.name.clone(), c.max_hp, c.max_mp, c.level))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+    let default_bag: BTreeMap<String, u32> = project
+        .manifest()
+        .battle
+        .as_ref()
+        .and_then(|b| b.items.as_ref())
+        .map(|i| i.starting.iter().map(|(k, v)| (k.clone(), *v)).collect())
+        .unwrap_or_default();
+
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            map: opts.map.clone(),
+            lang: if opts.lang.is_empty() {
+                "en".to_string()
+            } else {
+                opts.lang.clone()
+            },
+            watch: false,
+            headless: true,
+            pcm_audio: false,
+            fresh: !preseed_via_disk,
+            save_file: Some(tmp_save.0.clone()),
+            rng_script,
+            write_saves: false,
+            external_saves: false,
+        },
+    )?;
+
+    // If `opts.map` or `opts.player_pos` was combined with `initial_flags`/`initial_vars`,
+    // apply via `import_save` / `set_var` / `debug_place`.
+    if !preseed_via_disk && has_seed_state {
+        if opts.player_pos.is_some() || !opts.initial_flags.is_empty() {
+            let target_map = opts
+                .map
+                .clone()
+                .or_else(|| game.current_map_id().map(str::to_string));
+            let (px, py) = opts.player_pos.unwrap_or_else(|| game.player_tile());
+            let resume_save = GameSave {
+                version: SAVE_VERSION,
+                map: target_map,
+                player: PlayerSave {
+                    x: px,
+                    y: py,
+                    facing: "down".to_string(),
+                    level: game.player_elevation(),
+                },
+                heal_point: None,
+                flags: opts.initial_flags.clone(),
+                lang: None,
+                party: None,
+                inventory: None,
+                money: None,
+                party_roster: None,
+                object_states: HashMap::new(),
+                vars: opts.initial_vars.clone(),
+                play_time_secs: 0,
+            };
+            game.import_save(&resume_save.to_json());
+        } else {
+            for (k, v) in &opts.initial_vars {
+                game.set_var(k.clone(), v.clone());
+            }
+        }
+        if let Some((px, py)) = opts.player_pos {
+            game.debug_place(px, py, dotzuki_engine::overworld::types::Direction::Down);
+        }
+    }
+
+    let steps = if opts.steps.is_empty() {
+        vec![PlaytestStep::AutoAdvance {
+            frames: 180,
+            cadence: 15,
+        }]
+    } else {
+        opts.steps.clone()
+    };
+
+    let mut input = InputState::new();
+    let mut frames_executed = 0u32;
+    let mut step_screenshots = Vec::new();
+
+    for (step_idx, step) in steps.iter().enumerate() {
+        match *step {
+            PlaytestStep::Frames { frames } => {
+                for _ in 0..frames {
+                    input.set_from_bitmask(0);
+                    game.update(&input);
+                    input.begin_frame();
+                    frames_executed += 1;
+                }
+            }
+            PlaytestStep::Press {
+                mask,
+                settle_frames,
+            } => {
+                input.set_from_bitmask(mask);
+                game.update(&input);
+                input.begin_frame();
+                frames_executed += 1;
+                for _ in 0..settle_frames {
+                    input.set_from_bitmask(0);
+                    game.update(&input);
+                    input.begin_frame();
+                    frames_executed += 1;
+                }
+            }
+            PlaytestStep::Hold { mask, frames } => {
+                for _ in 0..frames {
+                    input.set_from_bitmask(mask);
+                    game.update(&input);
+                    input.begin_frame();
+                    frames_executed += 1;
+                }
+                // Release buttons cleanly at end of hold so a subsequent Press sees an edge.
+                input.set_from_bitmask(0);
+                input.begin_frame();
+            }
+            PlaytestStep::AutoAdvance { frames, cadence } => {
+                for f in 0..frames {
+                    let mask = if cadence > 0 && f % cadence == 0 {
+                        GbButton::A.bit_mask()
+                    } else {
+                        0
+                    };
+                    input.set_from_bitmask(mask);
+                    game.update(&input);
+                    input.begin_frame();
+                    frames_executed += 1;
+                }
+            }
+        }
+
+        if let Some(dir) = &opts.step_screenshots_dir {
+            let mut step_fb = FrameBuffer::new(
+                RenderConfig::new(SCREEN_W as u32, SCREEN_H as u32),
+                Rgba::BLACK,
+            );
+            game.draw(&mut step_fb);
+            let step_path = dir.join(format!("step_{step_idx:02}.png"));
+            crate::headless::save_png(&step_fb, &step_path)?;
+            step_screenshots.push(step_path.display().to_string());
+        }
+    }
+
+    let mut fb = FrameBuffer::new(
+        RenderConfig::new(SCREEN_W as u32, SCREEN_H as u32),
+        Rgba::BLACK,
+    );
+    game.draw(&mut fb);
+
+    let screenshot_path = if let Some(path) = &opts.screenshot {
+        crate::headless::save_png(&fb, path)?;
+        Some(path.display().to_string())
+    } else {
+        None
+    };
+    let png_bytes = encode_png_bytes(&fb)?;
+    let pixel_stats = analyze_framebuffer(&fb);
+
+    // Dump full internal save state (works even mid-dialogue / mid-battle).
+    game.write_save_now();
+    let captured_save = GameSave::load(&tmp_save.0);
+
+    let (px, py) = game.player_tile();
+    let player = captured_save
+        .as_ref()
+        .map(|s| s.player.clone())
+        .unwrap_or(PlayerSave {
+            x: px,
+            y: py,
+            facing: "down".to_string(),
+            level: game.player_elevation(),
+        });
+    let flags: BTreeMap<String, bool> = captured_save
+        .as_ref()
+        .map(|s| s.flags.iter().map(|(k, v)| (k.clone(), *v)).collect())
+        .unwrap_or_default();
+    let vars: BTreeMap<String, SaveVar> = captured_save
+        .as_ref()
+        .map(|s| s.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    let bag: BTreeMap<String, u32> = captured_save
+        .as_ref()
+        .and_then(|s| s.inventory.as_ref())
+        .map(|inv| inv.iter().map(|(k, v)| (k.clone(), *v)).collect())
+        .unwrap_or(default_bag);
+
+    let party = if let Some(saved_party) = captured_save.as_ref().and_then(|s| s.party.as_ref()) {
+        saved_party
+            .iter()
+            .map(|m: &PartyMemberSave| {
+                let info = base_party_info.iter().find(|(id, ..)| id == &m.id);
+                PartyMemberSnapshot {
+                    id: m.id.clone(),
+                    name: info.map(|(_, n, ..)| n.clone()).unwrap_or_else(|| m.id.clone()),
+                    hp: m.hp,
+                    max_hp: info.map(|(_, _, mhp, ..)| *mhp).unwrap_or(m.hp),
+                    mp: m.mp,
+                    max_mp: info.map(|(_, _, _, mmp, _)| *mmp).unwrap_or(m.mp),
+                    level: m.level,
+                    exp: m.exp,
+                    status: m.status.clone(),
+                    equipment: m.equipment.clone(),
+                }
+            })
+            .collect()
+    } else if let Some(live_battle) = game.battle() {
+        live_battle
+            .party()
+            .iter()
+            .map(|c| PartyMemberSnapshot {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                hp: c.hp,
+                max_hp: c.max_hp,
+                mp: c.mp,
+                max_mp: c.max_mp,
+                level: c.level,
+                exp: c.exp,
+                status: c.status.clone(),
+                equipment: c.equipment.clone(),
+            })
+            .collect()
+    } else {
+        base_party_info
+            .into_iter()
+            .map(|(id, name, max_hp, max_mp, level)| PartyMemberSnapshot {
+                id,
+                name,
+                hp: max_hp,
+                max_hp,
+                mp: max_mp,
+                max_mp,
+                level,
+                exp: 0,
+                status: None,
+                equipment: HashMap::new(),
+            })
+            .collect()
+    };
+
+    let save_snapshot = PlaytestSnapshot {
+        map: game.current_map_id().map(str::to_string),
+        player,
+        money: game.money(),
+        flags,
+        vars,
+        party,
+        bag,
+        active_dialogue: game.dialogue_text().map(str::to_string),
+        choice_options: game.choice_options().map(|opts| opts.to_vec()),
+        in_battle: game.battle().is_some(),
+        whiteout_active: game.whiteout_active(),
+    };
+
+    let report = PlaytestReport {
+        frames_executed,
+        screenshot_path,
+        step_screenshots,
+        pixel_stats,
+        save_snapshot,
+    };
+    Ok((report, png_bytes))
+}
+
+/// Convenience wrapper returning only the [`PlaytestReport`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_playtest(project: LoadedProject, opts: &PlaytestOptions) -> Result<PlaytestReport> {
+    let (report, _) = run_playtest_with_frame(project, opts)?;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vfs::MemoryFiles;
+    use std::sync::Arc;
+
+    fn tileset_png_bytes() -> Vec<u8> {
+        let mut img = image::RgbaImage::new(32, 16);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            *px = if x < 16 {
+                image::Rgba([0x4c, 0xa6, 0x52, 0xff])
+            } else {
+                image::Rgba([0x8a, 0x64, (y as u8) * 8 + 0x38, 0xff])
+            };
+        }
+        let mut cur = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut cur, image::ImageFormat::Png)
+            .unwrap();
+        cur.into_inner()
+    }
+
+    fn build_sim_project(enemy_hp: u32, enemy_atk: u32, hero_skills: serde_json::Value) -> LoadedProject {
+        let manifest = serde_json::json!({
+            "name": "SimTest",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "config": { "mapsDir": "maps" } },
+                { "id": "story", "type": "story", "config": { "scenesDir": "maps" } },
+                { "id": "data", "type": "data", "config": {
+                    "tables": [
+                        { "id": "heroes", "dir": "heroes", "fields": ["name", "hp", "mp", "atk", "def", "spd", "element", "skills"] },
+                        { "id": "monsters", "dir": "monsters", "fields": ["name", "hp", "mp", "atk", "def", "spd", "element", "skills"] },
+                        { "id": "encounters", "dir": "encounters", "fields": ["name", "enemies", "trainer", "money"] },
+                        { "id": "spells", "dir": "spells", "fields": ["name", "type", "element", "power", "mpCost", "accuracy"] },
+                        { "id": "items", "dir": "items", "fields": ["name", "healHp", "price"] }
+                    ]
+                }}
+            ],
+            "game": { "entryMap": "Town", "scenesDir": "assets/scenes" },
+            "battle": {
+                "party": { "table": "heroes" },
+                "enemies": { "table": "monsters" },
+                "encounters": { "table": "encounters" },
+                "skills": { "table": "spells" },
+                "resource": "mp",
+                "rules": "data/rules.ron",
+                "items": { "table": "items", "healField": "healHp", "starting": { "potion": 2 } },
+                "levels": { "growth": 0.10 }
+            }
+        });
+
+        let rules_ron = r#"Ruleset(
+            stats: ["hp", "attack", "defense", "speed"],
+            types: ["Fire", "Ice", "None"],
+            resources: ["mp"],
+            type_chart: [
+                ( atk: "Fire", def: "Ice", mult: [2, 1] ),
+            ],
+            effects: [
+                Effect(id: "venom-sting", kind: Move, power: 20, accuracy: 100, type: "None", hooks: [
+                    Hook(on: "DamagingHit", chance: [100, 100], do: [
+                        InflictStatus(status: "poison", target: Target),
+                    ]),
+                ]),
+                Effect(id: "poison", kind: Status, hooks: [
+                    Hook(on: "Residual", do: [
+                        DamageFraction(num: 1, den: 8, of: MaxHp, target: Target),
+                    ]),
+                ]),
+            ],
+        )"#;
+
+        let tmx = serde_json::json!({
+            "width": 6, "height": 6, "tilewidth": 16, "tileheight": 16,
+            "layers": [
+                { "name": "ground", "width": 6, "height": 6, "data": vec![1; 36] },
+                { "name": "collision", "width": 6, "height": 6, "data": vec![0; 36] }
+            ]
+        });
+
+        let town_scene = "game_scene Town {\n    @storyline(\"intro\") {\n        @trigger(map = \"Town\", on_enter = true)\n        @speaker(\"Guide\") {\n            \"Welcome to SimTest!\"\n        }\n        @command(\"setFlag\", \"BOOTED_TOWN\")\n    }\n}\n";
+
+        let files = HashMap::from([
+            (
+                ".dotzuki-editor.json".to_string(),
+                serde_json::to_vec_pretty(&manifest).unwrap(),
+            ),
+            ("data/rules.ron".to_string(), rules_ron.as_bytes().to_vec()),
+            (
+                "data/heroes/aria.json".to_string(),
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "aria", "name": "Aria",
+                    "hp": 100, "mp": 24, "atk": 22, "def": 14, "spd": 15,
+                    "element": "Fire", "skills": hero_skills
+                }))
+                .unwrap(),
+            ),
+            (
+                "data/monsters/golem.json".to_string(),
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "golem", "name": "Ice Golem",
+                    "hp": enemy_hp, "mp": 0, "atk": enemy_atk, "def": 10, "spd": 8,
+                    "element": "Ice", "skills": ["tackle"]
+                }))
+                .unwrap(),
+            ),
+            (
+                "data/encounters/boss-pack.json".to_string(),
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "boss-pack", "name": "Boss Pack",
+                    "enemies": ["golem"], "trainer": true, "money": 50
+                }))
+                .unwrap(),
+            ),
+            (
+                "data/spells/slash.json".to_string(),
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "slash", "name": "Slash", "type": "Attack",
+                    "element": "None", "power": 35, "mpCost": 0, "accuracy": 100
+                }))
+                .unwrap(),
+            ),
+            (
+                "data/spells/fire-bolt.json".to_string(),
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "fire-bolt", "name": "Fire Bolt", "type": "Attack",
+                    "element": "Fire", "power": 50, "mpCost": 8, "accuracy": 100
+                }))
+                .unwrap(),
+            ),
+            (
+                "data/spells/venom-sting.json".to_string(),
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "venom-sting", "name": "Venom Sting", "type": "Attack",
+                    "element": "None", "power": 20, "mpCost": 0, "accuracy": 100
+                }))
+                .unwrap(),
+            ),
+            (
+                "data/spells/tackle.json".to_string(),
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "tackle", "name": "Tackle", "type": "Attack",
+                    "element": "None", "power": 30, "mpCost": 0, "accuracy": 100
+                }))
+                .unwrap(),
+            ),
+            (
+                "data/items/potion.json".to_string(),
+                serde_json::to_vec(&serde_json::json!({
+                    "id": "potion", "name": "Potion", "healHp": 60, "price": 20
+                }))
+                .unwrap(),
+            ),
+            (
+                "data/maps/Town/map.tmx.json".to_string(),
+                serde_json::to_vec(&tmx).unwrap(),
+            ),
+            (
+                "data/maps/Town/tileset.png".to_string(),
+                tileset_png_bytes(),
+            ),
+            (
+                "data/maps/Town/script.scene".to_string(),
+                town_scene.as_bytes().to_vec(),
+            ),
+            (
+                "assets/scenes/main.scene".to_string(),
+                b"game_scene Main { @storylines {} }".to_vec(),
+            ),
+        ]);
+
+        LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).expect("load sim project")
+    }
+
+    #[test]
+    fn simulate_battle_is_deterministic_and_prefers_super_effective_skill() {
+        let project = build_sim_project(
+            90,
+            14,
+            serde_json::json!(["slash", "fire-bolt", "venom-sting"]),
+        );
+        let opts = BattleSimOptions {
+            encounter_id: "boss-pack".to_string(),
+            runs: 40,
+            max_turns: 30,
+            seed: 42,
+            ..Default::default()
+        };
+        let r1 = simulate_battle(&project, &opts).unwrap();
+        let r2 = simulate_battle(&project, &opts).unwrap();
+        assert_eq!(r1.wins, r2.wins);
+        assert_eq!(r1.turns_avg, r2.turns_avg);
+        assert_eq!(r1.skill_usage_counts, r2.skill_usage_counts);
+        assert!(r1.win_rate > 0.9, "expected high win rate: {r1:?}");
+        // Fire Bolt is 2x super-effective against Ice Golem (100 eff power vs 35 Slash).
+        assert!(
+            r1.skill_usage_counts.get("fire-bolt").copied().unwrap_or(0) > 0,
+            "AI should pick super-effective fire-bolt: {:?}",
+            r1.skill_usage_counts
+        );
+    }
+
+    #[test]
+    fn simulate_battle_captures_ron_hook_trace_and_warns_on_overtuned_or_trivial() {
+        // Force venom-sting rotation to verify RON hook trace capture.
+        let project = build_sim_project(80, 10, serde_json::json!(["venom-sting"]));
+        let traced = simulate_battle(
+            &project,
+            &BattleSimOptions {
+                encounter_id: "golem".to_string(),
+                runs: 10,
+                skill_rotation: vec!["venom-sting".to_string()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !traced.sample_trace.is_empty(),
+            "expected RON hook trace events from venom-sting/poison"
+        );
+        assert!(
+            traced
+                .sample_trace
+                .iter()
+                .any(|t| t.op.contains("InflictStatus") || t.op.contains("DamageFraction")),
+            "{:?}",
+            traced.sample_trace
+        );
+
+        // Trivial 1-HP enemy -> avg TTK 1.0 warning.
+        let trivial_proj = build_sim_project(1, 1, serde_json::json!(["slash"]));
+        let trivial = simulate_battle(
+            &trivial_proj,
+            &BattleSimOptions {
+                encounter_id: "golem".to_string(),
+                runs: 20,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(trivial.win_rate, 1.0);
+        assert!(
+            trivial
+                .balance_warnings
+                .iter()
+                .any(|w| w.contains("trivial encounter")),
+            "{:?}",
+            trivial.balance_warnings
+        );
+
+        // Overtuned 9999-HP / 999-ATK enemy -> 0% win rate warning.
+        let overtuned_proj = build_sim_project(9999, 999, serde_json::json!(["slash"]));
+        let overtuned = simulate_battle(
+            &overtuned_proj,
+            &BattleSimOptions {
+                encounter_id: "golem".to_string(),
+                runs: 20,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(overtuned.win_rate, 0.0);
+        assert!(
+            overtuned
+                .balance_warnings
+                .iter()
+                .any(|w| w.contains("Win rate 0%")),
+            "{:?}",
+            overtuned.balance_warnings
+        );
+    }
+
+    #[test]
+    fn simulate_battle_detects_mp_exhaustion_stall_and_unknown_id() {
+        // Hero ONLY knows fire-bolt (costs 8 MP, has 24 MP -> 3 casts) vs 5000 HP enemy.
+        let project = build_sim_project(5000, 1, serde_json::json!(["fire-bolt"]));
+        let report = simulate_battle(
+            &project,
+            &BattleSimOptions {
+                encounter_id: "golem".to_string(),
+                runs: 5,
+                max_turns: 20,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(report.timeouts, 5);
+        assert!(
+            report
+                .balance_warnings
+                .iter()
+                .any(|w| w.contains("ran out of MP")),
+            "{:?}",
+            report.balance_warnings
+        );
+
+        // Unknown encounter/enemy ID errors cleanly instead of silently falling back.
+        let err = simulate_battle(
+            &project,
+            &BattleSimOptions {
+                encounter_id: "no-such-boss".to_string(),
+                runs: 5,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("no-such-boss"), "{err}");
+    }
+
+    #[test]
+    fn playtest_steps_parse_and_drive_runner_with_state_and_pixels() {
+        let steps =
+            parse_playtest_steps("frames:10, press:A, hold:Right:16, move:Down:1, auto_advance:30")
+                .unwrap();
+        assert_eq!(steps.len(), 5);
+
+        let project = build_sim_project(50, 8, serde_json::json!(["slash"]));
+        let (report, png) = run_playtest_with_frame(
+            project,
+            &PlaytestOptions {
+                steps,
+                initial_flags: HashMap::from([("SEEDED_FLAG".to_string(), true)]),
+                seed: Some(123),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert!(report.frames_executed > 50);
+        assert!(!png.is_empty());
+        assert_eq!(&png[0..4], b"\x89PNG");
+        assert!(
+            report.pixel_stats.non_black_pixel_ratio > 0.1,
+            "expected non-black rendered map pixels: {:?}",
+            report.pixel_stats
+        );
+        assert!(report.pixel_stats.blank_screen_warning.is_none());
+        assert_eq!(report.save_snapshot.map.as_deref(), Some("Town"));
+        assert_eq!(
+            report.save_snapshot.flags.get("SEEDED_FLAG"),
+            Some(&true),
+            "seeded flag preserved"
+        );
+        assert_eq!(
+            report.save_snapshot.flags.get("BOOTED_TOWN"),
+            Some(&true),
+            "on_enter storyline advanced and set BOOTED_TOWN"
+        );
+        assert_eq!(report.save_snapshot.party.len(), 1);
+        assert_eq!(report.save_snapshot.party[0].id, "aria");
+    }
+}

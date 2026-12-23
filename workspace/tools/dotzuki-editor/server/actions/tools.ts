@@ -14,6 +14,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { ActionContext } from './types'
+import type { ProjectContext } from '../context/projectContext'
 import { ChangeSet, type Proposal } from './changeSet'
 import { appendMemory } from './memory'
 import { loadSkill, type SkillDiscoveryOptions } from './skills'
@@ -21,7 +22,12 @@ import { lintScene } from '../sceneLint'
 import { lintGui } from '../guiLint'
 import { checkScene } from '../sceneCheck'
 import { PROJECT_TEMPLATES, activitiesFor, slugify } from '../scaffold'
-import { makeGenImage } from '../spriteSheet/generate'
+import { generateAnimatedSprite, makeGenImage } from '../spriteSheet/generate'
+import { encodePNG } from '../spriteSheet/image'
+import { convertToRunnerWalkSheet } from '../walkSheet'
+import {
+  parseRulesRon, validateRulesRonText, runProjectIntegrityCheck, runBattleSimulation, runHeadlessPlaytestBridge,
+} from '../rulesEngine'
 import {
   listImageProviders, generateMapBackdrop, editMapBackdrop, traceBackdropToMap, generateTitleBackdrop,
 } from '../backdropTools'
@@ -53,9 +59,22 @@ export function readToolImpls(ctx: ActionContext) {
     list_gui: async () => p.listGui().join('\n') || '(none)',
     read_gui: async ({ name }: { name: string }) => { try { return p.readGui(name).slice(0, CAP) } catch (e) { return 'ERROR: ' + (e as Error).message } },
     list_maps: async () => p.listMaps().join('\n') || '(none)',
+    inspect_map: async ({ map }: { map: string }) => {
+      try { return j(p.inspectMap(map)) } catch (e) { return 'ERROR: ' + (e as Error).message }
+    },
+    read_rules: async () => {
+      const text = p.readRulesOrNull()
+      if (text === null) return `No rules.ron found at ${p.rulesRelPath()} (use propose_rules_write to create one).`
+      const summary = parseRulesRon(text)
+      const diagnostics = validateRulesRonText(text)
+      return j({ path: p.rulesRelPath(), valid: diagnostics.length === 0, diagnostics, summary, content: text })
+    },
+    list_audio: async () => j(p.listAudio()),
+    read_audio: async ({ file }: { file: string }) => {
+      try { return p.readAudio(file).slice(0, CAP) } catch (e) { return 'ERROR: ' + (e as Error).message }
+    },
     read_file: async ({ path }: { path: string }) => { try { return p.readFileSandboxed(path).slice(0, CAP) } catch (e) { return 'ERROR: ' + (e as Error).message } },
-    // ── Validation oracles: let the agent self-check a draft BEFORE proposing it,
-    //    instead of proposing `.scene`/`.gui` blind. ──
+    // ── Validation + closed-loop runtime oracles ──
     validate_scene: async ({ content }: { content: string }) => {
       if (typeof content !== 'string') return 'ERROR: content must be a string'
       return fmtFindings(lintScene(p, content), 'OK: no flag/API issues found (note: this is a lint, not a full DSL compile).')
@@ -68,6 +87,44 @@ export function readToolImpls(ctx: ActionContext) {
     compile_gui: async ({ content }: { content: string }) => {
       if (typeof content !== 'string') return 'ERROR: content must be a string'
       return fmtFindings(lintGui(content), 'OK: structure looks valid (note: structural pre-check only; the editor runs the full WASM compile on apply).')
+    },
+    check_project_integrity: async ({ strict }: { strict?: boolean } = {}) => {
+      try { return j(await runProjectIntegrityCheck(p, !!strict)) } catch (e) { return 'ERROR: ' + (e as Error).message }
+    },
+    simulate_battle_balance: async (args: {
+      encounter: string
+      runs?: number
+      maxTurns?: number
+      seed?: number
+      level?: number
+      party?: string[]
+      skills?: string[]
+    }) => {
+      if (!args?.encounter || !String(args.encounter).trim()) return 'ERROR: encounter (encounter or enemy id) is required'
+      try { return j(await runBattleSimulation(p, args)) } catch (e) { return 'ERROR: ' + (e as Error).message }
+    },
+    run_headless_playtest: async (args: {
+      steps?: string
+      frames?: number
+      map?: string
+      pos?: string
+      flags?: Record<string, boolean>
+      vars?: Record<string, string | number>
+      seed?: number
+    } = {}) => {
+      try {
+        const { report, screenshotBase64 } = await runHeadlessPlaytestBridge(p, args ?? {})
+        if (screenshotBase64) {
+          ctx.emit('playtest', {
+            screenshotBase64,
+            frames: report?.frames_executed ?? 0,
+            map: report?.save_snapshot?.map,
+            player: report?.save_snapshot?.player,
+            nonBlackRatio: report?.pixel_stats?.non_black_pixel_ratio,
+          })
+        }
+        return j({ ...report, screenshotRendered: !!screenshotBase64 })
+      } catch (e) { return 'ERROR: ' + (e as Error).message }
     },
   }
 }
@@ -91,6 +148,188 @@ function normalizeJson(content: unknown): { text: string; error?: string } {
   }
   if (content && typeof content === 'object') return { text: JSON.stringify(content, null, 2) }
   return { text: '', error: 'content must be a JSON object or a JSON string' }
+}
+
+export interface MapTileOperation {
+  op: 'fill_rect' | 'draw_path' | 'paint_collision_rect' | 'stamp_group'
+  layer?: string
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  gid?: number
+  points?: Array<{ x: number; y: number }>
+  width?: number
+  clearCollision?: boolean
+  solid?: boolean
+  level?: number
+  groupId?: string
+  gids?: number[][]
+}
+
+export function applyMapTileOperations(
+  tmx: any,
+  operations: MapTileOperation[],
+  project?: ProjectContext,
+  mapDirAbs?: string,
+): void {
+  const W = Math.floor(Number(tmx?.width) || 0)
+  const H = Math.floor(Number(tmx?.height) || 0)
+  if (W <= 0 || H <= 0) throw new Error('map.tmx.json has invalid width/height')
+  if (!Array.isArray(tmx.layers)) tmx.layers = []
+
+  const ensureLayer = (name: string): number[] => {
+    let l = tmx.layers.find((x: any) => x?.name === name)
+    if (!l) {
+      const nextId = Math.max(1, ...(tmx.layers.map((x: any) => Number(x?.id) || 0))) + 1
+      l = {
+        id: nextId,
+        name,
+        type: 'tilelayer',
+        width: W,
+        height: H,
+        opacity: 1,
+        visible: true,
+        x: 0,
+        y: 0,
+        data: new Array<number>(W * H).fill(0),
+      }
+      if (name.startsWith('collision')) {
+        tmx.layers.push(l)
+      } else {
+        const colIdx = tmx.layers.findIndex((x: any) => String(x?.name).startsWith('collision'))
+        if (colIdx >= 0) tmx.layers.splice(colIdx, 0, l)
+        else tmx.layers.push(l)
+      }
+      tmx.nextlayerid = Math.max(Number(tmx.nextlayerid) || 1, nextId + 1)
+    }
+    if (!Array.isArray(l.data)) l.data = new Array<number>(W * H).fill(0)
+    while (l.data.length < W * H) l.data.push(0)
+    return l.data as number[]
+  }
+
+  const setCell = (data: number[], cx: number, cy: number, val: number) => {
+    if (cx < 0 || cx >= W || cy < 0 || cy >= H) return
+    data[cy * W + cx] = Math.max(0, Math.floor(val))
+  }
+
+  for (const op of operations) {
+    if (!op || typeof op !== 'object') throw new Error('Invalid map tile operation')
+    if (op.op === 'fill_rect') {
+      const data = ensureLayer(op.layer || 'ground')
+      const x0 = Math.floor(Number(op.x) || 0)
+      const y0 = Math.floor(Number(op.y) || 0)
+      const rw = Math.max(1, Math.floor(Number(op.w) || 1))
+      const rh = Math.max(1, Math.floor(Number(op.h) || 1))
+      const gid = Math.max(0, Math.floor(Number(op.gid) || 0))
+      for (let dy = 0; dy < rh; dy++) {
+        for (let dx = 0; dx < rw; dx++) {
+          setCell(data, x0 + dx, y0 + dy, gid)
+        }
+      }
+    } else if (op.op === 'draw_path') {
+      const pts = Array.isArray(op.points) ? op.points : []
+      if (pts.length < 1) throw new Error('draw_path requires at least 1 point in `points`')
+      const data = ensureLayer(op.layer || 'ground')
+      const colData = op.clearCollision !== false ? ensureLayer('collision') : null
+      const brush = Math.max(1, Math.floor(Number(op.width) || 1))
+      const gid = Math.max(0, Math.floor(Number(op.gid ?? 1)))
+      const half = Math.floor((brush - 1) / 2)
+      const paintBrush = (px: number, py: number) => {
+        for (let dy = 0; dy < brush; dy++) {
+          for (let dx = 0; dx < brush; dx++) {
+            const cx = px - half + dx
+            const cy = py - half + dy
+            setCell(data, cx, cy, gid)
+            if (colData) setCell(colData, cx, cy, 0)
+          }
+        }
+      }
+      if (pts.length === 1) {
+        paintBrush(Math.floor(pts[0]!.x), Math.floor(pts[0]!.y))
+      } else {
+        for (let i = 0; i < pts.length - 1; i++) {
+          let x0 = Math.floor(pts[i]!.x), y0 = Math.floor(pts[i]!.y)
+          const x1 = Math.floor(pts[i + 1]!.x), y1 = Math.floor(pts[i + 1]!.y)
+          const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1
+          const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1
+          let err = dx + dy
+          for (;;) {
+            paintBrush(x0, y0)
+            if (x0 === x1 && y0 === y1) break
+            const e2 = 2 * err
+            if (e2 >= dy) { err += dy; x0 += sx }
+            if (e2 <= dx) { err += dx; y0 += sy }
+          }
+        }
+      }
+    } else if (op.op === 'paint_collision_rect') {
+      const lvl = Math.max(0, Math.floor(Number(op.level) || 0))
+      const layerName = lvl === 0 ? 'collision' : `collision_${lvl}`
+      const colData = ensureLayer(layerName)
+      const x0 = Math.floor(Number(op.x) || 0)
+      const y0 = Math.floor(Number(op.y) || 0)
+      const rw = Math.max(1, Math.floor(Number(op.w) || 1))
+      const rh = Math.max(1, Math.floor(Number(op.h) || 1))
+      const val = op.solid !== false ? 1 : 0
+      for (let dy = 0; dy < rh; dy++) {
+        for (let dx = 0; dx < rw; dx++) {
+          setCell(colData, x0 + dx, y0 + dy, val)
+        }
+      }
+    } else if (op.op === 'stamp_group') {
+      const data = ensureLayer(op.layer || 'ground')
+      const x0 = Math.floor(Number(op.x) || 0)
+      const y0 = Math.floor(Number(op.y) || 0)
+      let grid: number[][] | null = Array.isArray(op.gids) ? op.gids : null
+      if (!grid && op.groupId && project) {
+        const tc = project.activity('tiles')?.config as { tilesDir?: string } | undefined
+        if (tc?.tilesDir) {
+          const gIdx = path.join(project.resolveData(tc.tilesDir), 'groups', 'groups.json')
+          if (fs.existsSync(gIdx)) {
+            const groups = JSON.parse(fs.readFileSync(gIdx, 'utf-8')).groups ?? []
+            const hit = groups.find((g: any) => g.id === op.groupId || g.name === op.groupId)
+            if (hit) {
+              const gw = Math.max(1, Number(hit.w) || 1)
+              const gh = Math.max(1, Number(hit.h) || 1)
+              const tileIdsToGid = new Map<string, number>()
+              if (mapDirAbs) {
+                const tsJson = path.join(mapDirAbs, 'tileset.tiles.json')
+                if (fs.existsSync(tsJson)) {
+                  try {
+                    const tids: string[] = JSON.parse(fs.readFileSync(tsJson, 'utf-8')).tileIds ?? []
+                    tids.forEach((tid, idx) => tileIdsToGid.set(tid, idx + 1))
+                  } catch { /* ignore */ }
+                }
+              }
+              const fallbackGid = Math.max(1, Math.floor(Number(op.gid) || 1))
+              grid = Array.from({ length: gh }, (_, ry) =>
+                Array.from({ length: gw }, (_, rx) => {
+                  const tid = Array.isArray(hit.tileIds) ? hit.tileIds[ry * gw + rx] : null
+                  return (tid && tileIdsToGid.get(tid)) || fallbackGid
+                }),
+              )
+            }
+          }
+        }
+      }
+      if (!grid || !grid.length) {
+        throw new Error('stamp_group requires `gids` (2D array) or a known `groupId` in the tile library')
+      }
+      const markSolid = op.solid ?? Boolean(op.groupId)
+      const colData = markSolid ? ensureLayer('collision') : null
+      for (let ry = 0; ry < grid.length; ry++) {
+        const row = grid[ry] ?? []
+        for (let rx = 0; rx < row.length; rx++) {
+          const g = Number(row[rx] ?? 0)
+          if (g >= 0) setCell(data, x0 + rx, y0 + ry, g)
+          if (colData && g > 0) setCell(colData, x0 + rx, y0 + ry, 1)
+        }
+      }
+    } else {
+      throw new Error(`Unknown map tile operation "${(op as any).op}"`)
+    }
+  }
 }
 
 export function proposeToolImpls(ctx: ActionContext, cs: ChangeSet) {
@@ -142,6 +381,74 @@ export function proposeToolImpls(ctx: ActionContext, cs: ChangeSet) {
       let before: string | null = null
       try { before = p.readMapObjectsOrNull(map) } catch (e) { return 'ERROR: ' + (e as Error).message }
       const pr = cs.add({ target: { kind: 'map', map, path: `maps/${map}/objects.json` }, title: `${before ? 'Edit' : 'Create'} objects.json for map "${map}"`, rationale, before, after: norm.text })
+      emit(pr); return { ok: true, proposalId: pr.id }
+    },
+    propose_rules_write: async ({ content, rationale }: { content: string; rationale?: string }) => {
+      if (typeof content !== 'string' || !content.trim()) return 'ERROR: content must be a non-empty rules.ron string'
+      const diags = validateRulesRonText(content)
+      if (diags.length > 0) {
+        return 'ERROR: rules.ron validation failed:\n' + diags.map(d => `- ${d}`).join('\n')
+      }
+      const rel = p.rulesRelPath()
+      const before = p.readRulesOrNull()
+      const pr = cs.add({
+        target: { kind: 'rules', path: rel },
+        title: `${before ? 'Edit' : 'Create'} battle rules (${rel})`,
+        rationale,
+        before,
+        after: content,
+      })
+      emit(pr); return { ok: true, proposalId: pr.id }
+    },
+    propose_map_tiles_edit: async ({ map, operations, rationale }: { map: string; operations: MapTileOperation[]; rationale?: string }) => {
+      if (!map || typeof map !== 'string') return 'ERROR: map (the map directory name) is required'
+      if (!Array.isArray(operations) || operations.length === 0) return 'ERROR: operations must be a non-empty array'
+      let tmxAbs: string
+      try { tmxAbs = p.mapTmxPath(map) } catch (e) { return 'ERROR: ' + (e as Error).message }
+      if (!fs.existsSync(tmxAbs) || !fs.statSync(tmxAbs).isFile()) {
+        return `ERROR: map "${map}" has no tilemap (map.tmx.json) — create one first with propose_map_create or trace_backdrop_to_map`
+      }
+      const before = fs.readFileSync(tmxAbs, 'utf-8')
+      let tmx: any
+      try { tmx = JSON.parse(before) } catch (e) { return 'ERROR: invalid map.tmx.json: ' + (e as Error).message }
+      try {
+        applyMapTileOperations(tmx, operations, p, path.dirname(tmxAbs))
+      } catch (e) {
+        return 'ERROR: ' + (e as Error).message
+      }
+      const after = JSON.stringify(tmx, null, 2)
+      const mapsDir = ((p.activity('map')?.config ?? {}) as { mapsDir?: string }).mapsDir ?? 'maps'
+      const pr = cs.add({
+        target: { kind: 'map-tiles', map, path: `${mapsDir}/${map}/map.tmx.json` },
+        title: `Edit tilemap of map "${map}" (${operations.length} op${operations.length === 1 ? '' : 's'})`,
+        rationale,
+        before,
+        after,
+      })
+      emit(pr); return { ok: true, proposalId: pr.id }
+    },
+    propose_audio_write: async ({ file, content, rationale }: { file: string; content: unknown; rationale?: string }) => {
+      if (!file || typeof file !== 'string') return 'ERROR: file (e.g. "music/Town.json" or "sfx/Hit.json") is required'
+      const norm = normalizeJson(content)
+      if (norm.error) return 'ERROR: ' + norm.error
+      const parsed = JSON.parse(norm.text)
+      if (!parsed?.id || (parsed.kind !== 'music' && parsed.kind !== 'sfx') || !Array.isArray(parsed.channels)) {
+        return 'ERROR: audio track JSON must include string "id", "kind" ("music" | "sfx"), and "channels" array'
+      }
+      let relFile = file.trim().replace(/\\/g, '/').replace(/^\/+/, '')
+      if (!relFile.endsWith('.json')) relFile += '.json'
+      if (!relFile.includes('/')) relFile = `${parsed.kind === 'sfx' ? 'sfx' : 'music'}/${relFile}`
+      let abs: string
+      try { abs = p.audioTrackPath(relFile, parsed.kind) } catch (e) { return 'ERROR: ' + (e as Error).message }
+      const before = fs.existsSync(abs) && fs.statSync(abs).isFile() ? fs.readFileSync(abs, 'utf-8') : null
+      const relPath = path.relative(p.root, abs).replace(/\\/g, '/')
+      const pr = cs.add({
+        target: { kind: 'audio', file: relFile, path: relPath },
+        title: `${before ? 'Edit' : 'Create'} audio track "${parsed.id}"`,
+        rationale,
+        before,
+        after: norm.text,
+      })
       emit(pr); return { ok: true, proposalId: pr.id }
     },
     // ── Project-level proposals (project creation / config / new maps) ──
@@ -252,8 +559,8 @@ export function actToolImpls(ctx: ActionContext) {
       ctx.emit('backdrop', { map, rel: r.rel, kind: 'edited' })
       return `OK: edited map reference image ${r.rel} (${r.width}x${r.height})`
     }),
-    trace_backdrop_to_map: act(async ({ map, quantize, colors, pixelize }: { map: string; quantize?: boolean; colors?: number; pixelize?: boolean }) => {
-      const r = traceBackdropToMap(p, map, { quantize, colors, pixelize })
+    trace_backdrop_to_map: act(async ({ map, quantize, colors, pixelize, overwrite }: { map: string; quantize?: boolean; colors?: number; pixelize?: boolean; overwrite?: boolean }) => {
+      const r = traceBackdropToMap(p, map, { quantize, colors, pixelize, overwrite })
       ctx.emit('backdrop', { map, kind: 'traced', width: r.width, height: r.height, tiles: r.tiles })
       return `OK: traced ${r.map} into a ${r.width}x${r.height} tilemap (tile size ${r.tileSize}, ${r.tiles} unique tiles in the library)`
     }),
@@ -261,6 +568,47 @@ export function actToolImpls(ctx: ActionContext) {
       const r = await generateTitleBackdrop(p, prompt, genImage())
       ctx.emit('backdrop', { map: null, rel: r.rel, kind: 'title' })
       return `OK: wrote title background ${r.rel} (${r.width}x${r.height})`
+    }),
+    generate_walk_sprite: act(async ({ targetId, description, styleKey }: { targetId: string; description: string; styleKey?: string }) => {
+      const safeId = String(targetId ?? '').trim()
+      if (!/^[A-Za-z0-9_-]+$/.test(safeId)) {
+        throw new Error('targetId must contain only letters, digits, _ or - (e.g. "player" or an NPC id)')
+      }
+      if (!description || !String(description).trim()) {
+        throw new Error('description is required')
+      }
+      const list = ctx.imageProviders ?? []
+      if (!list.length) {
+        throw new Error('No image provider available: configure one in Settings → Image providers and save its key in the browser first.')
+      }
+      const { profile, apiKey } = list[0]!
+      const anim = await generateAnimatedSprite(
+        {
+          profile,
+          apiKey,
+          character: safeId,
+          description: String(description).trim(),
+          styleKey: styleKey || 'pixel',
+          cellSize: 64,
+          states: [
+            { name: 'walk-s', frames: 3, fps: 8, loop: true, action: 'walking cycle', facing: 's' },
+            { name: 'walk-n', frames: 3, fps: 8, loop: true, action: 'walking cycle', facing: 'n' },
+            { name: 'walk-w', frames: 3, fps: 8, loop: true, action: 'walking cycle', facing: 'w' },
+            { name: 'walk-e', frames: 3, fps: 8, loop: true, action: 'walking cycle', facing: 'e', mirrorOf: 'walk-w' },
+          ],
+        },
+        genImage(),
+      )
+      const walkSheet = convertToRunnerWalkSheet(anim.sheet, anim.manifest)
+      const cfg = p.config() as { gfxRoot?: string }
+      const gfxRoot = path.resolve(p.root, cfg.gfxRoot ?? './gfx')
+      const spriteRel = path.posix.join('overworld', safeId, 'sheet.png')
+      const absOut = path.resolve(gfxRoot, spriteRel)
+      if (absOut !== gfxRoot && !absOut.startsWith(gfxRoot + path.sep)) throw new Error('access denied')
+      fs.mkdirSync(path.dirname(absOut), { recursive: true })
+      fs.writeFileSync(absOut, encodePNG(walkSheet))
+      ctx.emit('backdrop', { rel: spriteRel, kind: 'walk-sprite', targetId: safeId })
+      return { ok: true, targetId: safeId, spritePath: spriteRel, width: walkSheet.width, height: walkSheet.height }
     }),
   }
 }
@@ -287,12 +635,13 @@ export async function buildActTools(ctx: ActionContext): Promise<Record<string, 
       execute: impl.edit_map_backdrop,
     }),
     trace_backdrop_to_map: tool({
-      description: 'Turn a map\'s reference image source.png straight into a REAL editable tilemap: slice into the map\'s tile-size grid, dedupe identical cells into the tile library, assemble tileset.png, and fill the ground layer. EXECUTES IMMEDIATELY. Refuses when the map already has a tilemap; needs a tiles activity. Optional quantize (flatten colors, default 16) / pixelize reduce unique-tile explosion.',
+      description: 'Turn a map\'s reference image source.png straight into a REAL editable tilemap: slice into the map\'s tile-size grid, dedupe identical cells into the tile library, assemble tileset.png, and fill the ground layer. EXECUTES IMMEDIATELY. Needs a tiles activity. Pass `overwrite: true` to replace an existing map.tmx.json. Optional quantize (flatten colors, default 16) / pixelize reduce unique-tile explosion.',
       inputSchema: z.object({
         map: mapName,
         quantize: z.boolean().optional(),
         colors: z.number().min(2).max(64).optional(),
         pixelize: z.boolean().optional(),
+        overwrite: z.boolean().optional(),
       }),
       execute: impl.trace_backdrop_to_map,
     }),
@@ -300,6 +649,15 @@ export async function buildActTools(ctx: ActionContext): Promise<Record<string, 
       description: 'Generate a widescreen title-screen background image (title activity\'s bgImage). EXECUTES IMMEDIATELY (overwrites).',
       inputSchema: z.object({ prompt: z.string() }),
       execute: impl.generate_title_backdrop,
+    }),
+    generate_walk_sprite: tool({
+      description: 'Generate a 4-direction (down/up/left/right) × 3-frame 24×32 overworld walk sprite sheet via the PerfectPixel AI sprite pipeline and save it directly to `<gfxRoot>/overworld/<targetId>/sheet.png` (use `targetId: "player"` for the hero, or an NPC id matching `objects.json`). EXECUTES IMMEDIATELY. Requires a configured image provider.',
+      inputSchema: z.object({
+        targetId: z.string().describe('Target character id ("player" for hero, or NPC id)'),
+        description: z.string().describe('Visual appearance brief (outfit, colors, silhouette)'),
+        styleKey: z.string().optional(),
+      }),
+      execute: impl.generate_walk_sprite,
     }),
   }
 }
@@ -464,13 +822,48 @@ export async function buildReadTools(ctx: ActionContext): Promise<Record<string,
     list_tables: tool({ description: 'List data table ids.', inputSchema: z.object({}), execute: impl.list_tables }),
     list_records: tool({ description: 'List all records in a data table.', inputSchema: z.object({ table: z.string() }), execute: impl.list_records }),
     read_record: tool({ description: 'Read a single data record by table + id.', inputSchema: z.object({ table: z.string(), id: z.string() }), execute: impl.read_record }),
-    list_gui: tool({ description: 'List `.gui` layout files.', inputSchema: z.object({}), execute: impl.list_gui }),
-    read_gui: tool({ description: 'Read a `.gui` layout by name.', inputSchema: z.object({ name: z.string() }), execute: impl.read_gui }),
+    list_gui: tool({ description: 'List `.gui`, `.theme`, and `.style` layout files.', inputSchema: z.object({}), execute: impl.list_gui }),
+    read_gui: tool({ description: 'Read a `.gui` / `.theme` / `.style` file by name.', inputSchema: z.object({ name: z.string() }), execute: impl.read_gui }),
     list_maps: tool({ description: 'List map directory names.', inputSchema: z.object({}), execute: impl.list_maps }),
+    inspect_map: tool({ description: 'Inspect a map\'s dimensions, layers, ASCII walkability/entity grid (\'.\'=walkable, \'#\'=collision, \'N\'=NPC, \'W\'=Warp, \'S\'=Sign, \'E\'=EncounterZone), objects.json, and available building groups.', inputSchema: z.object({ map: z.string() }), execute: impl.inspect_map }),
+    read_rules: tool({ description: 'Read and validate the project\'s declarative battle rules (`rules.ron`), including parsed stats, types, resources, type_chart multipliers, and effects.', inputSchema: z.object({}), execute: impl.read_rules }),
+    list_audio: tool({ description: 'List chiptune audio tracks (`music/*.json` and `sfx/*.json`).', inputSchema: z.object({}), execute: impl.list_audio }),
+    read_audio: tool({ description: 'Read a chiptune audio track JSON file by relative path (e.g. "music/Town.json") or track id.', inputSchema: z.object({ file: z.string() }), execute: impl.read_audio }),
     read_file: tool({ description: 'Read a UTF-8 project file (path relative to project root).', inputSchema: z.object({ path: z.string() }), execute: impl.read_file }),
     validate_scene: tool({ description: 'Lint a draft `.scene` buffer: dangling/orphan EVENT_ flags and hallucinated game.* calls. A quick pre-check; for the full gate use check_scene.', inputSchema: z.object({ content: z.string() }), execute: impl.validate_scene }),
     check_scene: tool({ description: 'Compile-check a DRAFT `.scene` buffer WITHOUT saving it: runs the project scene compiler when configured (real errors), else the deterministic lint. The response starts with `[compile] PASS/FAIL` or `[lint] PASS/FAIL`. Run this on your draft and FIX every FAIL/error, iterating until it PASSES, BEFORE calling propose_scene_write. `scene` = the target stem (used only for messages).', inputSchema: z.object({ scene: z.string().optional(), content: z.string() }), execute: impl.check_scene }),
     compile_gui: tool({ description: 'Structural pre-check of a draft `.gui` buffer: unbalanced { } [ ] ( ) and missing top-level block. Run this on your draft BEFORE propose_gui_write to catch truncated/broken output.', inputSchema: z.object({ content: z.string() }), execute: impl.compile_gui }),
+    check_project_integrity: tool({
+      description: 'Run deep `dotzuki check` across the entire project: compiles all `.scene`/`.gui` DSL files, validates `rules.ron`, checks data-table schemas & foreign keys, verifies map warps/collision/sprites/encounter zones, and scans `.scene` AST calls for broken references.',
+      inputSchema: z.object({ strict: z.boolean().optional() }),
+      execute: impl.check_project_integrity,
+    }),
+    simulate_battle_balance: tool({
+      description: 'Run the Monte Carlo battle balance simulator (`dotzuki simulate battle`) against an encounter or enemy id (default 200 runs). Returns win/wipe/timeout rates, turn distribution (min/avg/p95), remaining HP%, skill usage counts, and automated balance warnings.',
+      inputSchema: z.object({
+        encounter: z.string().describe('Encounter id or enemy record id'),
+        runs: z.number().min(1).max(2000).optional(),
+        maxTurns: z.number().min(1).max(500).optional(),
+        seed: z.number().optional(),
+        level: z.number().min(1).max(100).optional(),
+        party: z.array(z.string()).optional(),
+        skills: z.array(z.string()).optional(),
+      }),
+      execute: impl.simulate_battle_balance,
+    }),
+    run_headless_playtest: tool({
+      description: 'Run a deterministic scripted headless playtest (`dotzuki simulate playtest`), render the final screen preview into the assistant panel, and return the save snapshot (map, player x/y/facing, flags, vars, party HP/MP, bag, money) plus pixel stats (`non_black_pixel_ratio` to detect blank screens). `steps` syntax: comma-separated `frames:60,press:A,hold:Right:16,auto_advance:120`.',
+      inputSchema: z.object({
+        steps: z.string().optional(),
+        frames: z.number().min(1).max(3600).optional(),
+        map: z.string().optional(),
+        pos: z.string().optional().describe('Optional "x,y" override'),
+        flags: z.record(z.string(), z.boolean()).optional(),
+        vars: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+        seed: z.number().optional(),
+      }),
+      execute: impl.run_headless_playtest,
+    }),
   }
   // Story tools only exist when the project declares a story activity —
   // otherwise their impls throw "No story activity / storiesDir configured",
@@ -515,9 +908,43 @@ export async function buildProposeTools(ctx: ActionContext, cs: ChangeSet): Prom
       execute: impl.propose_gui_write,
     }),
     propose_map_edit: tool({
-      description: 'Propose editing a map\'s `objects.json` (NPC placements, warps, collision). `map` = the map directory name (see list_maps); `content` = the COMPLETE new objects.json as a JSON string.' + note,
+      description: 'Propose editing a map\'s `objects.json` (NPC placements, warps, signs, random encounter zones). `map` = the map directory name (see list_maps); `content` = the COMPLETE new objects.json as a JSON string.' + note,
       inputSchema: z.object({ map: z.string(), content: z.string(), rationale: z.string().optional() }),
       execute: impl.propose_map_edit,
+    }),
+    propose_rules_write: tool({
+      description: 'Propose writing the project\'s declarative battle rules (`rules.ron`). Validates RON syntax and the closed `dotzuki-rules` vocabulary before staging; fix any reported errors before re-proposing.' + note,
+      inputSchema: z.object({ content: z.string(), rationale: z.string().optional() }),
+      execute: impl.propose_rules_write,
+    }),
+    propose_map_tiles_edit: tool({
+      description: 'Propose structured tile & collision edits on a map\'s `map.tmx.json` (use `inspect_map` first to see dimensions and walkability). Operations run in order: `fill_rect` ({ op:"fill_rect", layer?, x, y, w, h, gid }), `draw_path` ({ op:"draw_path", layer?, points:[{x,y},...], width?, gid, clearCollision? }), `paint_collision_rect` ({ op:"paint_collision_rect", x, y, w, h, solid, level? }), or `stamp_group` ({ op:"stamp_group", layer?, x, y, groupId?, gids?, solid? }).' + note,
+      inputSchema: z.object({
+        map: z.string(),
+        operations: z.array(z.object({
+          op: z.enum(['fill_rect', 'draw_path', 'paint_collision_rect', 'stamp_group']),
+          layer: z.string().optional(),
+          x: z.number().optional(),
+          y: z.number().optional(),
+          w: z.number().optional(),
+          h: z.number().optional(),
+          gid: z.number().optional(),
+          points: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
+          width: z.number().optional(),
+          clearCollision: z.boolean().optional(),
+          solid: z.boolean().optional(),
+          level: z.number().optional(),
+          groupId: z.string().optional(),
+          gids: z.array(z.array(z.number())).optional(),
+        })).min(1),
+        rationale: z.string().optional(),
+      }),
+      execute: impl.propose_map_tiles_edit,
+    }),
+    propose_audio_write: tool({
+      description: 'Propose creating/replacing a chiptune audio track JSON file (`music/<id>.json` or `sfx/<id>.json`). `content` must be a complete TrackDef JSON string with `id`, `kind` ("music"|"sfx"), `tempo`?, and `channels` array.' + note,
+      inputSchema: z.object({ file: z.string(), content: z.string(), rationale: z.string().optional() }),
+      execute: impl.propose_audio_write,
     }),
     draft_project_scaffold: scaffoldTool(tool, z, impl, note),
     propose_project_config: tool({

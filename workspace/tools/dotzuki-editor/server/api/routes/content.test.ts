@@ -192,19 +192,27 @@ describe('PUT /api/scripts', () => {
 })
 
 describe('GET /api/gui', () => {
-  it('answers 500 when the project has no ui activity', async () => {
-    writeProjectConfig(root())
+  it('gracefully falls back to assets/ui (or title-screen guiRoot) when no ui activity is configured', async () => {
+    writeProjectConfig(root(), {
+      activities: [
+        { id: 'title-screen', type: 'title-screen', config: { guiRoot: 'assets/ui', layoutFile: 'title.gui', width: 320, height: 240 } },
+      ],
+    })
+    fs.mkdirSync(path.join(root(), 'assets/ui'), { recursive: true })
+    fs.writeFileSync(path.join(root(), 'assets/ui/title.gui'), 'screen Title {}\n')
     const server = makeServer()
     registerContent(server)
-    const res = await call(server.routes, '/api/gui', mockReq('GET'))
-    expect(res.status).toBe(500)
-    expect(res.json().error).toContain('No ui activity configured')
+    const res = await call(server.routes, '/api/gui', mockReq('GET', undefined, '/api/gui'))
+    expect(res.status).toBe(200)
+    expect(res.json()).toEqual(['title.gui'])
   })
 
-  it('lists .gui files at the guiRoot only (non-recursive)', async () => {
+  it('lists .gui, .theme, and .style files at the guiRoot (non-recursive)', async () => {
     writeContentConfig()
     writeGui('hud.gui', 'gui hud\n')
     writeGui('menu.gui', 'gui menu\n')
+    writeGui('default.theme', 'theme {}\n')
+    writeGui('widgets.style', 'style card {}\n')
     writeGui('ignore.txt', 'x')
     writeGui('sub/nested.gui', 'gui nested\n')
 
@@ -212,7 +220,7 @@ describe('GET /api/gui', () => {
     registerContent(server)
     const res = await call(server.routes, '/api/gui', mockReq('GET', undefined, '/api/gui'))
     expect(res.status).toBe(200)
-    expect(res.json().sort()).toEqual(['hud.gui', 'menu.gui'])
+    expect(res.json().sort()).toEqual(['default.theme', 'hud.gui', 'menu.gui', 'widgets.style'])
   })
 
   it('returns [] when the guiRoot does not exist yet', async () => {
@@ -309,5 +317,43 @@ describe('route hardening', () => {
     registerContent(server)
     const res = await call(server.routes, '/api/gui', mockReq('DELETE', undefined, '/api/gui/hud.gui'))
     expect(res.status).toBe(405)
+  })
+
+  it('POST /api/scripts-rename and /api/scripts-delete manage script files safely', async () => {
+    writeContentConfig()
+    writeScript('intro.scene', 'game_scene Intro:\n    pass\n')
+    const server = makeServer()
+    registerContent(server)
+
+    const ren = await call(server.routes, '/api/scripts-rename', mockReq('POST', { from: 'intro.scene', to: 'prologue.scene' }, '/api/scripts-rename'))
+    expect(ren.status).toBe(200)
+    expect(fs.existsSync(path.join(scriptsDir(), 'prologue.scene'))).toBe(true)
+    expect(fs.existsSync(path.join(scriptsDir(), 'intro.scene'))).toBe(false)
+
+    // Path traversal rejected
+    const bad = await call(server.routes, '/api/scripts-delete', mockReq('POST', { file: '../../.dotzuki-editor.json' }, '/api/scripts-delete'))
+    expect(bad.status).toBe(403)
+
+    const del = await call(server.routes, '/api/scripts-delete', mockReq('POST', { file: 'prologue.scene' }, '/api/scripts-delete'))
+    expect(del.status).toBe(200)
+    expect(fs.existsSync(path.join(scriptsDir(), 'prologue.scene'))).toBe(false)
+  })
+
+  it('POST /api/gui-rename and /api/gui-delete manage .gui/.theme/.style files safely', async () => {
+    writeContentConfig()
+    writeGui('base.theme', 'theme {}\n')
+    const server = makeServer()
+    registerContent(server)
+
+    const ren = await call(server.routes, '/api/gui-rename', mockReq('POST', { from: 'base.theme', to: 'dark.theme' }, '/api/gui-rename'))
+    expect(ren.status).toBe(200)
+    expect(fs.existsSync(path.join(guiRoot(), 'dark.theme'))).toBe(true)
+
+    const bad = await call(server.routes, '/api/gui-delete', mockReq('POST', { file: '../.dotzuki-editor.json' }, '/api/gui-delete'))
+    expect(bad.status).toBe(403)
+
+    const del = await call(server.routes, '/api/gui-delete', mockReq('POST', { file: 'dark.theme' }, '/api/gui-delete'))
+    expect(del.status).toBe(200)
+    expect(fs.existsSync(path.join(guiRoot(), 'dark.theme'))).toBe(false)
   })
 })

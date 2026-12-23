@@ -29,6 +29,7 @@ describe.skipIf(process.platform === 'win32')('POST /api/export', () => {
       DOTZUKI_PLAYER: process.env.DOTZUKI_PLAYER,
       DOTZUKI_MOBILE_LIB: process.env.DOTZUKI_MOBILE_LIB,
       DOTZUKI_ANDROID_MOBILE_LIB: process.env.DOTZUKI_ANDROID_MOBILE_LIB,
+      DOTZUKI_IOS_MOBILE_LIB: process.env.DOTZUKI_IOS_MOBILE_LIB,
       DOTZUKI_HARMONY_MOBILE_LIB: process.env.DOTZUKI_HARMONY_MOBILE_LIB,
       DOTZUKI_EDITOR_ROOT: process.env.DOTZUKI_EDITOR_ROOT,
     }
@@ -37,6 +38,7 @@ describe.skipIf(process.platform === 'win32')('POST /api/export', () => {
     delete process.env.DOTZUKI_RUNNER_WASM_ROOT
     delete process.env.DOTZUKI_MOBILE_LIB
     delete process.env.DOTZUKI_ANDROID_MOBILE_LIB
+    delete process.env.DOTZUKI_IOS_MOBILE_LIB
     delete process.env.DOTZUKI_HARMONY_MOBILE_LIB
   })
 
@@ -174,6 +176,23 @@ describe.skipIf(process.platform === 'win32')('POST /api/export', () => {
     expect(res.status).toBe(200)
     expect(res.json().out).toBe(path.join(root(), 'dist', 'android'))
     expect(stubArgs()).toContain(`export --android ${root()}`)
+    expect(stubArgs()).toContain(`--mobile-lib ${runtime}`)
+  })
+
+  it('iOS export runs --ios and honors DOTZUKI_IOS_MOBILE_LIB', async () => {
+    writeProjectConfig(root())
+    const runtime = path.join(stubDir, 'libdotzuki_runner_mobile_ios.a')
+    fs.writeFileSync(runtime, '')
+    process.env.DOTZUKI_IOS_MOBILE_LIB = runtime
+
+    const res = await call(
+      makeExportServer().routes,
+      '/api/export',
+      mockReq('POST', { target: 'ios' }),
+    )
+    expect(res.status).toBe(200)
+    expect(res.json().out).toBe(path.join(root(), 'dist', 'ios'))
+    expect(stubArgs()).toContain(`export --ios ${root()}`)
     expect(stubArgs()).toContain(`--mobile-lib ${runtime}`)
   })
 

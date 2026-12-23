@@ -10,7 +10,7 @@
 // ───────────────────────────────────────────────────────────────────────────
 
 /** Proposal target kinds that edit game content (auto-appliable per opt-in). */
-export const CONTENT_KINDS = ['story', 'data', 'scene', 'gui', 'map'] as const
+export const CONTENT_KINDS = ['story', 'data', 'scene', 'gui', 'map', 'map-tiles', 'rules', 'audio'] as const
 export type ContentKind = (typeof CONTENT_KINDS)[number]
 
 /** Proposal target kinds that reshape the project or destroy content —
@@ -26,7 +26,7 @@ export function isMetaKind(kind: unknown): boolean {
 
 /** Default switches — everything off (review-first), or all content kinds on. */
 export function defaultAutoApplySettings(allOn = false): AutoApplySettings {
-  return { story: allOn, data: allOn, scene: allOn, gui: allOn, map: allOn }
+  return { story: allOn, data: allOn, scene: allOn, gui: allOn, map: allOn, 'map-tiles': allOn, rules: allOn, audio: allOn }
 }
 
 /**

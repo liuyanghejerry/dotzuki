@@ -39,7 +39,7 @@ const editor = useEditorStore()
 const project = useProjectStore()
 const { providers, loadProviders } = useAiProviders()
 const assistant = useAssistantChat()
-const { messages, proposals, busy, error, phase, activeTool, stopped, plan, autoApplyKinds, threads, activeThreadId } = assistant
+const { messages, proposals, busy, error, phase, activeTool, stopped, plan, playtestPreview, autoApplyKinds, threads, activeThreadId } = assistant
 const usage = useAiUsage()
 // Prompt inspector toggle (default off): while on, requests carry debug:true
 // and the full prompt/response detail is captured for the inspector view.
@@ -516,6 +516,26 @@ watch(
           <span class="mt-[1px] shrink-0"
             :class="s.status === 'done' ? 'text-success-ink' : s.status === 'active' ? 'text-accent-ink' : 'text-ink-disabled'">{{ s.status === 'done' ? '✓' : s.status === 'active' ? '▸' : '○' }}</span>
           <span :class="s.status === 'done' ? 'text-ink-faint line-through' : s.status === 'active' ? 'text-ink' : 'text-ink-muted'">{{ s.title }}</span>
+        </div>
+      </div>
+
+      <!-- headless playtest screenshot preview (run_headless_playtest) -->
+      <div v-if="playtestPreview?.screenshotBase64" class="rounded-control border border-border bg-surface-deep/60 p-2 space-y-1.5">
+        <div class="flex items-center justify-between text-micro text-ink-muted">
+          <span class="font-semibold">🎮 {{ t('assistant.playtestPreview') }}</span>
+          <button @click="playtestPreview = null" class="text-ink-faint hover:text-ink-body">✕</button>
+        </div>
+        <img
+          :src="'data:image/png;base64,' + playtestPreview.screenshotBase64"
+          alt="Headless playtest screenshot"
+          class="w-full rounded-control border border-border-subtle bg-canvas-deep"
+          style="image-rendering: pixelated;"
+        />
+        <div class="flex flex-wrap gap-2 text-micro text-ink-faint font-mono">
+          <span v-if="playtestPreview.map">{{ playtestPreview.map }}</span>
+          <span v-if="playtestPreview.player">({{ playtestPreview.player.x }}, {{ playtestPreview.player.y }})</span>
+          <span v-if="playtestPreview.frames !== undefined">{{ playtestPreview.frames }}f</span>
+          <span v-if="playtestPreview.nonBlackRatio !== undefined">px {{ Math.round(playtestPreview.nonBlackRatio * 100) }}%</span>
         </div>
       </div>
 

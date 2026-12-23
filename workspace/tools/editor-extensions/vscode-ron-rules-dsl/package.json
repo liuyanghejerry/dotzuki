@@ -1,9 +1,9 @@
 {
   "name": "vscode-ron-rules-dsl",
-  "displayName": "RON Rules DSL",
-  "description": "Syntax highlighting for RON Rules DSL (.ron) — dotzuki-engine battle rules definition language",
-  "version": "0.1.0",
-  "publisher": "pokered",
+  "displayName": "Dotzuki RON Rules DSL",
+  "description": "Syntax highlighting for RON Rules DSL (.ron) — dotzuki-engine declarative battle rules definition language",
+  "version": "0.2.0",
+  "publisher": "dotzuki-engine",
   "license": "MIT",
   "engines": {
     "vscode": "^1.75.0"
@@ -16,6 +16,7 @@
       {
         "id": "ron-rules",
         "aliases": [
+          "Dotzuki RON Rules DSL",
           "RON Rules DSL",
           "ron-rules"
         ],

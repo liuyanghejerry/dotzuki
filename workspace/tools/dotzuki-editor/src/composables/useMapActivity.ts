@@ -96,12 +96,34 @@ export interface SignDef {
   [k: string]: unknown
 }
 
+/** One weighted entry in a random encounter zone's table. */
+export interface EncounterEntryDef {
+  id: string
+  weight: number
+}
+
+/** A rectangular random encounter zone on a map (`objects.json`). */
+export interface EncounterZoneDef {
+  x: number
+  y: number
+  w: number
+  h: number
+  table: EncounterEntryDef[]
+}
+
+/** Random encounter configuration stored in `objects.json`. */
+export interface MapEncountersDef {
+  rate: number
+  zones: EncounterZoneDef[]
+}
+
 /** The per-map entity sidecar (`objects.json`). Unknown keys (e.g. a legacy
  *  `collision` grid) are preserved untouched on save. */
 export interface MapObjects {
   npcs: NpcDef[]
   warps: WarpDef[]
   signs?: SignDef[]
+  encounters?: MapEncountersDef
   [k: string]: unknown
 }
 
@@ -430,10 +452,13 @@ export const useMapActivity = defineStore('mapActivity', () => {
     }
   }
 
-  // ── Entity sidecar (objects.json) load / save / mutate ──
+  // ── Entity sidecar (objects.json, with legacy map.json fallback) load / save / mutate ──
   async function loadObjects(name: string): Promise<void> {
     try {
-      const resp = await fetch(`api/maps/${encodeURIComponent(name)}/objects.json`)
+      let resp = await fetch(`api/maps/${encodeURIComponent(name)}/objects.json`)
+      if (!resp.ok) {
+        resp = await fetch(`api/maps/${encodeURIComponent(name)}/map.json`)
+      }
       if (resp.ok) {
         const raw = (await resp.json()) as MapObjects
         objects.value = { ...raw, npcs: raw.npcs ?? [], warps: raw.warps ?? [], signs: raw.signs ?? [] }
@@ -505,6 +530,75 @@ export const useMapActivity = defineStore('mapActivity', () => {
   function removeSign(i: number): void {
     objects.value?.signs?.splice(i, 1)
     objectsDirty.value = true
+  }
+
+  // ── Random encounter zones (`objects.encounters`) + `art.json` init ──
+  function ensureEncounters(): MapEncountersDef | null {
+    if (!objects.value) objects.value = { npcs: [], warps: [], signs: [] }
+    if (!objects.value.encounters) {
+      objects.value.encounters = { rate: 16, zones: [] }
+    }
+    return objects.value.encounters
+  }
+
+  function setEncounterRate(rate: number): void {
+    const enc = ensureEncounters()
+    if (!enc) return
+    enc.rate = Math.max(0, Math.min(255, Math.floor(Number(rate) || 0)))
+    objectsDirty.value = true
+  }
+
+  function addEncounterZone(x: number, y: number, w = 4, h = 4): number {
+    const enc = ensureEncounters()
+    if (!enc) return -1
+    enc.zones.push({
+      x: Math.max(0, Math.floor(x)),
+      y: Math.max(0, Math.floor(y)),
+      w: Math.max(1, Math.floor(w)),
+      h: Math.max(1, Math.floor(h)),
+      table: [],
+    })
+    objectsDirty.value = true
+    return enc.zones.length - 1
+  }
+
+  function removeEncounterZone(i: number): void {
+    if (!objects.value?.encounters) return
+    objects.value.encounters.zones.splice(i, 1)
+    objectsDirty.value = true
+  }
+
+  function addEncounterZoneEntry(zoneIndex: number, id = '', weight = 1): void {
+    const zone = objects.value?.encounters?.zones[zoneIndex]
+    if (!zone) return
+    zone.table.push({ id, weight: Math.max(1, Math.floor(Number(weight) || 1)) })
+    objectsDirty.value = true
+  }
+
+  function removeEncounterZoneEntry(zoneIndex: number, entryIndex: number): void {
+    const zone = objects.value?.encounters?.zones[zoneIndex]
+    if (!zone) return
+    zone.table.splice(entryIndex, 1)
+    objectsDirty.value = true
+  }
+
+  /** Initialize native scenery (`art.json` + baked `ground.png`) for a map. */
+  async function initMapArt(name: string, pixelsPerUnit = 1): Promise<boolean> {
+    error.value = null
+    try {
+      const resp = await fetch(`api/map-art?name=${encodeURIComponent(name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pixelsPerUnit }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to initialize art.json')
+      await fetchList()
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to initialize art.json'
+      return false
+    }
   }
 
   // ── Cell helpers ──
@@ -683,6 +777,7 @@ export const useMapActivity = defineStore('mapActivity', () => {
     for (const n of objects.value.npcs) { n.x += dx; n.y += dy }
     for (const w of objects.value.warps) { w.x += dx; w.y += dy }
     for (const s of objects.value.signs ?? []) { s.x += dx; s.y += dy }
+    for (const z of objects.value.encounters?.zones ?? []) { z.x += dx; z.y += dy }
     objectsDirty.value = true
   }
 
@@ -988,6 +1083,12 @@ export const useMapActivity = defineStore('mapActivity', () => {
     removeNpc,
     removeWarp,
     removeSign,
+    setEncounterRate,
+    addEncounterZone,
+    removeEncounterZone,
+    addEncounterZoneEntry,
+    removeEncounterZoneEntry,
+    initMapArt,
     // layers / selection
     layers,
     activeLayer,

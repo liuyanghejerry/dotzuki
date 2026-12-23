@@ -10,9 +10,9 @@ export function useActivityNav() {
   const project = useProjectStore()
   const editor = useEditorStore()
 
-  /** Switch to the first enabled activity of `type`. Returns false if none. */
+  /** Switch to the first enabled activity of `type` (including built-in fallbacks). Returns false if none. */
   function goToType(type: string): boolean {
-    const act = project.config?.activities.find(a => a.type === type && a.enabled !== false)
+    const act = project.enabledActivities.find(a => a.type === type)
     if (!act) return false
     editor.setActivity(act.id)
     router.push(`/edit/${act.id}`)
