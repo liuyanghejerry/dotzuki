@@ -48,13 +48,18 @@
             "idField": "id",
             "fields": [
               { "id": "name", "label": "Name", "type": "string" },
+              { "id": "level", "label": "Level", "type": "number" },
               { "id": "hp", "label": "HP", "type": "number" },
               { "id": "atk", "label": "Attack", "type": "number" },
               { "id": "def", "label": "Defense", "type": "number" },
               { "id": "spd", "label": "Speed", "type": "number" },
               { "id": "mp", "label": "MP", "type": "number" },
               { "id": "element", "label": "Element", "type": "string" },
-              { "id": "skills", "label": "Skills", "type": "list" }
+              { "id": "portrait", "label": "Portrait", "type": "string" },
+              { "id": "battleSprite", "label": "Battle Sprite", "type": "string" },
+              { "id": "backSprite", "label": "Back Sprite", "type": "string" },
+              { "id": "skills", "label": "Skills", "type": "list" },
+              { "id": "learnset", "label": "Learnset", "type": "list" }
             ]
           },
           {
@@ -65,12 +70,16 @@
             "idField": "id",
             "fields": [
               { "id": "name", "label": "Name", "type": "string" },
+              { "id": "level", "label": "Level", "type": "number" },
               { "id": "hp", "label": "HP", "type": "number" },
               { "id": "atk", "label": "Attack", "type": "number" },
               { "id": "def", "label": "Defense", "type": "number" },
               { "id": "spd", "label": "Speed", "type": "number" },
               { "id": "mp", "label": "MP", "type": "number" },
+              { "id": "exp", "label": "EXP", "type": "number" },
               { "id": "element", "label": "Element", "type": "string" },
+              { "id": "ability", "label": "Ability", "type": "string" },
+              { "id": "battleSprite", "label": "Battle Sprite", "type": "string" },
               { "id": "skills", "label": "Skills", "type": "list" }
             ]
           },
@@ -84,7 +93,8 @@
               { "id": "name", "label": "Name", "type": "string" },
               { "id": "enemies", "label": "Enemies", "type": "list" },
               { "id": "trainer", "label": "Trainer", "type": "boolean" },
-              { "id": "money", "label": "Money", "type": "number" }
+              { "id": "money", "label": "Money", "type": "number" },
+              { "id": "music", "label": "Music", "type": "string" }
             ]
           },
           {
@@ -99,6 +109,7 @@
               { "id": "power", "label": "Power", "type": "number" },
               { "id": "accuracy", "label": "Accuracy", "type": "number" },
               { "id": "element", "label": "Element", "type": "string" },
+              { "id": "vfx", "label": "VFX", "type": "string" },
               { "id": "stat", "label": "Stat", "type": "string" },
               { "id": "mpCost", "label": "MP Cost", "type": "number" }
             ]
@@ -112,6 +123,12 @@
             "fields": [
               { "id": "name", "label": "Name", "type": "string" },
               { "id": "healHp", "label": "Heal HP", "type": "number" },
+              { "id": "healMp", "label": "Heal MP", "type": "number" },
+              { "id": "revive", "label": "Revive", "type": "boolean" },
+              { "id": "cureStatus", "label": "Cure Status", "type": "string" },
+              { "id": "equipSlot", "label": "Equip Slot", "type": "string" },
+              { "id": "atkBonus", "label": "ATK Bonus", "type": "number" },
+              { "id": "defBonus", "label": "DEF Bonus", "type": "number" },
               { "id": "price", "label": "Price", "type": "number" },
               { "id": "effect", "label": "Effect", "type": "string" }
             ]
@@ -162,7 +179,9 @@
   "game": {
     "entryScene": "main",
     "entryMap": "Hometown",
-    "scenesDir": "assets/scenes"
+    "scenesDir": "assets/scenes",
+    "titleScreen": true,
+    "titleMusic": "hometown"
   },
   "battle": {
     "party": { "table": "heroes", "starting": ["aria"] },
@@ -172,8 +191,28 @@
     "stats": { "hp": "hp", "attack": "atk", "defense": "def", "speed": "spd" },
     "resource": "mp",
     "rules": "data/rules.ron",
-    "items": { "table": "items", "healField": "healHp", "starting": { "potion": 3, "ether": 1 } },
-    "equipment": { "slots": ["weapon", "head", "body", "accessory"] }
+    "items": {
+      "table": "items",
+      "healField": "healHp",
+      "mpField": "healMp",
+      "reviveField": "revive",
+      "cureField": "cureStatus",
+      "starting": { "potion": 3, "ether": 1, "antidote": 1 }
+    },
+    "levels": {
+      "expField": "exp",
+      "levelField": "level",
+      "curve": { "base": 10, "exponent": 2 },
+      "growth": 0.08,
+      "maxLevel": 20
+    },
+    "equipment": {
+      "slots": ["weapon", "head", "body", "accessory"],
+      "slotField": "equipSlot",
+      "effectField": "effect"
+    },
+    "music": "battle",
+    "victoryMusic": "victory"
   },
   "shop": { "currency": "G", "startMoney": 120 }
 }

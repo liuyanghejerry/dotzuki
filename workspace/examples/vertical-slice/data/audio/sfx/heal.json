@@ -1,0 +1,38 @@
+{
+  "id": "heal",
+  "kind": "sfx",
+  "channels": [
+    {
+      "hw": "pulse1",
+      "commands": [
+        {
+          "type": "note_type",
+          "speed": 5,
+          "param": 194
+        },
+        {
+          "type": "octave",
+          "value": 3
+        },
+        {
+          "type": "note",
+          "pitch": 0,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 4,
+          "length": 2
+        },
+        {
+          "type": "note",
+          "pitch": 7,
+          "length": 3
+        },
+        {
+          "type": "sound_ret"
+        }
+      ]
+    }
+  ]
+}

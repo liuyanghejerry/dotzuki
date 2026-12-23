@@ -1,0 +1,69 @@
+{
+  "music": "clearing",
+  "npcs": [
+    {
+      "id": 1,
+      "name": "Scout",
+      "x": 6,
+      "y": 2,
+      "facing": "down",
+      "sprite": "overworld/scout.png",
+      "sightRange": 4,
+      "sightFlag": "SCOUT_CHALLENGED",
+      "talk": "scout_encounter"
+    }
+  ],
+  "warps": [
+    {
+      "x": 0,
+      "y": 5,
+      "dest_map": "Hometown",
+      "dest_x": 17,
+      "dest_y": 7
+    }
+  ],
+  "signs": [
+    {
+      "x": 13,
+      "y": 5,
+      "text": "Ancient Moon Shrine — Only the brave may awaken its Guardian."
+    }
+  ],
+  "encounters": {
+    "rate": 52,
+    "zones": [
+      {
+        "x": 3,
+        "y": 2,
+        "w": 7,
+        "h": 2,
+        "table": [
+          {
+            "id": "slime",
+            "weight": 65
+          },
+          {
+            "id": "goblin",
+            "weight": 35
+          }
+        ]
+      },
+      {
+        "x": 3,
+        "y": 7,
+        "w": 7,
+        "h": 3,
+        "table": [
+          {
+            "id": "slime",
+            "weight": 55
+          },
+          {
+            "id": "goblin",
+            "weight": 45
+          }
+        ]
+      }
+    ]
+  }
+}

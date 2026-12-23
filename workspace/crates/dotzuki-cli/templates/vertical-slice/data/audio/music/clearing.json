@@ -1,0 +1,134 @@
+{
+  "id": "clearing",
+  "kind": "music",
+  "tempo": 240,
+  "channels": [
+    {
+      "hw": "pulse1",
+      "commands": [
+        {
+          "type": "note_type",
+          "speed": 12,
+          "param": 178
+        },
+        {
+          "type": "octave",
+          "value": 3
+        },
+        {
+          "type": "note",
+          "pitch": 9,
+          "length": 3
+        },
+        {
+          "type": "note",
+          "pitch": 0,
+          "length": 3
+        },
+        {
+          "type": "note",
+          "pitch": 4,
+          "length": 6
+        },
+        {
+          "type": "note",
+          "pitch": 7,
+          "length": 3
+        },
+        {
+          "type": "note",
+          "pitch": 4,
+          "length": 3
+        },
+        {
+          "type": "note",
+          "pitch": 2,
+          "length": 6
+        },
+        {
+          "type": "sound_loop",
+          "count": 0,
+          "offset": 0
+        }
+      ]
+    },
+    {
+      "hw": "pulse2",
+      "commands": [
+        {
+          "type": "note_type",
+          "speed": 12,
+          "param": 146
+        },
+        {
+          "type": "octave",
+          "value": 4
+        },
+        {
+          "type": "note",
+          "pitch": 5,
+          "length": 6
+        },
+        {
+          "type": "note",
+          "pitch": 4,
+          "length": 6
+        },
+        {
+          "type": "note",
+          "pitch": 2,
+          "length": 6
+        },
+        {
+          "type": "note",
+          "pitch": 4,
+          "length": 6
+        },
+        {
+          "type": "sound_loop",
+          "count": 0,
+          "offset": 0
+        }
+      ]
+    },
+    {
+      "hw": "wave",
+      "commands": [
+        {
+          "type": "note_type",
+          "speed": 12,
+          "param": 16
+        },
+        {
+          "type": "octave",
+          "value": 5
+        },
+        {
+          "type": "note",
+          "pitch": 9,
+          "length": 6
+        },
+        {
+          "type": "note",
+          "pitch": 5,
+          "length": 6
+        },
+        {
+          "type": "note",
+          "pitch": 7,
+          "length": 6
+        },
+        {
+          "type": "note",
+          "pitch": 4,
+          "length": 6
+        },
+        {
+          "type": "sound_loop",
+          "count": 0,
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

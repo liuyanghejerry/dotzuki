@@ -1,13 +1,58 @@
-// rules.ron — Your First Game's battle ruleset. The runner consumes the
-// type chart only; stats/types/resources are declared so the file is a
-// valid dotzuki-rules Ruleset (see reference/battle-rules.md).
+// rules.ron — Moonvale Vertical Slice declarative battle ruleset.
+// Exercises elemental type effectiveness, status residuals (poison & burn),
+// tactical stance buffing (guard-stance), secondary status infliction, passive
+// equipment regeneration (moon-regen), and Shadow Knight's phase-2 rage hook!
 Ruleset(
     stats: ["hp", "atk", "def", "spd"],
-    types: ["fire", "grass", "water"],
+    types: ["fire", "grass", "water", "shadow"],
     resources: ["mp"],
     type_chart: [
         (atk: "fire", def: "grass", mult: [2, 1]),
         (atk: "grass", def: "fire", mult: [1, 2]),
         (atk: "water", def: "fire", mult: [2, 1]),
+        (atk: "fire", def: "water", mult: [1, 2]),
+        (atk: "grass", def: "water", mult: [2, 1]),
+        (atk: "water", def: "grass", mult: [1, 2]),
+        (atk: "fire", def: "shadow", mult: [3, 2]),
+    ],
+    effects: [
+        Effect(id: "poison", kind: Status, hooks: [
+            Hook(on: "Residual", do: [
+                DamageFraction(num: 1, den: 8, of: MaxHp, target: Target),
+            ]),
+        ]),
+        Effect(id: "burn", kind: Status, hooks: [
+            Hook(on: "Residual", do: [
+                DamageFraction(num: 1, den: 10, of: MaxHp, target: Target),
+            ]),
+        ]),
+        Effect(id: "guard-stance", kind: Move, hooks: [
+            Hook(on: "BeforeMove", do: [
+                Boost(stat: "def", stages: 2, target: Source),
+            ]),
+        ]),
+        Effect(id: "venom-slash", kind: Move, power: 35, accuracy: 100, hooks: [
+            Hook(on: "DamagingHit", chance: [45, 100], do: [
+                InflictStatus(status: "poison", target: Target),
+            ]),
+        ]),
+        Effect(id: "fire-bolt", kind: Move, power: 50, accuracy: 100, hooks: [
+            Hook(on: "DamagingHit", chance: [30, 100], do: [
+                InflictStatus(status: "burn", target: Target),
+            ]),
+        ]),
+        Effect(id: "shadow-rage", kind: Ability, hooks: [
+            Hook(on: "SwitchIn", do: [
+                Boost(stat: "atk", stages: 1, target: Source),
+            ]),
+            Hook(on: "ModifyDamage", do: [
+                ScaleRelay(num: 3, den: 2, when: [SelfHpBelow(num: 1, den: 2)]),
+            ]),
+        ]),
+        Effect(id: "moon-regen", kind: Item, hooks: [
+            Hook(on: "Residual", do: [
+                HealFraction(num: 1, den: 12, of: MaxHp, target: Target),
+            ]),
+        ]),
     ],
 )

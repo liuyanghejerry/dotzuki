@@ -1,0 +1,83 @@
+@import "common.scene"
+
+game_scene Hometown {
+    @storyline("hometown_intro") {
+        @trigger(map = "Hometown", on_enter = true)
+        @if (!getFlag("HOMETOWN_INTRO_DONE")) {
+            setFlag("HOMETOWN_INTRO_DONE")
+            setVar("questStep", 1)
+            setVar("questTitle", "Talk to Guide")
+            showScene("QuestHud")
+            showEmotionBubble("player", "!")
+            @say("Guide", portrait = "guide") {
+                @t("Welcome to {townName}, {heroName}!", "欢迎来到{townName}，{heroName}！")
+                @t("Speak with me to recruit Bryn, gear up, or head east to the Whispering Clearing.", "来找我招募布林、补充装备，或者向东前往低语林地。")
+            }
+        }
+    }
+
+    @storyline("rune_step") {
+        @trigger(map = "Hometown", coords = [15, 7])
+        @if (!getFlag("TOUCHED_VILLAGE_RUNE")) {
+            setFlag("TOUCHED_VILLAGE_RUNE")
+            giveItem("moon_charm", 1)
+            @say("Aria", portrait = "aria") {
+                @t("The Moonvale waystone hums warmly... Found a Moon Charm!", "月谷路标散发着微光……获得了月光护符！")
+            }
+        }
+    }
+
+    @storyline("villager_talk") {
+        @trigger(map = "Hometown", npc = "Villager")
+        @speaker("Villager") {
+            @t("Stage {questStep} of your journey in {townName}! Watch out for Scout Kai in the Clearing.", "你在{townName}的旅程已到第{questStep}阶段！小心林地里的侦察兵凯。")
+        }
+    }
+
+    @storyline("guide_talk") {
+        @trigger(map = "Hometown", npc = "Guide")
+        @speaker("Guide", portrait = "guide") {
+            @t("How can I help you, {heroName}?", "需要什么帮助，{heroName}？")
+        }
+        @choice {
+            @option(@t("Recruit Bryn", "招募布林")) {
+                @if (inParty("bryn")) {
+                    @speaker("Bryn", portrait = "bryn") {
+                        @t("My blade and flames are already with you, {heroName}!", "我的剑与火焰已经与你同行了，{heroName}！")
+                    }
+                } @else {
+                    joinParty("bryn", 2)
+                    giveItem("iron_sword", 1)
+                    setVar("questStep", 2)
+                    setVar("questTitle", "Explore Clearing")
+                    showScene("QuestHud")
+                    @speaker("Bryn", portrait = "bryn") {
+                        @t("Bryn joined the party and brought an Iron Sword!", "布林加入了队伍，并带来了铁剑！")
+                    }
+                }
+            }
+            @option(@t("Open Shop", "打开商店")) {
+                openShop(["potion", "ether", "antidote", "phoenix_feather", "iron_sword", "oak_shield", "moon_charm"])
+            }
+            @option(@t("Shrine Boss Trial", "挑战神殿首领")) {
+                setVar("questTitle", "Defeat Shrine Boss")
+                result = startBattle("shrine_boss")
+                @if (result == "win") {
+                    setFlag("CLEARED_SHRINE_BOSS")
+                    setVar("questStep", 3)
+                    setVar("questTitle", "Moonvale Hero!")
+                    @speaker("Guide", portrait = "guide") {
+                        @t("Victory! {townName} is safe once more.", "胜利！{townName}重归安宁。")
+                    }
+                } @else {
+                    @speaker("Guide", portrait = "guide") {
+                        @t("Rest up and try again when you're ready!", "先回复状态，准备好再来挑战吧！")
+                    }
+                }
+            }
+            @option(@t("Rest & Heal", "休息恢复")) {
+                shared_inn()
+            }
+        }
+    }
+}
