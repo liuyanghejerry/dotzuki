@@ -248,17 +248,21 @@ impl RunnerGame {
             return None;
         }
         let menu = self.touch_menu()?;
-        let mut list = TouchList::new(
+        let mut list = TouchList::new_for(
             &menu.rows,
             menu.selected,
             menu.back,
             menu.enabled,
             &self.lang,
+            self.screen_w,
+            self.screen_h,
         );
         if let Some(label) = menu.extra {
+            let left = self.screen_w.saturating_sub(WIDTH) / 2;
+            let dialog_ty = dialog_area_for(self.screen_w, self.screen_h).ty;
             list.buttons.push(Button {
-                x: LEFT,
-                y: DIALOG_AREA.ty * 8 + 8,
+                x: left,
+                y: dialog_ty * 8 + 8,
                 w: WIDTH,
                 h: ROW,
                 lines: vec![label.into()],
@@ -373,7 +377,9 @@ impl RunnerGame {
 // Stay between the thumb clusters and leave room for the money header and
 // dialogue. Up to four rows, plus a shared strip for Back and page controls.
 const WIDTH: u32 = 180;
+#[allow(dead_code)]
 const LEFT: u32 = (SCREEN_W as u32 - WIDTH) / 2;
+#[allow(dead_code)]
 const BOTTOM: u32 = DIALOG_AREA.ty * 8 - 8;
 const ROW: u32 = 32;
 const PAGE: u32 = ROW * 4;
@@ -422,7 +428,30 @@ pub(super) struct TouchList {
 }
 
 impl TouchList {
+    #[cfg(test)]
     fn new(items: &[String], cursor: usize, back: bool, enabled: bool, lang: &str) -> Self {
+        Self::new_for(
+            items,
+            cursor,
+            back,
+            enabled,
+            lang,
+            SCREEN_W as u32,
+            SCREEN_H as u32,
+        )
+    }
+
+    fn new_for(
+        items: &[String],
+        cursor: usize,
+        back: bool,
+        enabled: bool,
+        lang: &str,
+        screen_w: u32,
+        screen_h: u32,
+    ) -> Self {
+        let left = screen_w.saturating_sub(WIDTH) / 2;
+        let bottom = (dialog_area_for(screen_w, screen_h).ty * 8).saturating_sub(8);
         let cursor = cursor.min(items.len().saturating_sub(1));
         let large = items
             .iter()
@@ -453,7 +482,7 @@ impl TouchList {
                 first = index;
             }
             buttons.push(Button {
-                x: LEFT,
+                x: left,
                 y: height,
                 w: WIDTH,
                 h,
@@ -464,21 +493,22 @@ impl TouchList {
         }
         let paged = first > 0 || next.is_some();
         let footer = if paged || back { ROW } else { 0 };
+        let offset_y = bottom.saturating_sub(footer + height);
         for b in &mut buttons {
-            b.y += BOTTOM - footer - height;
+            b.y += offset_y;
         }
         let zh = lang == "zh";
         let mut add = |x, w, text: &str, action| {
             buttons.push(Button {
                 x,
-                y: BOTTOM - ROW,
+                y: bottom.saturating_sub(ROW),
                 w,
                 h: ROW,
                 lines: vec![text.to_owned()],
                 action,
             })
         };
-        let center = LEFT + WIDTH / 2;
+        let center = left + WIDTH / 2;
         if paged {
             let w = PAGER_WIDTH / if back { 3 } else { 2 };
             add(

@@ -16,7 +16,7 @@ struct Snapshot: Decodable {
 }
 
 private extension PlayerRegions {
-    init(_ proxy: GeometryProxy, mirrored: Bool) {
+    init(_ proxy: GeometryProxy, mirrored: Bool, gameSize: CGSize = CGSize(width: 320, height: 240)) {
         let edges = proxy.safeAreaInsets
         var divisions: [CGRect] = []
         var occlusions: [CGRect] = []
@@ -27,7 +27,7 @@ private extension PlayerRegions {
         }
         #endif
         self.init(size: proxy.size, insets: (edges.top, edges.leading, edges.bottom, edges.trailing),
-                  occlusions: occlusions, divisions: divisions, mirrored: mirrored)
+                  occlusions: occlusions, divisions: divisions, mirrored: mirrored, gameSize: gameSize)
     }
 }
 
@@ -93,7 +93,7 @@ struct DotzukiGameView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let layout = PlayerRegions(proxy, mirrored: mirrored)
+            let layout = PlayerRegions(proxy, mirrored: mirrored, gameSize: host.gameSize)
             ZStack(alignment: .topLeading) {
                 MetalCanvasView(host: host).placed(layout.scene)
                 if let state = host.snapshot {

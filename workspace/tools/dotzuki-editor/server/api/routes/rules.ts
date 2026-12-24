@@ -11,7 +11,7 @@ import {
   runHeadlessPlaytestBridge,
   runProjectIntegrityCheck,
   updateTypeChartInRon,
-  validateRulesRonText,
+  validateRulesRonWithRuntime,
 } from '../../rulesEngine'
 
 function resolveRulesFile(): { rel: string; abs: string } {
@@ -32,7 +32,7 @@ export function registerRules(server: any) {
     try {
       const { content } = JSON.parse((await readBody(req)) || '{}')
       const text = String(content ?? '')
-      const diagnostics = validateRulesRonText(text)
+      const diagnostics = validateRulesRonWithRuntime(text)
       const parsed = parseRulesRon(text)
       sendJson(res, { ok: diagnostics.length === 0, diagnostics, parsed })
     } catch (e) {
@@ -48,8 +48,13 @@ export function registerRules(server: any) {
       if (!Array.isArray(types) || !Array.isArray(type_chart)) {
         return sendError(res, 'types and type_chart arrays are required', 400)
       }
-      const next = updateTypeChartInRon(String(content ?? ''), types, type_chart)
-      const diagnostics = validateRulesRonText(next)
+      let next: string
+      try {
+        next = updateTypeChartInRon(String(content ?? ''), types, type_chart)
+      } catch (err) {
+        return sendError(res, (err as Error).message, 400)
+      }
+      const diagnostics = validateRulesRonWithRuntime(next)
       const parsed = parseRulesRon(next)
       sendJson(res, { ok: diagnostics.length === 0, content: next, parsed, diagnostics })
     } catch (e) {
@@ -64,7 +69,7 @@ export function registerRules(server: any) {
       if (req.method === 'GET') {
         const exists = fs.existsSync(abs) && fs.statSync(abs).isFile()
         const content = exists ? fs.readFileSync(abs, 'utf-8') : DEFAULT_RULES_RON_TEMPLATE
-        const diagnostics = exists ? validateRulesRonText(content) : []
+        const diagnostics = exists ? validateRulesRonWithRuntime(content) : []
         const parsed = parseRulesRon(content)
         return sendJson(res, { exists, path: rel, content, parsed, diagnostics })
       }
@@ -75,7 +80,7 @@ export function registerRules(server: any) {
           const j = JSON.parse(raw)
           if (j && typeof j.content === 'string') content = j.content
         } catch { /* raw text body */ }
-        const diagnostics = validateRulesRonText(content)
+        const diagnostics = validateRulesRonWithRuntime(content)
         if (diagnostics.length > 0) {
           res.writeHead(400, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ ok: false, error: diagnostics[0], diagnostics }))

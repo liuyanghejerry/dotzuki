@@ -10,7 +10,8 @@ struct PlayerRegions: Equatable {
     let tabletop: Bool
 
     init(size: CGSize, insets: (top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat),
-         occlusions: [CGRect], divisions: [CGRect], mirrored: Bool) {
+         occlusions: [CGRect], divisions: [CGRect], mirrored: Bool,
+         gameSize: CGSize = CGSize(width: 320, height: 240)) {
         var safe = CGRect(x: insets.left, y: insets.top,
                           width: max(0, size.width - insets.left - insets.right),
                           height: max(0, size.height - insets.top - insets.bottom))
@@ -38,9 +39,11 @@ struct PlayerRegions: Equatable {
                    width: CGFloat(result[i+2]), height: CGFloat(result[i+3]))
         }
         let area = rect(0)
-        let scale = min(area.width / 320, area.height / 240)
-        scene = CGRect(x: area.midX - 160 * scale, y: area.midY - 120 * scale,
-                       width: 320 * scale, height: 240 * scale)
+        let gw = max(1, gameSize.width)
+        let gh = max(1, gameSize.height)
+        let scale = min(area.width / gw, area.height / gh)
+        scene = CGRect(x: area.midX - (gw * 0.5) * scale, y: area.midY - (gh * 0.5) * scale,
+                       width: gw * scale, height: gh * scale)
         controls = rect(4)
         details = rect(8)
         tabletop = controls.minY > area.maxY + 0.5

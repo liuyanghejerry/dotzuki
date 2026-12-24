@@ -487,13 +487,16 @@ fn external_save_host_prevents_menu_disk_write() {
     press(&mut game, GbButton::Start);
     press(&mut game, GbButton::Down);
     press(&mut game, GbButton::Down);
-    press_a(&mut game); // open slot picker
-    press_a(&mut game); // confirm Slot 1
+    press_a(&mut game); // Save -> player-managed note (no fake 3-slot disk picker!)
+    assert_eq!(
+        game.menu_lines().unwrap(),
+        ["The player manages your save."]
+    );
 
     assert!(!save_file.exists());
     assert!(game.export_save().is_some());
 
-    press_a(&mut game); // dismiss note
+    press_a(&mut game); // dismiss note back to Root
     game.set_touch_ui(true);
     let mut frames = frames::Frames::new();
     tap(&mut game, &mut frames, 160., 136.);

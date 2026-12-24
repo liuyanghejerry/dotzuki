@@ -21,11 +21,11 @@ use crate::battle::{
     Battle, BattleOutcome, BattleSetup, PartyMemberState, SkillCategory, TypeChart, XorshiftRng,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use crate::game::{RunnerGame, RunnerOptions};
+use crate::game::{RunnerGame, RunnerOptions, RunnerSeed};
 use crate::manifest::DEFAULT_RULES_FILE;
 use crate::project::LoadedProject;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::save::{GameSave, PartyMemberSave, PlayerSave, SaveVar, SAVE_VERSION};
+use crate::save::{PartyMemberSave, PlayerSave, SaveVar};
 use crate::vfs::join_path;
 
 /// Default seed for reproducible Monte Carlo battle simulations.
@@ -434,36 +434,54 @@ pub fn simulate_battle(
                 .any(|s| s.cost <= player.mp && s.category == SkillCategory::Heal);
             let item_menu_pos = root_items.iter().position(|s| s == "Item");
 
-            // Try using a battle healing item when HP < 35% and no heal skill is available.
+            // Try using a battle HP-healing item when HP < 35% and no heal skill is available.
             let mut acted = false;
             if low_hp && !has_heal_skill {
                 if let Some(item_pos) = item_menu_pos {
-                    let has_stock = battle.inventory().values().any(|&c| c > 0);
-                    if has_stock {
+                    // Pick the highest-HP-restoring non-revive item in the stocked item list.
+                    let best_heal_item = battle
+                        .usable_battle_items()
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, item)| item.heal > 0 && !item.revive)
+                        .max_by_key(|(_, item)| item.heal)
+                        .map(|(idx, item)| (idx, item.name.clone()));
+
+                    if let Some((heal_idx, item_name)) = best_heal_item {
                         move_cursor_to(&mut battle, item_pos, root_items.len());
                         send_button(&mut battle, GbButton::A);
                         let item_entries = battle.menu_items();
-                        if !item_entries.is_empty() {
-                            let label = item_entries[0]
-                                .split(" ×")
-                                .next()
-                                .unwrap_or(&item_entries[0])
-                                .to_string();
+                        if heal_idx < item_entries.len() {
+                            move_cursor_to(&mut battle, heal_idx, item_entries.len());
                             let log_len_before = battle.log().len();
                             send_button(&mut battle, GbButton::A);
-                            // If this item opened `ItemTarget` (a revive item while no one is fainted
-                            // or waiting for target), check whether we are still in a menu or narrated
-                            // "It won't have any effect."
+                            // In multi-member parties, `Phase::ItemTarget` opens: target the
+                            // injured active fighter (`battle.active_index()`) directly.
                             if battle.in_menu() {
-                                // In ItemTarget: if a fainted ally exists, pick them, else back out.
                                 let targets = battle.menu_items();
-                                if let Some(t_idx) =
-                                    targets.iter().position(|t| !t.starts_with("× "))
+                                let active_idx = battle.active_index();
+                                let target_idx = if active_idx < targets.len()
+                                    && !targets[active_idx].starts_with("× ")
                                 {
+                                    Some(active_idx)
+                                } else {
+                                    battle
+                                        .party()
+                                        .iter()
+                                        .enumerate()
+                                        .find(|(i, c)| {
+                                            c.hp > 0
+                                                && c.hp < c.max_hp
+                                                && *i < targets.len()
+                                                && !targets[*i].starts_with("× ")
+                                        })
+                                        .map(|(i, _)| i)
+                                };
+                                if let Some(t_idx) = target_idx {
                                     move_cursor_to(&mut battle, t_idx, targets.len());
                                     send_button(&mut battle, GbButton::A);
                                     *skill_usage_counts
-                                        .entry(format!("item:{label}"))
+                                        .entry(format!("item:{item_name}"))
                                         .or_insert(0) += 1;
                                     turns += 1;
                                     acted = true;
@@ -478,7 +496,7 @@ pub fn simulate_battle(
                                 drain_narration(&mut battle);
                                 if !ineffective {
                                     *skill_usage_counts
-                                        .entry(format!("item:{label}"))
+                                        .entry(format!("item:{item_name}"))
                                         .or_insert(0) += 1;
                                     turns += 1;
                                     acted = true;
@@ -948,7 +966,9 @@ impl TempSaveGuard {
             "dotzuki-playtest-save-{}-{n}.json",
             std::process::id()
         ));
-        let _ = std::fs::remove_file(&path);
+        for slot in 0..crate::save::SAVE_SLOTS {
+            let _ = std::fs::remove_file(crate::save::slot_path(&path, slot));
+        }
         Self(path)
     }
 }
@@ -956,7 +976,9 @@ impl TempSaveGuard {
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for TempSaveGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        for slot in 0..crate::save::SAVE_SLOTS {
+            let _ = std::fs::remove_file(crate::save::slot_path(&self.0, slot));
+        }
     }
 }
 
@@ -973,48 +995,11 @@ pub fn run_playtest_with_frame(
     let has_seed_state = !opts.initial_flags.is_empty()
         || !opts.initial_vars.is_empty()
         || opts.player_pos.is_some();
-    let has_title_screen = project
-        .manifest()
-        .game
-        .as_ref()
-        .is_some_and(|g| g.title_screen);
-    let entry_map = project.entry_map().ok();
-
-    // When initial flags/vars are given without `player_pos`, `opts.map`, or a
-    // boot Title Screen (`game.titleScreen: true`), writing a map-less seed
-    // save lets `RunnerGame::new` restore flags/vars first and then run normal
-    // entry-map opening dispatch. When `titleScreen: true` is active, we boot
-    // directly onto `entry_map` whenever state overrides are supplied so the
-    // seeded scenario starts in the overworld instead of halting on the title.
-    let preseed_via_disk =
-        has_seed_state && !has_title_screen && opts.map.is_none() && opts.player_pos.is_none();
-    if preseed_via_disk {
-        let seed_save = GameSave {
-            version: SAVE_VERSION,
-            map: None,
-            player: PlayerSave {
-                x: 0,
-                y: 0,
-                facing: "down".to_string(),
-                level: 0,
-            },
-            heal_point: None,
-            flags: opts.initial_flags.clone(),
-            lang: Some(if opts.lang.is_empty() {
-                "en".to_string()
-            } else {
-                opts.lang.clone()
-            }),
-            party: None,
-            inventory: None,
-            money: None,
-            party_roster: None,
-            object_states: HashMap::new(),
-            vars: opts.initial_vars.clone(),
-            play_time_secs: 0,
-        };
-        seed_save.write(&tmp_save.0)?;
-    }
+    let seed = has_seed_state.then(|| RunnerSeed {
+        flags: opts.initial_flags.clone(),
+        vars: opts.initial_vars.clone(),
+        player_pos: opts.player_pos,
+    });
 
     let rng_script = opts.seed.map(|s| {
         let mut gen = XorshiftRng::seed(s);
@@ -1058,18 +1043,10 @@ pub fn run_playtest_with_frame(
         .map(|i| i.starting.iter().map(|(k, v)| (k.clone(), *v)).collect())
         .unwrap_or_default();
 
-    let boot_map = opts.map.clone().or_else(|| {
-        if has_seed_state && has_title_screen {
-            entry_map.clone()
-        } else {
-            None
-        }
-    });
-
-    let mut game = RunnerGame::new(
+    let mut game = RunnerGame::new_with_seed(
         project,
         RunnerOptions {
-            map: boot_map,
+            map: opts.map.clone(),
             lang: if opts.lang.is_empty() {
                 "en".to_string()
             } else {
@@ -1078,54 +1055,14 @@ pub fn run_playtest_with_frame(
             watch: false,
             headless: true,
             pcm_audio: false,
-            fresh: !preseed_via_disk,
+            fresh: true,
             save_file: Some(tmp_save.0.clone()),
             rng_script,
             write_saves: false,
             external_saves: false,
         },
+        seed,
     )?;
-
-    // If `opts.map`, `opts.player_pos`, or `titleScreen` was combined with
-    // `initial_flags`/`initial_vars`, apply via `import_save` / `set_var` / `debug_place`.
-    if !preseed_via_disk && has_seed_state {
-        if opts.player_pos.is_some() || !opts.initial_flags.is_empty() {
-            let target_map = opts
-                .map
-                .clone()
-                .or_else(|| game.current_map_id().map(str::to_string))
-                .or(entry_map);
-            let (px, py) = opts.player_pos.unwrap_or_else(|| game.player_tile());
-            let resume_save = GameSave {
-                version: SAVE_VERSION,
-                map: target_map,
-                player: PlayerSave {
-                    x: px,
-                    y: py,
-                    facing: "down".to_string(),
-                    level: game.player_elevation(),
-                },
-                heal_point: None,
-                flags: opts.initial_flags.clone(),
-                lang: None,
-                party: None,
-                inventory: None,
-                money: None,
-                party_roster: None,
-                object_states: HashMap::new(),
-                vars: opts.initial_vars.clone(),
-                play_time_secs: 0,
-            };
-            game.import_save(&resume_save.to_json());
-        } else {
-            for (k, v) in &opts.initial_vars {
-                game.set_var(k.clone(), v.clone());
-            }
-        }
-        if let Some((px, py)) = opts.player_pos {
-            game.debug_place(px, py, dotzuki_engine::overworld::types::Direction::Down);
-        }
-    }
 
     let steps = if opts.steps.is_empty() {
         vec![PlaytestStep::AutoAdvance {
@@ -1214,35 +1151,51 @@ pub fn run_playtest_with_frame(
     let png_bytes = encode_png_bytes(&fb)?;
     let pixel_stats = analyze_framebuffer(&fb);
 
-    // Dump full internal save state (works even mid-dialogue / mid-battle).
-    game.write_save_now();
-    let captured_save = GameSave::load(&tmp_save.0);
+    // Capture the live in-memory state directly (slot-independent, zero disk I/O),
+    // preferring live battle combatants & inventory whenever a battle is active.
+    let captured_save = game.snapshot_save();
 
-    let (px, py) = game.player_tile();
-    let player = captured_save
-        .as_ref()
-        .map(|s| s.player.clone())
-        .unwrap_or(PlayerSave {
-            x: px,
-            y: py,
-            facing: "down".to_string(),
-            level: game.player_elevation(),
-        });
+    let player = captured_save.player.clone();
     let flags: BTreeMap<String, bool> = captured_save
-        .as_ref()
-        .map(|s| s.flags.iter().map(|(k, v)| (k.clone(), *v)).collect())
-        .unwrap_or_default();
+        .flags
+        .iter()
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
     let vars: BTreeMap<String, SaveVar> = captured_save
-        .as_ref()
-        .map(|s| s.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-        .unwrap_or_default();
-    let bag: BTreeMap<String, u32> = captured_save
-        .as_ref()
-        .and_then(|s| s.inventory.as_ref())
-        .map(|inv| inv.iter().map(|(k, v)| (k.clone(), *v)).collect())
-        .unwrap_or(default_bag);
+        .vars
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let bag: BTreeMap<String, u32> = if let Some(live_battle) = game.battle() {
+        live_battle
+            .inventory()
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect()
+    } else if let Some(inv) = captured_save.inventory.as_ref() {
+        inv.iter().map(|(k, v)| (k.clone(), *v)).collect()
+    } else {
+        default_bag
+    };
 
-    let party = if let Some(saved_party) = captured_save.as_ref().and_then(|s| s.party.as_ref()) {
+    let party = if let Some(live_battle) = game.battle() {
+        live_battle
+            .party()
+            .iter()
+            .map(|c| PartyMemberSnapshot {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                hp: c.hp,
+                max_hp: c.max_hp,
+                mp: c.mp,
+                max_mp: c.max_mp,
+                level: c.level,
+                exp: c.exp,
+                status: c.status.clone(),
+                equipment: c.equipment.clone(),
+            })
+            .collect()
+    } else if let Some(saved_party) = captured_save.party.as_ref() {
         saved_party
             .iter()
             .map(|m: &PartyMemberSave| {
@@ -1261,23 +1214,6 @@ pub fn run_playtest_with_frame(
                     status: m.status.clone(),
                     equipment: m.equipment.clone(),
                 }
-            })
-            .collect()
-    } else if let Some(live_battle) = game.battle() {
-        live_battle
-            .party()
-            .iter()
-            .map(|c| PartyMemberSnapshot {
-                id: c.id.clone(),
-                name: c.name.clone(),
-                hp: c.hp,
-                max_hp: c.max_hp,
-                mp: c.mp,
-                max_mp: c.max_mp,
-                level: c.level,
-                exp: c.exp,
-                status: c.status.clone(),
-                equipment: c.equipment.clone(),
             })
             .collect()
     } else {
@@ -1711,6 +1647,170 @@ mod tests {
         assert_eq!(
             report.save_snapshot.flags.get("HOMETOWN_INTRO_DONE"),
             Some(&true)
+        );
+    }
+
+    #[test]
+    fn playtest_applies_seed_vars_before_opening_and_reports_live_battle_state() {
+        // Project with `titleScreen: true` whose `on_enter` storyline branches on
+        // a seeded variable BEFORE suspending in a battle!
+        let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "Seed & Live Battle Sim",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                    { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps" } },
+                    {
+                        "id": "data",
+                        "type": "data",
+                        "enabled": true,
+                        "config": {
+                            "tables": [
+                                { "id": "heroes", "dir": "heroes", "fields": [] },
+                                { "id": "monsters", "dir": "monsters", "fields": [] },
+                                { "id": "spells", "dir": "spells", "fields": [] },
+                                { "id": "items", "dir": "items", "fields": [] }
+                            ]
+                        }
+                    }
+                ],
+                "game": { "entryMap": "Arena", "titleScreen": true, "screenWidth": 400, "screenHeight": 240 },
+                "battle": {
+                    "party": { "table": "heroes" },
+                    "enemies": { "table": "monsters" },
+                    "skills": { "table": "spells" },
+                    "items": { "table": "items", "starting": { "antidote": 2, "potion": 2 } }
+                }
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/heroes/aria.json".into(),
+            br#"{"id":"aria","name":"Aria","hp":20,"attack":12,"defense":8,"speed":15,"skills":["poke"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/heroes/bryn.json".into(),
+            br#"{"id":"bryn","name":"Bryn","hp":80,"attack":14,"defense":12,"speed":10,"skills":["poke"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/monsters/boss.json".into(),
+            br#"{"id":"boss","name":"Boss","hp":120,"attack":18,"defense":10,"speed":12,"skills":["smash"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/spells/poke.json".into(),
+            br#"{"id":"poke","name":"Poke","type":"damage","power":15,"accuracy":100}"#.to_vec(),
+        );
+        files.insert(
+            "data/spells/smash.json".into(),
+            br#"{"id":"smash","name":"Smash","type":"damage","power":14,"accuracy":100}"#.to_vec(),
+        );
+        files.insert(
+            "data/items/antidote.json".into(),
+            br#"{"id":"antidote","name":"Antidote","cureStatus":"poison"}"#.to_vec(),
+        );
+        files.insert(
+            "data/items/potion.json".into(),
+            br#"{"id":"potion","name":"Potion","healHp":30}"#.to_vec(),
+        );
+        files.insert(
+            "data/maps/Arena/map.tmx.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "width": 4, "height": 4, "tilewidth": 16, "tileheight": 16,
+                "tilesets": [{ "firstgid": 1, "name": "t", "tilewidth": 16, "tileheight": 16, "tilecount": 1, "columns": 1, "image": "tileset.png", "imagewidth": 16, "imageheight": 16 }],
+                "layers": [{ "id": 1, "name": "ground", "type": "tilelayer", "width": 4, "height": 4, "visible": true, "opacity": 1.0, "data": [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1] }]
+            }))
+            .unwrap(),
+        );
+        let mut tile_buf = Vec::new();
+        image::write_buffer_with_format(
+            &mut std::io::Cursor::new(&mut tile_buf),
+            &vec![80u8; 16 * 16 * 4],
+            16,
+            16,
+            image::ColorType::Rgba8,
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        files.insert("data/maps/Arena/tileset.png".into(), tile_buf);
+        files.insert(
+            "data/maps/Arena/script.scene".into(),
+            br#"
+game_scene Arena {
+    @storyline("enter") {
+        @trigger(map = "Arena", on_enter = true)
+        @if (getFlag("SKIP_INTRO") && getNumVar("seedStage") == 2) {
+            setFlag("SAW_SEED_BEFORE_OPENING")
+        } @else {
+            setFlag("TOOK_UNSEEDED_BRANCH")
+        }
+    }
+
+    @storyline("fight") {
+        @trigger(map = "Arena", coords = [2, 3])
+        startBattle("boss")
+    }
+}
+"#
+            .to_vec(),
+        );
+
+        // #11: Battle simulator must pick `Potion` (not `Antidote`, which sorts first!)
+        // and heal injured active `aria` in a 2-hero party!
+        let mem = std::sync::Arc::new(crate::vfs::MemoryFiles::new(files));
+        let sim_proj = LoadedProject::load_with_files(mem.clone()).unwrap();
+        let sim_rep = simulate_battle(
+            &sim_proj,
+            &BattleSimOptions {
+                encounter_id: "boss".into(),
+                runs: 10,
+                max_turns: 20,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            sim_rep.skill_usage_counts.contains_key("item:Potion"),
+            "expected simulator to select HP-restoring Potion over Antidote: {:?}",
+            sim_rep.skill_usage_counts
+        );
+        assert!(
+            !sim_rep.skill_usage_counts.contains_key("item:Antidote"),
+            "simulator must not waste Antidote for low-HP healing: {:?}",
+            sim_rep.skill_usage_counts
+        );
+
+        // #8 & #9: Seeded `SKIP_INTRO=true` + `seedStage=2` must fire during
+        // `on_enter` (setting `SAW_SEED_BEFORE_OPENING`), then stepping Down to
+        // `(2, 3)` enters `startBattle("boss")`, takes damage on turn 1, and
+        // reports live mid-battle HP (< 20) in `save_snapshot.party`!
+        let play_proj = LoadedProject::load_with_files(mem).unwrap();
+        let (rep, _) = run_playtest_with_frame(
+            play_proj,
+            &PlaytestOptions {
+                steps: parse_playtest_steps("move:Down:1, auto_advance:90:8").unwrap(),
+                player_pos: Some((2, 2)),
+                initial_flags: HashMap::from([("SKIP_INTRO".into(), true)]),
+                initial_vars: HashMap::from([("seedStage".into(), SaveVar::Number(2.0))]),
+                seed: Some(7),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(rep.pixel_stats.width, 400);
+        assert_eq!(rep.pixel_stats.height, 240);
+        assert_eq!(
+            rep.save_snapshot.flags.get("SAW_SEED_BEFORE_OPENING"),
+            Some(&true)
+        );
+        assert!(!rep.save_snapshot.flags.contains_key("TOOK_UNSEEDED_BRANCH"));
+        assert!(rep.save_snapshot.in_battle);
+        assert!(
+            rep.save_snapshot.party[0].hp < 20,
+            "mid-battle snapshot must report live battle HP, got {:?}",
+            rep.save_snapshot.party[0]
         );
     }
 }

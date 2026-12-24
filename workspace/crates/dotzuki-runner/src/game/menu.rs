@@ -1165,9 +1165,10 @@ impl RunnerGame {
                 self.ensure_inventory();
                 Some(MenuView::Bag)
             }
-            // The phone shells store one save themselves. Their runner has
-            // no disk slots, so do not present a picker that cannot load.
-            2 if self.touch_ui && self.external_saves => Some(MenuView::Note {
+            // Externally managed hosts (WASM web, mobile, mini-game shells)
+            // store one save themselves and have no disk slots, so never
+            // present a 3-slot picker that cannot write or load.
+            2 if self.external_saves => Some(MenuView::Note {
                 text: if self.lang == "zh" {
                     "存档由播放器管理。"
                 } else {

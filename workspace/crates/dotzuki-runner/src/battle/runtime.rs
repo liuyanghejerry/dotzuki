@@ -479,6 +479,14 @@ impl Battle {
     pub fn inventory(&self) -> &HashMap<String, u32> {
         &self.inventory
     }
+    /// The currently stocked battle-usable items in the exact order shown by
+    /// `Phase::Items` [`menu_items`](Self::menu_items).
+    pub fn usable_battle_items(&self) -> Vec<&BattleItem> {
+        self.usable_items()
+            .into_iter()
+            .map(|i| &self.items[i])
+            .collect()
+    }
     /// The persistent party state (v2-b) for the runner to keep between
     /// battles: every member's current HP/MP and status — plus level/exp
     /// (v2-c).

@@ -55,8 +55,12 @@ enum Commands {
     },
     /// Compile-check a project's DSL files, data records, maps and cross-references
     Check {
-        /// Project root containing .dotzuki-editor.json
-        dir: PathBuf,
+        /// Project root containing .dotzuki-editor.json (optional with --rules-only)
+        #[arg(required_unless_present = "rules_only")]
+        dir: Option<PathBuf>,
+        /// Validate a standalone `rules.ron` file with the runtime `dotzuki-rules` parser
+        #[arg(long)]
+        rules_only: Option<PathBuf>,
         /// Promote advisory cross-reference warnings to blocking errors
         #[arg(long)]
         strict: bool,
@@ -213,8 +217,17 @@ fn main() -> anyhow::Result<()> {
         } => {
             scaffold::run(&name, dir.as_deref(), title.as_deref(), template.as_deref())?;
         }
-        Commands::Check { dir, strict, json } => {
-            check::run_with_options(&dir, &check::CheckOptions { strict, json })?
+        Commands::Check {
+            dir,
+            rules_only,
+            strict,
+            json,
+        } => {
+            if let Some(rules_path) = rules_only {
+                check::run_rules_only(&rules_path, json)?;
+            } else if let Some(dir) = dir {
+                check::run_with_options(&dir, &check::CheckOptions { strict, json })?;
+            }
         }
         Commands::Simulate { command } => sim_cmd::run(command)?,
         Commands::Mcp { project } => mcp::run(project)?,

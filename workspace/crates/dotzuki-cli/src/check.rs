@@ -196,6 +196,37 @@ pub fn run(dir: &Path) -> Result<()> {
     run_with_options(dir, &CheckOptions::default())
 }
 
+/// Validate a standalone `rules.ron` file using the runtime `dotzuki-rules`
+/// deserializer and closed-vocabulary semantic validator (`dotzuki_runner::validate_ruleset`).
+pub fn run_rules_only(rules_path: &Path, json_out: bool) -> Result<()> {
+    let text = fs::read_to_string(rules_path)
+        .with_context(|| format!("failed to read {}", rules_path.display()))?;
+    let diags = dotzuki_runner::validate_ruleset(&text);
+    if diags.is_empty() {
+        if json_out {
+            println!(r#"{{"ok":true,"diagnostics":[]}}"#);
+        } else {
+            println!("OK — valid ruleset ({})", rules_path.display());
+        }
+        Ok(())
+    } else {
+        if json_out {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "ok": false,
+                    "diagnostics": diags,
+                })
+            );
+        } else {
+            for d in &diags {
+                eprintln!("error: {d}");
+            }
+        }
+        std::process::exit(1);
+    }
+}
+
 pub fn run_with_options(dir: &Path, opts: &CheckOptions) -> Result<()> {
     let diags = diagnose_with_options(dir, opts.strict)?;
 

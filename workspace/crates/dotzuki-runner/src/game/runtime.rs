@@ -9,6 +9,17 @@ impl RunnerGame {
     /// Fails when the entry map (or `--map` override) cannot be loaded, or
     /// when a map-less project has no entry scene.
     pub fn new(project: LoadedProject, opts: RunnerOptions) -> Result<Self> {
+        Self::new_with_seed(project, opts, None)
+    }
+
+    /// Boot the project with an optional pre-opening [`RunnerSeed`] installed
+    /// before the entry map's opening storylines (`on_enter` / `OnLoad` / `main`)
+    /// execute, bypassing any boot Title Screen when `seed` is present.
+    pub fn new_with_seed(
+        project: LoadedProject,
+        opts: RunnerOptions,
+        seed: Option<RunnerSeed>,
+    ) -> Result<Self> {
         let lang = if opts.lang.is_empty() {
             "en".to_string()
         } else {
@@ -102,7 +113,9 @@ impl RunnerGame {
             portraits: HashMap::new(),
             pending_portrait: None,
             overworld_weather: None,
+            scripted_weather: None,
             ambient_tint: None,
+            scripted_ambient_tint: None,
             link_room: None,
             link_session: None,
             flags: Rc::default(),
@@ -144,26 +157,32 @@ impl RunnerGame {
             steps_taken: 0,
         };
 
+        if let Some(seed) = &seed {
+            Rc::make_mut(&mut game.flags).extend(seed.flags.clone());
+            game.vars.extend(seed.vars.clone());
+        }
+
         // Optional boot Title Screen (`game.titleScreen: true`), unless an
-        // explicit `--map` override was requested.
+        // explicit `--map` override or pre-boot seed state was requested.
         let want_title = game
             .project
             .manifest()
             .game
             .as_ref()
             .is_some_and(|g| g.title_screen)
-            && opts.map.is_none();
+            && opts.map.is_none()
+            && seed.is_none();
         if want_title {
             game.open_title_screen();
             return Ok(game);
         }
 
-        // Resume from a valid save unless `--fresh` or `--map` says
+        // Resume from a valid save unless `--fresh`, `--map`, or `seed` says
         // otherwise. A corrupt/incompatible save logs and falls through to
         // the normal boot. Disk saves are native-only; the WASM shell
         // restores its localStorage save via `import_save` after boot.
         #[cfg(not(target_arch = "wasm32"))]
-        if !opts.external_saves && !opts.fresh && opts.map.is_none() {
+        if seed.is_none() && !opts.external_saves && !opts.fresh && opts.map.is_none() {
             if let Some(save) = GameSave::load(&game.save_path) {
                 if game.resume_from(save) {
                     return Ok(game);
@@ -188,6 +207,9 @@ impl RunnerGame {
         };
         game.boot_map(&map_id)
             .with_context(|| format!("failed to load entry map '{map_id}'"))?;
+        if let Some((px, py)) = seed.as_ref().and_then(|s| s.player_pos) {
+            game.debug_place(px, py, Direction::Down);
+        }
         game.mode = Mode::Overworld;
         game.dispatch_opening();
         Ok(game)
@@ -199,12 +221,14 @@ impl RunnerGame {
                 self.audio.play_music(track);
             }
         }
-        if let Some(w) = map.objects().weather.as_deref() {
-            self.overworld_weather = normalize_overworld_weather(Some(w));
-        }
-        if let Some(tint_s) = map.objects().ambient_tint.as_deref() {
-            self.ambient_tint = parse_ambient_tint_str(tint_s);
-        }
+        self.overworld_weather = normalize_overworld_weather(map.objects().weather.as_deref())
+            .or_else(|| self.scripted_weather.clone());
+        self.ambient_tint = map
+            .objects()
+            .ambient_tint
+            .as_deref()
+            .and_then(parse_ambient_tint_str)
+            .or(self.scripted_ambient_tint);
         self.npc_sprites.clear();
         for npc in &map.objects().npcs {
             if !npc.sprite.is_empty() && !self.npc_sprites.contains_key(&npc.sprite) {
@@ -459,7 +483,9 @@ impl RunnerGame {
     }
 
     /// Load save slot `slot` (`0..SAVE_SLOTS`) into the running game. Returns
-    /// `true` when the slot existed and resumed cleanly.
+    /// `true` when the slot existed and resumed cleanly; on any failure (empty
+    /// slot, newer save version, or missing destination map) the running
+    /// game's state and active save slot remain completely untouched.
     pub fn load_from_slot(&mut self, slot: usize) -> bool {
         let slot = slot % SAVE_SLOTS;
         #[cfg(not(target_arch = "wasm32"))]
@@ -470,21 +496,103 @@ impl RunnerGame {
             let Some(save) = GameSave::load_slot(&self.save_path, slot) else {
                 return false;
             };
+            if save.version > SAVE_VERSION {
+                log::warn!(
+                    "save: slot {} is version {} (newer than {SAVE_VERSION}) — keeping current state",
+                    slot + 1,
+                    save.version
+                );
+                return false;
+            }
+            let preloaded_map = match &save.map {
+                Some(id) => match self.project.load_map(id) {
+                    Ok(map) => Some(map),
+                    Err(e) => {
+                        log::warn!(
+                            "save: slot {} map '{id}' failed to load ({e:#}) — keeping current state",
+                            slot + 1
+                        );
+                        return false;
+                    }
+                },
+                None if self.project.map_ids().is_empty() => None,
+                None => {
+                    log::warn!(
+                        "save: slot {} names no map on a map-based project — keeping current state",
+                        slot + 1
+                    );
+                    return false;
+                }
+            };
+
+            // Validation succeeded: atomically replace all live progress.
+            self.cancel_pointer_input();
             self.active_save_slot = slot;
-            self.flags = Rc::default();
-            self.party_state = None;
-            self.inventory = None;
+            self.flags = Rc::new(save.flags);
+            self.vars = save.vars;
+            self.play_time_base_secs = save.play_time_secs;
+            self.frame_count = 0;
+            self.heal_point = save.heal_point;
+            self.party_roster = save.party_roster;
+            self.object_states = save.object_states;
+            self.party_state = save.party.map(|party| {
+                party
+                    .into_iter()
+                    .map(|m| PartyMemberState {
+                        id: m.id,
+                        hp: m.hp,
+                        mp: m.mp,
+                        status: m.status,
+                        level: m.level,
+                        exp: m.exp,
+                        equipment: m.equipment,
+                    })
+                    .collect()
+            });
+            self.inventory = save.inventory;
+            self.money = save.money.unwrap_or_else(|| {
+                self.project
+                    .manifest()
+                    .shop
+                    .as_ref()
+                    .map(|s| s.start_money)
+                    .unwrap_or(DEFAULT_START_MONEY)
+            });
+            self.mounted_ui.clear();
             self.pending_scenes.clear();
             self.opening_dispatch_pending = false;
             self.pending_whiteout = false;
             self.pending_weather = None;
-            self.resume_from(save)
+            self.scripted_weather = None;
+            self.scripted_ambient_tint = None;
+
+            if let Some(map) = preloaded_map {
+                let (x, y) = (save.player.x, save.player.y);
+                let facing = parse_facing(&save.player.facing);
+                let level = save.player.level.min((map.level_count() - 1) as u8);
+                self.place_on_map(map, (x, y), facing, level);
+                self.mode = Mode::Overworld;
+            } else {
+                self.mode = Mode::Idle;
+            }
+            true
         }
         #[cfg(target_arch = "wasm32")]
         {
             let _ = slot;
             false
         }
+    }
+
+    /// Currently active 0-based save slot (`0..SAVE_SLOTS`).
+    pub fn active_save_slot(&self) -> usize {
+        self.active_save_slot
+    }
+
+    /// In-memory [`GameSave`] snapshot of the live persistent state (including
+    /// when a transient dialogue/battle/menu mode is currently active).
+    pub fn snapshot_save(&self) -> GameSave {
+        self.current_save()
     }
 
     fn player_location(&self) -> PlayerSave {
@@ -852,7 +960,13 @@ impl RunnerGame {
                 }
                 Some(ScriptCommand::SetWeather { weather }) => {
                     log::info!("scene → weather: {weather:?}");
-                    self.overworld_weather = normalize_overworld_weather(weather.as_deref());
+                    let norm = normalize_overworld_weather(weather.as_deref());
+                    self.scripted_weather = norm.clone();
+                    self.overworld_weather = norm.or_else(|| {
+                        self.map.as_ref().and_then(|m| {
+                            normalize_overworld_weather(m.objects().weather.as_deref())
+                        })
+                    });
                     self.pending_weather = self.overworld_weather.clone();
                     self.retained.invalidate();
                     cmd = self.signal(&mut engine, CommandResult::Void);
@@ -1095,12 +1209,24 @@ impl RunnerGame {
                     cmd = self.signal(&mut engine, CommandResult::Void);
                 }
                 Some(ScriptCommand::Custom { ref name, ref args }) if name == "setAmbientTint" => {
-                    self.ambient_tint = parse_ambient_tint_args(args);
+                    let tint = parse_ambient_tint_args(args);
+                    self.scripted_ambient_tint = tint;
+                    self.ambient_tint = tint.or_else(|| {
+                        self.map
+                            .as_ref()
+                            .and_then(|m| m.objects().ambient_tint.as_deref())
+                            .and_then(parse_ambient_tint_str)
+                    });
                     self.retained.invalidate();
                     cmd = self.signal(&mut engine, CommandResult::Void);
                 }
                 Some(ScriptCommand::Custom { ref name, .. }) if name == "clearAmbientTint" => {
-                    self.ambient_tint = None;
+                    self.scripted_ambient_tint = None;
+                    self.ambient_tint = self
+                        .map
+                        .as_ref()
+                        .and_then(|m| m.objects().ambient_tint.as_deref())
+                        .and_then(parse_ambient_tint_str);
                     self.retained.invalidate();
                     cmd = self.signal(&mut engine, CommandResult::Void);
                 }

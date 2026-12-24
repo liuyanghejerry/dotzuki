@@ -4,9 +4,7 @@ use dotzuki_engine::render_config::RenderConfig;
 use dotzuki_mobile::{MobileGame, MobileRuntime};
 pub use dotzuki_mobile::{ABI_VERSION, AUDIO_SAMPLE_RATE};
 use dotzuki_renderer::input::InputState;
-use dotzuki_runner::{
-    LoadedProject, PackFiles, ProjectFiles, RunnerGame, RunnerOptions, SCREEN_H, SCREEN_W,
-};
+use dotzuki_runner::{LoadedProject, PackFiles, ProjectFiles, RunnerGame, RunnerOptions};
 use std::sync::Arc;
 pub struct MobileRunner;
 impl MobileRunner {
@@ -36,13 +34,11 @@ impl MobileRunner {
                 return Err("invalid game save".into());
             }
         }
+        let (sw, sh) = game.screen_size();
         MobileRuntime::new(RunnerAdapter {
             game,
             input: InputState::new(),
-            frame: FrameBuffer::new(
-                RenderConfig::new(SCREEN_W as u32, SCREEN_H as u32),
-                Rgba::BLACK,
-            ),
+            frame: FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK),
         })
     }
 }
@@ -53,7 +49,7 @@ struct RunnerAdapter {
 }
 impl MobileGame for RunnerAdapter {
     fn dimensions(&self) -> (u32, u32) {
-        (SCREEN_W as u32, SCREEN_H as u32)
+        self.game.screen_size()
     }
     fn host_event(&mut self, event: dotzuki_engine::device::Event) -> bool {
         self.game.host_event(event)

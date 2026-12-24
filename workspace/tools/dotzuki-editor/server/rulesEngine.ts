@@ -3,7 +3,7 @@
 // matrix updater, closed-vocabulary validator, and CLI bridge (`dotzuki check`
 // & `dotzuki simulate`) with deterministic TypeScript fallbacks.
 // ───────────────────────────────────────────────────────────────────────────
-import { spawn } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -31,6 +31,8 @@ export interface ParsedRuleset {
   resources: string[]
   type_chart: TypeChartEdge[]
   effects: ParsedRuleEffect[]
+  /** Number of entries inside `type_chart: [...]` that could not be parsed as `(atk, def, mult)`. */
+  unparsed_type_chart_entries?: number
 }
 
 export const DEFAULT_RULES_RON_TEMPLATE = `// rules.ron — declarative battle rules in the dotzuki-rules vocabulary.
@@ -123,6 +125,118 @@ function findBalancedEnd(src: string, openIdx: number): number {
   return -1
 }
 
+function unescapeRonString(raw: string): string {
+  try {
+    return JSON.parse(`"${raw}"`)
+  } catch {
+    return raw
+  }
+}
+
+/** Split top-level comma-separated items inside a balanced `(...)` or `[...]` slice. */
+function splitTopLevelItems(inner: string): string[] {
+  const items: string[] = []
+  let depth = 0
+  let inStr = false
+  let start = 0
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i]!
+    if (inStr) {
+      if (c === '\\') i++
+      else if (c === '"') inStr = false
+      continue
+    }
+    if (c === '"') { inStr = true; continue }
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (c === ',' && depth === 0) {
+      const piece = inner.slice(start, i).trim()
+      if (piece) items.push(piece)
+      start = i + 1
+    }
+  }
+  const tail = inner.slice(start).trim()
+  if (tail) items.push(tail)
+  return items
+}
+
+/** Parse top-level `key: value` pairs inside a RON struct body `(k1: v1, k2: v2)`. */
+function parseStructFields(body: string): { fields: Map<string, string>; malformed: string[] } {
+  const fields = new Map<string, string>()
+  const malformed: string[] = []
+  for (const item of splitTopLevelItems(body)) {
+    const m = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(item)
+    if (!m) {
+      malformed.push(item)
+      continue
+    }
+    fields.set(m[1]!, m[2]!.trim())
+  }
+  return { fields, malformed }
+}
+
+function parseRonStringLiteral(raw: string | undefined): string | null {
+  if (!raw) return null
+  const m = /^"((?:[^"\\]|\\.)*)"$/.exec(raw.trim())
+  return m ? unescapeRonString(m[1]!) : null
+}
+
+function parseRonStringArray(raw: string | undefined): string[] | null {
+  if (!raw) return null
+  const t = raw.trim()
+  if (!t.startsWith('[') || findBalancedEnd(t, 0) !== t.length - 1) return null
+  const items = splitTopLevelItems(t.slice(1, -1))
+  const out: string[] = []
+  for (const item of items) {
+    const s = parseRonStringLiteral(item)
+    if (s === null) return null
+    out.push(s)
+  }
+  return out
+}
+
+function parseRonRational(raw: string | undefined): [number, number] | null {
+  if (!raw) return null
+  const t = raw.trim()
+  if (!t.startsWith('[') || findBalancedEnd(t, 0) !== t.length - 1) return null
+  const items = splitTopLevelItems(t.slice(1, -1))
+  if (items.length !== 2) return null
+  if (!/^\d+$/.test(items[0]!) || !/^\d+$/.test(items[1]!)) return null
+  return [Number(items[0]), Number(items[1])]
+}
+
+function parseTypeChartBlock(inner: string): { edges: TypeChartEdge[]; unparsed: number } {
+  const edges: TypeChartEdge[] = []
+  let unparsed = 0
+  for (const entry of splitTopLevelItems(inner)) {
+    const m = /^(?:TypeChartEntry\s*)?\(([\s\S]*)\)$/.exec(entry)
+    if (!m || findBalancedEnd(entry, entry.indexOf('(')) !== entry.length - 1) {
+      unparsed++
+      continue
+    }
+    const { fields, malformed } = parseStructFields(m[1]!)
+    if (malformed.length > 0) {
+      unparsed++
+      continue
+    }
+    for (const k of fields.keys()) {
+      if (k !== 'atk' && k !== 'def' && k !== 'mult') {
+        unparsed++
+        break
+      }
+    }
+    const atk = parseRonStringLiteral(fields.get('atk'))
+    const def = parseRonStringLiteral(fields.get('def'))
+    const mult = parseRonRational(fields.get('mult'))
+    if (atk === null || def === null || mult === null || fields.size !== 3) {
+      unparsed++
+      continue
+    }
+    edges.push({ atk, def, mult })
+  }
+  return { edges, unparsed }
+}
+
 function extractStringListField(clean: string, field: string): string[] {
   const re = new RegExp(`\\b${field}\\s*:\\s*\\[`)
   const m = re.exec(clean)
@@ -130,34 +244,30 @@ function extractStringListField(clean: string, field: string): string[] {
   const openIdx = m.index + m[0].length - 1
   const closeIdx = findBalancedEnd(clean, openIdx)
   if (closeIdx < 0) return []
+  const parsed = parseRonStringArray(clean.slice(openIdx, closeIdx + 1))
+  if (parsed) return parsed
   const inner = clean.slice(openIdx + 1, closeIdx)
-  return [...inner.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(x => x[1]!)
+  return [...inner.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(x => unescapeRonString(x[1]!))
 }
 
-/** Parse a `rules.ron` document into structured TypeScript metadata. */
+/** Parse a `rules.ron` document into structured TypeScript metadata (field-order independent). */
 export function parseRulesRon(src: string): ParsedRuleset {
   const clean = stripRonComments(src)
   const stats = extractStringListField(clean, 'stats')
   const types = extractStringListField(clean, 'types')
   const resources = extractStringListField(clean, 'resources')
 
-  const type_chart: TypeChartEdge[] = []
+  let type_chart: TypeChartEdge[] = []
+  let unparsedChart = 0
   const chartRe = /\btype_chart\s*:\s*\[/
   const cm = chartRe.exec(clean)
   if (cm) {
     const openIdx = cm.index + cm[0].length - 1
     const closeIdx = findBalancedEnd(clean, openIdx)
     if (closeIdx > openIdx) {
-      const inner = clean.slice(openIdx + 1, closeIdx)
-      const edgeRe = /\(\s*atk\s*:\s*"([^"]+)"\s*,\s*def\s*:\s*"([^"]+)"\s*,\s*mult\s*:\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]\s*,?\s*\)/g
-      let em: RegExpExecArray | null
-      while ((em = edgeRe.exec(inner)) !== null) {
-        type_chart.push({
-          atk: em[1]!,
-          def: em[2]!,
-          mult: [Number(em[3]), Number(em[4])],
-        })
-      }
+      const parsedChart = parseTypeChartBlock(clean.slice(openIdx + 1, closeIdx))
+      type_chart = parsedChart.edges
+      unparsedChart = parsedChart.unparsed
     }
   }
 
@@ -195,7 +305,14 @@ export function parseRulesRon(src: string): ParsedRuleset {
     }
   }
 
-  return { stats, types, resources, type_chart, effects }
+  return {
+    stats,
+    types,
+    resources,
+    type_chart,
+    effects,
+    ...(unparsedChart > 0 ? { unparsed_type_chart_entries: unparsedChart } : {}),
+  }
 }
 
 /**
@@ -243,12 +360,73 @@ export function validateRulesRonText(src: string): string[] {
     return diags
   }
 
-  if (!/^\s*Ruleset\s*\(/.test(clean)) {
+  const rulesetHead = /^\s*Ruleset\s*\(/.exec(clean)
+  if (!rulesetHead) {
     diags.push('top-level value must be `Ruleset(...)`')
     return diags
   }
+  const rootOpen = rulesetHead[0].length - 1
+  const rootClose = findBalancedEnd(clean, rootOpen)
+  if (rootClose < 0 || clean.slice(rootClose + 1).trim().length > 0) {
+    diags.push('unexpected trailing tokens after `Ruleset(...)`')
+    return diags
+  }
+
+  // Validate top-level Ruleset(...) struct fields & value types strictly
+  const ALLOWED_RULESET_FIELDS = new Set(['stats', 'types', 'resources', 'type_chart', 'effects'])
+  const topParsed = parseStructFields(clean.slice(rootOpen + 1, rootClose))
+  for (const bad of topParsed.malformed) {
+    diags.push(`Ruleset: malformed field entry \`${bad.slice(0, 48)}\``)
+  }
+  for (const [key, val] of topParsed.fields.entries()) {
+    if (!ALLOWED_RULESET_FIELDS.has(key)) {
+      diags.push(`Ruleset: unknown field \`${key}\` (expected stats, types, resources, type_chart, or effects)`)
+      continue
+    }
+    if (key === 'stats' || key === 'types' || key === 'resources') {
+      if (parseRonStringArray(val) === null) {
+        diags.push(`Ruleset.\`${key}\` must be a list of strings \`["..."]\`, got \`${val.slice(0, 32)}\``)
+      }
+    } else if (key === 'type_chart' || key === 'effects') {
+      if (!val.startsWith('[') || findBalancedEnd(val, 0) !== val.length - 1) {
+        diags.push(`Ruleset.\`${key}\` must be a list \`[...]\`, got \`${val.slice(0, 32)}\``)
+      }
+    }
+  }
+  if (diags.length > 0) return diags
+
+  // Validate Effect(...) entries inside `effects: [...]`
+  const ALLOWED_EFFECT_FIELDS = new Set(['id', 'kind', 'category', 'power', 'type', 'accuracy', 'cost', 'hooks'])
+  const effectsRaw = topParsed.fields.get('effects')
+  if (effectsRaw) {
+    for (const entry of splitTopLevelItems(effectsRaw.slice(1, -1))) {
+      const em = /^Effect\s*\(([\s\S]*)\)$/.exec(entry)
+      if (!em || findBalancedEnd(entry, entry.indexOf('(')) !== entry.length - 1) {
+        diags.push(`effects: expected \`Effect(...)\`, got \`${entry.slice(0, 40)}\``)
+        continue
+      }
+      const ef = parseStructFields(em[1]!)
+      for (const bad of ef.malformed) {
+        diags.push(`Effect: malformed field \`${bad.slice(0, 40)}\``)
+      }
+      for (const [ek, ev] of ef.fields.entries()) {
+        if (!ALLOWED_EFFECT_FIELDS.has(ek)) {
+          diags.push(`Effect: unknown field \`${ek}\``)
+        } else if ((ek === 'id' || ek === 'category' || ek === 'type') && parseRonStringLiteral(ev) === null) {
+          diags.push(`Effect.\`${ek}\` must be a string literal`)
+        } else if ((ek === 'power' || ek === 'accuracy') && !/^\d+$/.test(ev)) {
+          diags.push(`Effect.\`${ek}\` must be an unsigned integer`)
+        } else if ((ek === 'hooks' || ek === 'cost') && (!ev.startsWith('[') || findBalancedEnd(ev, 0) !== ev.length - 1)) {
+          diags.push(`Effect.\`${ek}\` must be a list \`[...]\``)
+        }
+      }
+    }
+  }
 
   const parsed = parseRulesRon(src)
+  if (parsed.unparsed_type_chart_entries && parsed.unparsed_type_chart_entries > 0) {
+    diags.push(`type_chart contains ${parsed.unparsed_type_chart_entries} malformed entry(ies); expected \`(atk: "...", def: "...", mult: [num, den])\``)
+  }
   const typeSet = new Set(parsed.types)
   const statSet = new Set(parsed.stats)
   const resSet = new Set(parsed.resources)
@@ -340,14 +518,69 @@ export function validateRulesRonText(src: string): string[] {
 }
 
 /**
+ * Validate a `rules.ron` buffer using both the deterministic structural/vocabulary
+ * checker AND — whenever the `dotzuki` CLI binary is built/bundled — the actual
+ * Rust `dotzuki-rules` runtime deserializer (`dotzuki check --rules-only`).
+ */
+export function validateRulesRonWithRuntime(src: string): string[] {
+  const staticDiags = validateRulesRonText(src)
+  if (staticDiags.length > 0) return staticDiags
+
+  const cli = findDotzukiCli()
+  if (!cli) return staticDiags
+
+  const tmpFile = path.join(
+    os.tmpdir(),
+    `dotzuki-rules-validate-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.ron`,
+  )
+  try {
+    fs.writeFileSync(tmpFile, src, 'utf-8')
+    const res = spawnSync(cli, ['check', '--rules-only', tmpFile, '--json'], {
+      encoding: 'utf-8',
+      timeout: 15_000,
+    })
+    if (res.error) return staticDiags
+    const out = (res.stdout ?? '').trim()
+    if (out) {
+      try {
+        const parsed = JSON.parse(out)
+        if (parsed && parsed.ok === false && Array.isArray(parsed.diagnostics) && parsed.diagnostics.length > 0) {
+          return parsed.diagnostics.map(String)
+        }
+        if (parsed && parsed.ok === true) {
+          return []
+        }
+      } catch { /* fall through to exit code check */ }
+    }
+    if (res.status !== 0) {
+      const msg = (res.stderr || res.stdout || 'Invalid rules.ron').trim()
+      return [msg]
+    }
+    return []
+  } finally {
+    try { fs.unlinkSync(tmpFile) } catch { /* ignore */ }
+  }
+}
+
+/**
  * Rewrite `types: [...]` and `type_chart: [...]` inside an existing `rules.ron`
  * buffer while preserving comments, stats, resources, and `effects: [...]`.
+ * Throws if the existing `type_chart` contains entries that cannot be parsed cleanly,
+ * preventing accidental data loss.
  */
 export function updateTypeChartInRon(
   existingRon: string,
   types: string[],
   edges: TypeChartEdge[],
 ): string {
+  if (existingRon.trim()) {
+    const existingParsed = parseRulesRon(existingRon)
+    if (existingParsed.unparsed_type_chart_entries && existingParsed.unparsed_type_chart_entries > 0) {
+      throw new Error(
+        `Refusing to rewrite type_chart: existing rules.ron has ${existingParsed.unparsed_type_chart_entries} unparseable type_chart entry(ies). Fix the RON syntax first.`,
+      )
+    }
+  }
   const base = existingRon.trim() ? existingRon : DEFAULT_RULES_RON_TEMPLATE
   const formattedTypes = `types: [${types.map(t => JSON.stringify(t)).join(', ')}]`
   const nonNeutral = edges.filter(e => !(e.mult[0] === e.mult[1]) && e.mult[1] > 0)

@@ -107,12 +107,12 @@
           v-show="status === 'running'"
           ref="canvasEl"
           @contextrestored="refreshCanvas = true"
-          :width="WIDTH"
-          :height="HEIGHT"
+          :width="canvasWidth"
+          :height="canvasHeight"
           tabindex="0"
-          style="touch-action: none"
+          :style="{ touchAction: 'none', aspectRatio: `${canvasWidth} / ${canvasHeight}` }"
           @blur="clearKeys"
-          class="w-[960px] h-[720px] max-w-full bg-black [image-rendering:pixelated] outline-none focus:ring-2 focus:ring-accent-strong"
+          class="w-[960px] max-w-full max-h-full bg-black [image-rendering:pixelated] outline-none focus:ring-2 focus:ring-accent-strong"
         ></canvas>
 
         <div v-if="status === 'error'" class="max-w-xl text-center">
@@ -393,9 +393,9 @@ const selectedLanguage = ref(
   playLanguages.value.includes(editorLocale.value) ? editorLocale.value : playLanguages.value[0],
 )
 
-/** The runner's fixed framebuffer (WasmRunner.width()/height()). */
-const WIDTH = 320
-const HEIGHT = 240
+/** The runner's logical framebuffer dimensions (`WasmRunner.width()/height()`). */
+const canvasWidth = ref(320)
+const canvasHeight = ref(240)
 /** Game Boy frame rate — the runner advances one frame per tick. */
 const STEP_MS = 1000 / 59.7275
 /** Save persistence cadence (plus on tab-hide and unmount). */
@@ -505,7 +505,11 @@ function frame(now: number) {
     runner.present(ctx, refreshCanvas)
     refreshCanvas = false
   } else if (bytes) {
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(bytes), WIDTH, HEIGHT), 0, 0)
+    ctx.putImageData(
+      new ImageData(new Uint8ClampedArray(bytes), canvasWidth.value, canvasHeight.value),
+      0,
+      0,
+    )
   }
   preview.value?.frame()
 }
@@ -563,6 +567,8 @@ async function boot(refreshBundle: boolean, keepSave: boolean) {
     }
     const save = keepSave && saveKey ? localStorage.getItem(saveKey) : null
     runner = await createRunner(bundleFiles!, save, selectedLanguage.value)
+    canvasWidth.value = runner.width?.() || 320
+    canvasHeight.value = runner.height?.() || 240
     // Older runner pkgs predate take_audio() — skip audio silently (warn once).
     canPreview.value = !!(runner.host_event && runner.touch_layout && runner.responsive_screens)
     if (!canPreview.value) deviceMode.value = false

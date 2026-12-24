@@ -94,11 +94,12 @@ pub fn run(args: RunArgs) -> Result<()> {
         return Ok(());
     }
 
+    let (width, height) = game.screen_size();
     dotzuki_app::run(
         dotzuki_app::GameWindowConfig {
             title,
-            width: dotzuki_runner::SCREEN_W as u32,
-            height: dotzuki_runner::SCREEN_H as u32,
+            width,
+            height,
             scale: args.scale,
             resizable: true,
         },

@@ -148,4 +148,66 @@ describe('Battle Rules & Closed-Loop Studio routes (/api/rules, /api/studio/*)',
     expect(shot.width).toBe(320)
     expect(shot.height).toBe(240)
   })
+
+  it('preserves RON type_chart edges regardless of field order and blocks invalid schema types on PUT /api/rules', async () => {
+    scaffoldProject(root(), { name: 'FieldOrderRules', templateId: 'dotzuki' })
+    const server = makeServer()
+    registerRules(server)
+
+    // 1. Out-of-order fields `(def: ..., atk: ..., mult: ...)` must parse cleanly
+    const reorderedRon = `Ruleset(
+    stats: ["hp", "attack", "defense", "speed"],
+    types: ["Fire", "Ice", "Grass"],
+    resources: ["mp"],
+    type_chart: [
+        (def: "Ice", atk: "Fire", mult: [2, 1]),
+        (mult: [1, 2], def: "Fire", atk: "Grass"),
+    ],
+    effects: [],
+)`
+    const valOk = await call(
+      server.routes,
+      '/api/rules/validate',
+      mockReq('POST', { content: reorderedRon }, '/api/rules/validate'),
+    )
+    expect(valOk.status).toBe(200)
+    expect(valOk.json().ok).toBe(true)
+    expect(valOk.json().parsed.type_chart).toEqual([
+      { atk: 'Fire', def: 'Ice', mult: [2, 1] },
+      { atk: 'Grass', def: 'Fire', mult: [1, 2] },
+    ])
+
+    // Editing via `/api/rules/update-chart` refuses malformed existing entries instead of dropping them
+    const malformedChartRon = `Ruleset(
+    stats: ["hp"],
+    types: ["Fire", "Ice"],
+    type_chart: [
+        (def: "Ice", atk: "Fire", bogus: 123),
+    ],
+    effects: [],
+)`
+    const badUpdate = await call(
+      server.routes,
+      '/api/rules/update-chart',
+      mockReq(
+        'POST',
+        { content: malformedChartRon, types: ['Fire', 'Ice'], type_chart: [] },
+        '/api/rules/update-chart',
+      ),
+    )
+    expect(badUpdate.status).toBe(400)
+
+    // 2. `Ruleset(stats: 42, effects: [])` has balanced parens/brackets,
+    //    but `PUT /api/rules` MUST reject it and preserve the existing rules.ron!
+    const rulesPath = path.join(root(), 'data/rules.ron')
+    const beforeDisk = fs.readFileSync(rulesPath, 'utf-8')
+    const badPut = await call(
+      server.routes,
+      '/api/rules',
+      mockReq('PUT', { content: 'Ruleset(stats: 42, effects: [])' }, '/api/rules'),
+    )
+    expect(badPut.status).toBe(400)
+    expect(badPut.json().ok).toBe(false)
+    expect(fs.readFileSync(rulesPath, 'utf-8')).toBe(beforeDisk)
+  })
 })

@@ -56,7 +56,7 @@ use dotzuki_engine::render_config::RenderConfig;
 use dotzuki_renderer::input::InputState;
 use dotzuki_runner::pack::PackFiles;
 use dotzuki_runner::vfs::{MemoryFiles, ProjectFiles};
-use dotzuki_runner::{LoadedProject, RunnerGame, RunnerOptions, SCREEN_H, SCREEN_W};
+use dotzuki_runner::{LoadedProject, RunnerGame, RunnerOptions};
 use wasm_bindgen::prelude::*;
 
 /// Game Boy frame rate the runner is tuned for (matches dotzuki-app's window
@@ -318,12 +318,12 @@ impl WasmRunner {
 
     /// Framebuffer width in pixels.
     pub fn width(&self) -> u32 {
-        SCREEN_W as u32
+        self.fb.width()
     }
 
     /// Framebuffer height in pixels.
     pub fn height(&self) -> u32 {
-        SCREEN_H as u32
+        self.fb.height()
     }
 
     /// Visible dialogue or choice menu as JSON for accessible player controls.
@@ -400,10 +400,8 @@ impl WasmRunner {
         if let Some(json) = save_json {
             game.import_save(json);
         }
-        let fb = FrameBuffer::new(
-            RenderConfig::new(SCREEN_W as u32, SCREEN_H as u32),
-            Rgba::BLACK,
-        );
+        let (sw, sh) = game.screen_size();
+        let fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
         Ok(Self {
             game,
             input: InputState::new(),

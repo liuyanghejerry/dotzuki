@@ -26,7 +26,7 @@ import type { ChangeTarget } from './changeSet'
 import { scaffoldProject } from '../scaffold'
 import { createMap, createMapTmx } from '../api/mapCreate'
 import { getProjectRoot, setProjectRootDir, resetConfigCache } from '../api/projectConfig'
-import { validateRulesRonText } from '../rulesEngine'
+import { validateRulesRonWithRuntime } from '../rulesEngine'
 
 export interface ApplyChangeRequest {
   target: ChangeTarget
@@ -216,7 +216,7 @@ export function applyChange(project: ProjectContext, req: ApplyChangeRequest): A
   if (req.target.kind === 'map-tilemap') return restoreMapTilemap(project, req.target, req.after)
 
   if (req.target.kind === 'rules') {
-    const diags = validateRulesRonText(req.after)
+    const diags = validateRulesRonWithRuntime(req.after)
     if (diags.length > 0) {
       throw new Error(`Invalid rules.ron: ${diags.join('; ')}`)
     }

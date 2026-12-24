@@ -21,6 +21,8 @@ use crate::vfs::join_path;
 pub(crate) enum TitleSubView {
     Root,
     ContinueSlots,
+    NewGameOverwriteSlots,
+    ConfirmOverwrite { slot: usize },
     Options,
 }
 
@@ -158,13 +160,36 @@ impl RunnerGame {
             }
         }
 
+        let has_save = self.has_any_save_slot();
         self.mode = Mode::Title(Box::new(TitleState {
             view: TitleSubView::Root,
-            cursor: 0,
+            // Default to `Continue` (index 1) whenever a save exists so a blind
+            // confirm never accidentally starts a fresh game over prior progress.
+            cursor: usize::from(has_save),
             bg,
             note: None,
         }));
         self.retained.invalidate();
+    }
+
+    pub(crate) fn title_slot_labels(&self) -> Vec<String> {
+        let zh = self.lang == "zh";
+        let empty = if zh { "（空）" } else { "(empty)" };
+        self.save_slots()
+            .into_iter()
+            .map(|meta| {
+                let n = meta.slot + 1;
+                if !meta.occupied {
+                    return format!("{n}: {empty}");
+                }
+                let map = meta.map.as_deref().unwrap_or("-");
+                let time = crate::save::format_play_time(meta.play_time_secs);
+                match meta.lead_level {
+                    Some(lv) => format!("{n}: {map} Lv{lv} {time}"),
+                    None => format!("{n}: {map} {time}"),
+                }
+            })
+            .collect()
     }
 
     pub(crate) fn title_lines_for(&self, state: &TitleState) -> Vec<String> {
@@ -190,23 +215,16 @@ impl RunnerGame {
                 });
                 rows
             }
-            TitleSubView::ContinueSlots => {
-                let empty = if zh { "（空）" } else { "(empty)" };
-                self.save_slots()
-                    .into_iter()
-                    .map(|meta| {
-                        let n = meta.slot + 1;
-                        if !meta.occupied {
-                            return format!("{n}: {empty}");
-                        }
-                        let map = meta.map.as_deref().unwrap_or("-");
-                        let time = crate::save::format_play_time(meta.play_time_secs);
-                        match meta.lead_level {
-                            Some(lv) => format!("{n}: {map} Lv{lv} {time}"),
-                            None => format!("{n}: {map} {time}"),
-                        }
-                    })
-                    .collect()
+            TitleSubView::ContinueSlots | TitleSubView::NewGameOverwriteSlots => {
+                self.title_slot_labels()
+            }
+            TitleSubView::ConfirmOverwrite { slot } => {
+                let n = slot + 1;
+                if zh {
+                    vec!["取消".to_string(), format!("覆盖槽位 {n}")]
+                } else {
+                    vec!["Cancel".to_string(), format!("Overwrite Slot {n}")]
+                }
             }
             TitleSubView::Options => {
                 let bgm_pct = (self.audio.bgm_volume() * 100.0).round() as u32;
@@ -260,8 +278,19 @@ impl RunnerGame {
                     let pick = state.cursor % n;
                     if pick == 0 {
                         self.play_sfx_cue("confirm");
-                        self.boot_new_game_from_title();
-                        return;
+                        if self.external_saves {
+                            self.boot_new_game_from_title(0);
+                            return;
+                        }
+                        let slots = self.save_slots();
+                        if let Some(empty_slot) = slots.iter().position(|s| !s.occupied) {
+                            self.boot_new_game_from_title(empty_slot);
+                            return;
+                        }
+                        // Every save slot is occupied: ask which slot to overwrite
+                        // (with a follow-up confirmation) before enabling autosaves.
+                        state.view = TitleSubView::NewGameOverwriteSlots;
+                        state.cursor = 0;
                     } else if has_save && pick == 1 {
                         self.play_sfx_cue("confirm");
                         let slots = self.save_slots();
@@ -273,6 +302,36 @@ impl RunnerGame {
                         state.view = TitleSubView::Options;
                         state.cursor = 0;
                     }
+                }
+            }
+            TitleSubView::NewGameOverwriteSlots => {
+                if cancelled {
+                    self.play_sfx_cue("cancel");
+                    state.view = TitleSubView::Root;
+                    state.cursor = 0;
+                } else if confirmed {
+                    let slot = state.cursor % crate::save::SAVE_SLOTS;
+                    self.play_sfx_cue("confirm");
+                    state.view = TitleSubView::ConfirmOverwrite { slot };
+                    // Default cursor to `Cancel` (0) so double-tapping never
+                    // overwrites an occupied save without moving Down first.
+                    state.cursor = 0;
+                }
+            }
+            TitleSubView::ConfirmOverwrite { slot } => {
+                if cancelled {
+                    self.play_sfx_cue("cancel");
+                    state.view = TitleSubView::NewGameOverwriteSlots;
+                    state.cursor = slot;
+                } else if confirmed {
+                    if state.cursor % 2 == 1 {
+                        self.play_sfx_cue("confirm");
+                        self.boot_new_game_from_title(slot);
+                        return;
+                    }
+                    self.play_sfx_cue("cancel");
+                    state.view = TitleSubView::NewGameOverwriteSlots;
+                    state.cursor = slot;
                 }
             }
             TitleSubView::ContinueSlots => {
@@ -288,9 +347,9 @@ impl RunnerGame {
                     }
                     self.play_sfx_cue("cancel");
                     state.note = Some(if self.lang == "zh" {
-                        "该槽位为空。".to_string()
+                        "该槽位不可用或为空。".to_string()
                     } else {
-                        "That slot is empty.".to_string()
+                        "That slot is empty or unavailable.".to_string()
                     });
                 }
             }
@@ -298,7 +357,7 @@ impl RunnerGame {
                 if cancelled {
                     self.play_sfx_cue("cancel");
                     state.view = TitleSubView::Root;
-                    state.cursor = 0;
+                    state.cursor = usize::from(self.has_any_save_slot());
                 } else {
                     let left = input.is_just_pressed(GbButton::Left);
                     let right = input.is_just_pressed(GbButton::Right);
@@ -323,7 +382,7 @@ impl RunnerGame {
                         3 if confirmed => {
                             self.play_sfx_cue("cancel");
                             state.view = TitleSubView::Root;
-                            state.cursor = 0;
+                            state.cursor = usize::from(self.has_any_save_slot());
                         }
                         _ => {}
                     }
@@ -333,7 +392,7 @@ impl RunnerGame {
         self.mode = Mode::Title(Box::new(state));
     }
 
-    pub(crate) fn boot_new_game_from_title(&mut self) {
+    pub(crate) fn boot_new_game_from_title(&mut self, slot: usize) {
         self.flags = std::rc::Rc::default();
         self.vars.clear();
         self.party_state = None;
@@ -346,11 +405,13 @@ impl RunnerGame {
         self.pending_whiteout = false;
         self.pending_weather = None;
         self.overworld_weather = None;
+        self.scripted_weather = None;
         self.ambient_tint = None;
+        self.scripted_ambient_tint = None;
         self.heal_point = None;
         self.play_time_base_secs = 0;
         self.frame_count = 0;
-        self.active_save_slot = 0;
+        self.active_save_slot = slot % crate::save::SAVE_SLOTS;
         self.money = self
             .project
             .manifest()
@@ -429,19 +490,25 @@ impl RunnerGame {
         }
 
         // Game title banner across the upper screen.
+        let rows = self.title_lines_for(state);
+        let row_h = if sh < 160 { 12u32 } else { 16u32 };
+        let pad_v = if sh < 160 { 10u32 } else { 16u32 };
+        let box_h = (rows.len() as u32 * row_h + pad_v).min(sh.saturating_sub(8));
+
         let title = &self.project.manifest().name;
-        let scale = if embedded_font::measure_text_scaled(title, 2) + 24 <= sw {
+        let scale = if sh >= 160 && embedded_font::measure_text_scaled(title, 2) + 24 <= sw {
             2
         } else {
             1
         };
         let tw = embedded_font::measure_text_scaled(title, scale);
         let tx = sw.saturating_sub(tw) / 2;
-        let ty = (sh / 6).max(20);
+        let plate_h = 14 * scale + 10;
+        let max_ty = sh.saturating_sub(box_h + plate_h + 12).max(6);
+        let ty = (sh / 6).clamp(6, max_ty);
         // Subtle translucent banner plate behind the title text.
         let plate_x = tx.saturating_sub(12);
         let plate_w = (tw + 24).min(sw.saturating_sub(plate_x));
-        let plate_h = 14 * scale + 10;
         for py in ty.saturating_sub(5)..(ty + plate_h - 5).min(sh) {
             for px in plate_x..(plate_x + plate_w).min(sw) {
                 blend_pixel(fb, px, py, Rgba::new(0x0E, 0x12, 0x24, 155));
@@ -464,21 +531,23 @@ impl RunnerGame {
             return;
         }
 
-        // Interactive centered menu box.
-        let rows = self.title_lines_for(state);
+        // Interactive centered menu box (bounded safely for narrow/short viewports).
         let widest = rows
             .iter()
             .map(|r| embedded_font::measure_text(r))
             .max()
             .unwrap_or(80);
-        let box_w = (widest + 36).clamp(136, sw.saturating_sub(24));
-        let row_h = 16u32;
-        let box_h = rows.len() as u32 * row_h + 16;
+        let max_box_w = sw.saturating_sub(16).max(64).min(sw);
+        let min_box_w = 136.min(max_box_w);
+        let box_w = (widest + 36).clamp(min_box_w, max_box_w);
         let box_x = sw.saturating_sub(box_w) / 2;
-        let box_y = sh.saturating_sub(box_h + 24).max(ty + plate_h + 8);
+        let margin_bottom = if sh < 160 { 8u32 } else { 24u32 };
+        let min_box_y = (ty + plate_h + 4).min(sh.saturating_sub(box_h + 4));
+        let box_y = sh.saturating_sub(box_h + margin_bottom).max(min_box_y);
         draw_panel(fb, box_x, box_y, box_w, box_h);
+        let top_inset = pad_v / 2 + 1;
         for (i, row) in rows.iter().enumerate() {
-            let ry = box_y + 9 + i as u32 * row_h;
+            let ry = box_y + top_inset + i as u32 * row_h;
             let selected = i == state.cursor % rows.len().max(1);
             let col = if selected {
                 Rgba::rgb(0xFF, 0xE6, 0x80)
@@ -775,6 +844,9 @@ pub(crate) fn parse_ambient_tint_str(raw: &str) -> Option<Rgba> {
         _ => {}
     }
     let hex = s.strip_prefix('#').unwrap_or(s);
+    if !hex.is_ascii() {
+        return None;
+    }
     if hex.len() == 6 {
         let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
         let g = u8::from_str_radix(&hex[2..4], 16).ok()?;

@@ -185,6 +185,18 @@ pub struct RunnerOptions {
     pub external_saves: bool,
 }
 
+/// Optional initial state installed prior to map opening-scene dispatch
+/// (used by headless playtest / automated verification harnesses).
+#[derive(Debug, Clone, Default)]
+pub struct RunnerSeed {
+    /// Persistent flags active before the entry map's `on_enter` storylines run.
+    pub flags: HashMap<String, bool>,
+    /// Persistent cross-scene variables active before `on_enter` storylines run.
+    pub vars: HashMap<String, SaveVar>,
+    /// Optional starting tile `(x, y)` placed before `on_enter` storylines run.
+    pub player_pos: Option<(i32, i32)>,
+}
+
 /// Live textbox state: pages waiting on A presses. `engine` is `Some` for a
 /// scene-driven text (A on the last page resolves the `showText` promise);
 /// `None` for a one-off line (raw NPC `talk` text), which just closes.
@@ -419,8 +431,14 @@ pub struct RunnerGame {
     pending_portrait: Option<String>,
     /// Active visual overworld weather (`"rain"`, `"snow"`, `"sandstorm"`).
     overworld_weather: Option<String>,
+    /// Script-imposed overworld weather (`setWeather`), retained across maps
+    /// unless overridden by a destination map's explicit weather or `clearWeather`.
+    scripted_weather: Option<String>,
     /// Active visual overworld ambient tint (`"night"`, `"sunset"`, `#RRGGBBAA`).
     ambient_tint: Option<Rgba>,
+    /// Script-imposed ambient tint (`setAmbientTint`), retained across maps
+    /// unless overridden by a destination map's explicit tint or `clearAmbientTint`.
+    scripted_ambient_tint: Option<Rgba>,
     /// Active declarative Link Play room id (`openLinkRoom` / `closeLinkRoom`).
     link_room: Option<String>,
     /// Optional host-attached Link Play transport session.

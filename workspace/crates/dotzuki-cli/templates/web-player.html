@@ -176,6 +176,9 @@ try {
   const pack = await res.arrayBuffer()
   say(STR.starting)
   const runner = mod.WasmRunner.fromPack(new Uint8Array(pack), localStorage.getItem(SAVE_KEY))
+  canvas.width = runner.width()
+  canvas.height = runner.height()
+  canvas.style.aspectRatio = `${canvas.width} / ${canvas.height}`
   const touch = matchMedia('(pointer: coarse)').matches && typeof runner.set_touch_ui === 'function'
   const menu = document.getElementById('menu')
   let tap = null, menuPressed = false, panel = null

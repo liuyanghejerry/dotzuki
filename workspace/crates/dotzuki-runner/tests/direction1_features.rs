@@ -922,8 +922,7 @@ fn title_screen_new_game_options_and_three_slot_continue() {
             "Options".to_string()
         ]
     );
-    // Select Continue -> auto-highlights first occupied slot (Slot 2) -> confirm!
-    press_btn(&mut game2, GbButton::Down);
+    // Default cursor focuses Continue when saves exist -> confirm directly!
     press_btn(&mut game2, GbButton::A); // ContinueSlots
     let slot_rows = game2.title_lines().unwrap();
     assert_eq!(slot_rows.len(), 3);
@@ -1419,4 +1418,216 @@ fn distinct_colors(fb: &FrameBuffer) -> usize {
         .map(|p| (p[0], p[1], p[2]))
         .collect::<HashSet<_>>()
         .len()
+}
+
+#[test]
+fn review_regressions_narrow_title_utf8_tint_weather_reset_save_safety_and_external_saves() {
+    let tmp = TestDir::new("review-regressions");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Narrow Title & Weather Test",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps" } }
+            ],
+            "game": {
+                "entryMap": "RainTown",
+                "titleScreen": true,
+                "screenWidth": 128,
+                "screenHeight": 96
+            },
+            "shop": { "currency": "G", "startMoney": 100 }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/RainTown/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    files.insert("data/maps/RainTown/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/RainTown/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "weather": "rain",
+            "ambientTint": "night",
+            "npcs": [
+                { "id": 1, "name": "Tester", "x": 3, "y": 2, "facing": "down", "talk": "bad_tint" }
+            ],
+            "warps": [
+                { "x": 4, "y": 3, "dest_map": "SunnyField", "dest_x": 2, "dest_y": 2 }
+            ],
+            "signs": []
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/RainTown/script.scene".into(),
+        r#"
+game_scene RainTown {
+    @storyline("bad_tint") {
+        @trigger(map = "RainTown", npc = 1)
+        setAmbientTint("夜晚")
+        setFlag("KEPT_PROGRESS")
+    }
+}
+"#
+        .as_bytes()
+        .to_vec(),
+    );
+    files.insert(
+        "data/maps/SunnyField/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    files.insert(
+        "data/maps/SunnyField/tileset.png".into(),
+        flat_tileset_png(),
+    );
+
+    // 1. Pre-populate Slot 0 so we also test New Game choosing empty Slot 1!
+    let existing_slot0 = dotzuki_runner::GameSave {
+        version: dotzuki_runner::save::SAVE_VERSION,
+        map: Some("SunnyField".into()),
+        player: dotzuki_runner::save::PlayerSave {
+            x: 1,
+            y: 1,
+            facing: "down".into(),
+            level: 0,
+        },
+        heal_point: None,
+        flags: HashMap::from([("SLOT0_SENTINEL".into(), true)]),
+        lang: Some("en".into()),
+        party: None,
+        inventory: None,
+        money: Some(777),
+        party_roster: None,
+        object_states: HashMap::new(),
+        vars: HashMap::new(),
+        play_time_secs: 42,
+    };
+    existing_slot0.write_slot(&save_file, 0).unwrap();
+
+    // Also write a broken save in Slot 2 pointing to a deleted map!
+    let broken_slot2 = dotzuki_runner::GameSave {
+        map: Some("DeletedDungeon".into()),
+        ..existing_slot0.clone()
+    };
+    broken_slot2.write_slot(&save_file, 2).unwrap();
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let project = LoadedProject::load_with_files(Arc::clone(&mem)).unwrap();
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // #4: Drawing Title Screen at 128×96 must NOT panic on clamp!
+    assert_eq!(game.screen_size(), (128, 96));
+    let mut fb = FrameBuffer::new(
+        dotzuki_engine::render_config::RenderConfig::new(128, 96),
+        Rgba::BLACK,
+    );
+    game.draw(&mut fb);
+
+    // #3: Because Slot 0 exists, cursor defaulted to `Continue` (index 1).
+    // Move Up to `New Game` (index 0) and confirm: it must pick empty Slot 1
+    // instead of overwriting Slot 0!
+    press_btn(&mut game, GbButton::Up);
+    press_btn(&mut game, GbButton::A);
+    assert!(!game.in_title_screen());
+    assert_eq!(game.active_save_slot(), 1);
+    assert_eq!(game.overworld_weather(), Some("rain"));
+    assert!(game.ambient_tint().is_some());
+
+    // #13: Trigger `setAmbientTint("夜晚")` (6 UTF-8 bytes, 2 CJK chars) -> no panic!
+    game.debug_place(3, 3, Direction::Up);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.snapshot_save().flags.get("KEPT_PROGRESS"), Some(&true));
+    // Slot 0 save on disk is still intact after autosave!
+    let slot0_after = dotzuki_runner::GameSave::load_slot(&save_file, 0).unwrap();
+    assert_eq!(slot0_after.flags.get("SLOT0_SENTINEL"), Some(&true));
+    assert_eq!(slot0_after.money, Some(777));
+
+    // #2: Loading broken Slot 2 (`DeletedDungeon`) must return false AND keep
+    // current flags, active_save_slot (1), and current map (`RainTown`) intact!
+    assert!(!game.load_from_slot(2));
+    assert_eq!(game.active_save_slot(), 1);
+    assert_eq!(game.current_map_id(), Some("RainTown"));
+    assert_eq!(game.snapshot_save().flags.get("KEPT_PROGRESS"), Some(&true));
+
+    // #12: Warp from `RainTown` (rain + night tint) onto `SunnyField` (no weather/tint)
+    // -> map-default weather and ambient tint reset cleanly!
+    game.debug_place(3, 3, Direction::Right);
+    for _ in 0..45 {
+        let mut step_in = InputState::new();
+        step_in.set_from_bitmask(GbButton::Right.bit_mask());
+        game.update(&step_in);
+    }
+    assert_eq!(game.current_map_id(), Some("SunnyField"));
+    assert_eq!(game.overworld_weather(), None);
+    assert_eq!(game.ambient_tint(), None);
+
+    // #3b: Now occupy all 3 slots and reboot Title Screen -> selecting New Game
+    // must require explicit slot selection + ConfirmOverwrite (default Cancel)!
+    existing_slot0.write_slot(&save_file, 2).unwrap();
+    let project2 = LoadedProject::load_with_files(Arc::clone(&mem)).unwrap();
+    let mut game2 = RunnerGame::new(
+        project2,
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    press_btn(&mut game2, GbButton::Up); // Move from Continue (1) -> New Game (0)
+    press_btn(&mut game2, GbButton::A); // All slots full -> opens NewGameOverwriteSlots!
+    assert!(game2.in_title_screen());
+    assert_eq!(game2.title_lines().unwrap().len(), 3);
+    press_btn(&mut game2, GbButton::Down); // Highlight Slot 2 (index 1)
+    press_btn(&mut game2, GbButton::A); // Opens ConfirmOverwrite { slot: 1 } (cursor 0 = Cancel)
+    assert_eq!(
+        game2.title_lines().unwrap(),
+        vec!["Cancel".to_string(), "Overwrite Slot 2".to_string()]
+    );
+    press_btn(&mut game2, GbButton::A); // Pressing A on default Cancel goes back!
+    assert!(game2.in_title_screen());
+    press_btn(&mut game2, GbButton::A); // Re-open ConfirmOverwrite { slot: 1 }
+    press_btn(&mut game2, GbButton::Down); // Move to "Overwrite Slot 2"
+    press_btn(&mut game2, GbButton::A); // Confirm overwrite!
+    assert!(!game2.in_title_screen());
+    assert_eq!(game2.active_save_slot(), 1);
+
+    // #6: Non-touch `external_saves: true` host (keyboard WASM) must hide the
+    // 3-slot disk picker in the Start menu and show the player-managed note!
+    let project3 = LoadedProject::load_with_files(mem).unwrap();
+    let mut wasm_like = RunnerGame::new(
+        project3,
+        RunnerOptions {
+            map: Some("SunnyField".into()),
+            headless: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    press_btn(&mut wasm_like, GbButton::Start);
+    press_btn(&mut wasm_like, GbButton::Down);
+    press_btn(&mut wasm_like, GbButton::Down); // Save
+    press_btn(&mut wasm_like, GbButton::A);
+    // Pressing A once dismisses the "The player manages your save." note back to Root
+    // rather than saving into a fake disk slot!
+    press_btn(&mut wasm_like, GbButton::B);
+    press_btn(&mut wasm_like, GbButton::B);
+    assert_eq!(wasm_like.current_map_id(), Some("SunnyField"));
 }

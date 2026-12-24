@@ -118,6 +118,13 @@ final class DotzukiHostController: NSObject, MTKViewDelegate, ObservableObject {
         if let r = runner { dotzuki_mobile_cancel_pointer_input(r) }
     }
 
+    var gameSize: CGSize {
+        guard let r = runner else { return CGSize(width: 320, height: 240) }
+        let w = CGFloat(dotzuki_mobile_width(r))
+        let h = CGFloat(dotzuki_mobile_height(r))
+        return w > 0 && h > 0 ? CGSize(width: w, height: h) : CGSize(width: 320, height: 240)
+    }
+
     func action(_ revision: UInt32, _ command: Int32) {
         if let r = runner { _ = dotzuki_mobile_panel_action(r, revision, command) }
     }
