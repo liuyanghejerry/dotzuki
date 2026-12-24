@@ -13,6 +13,8 @@ export const useGuiActivity = defineStore('guiActivity', () => {
   const saving = ref(false)
   const error = ref<string | null>(null)
 
+  let loadId = 0
+
   const dirty = computed(() => content.value !== originalContent.value)
 
   async function fetchFiles(): Promise<void> {
@@ -34,6 +36,7 @@ export const useGuiActivity = defineStore('guiActivity', () => {
   }
 
   async function loadFile(name: string): Promise<void> {
+    const request = ++loadId
     loading.value = true
     error.value = null
     try {
@@ -43,13 +46,15 @@ export const useGuiActivity = defineStore('guiActivity', () => {
         throw new Error(msg)
       }
       const text = await resp.text()
+      if (request !== loadId) return
       activeFile.value = name
       originalContent.value = text
       content.value = text
     } catch (e) {
+      if (request !== loadId) return
       error.value = e instanceof Error ? e.message : 'Failed to load layout'
     } finally {
-      loading.value = false
+      if (request === loadId) loading.value = false
     }
   }
 
@@ -67,8 +72,14 @@ export const useGuiActivity = defineStore('guiActivity', () => {
         const msg = await resp.json().then(j => j.error).catch(() => 'Unknown error')
         throw new Error(msg)
       }
-      originalContent.value = normalizedBody
-      content.value = normalizedBody
+      // Only update the saved baseline when `name` is still the active document,
+      // and never overwrite newer edits typed while the PUT was in flight.
+      if (activeFile.value === name) {
+        originalContent.value = normalizedBody
+        if (content.value === body) {
+          content.value = normalizedBody
+        }
+      }
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to save layout'
     } finally {
@@ -85,11 +96,28 @@ export const useGuiActivity = defineStore('guiActivity', () => {
       : name.endsWith('.style')
         ? '@style card {\n  padding = 6\n}'
         : 'screen Main {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n'
-    await saveFile(name, starter)
-    if (error.value) return false
-    await fetchFiles()
-    await loadFile(name)
-    return true
+    saving.value = true
+    error.value = null
+    try {
+      const resp = await fetch('api/gui-create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, body: starter }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) {
+        throw new Error(body.error ?? 'Failed to create layout')
+      }
+      const createdName: string = body.name ?? name
+      await fetchFiles()
+      await loadFile(createdName)
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to create layout'
+      return false
+    } finally {
+      saving.value = false
+    }
   }
 
   async function renameFile(from: string, rawTo: string): Promise<boolean> {

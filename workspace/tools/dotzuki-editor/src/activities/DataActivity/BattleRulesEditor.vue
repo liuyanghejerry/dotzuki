@@ -314,6 +314,7 @@ const editorContainer = ref<HTMLElement | null>(null)
 let cmView: EditorView | null = null
 let validateTimer: ReturnType<typeof setTimeout> | null = null
 let docRevision = 0
+let parsedRevision = 0
 let applyingExternalDoc = false
 let chartSyncChain: Promise<void> = Promise.resolve()
 
@@ -338,13 +339,14 @@ function snapshotToCache() {
   })
 }
 
-function applyParsed(parsed: any, diags?: string[]) {
+function applyParsed(parsed: any, diags?: string[], rev = docRevision) {
   if (parsed) {
     stats.value = Array.isArray(parsed.stats) ? parsed.stats : []
     types.value = Array.isArray(parsed.types) ? parsed.types : []
     resources.value = Array.isArray(parsed.resources) ? parsed.resources : []
     edges.value = Array.isArray(parsed.type_chart) ? parsed.type_chart : []
     effectsCount.value = Array.isArray(parsed.effects) ? parsed.effects.length : 0
+    parsedRevision = rev
   }
   if (Array.isArray(diags)) diagnostics.value = diags
   snapshotToCache()
@@ -372,14 +374,54 @@ function cellBadgeClass(mult: [number, number]): string {
   return 'bg-canvas border-border text-ink-faint hover:border-border-strong'
 }
 
+async function validateNow(): Promise<boolean> {
+  if (validateTimer) {
+    clearTimeout(validateTimer)
+    validateTimer = null
+  }
+  const reqRev = docRevision
+  const reqContent = content.value
+  try {
+    const resp = await fetch('api/rules/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: reqContent }),
+    })
+    if (!resp.ok || reqRev !== docRevision) return false
+    const body = await resp.json()
+    if (reqRev !== docRevision) return false
+    applyParsed(body.parsed, body.diagnostics, reqRev)
+    return body.ok !== false && (!Array.isArray(body.diagnostics) || body.diagnostics.length === 0)
+  } catch {
+    return false
+  }
+}
+
 function enqueueChartMutation(
   computeNext: () => { nextTypes: string[]; nextEdges: TypeEdge[] } | null,
 ): Promise<void> {
   chartSyncChain = chartSyncChain.then(async () => {
-    const mutation = computeNext()
-    if (!mutation) return
+    errorMsg.value = ''
+    // Ensure `types` and `edges` reflect any pending manual CodeMirror edits
+    // before computing the next matrix mutation, so stale debounced state
+    // can never revert in-flight text edits.
+    if (parsedRevision !== docRevision) {
+      const ok = await validateNow()
+      if (!ok || parsedRevision !== docRevision) {
+        if (diagnostics.value.length > 0) {
+          errorMsg.value = 'Fix RON validation errors before editing the Type Matrix.'
+        }
+        return
+      }
+    }
+    if (diagnostics.value.length > 0) {
+      errorMsg.value = 'Fix RON validation errors before editing the Type Matrix.'
+      return
+    }
     const baseRev = docRevision
     const baseContent = content.value
+    const mutation = computeNext()
+    if (!mutation) return
     try {
       const resp = await fetch('api/rules/update-chart', {
         method: 'POST',
@@ -400,7 +442,7 @@ function enqueueChartMutation(
       docRevision++
       content.value = body.content
       setEditorDoc(body.content)
-      applyParsed(body.parsed, body.diagnostics)
+      applyParsed(body.parsed, body.diagnostics, docRevision)
     } catch (e) {
       errorMsg.value = (e as Error).message
     }
@@ -445,20 +487,9 @@ async function removeType(target: string) {
 
 function scheduleValidate() {
   if (validateTimer) clearTimeout(validateTimer)
-  const reqRev = docRevision
-  const reqContent = content.value
-  validateTimer = setTimeout(async () => {
-    try {
-      const resp = await fetch('api/rules/validate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: reqContent }),
-      })
-      if (!resp.ok || reqRev !== docRevision) return
-      const body = await resp.json()
-      if (reqRev !== docRevision) return
-      applyParsed(body.parsed, body.diagnostics)
-    } catch { /* best effort */ }
+  validateTimer = setTimeout(() => {
+    validateTimer = null
+    void validateNow()
   }, 250)
 }
 
@@ -514,9 +545,11 @@ async function loadRules(forceDisk = false) {
     exists.value = cached.exists
     content.value = cached.content
     savedContent.value = cached.savedContent
-    applyParsed(cached.parsed, cached.diagnostics)
+    applyParsed(cached.parsed, cached.diagnostics, docRevision)
     await nextTick()
     createEditor(content.value)
+    // Re-sync cached draft against live validator in case cached text was mid-debounce
+    void validateNow()
     return
   }
   try {

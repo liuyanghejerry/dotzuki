@@ -934,6 +934,13 @@ impl<H: ScriptHost> Interpreter<H> {
                     .to_string(),
             ),
             Expression::Call { callee, args } => {
+                if self.functions.contains_key(callee)
+                    || self.host.resolve_function(callee)?.is_some()
+                {
+                    return Err(format!(
+                        "storyline '{callee}' is async and cannot be called inside a synchronous expression"
+                    ));
+                }
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
                     match self.eval(arg)? {

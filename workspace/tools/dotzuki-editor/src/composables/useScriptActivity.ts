@@ -101,22 +101,63 @@ export const useScriptActivity = defineStore('scriptActivity', () => {
     }
   }
 
+  function buildStarterForPath(relPath: string): string | undefined {
+    if (/\.js$/i.test(relPath)) {
+      return [
+        'export async function storyline_main() {',
+        '  await game.showText(game.t("Hello!", "你好！"));',
+        '}',
+        '',
+      ].join('\n')
+    }
+    if (/\.scene$/i.test(relPath)) {
+      const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean)
+      let rawStem = (parts[parts.length - 1] ?? 'NewScene').replace(/\.[^.]+$/, '')
+      if (rawStem.toLowerCase() === 'script' && parts.length >= 2) {
+        rawStem = parts[parts.length - 2]!
+      }
+      const cleaned = rawStem.replace(/[^A-Za-z0-9_]/g, '_') || 'NewScene'
+      const ident = /^[A-Za-z_]/.test(cleaned) ? cleaned : `Scene_${cleaned}`
+      return [
+        `game_scene ${ident} {`,
+        '  @storylines {',
+        '    @speaker("Guide") {',
+        '      @t("Hello!", "你好！")',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    }
+    return undefined
+  }
+
   async function createFile(rawName: string): Promise<boolean> {
-    let rel = rawName.trim().replace(/^\/+/, '')
+    const rel = rawName.trim().replace(/^\/+/, '')
     if (!rel) return false
-    if (!/\.(scene|js)$/i.test(rel)) rel += '.scene'
-    const baseDir = files.value[0]?.path.includes('/')
-      ? files.value[0].path.slice(0, files.value[0].path.indexOf('/'))
-      : 'assets/scenes'
-    const fullRel = rel.includes('/') ? rel : `${baseDir}/${rel}`
-    const stem = rel.replace(/^.*\//, '').replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]/g, '_') || 'NewScene'
-    const starter = `@storyline("${stem}")\ngame_scene ${stem}:\n    say(@t("Hello!", "你好！"))\n`
-    const ok = await saveFile(fullRel, starter)
-    if (!ok) return false
-    await fetchFiles()
-    const hit = files.value.find(f => f.path === fullRel || f.displayPath === rel || f.path.endsWith('/' + rel))
-    await loadFile(hit ? hit.path : fullRel)
-    return true
+    saving.value = true
+    error.value = null
+    try {
+      const starter = buildStarterForPath(rel)
+      const resp = await fetch('api/scripts-create?scope=project', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(starter !== undefined ? { name: rel, body: starter } : { name: rel }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) {
+        throw new Error(body.error ?? 'Failed to create script')
+      }
+      const createdPath: string = body.path
+      await fetchFiles()
+      await loadFile(createdPath)
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to create script'
+      return false
+    } finally {
+      saving.value = false
+    }
   }
 
   async function renameFile(fromPath: string, rawTo: string): Promise<boolean> {

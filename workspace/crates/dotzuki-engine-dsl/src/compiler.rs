@@ -258,6 +258,7 @@ fn compile_dsl_file_opt_with_components(
                 .unwrap_or_default();
             let storyline_names: crate::hash::HashSet<String> =
                 scene.storylines.iter().map(|s| s.name.clone()).collect();
+            validate_scene_storyline_calls(scene, &storyline_names)?;
             for storyline in &scene.storylines {
                 let sb = ast::StorylineBlock {
                     statements: storyline.statements.clone(),
@@ -530,6 +531,145 @@ pub fn compile_dirs(dirs: &[&Path], dsl_out_dir: Option<&Path>) -> CompileReport
     report
 }
 
+/// Reject calls to asynchronous `@storyline` subroutines inside synchronous
+/// expression positions (conditions, `@each` sources, `@variables` initializers,
+/// speaker/portrait expressions, nested arguments, or compound expressions).
+/// Storyline subroutines may only be invoked as a statement (`helper()`) or as
+/// the direct right-hand side of an assignment (`x = helper()`).
+fn validate_scene_storyline_calls(
+    scene: &ast::GameScene,
+    storyline_names: &crate::hash::HashSet<String>,
+) -> Result<(), String> {
+    if storyline_names.is_empty() {
+        return Ok(());
+    }
+    fn check_expr(
+        expr: &ast::Expression,
+        span: &ast::SourceSpan,
+        storylines: &crate::hash::HashSet<String>,
+    ) -> Result<(), String> {
+        match expr {
+            ast::Expression::Call { callee, args } => {
+                if storylines.contains(callee) {
+                    return Err(format!(
+                        "{}:{}:{}: storyline '{}' is async and can only be called as a statement (`{}()`) or direct assignment (`x = {}()`), not inside a synchronous expression",
+                        span.file, span.line_start, span.col_start, callee, callee, callee
+                    ));
+                }
+                for a in args {
+                    check_expr(a, span, storylines)?;
+                }
+            }
+            ast::Expression::ArrayLit(items) => {
+                for i in items {
+                    check_expr(i, span, storylines)?;
+                }
+            }
+            ast::Expression::UnaryOp { operand, .. } => check_expr(operand, span, storylines)?,
+            ast::Expression::BinaryOp { left, right, .. } => {
+                check_expr(left, span, storylines)?;
+                check_expr(right, span, storylines)?;
+            }
+            ast::Expression::TernaryOp {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                check_expr(condition, span, storylines)?;
+                check_expr(then_expr, span, storylines)?;
+                check_expr(else_expr, span, storylines)?;
+            }
+            ast::Expression::ObjectLit(fields) => {
+                for (_, v) in fields {
+                    check_expr(v, span, storylines)?;
+                }
+            }
+            ast::Expression::StringLit(_)
+            | ast::Expression::NumberLit(_)
+            | ast::Expression::BoolLit(_)
+            | ast::Expression::Variable(_)
+            | ast::Expression::Localized(_) => {}
+        }
+        Ok(())
+    }
+
+    fn check_stmts(
+        stmts: &[ast::StoryStmt],
+        storylines: &crate::hash::HashSet<String>,
+    ) -> Result<(), String> {
+        for stmt in stmts {
+            match stmt {
+                ast::StoryStmt::Speaker {
+                    name,
+                    portrait,
+                    span,
+                    ..
+                }
+                | ast::StoryStmt::Say {
+                    name,
+                    portrait,
+                    span,
+                    ..
+                } => {
+                    check_expr(name, span, storylines)?;
+                    if let Some(p) = portrait {
+                        check_expr(p, span, storylines)?;
+                    }
+                }
+                ast::StoryStmt::Choice { options, .. } => {
+                    for opt in options {
+                        check_stmts(&opt.body, storylines)?;
+                    }
+                }
+                ast::StoryStmt::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                    span,
+                } => {
+                    check_expr(condition, span, storylines)?;
+                    check_stmts(then_branch, storylines)?;
+                    check_stmts(else_branch, storylines)?;
+                }
+                ast::StoryStmt::Each {
+                    source, body, span, ..
+                } => {
+                    check_expr(source, span, storylines)?;
+                    check_stmts(body, storylines)?;
+                }
+                ast::StoryStmt::Assign { value, span, .. } => match value {
+                    ast::Expression::Call { args, .. } => {
+                        for a in args {
+                            check_expr(a, span, storylines)?;
+                        }
+                    }
+                    other => check_expr(other, span, storylines)?,
+                },
+                ast::StoryStmt::Command { args, span, .. } => {
+                    for a in args {
+                        check_expr(a, span, storylines)?;
+                    }
+                }
+                ast::StoryStmt::Return { .. } | ast::StoryStmt::Run { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
+    if let Some(vars) = &scene.variables {
+        for decl in &vars.decls {
+            check_expr(&decl.value, &decl.span, storyline_names)?;
+        }
+    }
+    if let Some(onload) = &scene.on_load {
+        check_stmts(&onload.statements, storyline_names)?;
+    }
+    for sl in &scene.storylines {
+        check_stmts(&sl.statements, storyline_names)?;
+    }
+    Ok(())
+}
+
 /// Extract top-level `@import "path.scene"` lines from a `.scene` source,
 /// returning `(import_paths, stripped_source)` with line numbers preserved.
 fn strip_scene_imports(source: &str) -> (Vec<String>, String) {
@@ -715,6 +855,7 @@ fn compile_scene_with_imports(
         .unwrap_or_default();
     let storyline_names: crate::hash::HashSet<String> =
         scene.storylines.iter().map(|s| s.name.clone()).collect();
+    validate_scene_storyline_calls(&scene, &storyline_names)?;
     for storyline in &scene.storylines {
         let sb = ast::StorylineBlock {
             statements: storyline.statements.clone(),
@@ -1924,5 +2065,32 @@ game_scene Intro {
         assert_eq!(mem_report.diagnostics, disk_report.diagnostics);
         assert_eq!(mem_report.routes.len(), disk_report.routes.len());
         cleanup(&dir);
+    }
+
+    #[test]
+    fn test_rejects_async_storyline_call_in_synchronous_expression() {
+        let bad_files = vec![(
+            "scene".to_string(),
+            "bad.scene".to_string(),
+            "\
+game_scene Bad {
+  @storyline(\"helper\") {
+    @speaker(\"NPC\") { \"Hi!\" }
+  }
+  @storyline(\"main\") {
+    @if (helper()) {
+      @speaker(\"NPC\") { \"Nope\" }
+    }
+  }
+}"
+            .to_string(),
+        )];
+        let bad_report = compile_files(&bad_files, None);
+        assert!(
+            !bad_report.diagnostics.is_empty()
+                && bad_report.diagnostics[0].contains("storyline 'helper' is async"),
+            "expected async storyline in @if diagnostic, got: {:?}",
+            bad_report.diagnostics
+        );
     }
 }

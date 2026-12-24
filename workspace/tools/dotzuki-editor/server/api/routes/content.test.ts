@@ -356,4 +356,74 @@ describe('route hardening', () => {
     expect(del.status).toBe(200)
     expect(fs.existsSync(path.join(guiRoot(), 'dark.theme'))).toBe(false)
   })
+
+  it('POST /api/scripts-create and /api/gui-create resolve configured roots, emit valid DSL/JS starters, and refuse overwriting existing files (409)', async () => {
+    writeProjectConfig(root(), {
+      game: { scenesDir: 'assets/scenes' },
+      activities: [
+        { id: 'scripts', type: 'script', config: { scriptsDir: 'maps', extension: '.scene' } },
+        { id: 'ui', type: 'ui', config: { guiRoot: 'assets/ui' } },
+      ],
+    })
+    const server = makeServer()
+    registerContent(server)
+
+    // 1. Bare filename resolves into configured `data/maps/NewScene.scene` (not `data/` or `assets/`)
+    const createdScene = await call(
+      server.routes,
+      '/api/scripts-create',
+      mockReq('POST', { name: 'NewScene.scene' }, '/api/scripts-create'),
+    )
+    expect(createdScene.status).toBe(200)
+    expect(createdScene.json().path).toBe('data/maps/NewScene.scene')
+    const sceneText = fs.readFileSync(path.join(root(), 'data/maps/NewScene.scene'), 'utf-8')
+    expect(sceneText).toContain('game_scene NewScene {')
+    expect(sceneText).toContain('@storylines {')
+    expect(sceneText).toContain('@speaker("Guide")')
+
+    // 2. Re-creating the same scene fails with 409 Conflict and preserves existing contents!
+    fs.writeFileSync(path.join(root(), 'data/maps/NewScene.scene'), '// user edited\n' + sceneText)
+    const dupScene = await call(
+      server.routes,
+      '/api/scripts-create',
+      mockReq('POST', { name: 'NewScene.scene' }, '/api/scripts-create'),
+    )
+    expect(dupScene.status).toBe(409)
+    expect(fs.readFileSync(path.join(root(), 'data/maps/NewScene.scene'), 'utf-8')).toContain('// user edited')
+
+    // 3. `/api/gui-create` creates new layout once and returns 409 on existing destination
+    const createdGui = await call(
+      server.routes,
+      '/api/gui-create',
+      mockReq('POST', { name: 'hud.gui' }, '/api/gui-create'),
+    )
+    expect(createdGui.status).toBe(200)
+    fs.writeFileSync(path.join(root(), 'assets/ui/hud.gui'), 'screen Custom {}\n')
+    const dupGui = await call(
+      server.routes,
+      '/api/gui-create',
+      mockReq('POST', { name: 'hud.gui' }, '/api/gui-create'),
+    )
+    expect(dupGui.status).toBe(409)
+    expect(fs.readFileSync(path.join(root(), 'assets/ui/hud.gui'), 'utf-8')).toBe('screen Custom {}\n')
+  })
+
+  it('POST /api/scripts-create emits valid ES module JavaScript starter for .js projects', async () => {
+    writeProjectConfig(root(), {
+      activities: [
+        { id: 'scripts', type: 'script', config: { scriptsDir: 'scripts', extension: '.js' } },
+      ],
+    })
+    const server = makeServer()
+    registerContent(server)
+
+    const createdJs = await call(
+      server.routes,
+      '/api/scripts-create',
+      mockReq('POST', { name: 'quest' }, '/api/scripts-create'),
+    )
+    expect(createdJs.status).toBe(200)
+    expect(createdJs.json().path).toBe('data/scripts/quest.js')
+    expect(fs.readFileSync(path.join(root(), 'data/scripts/quest.js'), 'utf-8')).toContain('export async function storyline_main()')
+  })
 })

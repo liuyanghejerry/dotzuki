@@ -1891,6 +1891,18 @@ fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
         vec!["New Game".to_string(), "Options".to_string()],
         "--fresh must suppress Continue on Title Screen"
     );
+    // Touch/A-confirm on Options BGM & SFX rows cycles volume (100% -> 0% -> 20% ...)
+    press_btn(&mut fresh_game, GbButton::Down); // Options
+    press_btn(&mut fresh_game, GbButton::A); // Enter Options (cursor 0 = BGM Volume)
+    press_btn(&mut fresh_game, GbButton::A); // 100% -> 0%
+    assert!((fresh_game.audio().bgm_volume() - 0.0).abs() < 1e-4);
+    press_btn(&mut fresh_game, GbButton::A); // 0% -> 20%
+    assert!((fresh_game.audio().bgm_volume() - 0.2).abs() < 1e-4);
+    press_btn(&mut fresh_game, GbButton::Down); // SFX Volume (row 1)
+    press_btn(&mut fresh_game, GbButton::A); // 100% -> 0%
+    assert!((fresh_game.audio().sfx_volume() - 0.0).abs() < 1e-4);
+    press_btn(&mut fresh_game, GbButton::B); // Back to Root (cursor = 0 = New Game)
+
     // Blindly pressing A starts New Game (in empty Slot 1, protecting Slot 0!)
     press_btn(&mut fresh_game, GbButton::A);
     assert!(!fresh_game.in_title_screen());

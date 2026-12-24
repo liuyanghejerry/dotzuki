@@ -113,9 +113,9 @@ fn compile_expression_with_storylines(
                 .iter()
                 .map(|e| compile_expression_with_storylines(e, storylines))
                 .collect();
-            if storylines.contains(callee) {
-                return format!("storyline_{}({})", callee, args_js.join(", "));
-            }
+            // Synchronous expression position: async `@storyline` subroutines are
+            // rejected at compile time here and may only appear as statements or
+            // direct assignment RHS (handled in `compile_command` / `compile_assign`).
             // All callable APIs (getFlag, hasItem, …) live on the `game` object;
             // there are no bare globals (see ScriptEngine::new). The DSL has no
             // member access, so a condition/argument call is written bare
@@ -615,11 +615,19 @@ fn compile_assign(
     storylines: &crate::hash::HashSet<String>,
 ) -> String {
     let pad = indent(depth);
-    let val_js = compile_expression_with_storylines(value, storylines);
-    let val_js = if matches!(value, Expression::Call { .. }) {
-        format!("await {}", val_js)
-    } else {
-        val_js
+    let val_js = match value {
+        Expression::Call { callee, args } => {
+            let args_js: Vec<String> = args
+                .iter()
+                .map(|e| compile_expression_with_storylines(e, storylines))
+                .collect();
+            if storylines.contains(callee) {
+                format!("await storyline_{}({})", callee, args_js.join(", "))
+            } else {
+                format!("await game.{}({})", callee, args_js.join(", "))
+            }
+        }
+        other => compile_expression_with_storylines(other, storylines),
     };
     let js = format!("{}{} = {};\n", pad, name, val_js);
     *line += 1;

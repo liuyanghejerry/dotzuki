@@ -374,17 +374,46 @@ impl RunnerGame {
                     let left = input.is_just_pressed(GbButton::Left);
                     let right = input.is_just_pressed(GbButton::Right);
                     match state.cursor % 4 {
-                        0 if left || right => {
-                            let step = if right { 0.1 } else { -0.1 };
-                            let next = ((self.audio.bgm_volume() + step) * 10.0).round() / 10.0;
-                            self.audio.set_bgm_volume(next.clamp(0.0, 1.0));
-                            self.play_sfx_cue("cursor");
+                        0 if left || right || confirmed => {
+                            let cur = self.audio.bgm_volume();
+                            let next = if left || right {
+                                let step = if right { 0.1 } else { -0.1 };
+                                (((cur + step) * 10.0).round() / 10.0).clamp(0.0, 1.0)
+                            } else {
+                                // Touch/confirm tap cycles 100% → 0% → 20% → 40% → 60% → 80% → 100%
+                                let pct = (cur * 100.0).round() as u32;
+                                if pct >= 100 {
+                                    0.0
+                                } else {
+                                    (pct + 20).min(100) as f32 / 100.0
+                                }
+                            };
+                            self.audio.set_bgm_volume(next);
+                            self.play_sfx_cue(if confirmed && !left && !right {
+                                "confirm"
+                            } else {
+                                "cursor"
+                            });
                         }
-                        1 if left || right => {
-                            let step = if right { 0.1 } else { -0.1 };
-                            let next = ((self.audio.sfx_volume() + step) * 10.0).round() / 10.0;
-                            self.audio.set_sfx_volume(next.clamp(0.0, 1.0));
-                            self.play_sfx_cue("cursor");
+                        1 if left || right || confirmed => {
+                            let cur = self.audio.sfx_volume();
+                            let next = if left || right {
+                                let step = if right { 0.1 } else { -0.1 };
+                                (((cur + step) * 10.0).round() / 10.0).clamp(0.0, 1.0)
+                            } else {
+                                let pct = (cur * 100.0).round() as u32;
+                                if pct >= 100 {
+                                    0.0
+                                } else {
+                                    (pct + 20).min(100) as f32 / 100.0
+                                }
+                            };
+                            self.audio.set_sfx_volume(next);
+                            self.play_sfx_cue(if confirmed && !left && !right {
+                                "confirm"
+                            } else {
+                                "cursor"
+                            });
                         }
                         2 if left || right || confirmed => {
                             let next = if self.lang == "zh" { "en" } else { "zh" };
