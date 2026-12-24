@@ -1192,6 +1192,13 @@ pub fn run_playtest_with_frame(
                     input.set_from_bitmask(mask);
                     game.update(&input);
                     input.begin_frame();
+                    // When `cadence == 1` (`auto_advance:N:1`), reset the
+                    // logical previous-frame button state between frames so
+                    // every frame registers a distinct `just_pressed(A)` edge.
+                    if mask != 0 && cadence == 1 {
+                        input.set_from_bitmask(0);
+                        input.begin_frame();
+                    }
                     frames_executed += 1;
                 }
                 input.set_from_bitmask(0);
@@ -2085,6 +2092,8 @@ game_scene Arena {
             crate::vfs::MemoryFiles::new(two_line_files),
         ))
         .unwrap();
+        let tap_proj_cadence1 =
+            LoadedProject::load_with_files(std::sync::Arc::clone(tap_proj.files())).unwrap();
         let (tap_rep, _) = run_playtest_with_frame(
             tap_proj,
             &PlaytestOptions {
@@ -2099,6 +2108,23 @@ game_scene Arena {
             "press:A:0, press:A:0 must dismiss both dialogue lines via two distinct button edges"
         );
         assert!(tap_rep.save_snapshot.active_dialogue.is_none());
+
+        // `auto_advance:2:1` (cadence == 1, tapping A on every frame) must also
+        // register distinct `just_pressed(A)` edges on consecutive frames!
+        let (cad1_rep, _) = run_playtest_with_frame(
+            tap_proj_cadence1,
+            &PlaytestOptions {
+                steps: parse_playtest_steps("auto_advance:2:1").unwrap(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            cad1_rep.save_snapshot.flags.get("DISMISSED_BOTH_LINES"),
+            Some(&true),
+            "auto_advance:2:1 must dismiss both dialogue lines on consecutive frames"
+        );
+        assert!(cad1_rep.save_snapshot.active_dialogue.is_none());
     }
 
     #[test]

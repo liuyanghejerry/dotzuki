@@ -2033,4 +2033,71 @@ fn battle_queues_second_attack_fx_and_preserves_authored_basic_plus_enemy_level_
         vec!["scratch", "ember"],
         "lowering enemy level to 5 must drop level-12 `inferno`"
     );
+
+    // 4. Deduplicate innate `ability` against equipped `passive_effects` during
+    //    per-move hook collection so an innate 2× ModifyDamage ability also
+    //    granted by equipment fires ONCE (2× damage), not twice (4× damage)!
+    let dup_rules_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(id: "fury-aura", kind: Ability, hooks: [
+                Hook(on: "ModifyDamage", do: [
+                    ScaleRelay(num: 2, den: 1),
+                ]),
+            ]),
+        ],
+    )"#;
+    let make_aria = |also_passive: bool| {
+        let mut aria = combatant(
+            "Aria",
+            100,
+            20,
+            10,
+            20,
+            20,
+            vec![skill("Slash", 20, 100, SkillCategory::Damage, 0)],
+        );
+        aria.ability = Some("fury-aura".to_string());
+        if also_passive {
+            aria.passive_effects.push("fury-aura".to_string());
+        }
+        aria
+    };
+    let make_target = || {
+        combatant(
+            "Target",
+            200,
+            5,
+            10,
+            5,
+            0,
+            vec![skill("Poke", 5, 100, SkillCategory::Damage, 0)],
+        )
+    };
+    let mut b_single = ron_battle(
+        make_aria(false),
+        make_target(),
+        dup_rules_ron,
+        &[0, 15, 1, 0, 15, 1],
+    );
+    fight(&mut b_single, 0);
+    let dmg_single = 200 - b_single.enemy().hp;
+
+    let mut b_dup = ron_battle(
+        make_aria(true),
+        make_target(),
+        dup_rules_ron,
+        &[0, 15, 1, 0, 15, 1],
+    );
+    fight(&mut b_dup, 0);
+    let dmg_dup = 200 - b_dup.enemy().hp;
+
+    assert!(dmg_single > 0);
+    assert_eq!(
+        dmg_dup, dmg_single,
+        "equipped passive matching innate ability must fire ModifyDamage once ({dmg_single}), got {dmg_dup}"
+    );
 }

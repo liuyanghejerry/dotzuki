@@ -1,5 +1,5 @@
 <template>
-  <BattleRulesEditor v-if="rulesMounted" v-show="isRulesView" />
+  <BattleRulesEditor v-if="rulesMounted" v-show="isRulesView" :active="isRulesView" />
   <div v-show="!isRulesView" class="flex h-full">
     <div class="flex-1 flex flex-col min-w-0">
       <!-- Toolbar -->

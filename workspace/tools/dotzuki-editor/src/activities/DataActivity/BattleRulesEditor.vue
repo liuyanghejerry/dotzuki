@@ -267,6 +267,10 @@ interface TypeEdge {
   mult: [number, number]
 }
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), {
+  active: true,
+})
+
 const project = useProjectStore()
 
 const rulesPath = ref('data/rules.ron')
@@ -316,6 +320,7 @@ let cmView: EditorView | null = null
 let validateTimer: ReturnType<typeof setTimeout> | null = null
 let docRevision = 0
 let parsedRevision = 0
+let loadGeneration = 0
 let applyingExternalDoc = false
 let chartSyncChain: Promise<void> = Promise.resolve()
 
@@ -323,8 +328,9 @@ function cacheKey(): string {
   return `${project.projectRoot}::${project.config?.name ?? '__default__'}`
 }
 
-function snapshotToCache() {
-  rulesDraftCache.set(cacheKey(), {
+function snapshotToCache(targetKey = cacheKey()) {
+  if (targetKey !== cacheKey()) return
+  rulesDraftCache.set(targetKey, {
     rulesPath: rulesPath.value,
     exists: exists.value,
     content: content.value,
@@ -341,7 +347,8 @@ function snapshotToCache() {
   })
 }
 
-function applyParsed(parsed: any, diags?: string[], rev = docRevision) {
+function applyParsed(parsed: any, diags?: string[], rev = docRevision, targetKey = cacheKey()) {
+  if (targetKey !== cacheKey()) return
   if (parsed) {
     stats.value = Array.isArray(parsed.stats) ? parsed.stats : []
     types.value = Array.isArray(parsed.types) ? parsed.types : []
@@ -351,7 +358,7 @@ function applyParsed(parsed: any, diags?: string[], rev = docRevision) {
     parsedRevision = rev
   }
   if (Array.isArray(diags)) diagnostics.value = diags
-  snapshotToCache()
+  snapshotToCache(targetKey)
 }
 
 function getMult(atk: string, def: string): [number, number] {
@@ -381,6 +388,8 @@ async function validateNow(): Promise<boolean> {
     clearTimeout(validateTimer)
     validateTimer = null
   }
+  const reqGen = loadGeneration
+  const reqKey = cacheKey()
   const reqRev = docRevision
   const reqContent = content.value
   try {
@@ -389,10 +398,14 @@ async function validateNow(): Promise<boolean> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content: reqContent }),
     })
-    if (!resp.ok || reqRev !== docRevision) return false
+    if (!resp.ok || reqGen !== loadGeneration || reqKey !== cacheKey() || reqRev !== docRevision) {
+      return false
+    }
     const body = await resp.json()
-    if (reqRev !== docRevision) return false
-    applyParsed(body.parsed, body.diagnostics, reqRev)
+    if (reqGen !== loadGeneration || reqKey !== cacheKey() || reqRev !== docRevision) {
+      return false
+    }
+    applyParsed(body.parsed, body.diagnostics, reqRev, reqKey)
     return body.ok !== false && (!Array.isArray(body.diagnostics) || body.diagnostics.length === 0)
   } catch {
     return false
@@ -539,8 +552,14 @@ function setEditorDoc(text: string) {
 }
 
 async function loadRules(forceDisk = false) {
+  const reqGen = ++loadGeneration
+  const reqKey = cacheKey()
   errorMsg.value = ''
-  const cached = !forceDisk ? rulesDraftCache.get(cacheKey()) : undefined
+  if (validateTimer) {
+    clearTimeout(validateTimer)
+    validateTimer = null
+  }
+  const cached = !forceDisk ? rulesDraftCache.get(reqKey) : undefined
   if (cached && cached.content !== cached.savedContent) {
     docRevision++
     rulesPath.value = cached.rulesPath
@@ -559,6 +578,7 @@ async function loadRules(forceDisk = false) {
     // fresh `validateNow()` before applying any Type Matrix edit.
     parsedRevision = cached.parsedInSync ? docRevision : -1
     await nextTick()
+    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
     createEditor(content.value)
     if (!cached.parsedInSync) {
       void validateNow()
@@ -568,17 +588,21 @@ async function loadRules(forceDisk = false) {
   try {
     const resp = await fetch('api/rules')
     const body = await resp.json()
+    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
     if (!resp.ok) throw new Error(body.error ?? 'Failed to load rules.ron')
     docRevision++
     rulesPath.value = body.path ?? 'data/rules.ron'
     exists.value = !!body.exists
     content.value = body.content ?? ''
     savedContent.value = exists.value ? content.value : ''
-    applyParsed(body.parsed, body.diagnostics)
+    applyParsed(body.parsed, body.diagnostics, docRevision, reqKey)
     await nextTick()
+    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
     createEditor(content.value)
   } catch (e) {
-    errorMsg.value = (e as Error).message
+    if (reqGen === loadGeneration && reqKey === cacheKey()) {
+      errorMsg.value = (e as Error).message
+    }
   }
 }
 
@@ -586,14 +610,19 @@ async function saveRules(): Promise<boolean> {
   if (saving.value) return false
   saving.value = true
   errorMsg.value = ''
+  const reqGen = loadGeneration
+  const reqKey = cacheKey()
   try {
     // Wait for any in-flight Type Matrix mutations and pending debounced
     // validation to settle before snapshotting `content.value`, so Save /
     // Ctrl+S right after clicking a multiplier cell persists the updated chart.
     await chartSyncChain
+    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return false
+    if (!dirty.value && exists.value) return true
     if (parsedRevision !== docRevision) {
       await validateNow()
     }
+    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return false
     if (diagnostics.value.length > 0) {
       errorMsg.value = `Fix rules.ron errors before saving: ${diagnostics.value[0]}`
       return false
@@ -605,6 +634,7 @@ async function saveRules(): Promise<boolean> {
       body: JSON.stringify({ content: savingSnapshot }),
     })
     const body = await resp.json()
+    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return false
     if (!resp.ok || !body.ok) {
       if (Array.isArray(body.diagnostics)) diagnostics.value = body.diagnostics
       throw new Error(body.error ?? 'Failed to save rules.ron')
@@ -612,13 +642,15 @@ async function saveRules(): Promise<boolean> {
     exists.value = true
     savedContent.value = savingSnapshot
     if (content.value === savingSnapshot) {
-      applyParsed(body.parsed, [])
+      applyParsed(body.parsed, [], docRevision, reqKey)
     } else {
-      snapshotToCache()
+      snapshotToCache(reqKey)
     }
     return content.value === savingSnapshot
   } catch (e) {
-    errorMsg.value = (e as Error).message
+    if (reqGen === loadGeneration && reqKey === cacheKey()) {
+      errorMsg.value = (e as Error).message
+    }
     return false
   } finally {
     saving.value = false
@@ -643,6 +675,8 @@ async function runDeepCheck() {
 }
 
 async function loadEncounterCandidates() {
+  const reqGen = loadGeneration
+  const reqKey = cacheKey()
   const battle = project.config?.battle
   const dataAct = project.config?.activities.find(a => a.type === 'data')
   const declared = new Set(((dataAct?.config as { tables?: Array<{ id: string }> } | undefined)?.tables ?? []).map(t => t.id))
@@ -657,8 +691,10 @@ async function loadEncounterCandidates() {
   for (const tid of [...new Set(tablesToRead)]) {
     try {
       const resp = await fetch(`api/data/list/${encodeURIComponent(tid)}`)
+      if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
       if (!resp.ok) continue
       const rows = (await resp.json()) as Array<Record<string, unknown>>
+      if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
       for (const r of rows) {
         if (!r || r._error) continue
         // `dotzuki-runner`'s `RecordStore` addresses encounter and enemy records
@@ -673,8 +709,9 @@ async function loadEncounterCandidates() {
       }
     } catch { /* ignore */ }
   }
+  if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
   encounterCandidates.value = [...ids]
-  if (!simEncounter.value && encounterCandidates.value.length > 0) {
+  if ((!simEncounter.value || !ids.has(simEncounter.value)) && encounterCandidates.value.length > 0) {
     simEncounter.value = encounterCandidates.value[0]!
   }
 }
@@ -717,14 +754,20 @@ async function runSimulation() {
 }
 
 watch(() => [project.projectRoot, project.config?.name], () => {
+  projectCheckReport.value = null
+  simReport.value = null
+  simError.value = ''
   void loadRules()
   void loadEncounterCandidates()
 })
 
 function onKeydown(e: KeyboardEvent) {
+  if (!props.active) return
   if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S')) {
     e.preventDefault()
-    void saveRules()
+    if (dirty.value || !exists.value) {
+      void saveRules()
+    }
   }
 }
 

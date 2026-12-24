@@ -1450,12 +1450,15 @@ impl Battle {
                             )
                     }));
                 }
+                let innate_ability = owner.ability.as_deref();
                 let mut passive_ids: Vec<&str> = Vec::new();
                 if let Some(held) = owner.held_item.as_deref() {
-                    passive_ids.push(held);
+                    if Some(held) != innate_ability {
+                        passive_ids.push(held);
+                    }
                 }
                 for p in &owner.passive_effects {
-                    if !passive_ids.contains(&p.as_str()) {
+                    if Some(p.as_str()) != innate_ability && !passive_ids.contains(&p.as_str()) {
                         passive_ids.push(p.as_str());
                     }
                 }

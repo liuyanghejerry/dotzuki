@@ -236,14 +236,12 @@ impl Voice {
         (l, r)
     }
 
-    /// Render one output frame; sets `finished` at end of stream.
-    fn render_frame(&mut self) -> (f32, f32) {
-        if self.finished || self.paused {
-            return (0.0, 0.0);
-        }
-        // Looping: fold the source position back to `loop_start_frame`.
-        // An out-of-range loop point at or beyond the end of the stream falls
-        // back to 0.0 (full-track loop) rather than creating a 1-frame loop.
+    /// Fold `frac` back to `loop_start_frame` whenever EOF has been discovered
+    /// and `frac >= loop_len`. Called both before and immediately after
+    /// `ensure_frames` so downsampled streams that step directly onto/past EOF
+    /// fold before sampling rather than emitting a clamped tail sample and
+    /// skipping samples at the configured loop start.
+    fn fold_loop_if_at_end(&mut self) -> bool {
         if self.eof && self.loop_audio && self.loop_len > 0.0 && self.frac >= self.loop_len {
             let raw_ls = self.loop_start_frame as f64;
             let ls = if raw_ls >= 0.0 && raw_ls + 1.0 < self.loop_len {
@@ -261,9 +259,29 @@ impl Voice {
             } else {
                 self.finished = true;
             }
+            return true;
         }
-        let f = self.frac.floor() as usize;
+        false
+    }
+
+    /// Render one output frame; sets `finished` at end of stream.
+    fn render_frame(&mut self) -> (f32, f32) {
+        if self.finished || self.paused {
+            return (0.0, 0.0);
+        }
+        self.fold_loop_if_at_end();
+        if self.finished {
+            return (0.0, 0.0);
+        }
+        let mut f = self.frac.floor() as usize;
         self.ensure_frames(f);
+        if self.fold_loop_if_at_end() {
+            if self.finished {
+                return (0.0, 0.0);
+            }
+            f = self.frac.floor() as usize;
+            self.ensure_frames(f);
+        }
         let (l, r) = self.frame_at(f, (self.frac - f as f64) as f32);
         self.frac += self.step;
         // EOF tolerance: float accumulation may leave `frac` a hair short
@@ -921,6 +939,85 @@ mod tests {
             (out[1350 * 2] - 0.8).abs() < 1e-3,
             "full-track fallback loop must progress back into body (0.8), got {}",
             out[1350 * 2]
+        );
+    }
+
+    #[test]
+    fn downsampled_even_length_stream_folds_on_exact_loop_boundary_without_skipping() {
+        // 2000 Hz source with 100 frames (each frame `i` emits `(i as f32) / 1000.0`)
+        // and `loop_start_frame = 20`, mixed into a 1000 Hz output (`step = 2.0`).
+        // Output frames 0..50 sample source frames 0, 2, ..., 98; output frame 50
+        // lands at `frac == 100.0` BEFORE `eof` was previously observed, so
+        // `ensure_frames(100)` discovers EOF mid-render and must fold immediately
+        // to `frac = 20.0` (emitting `0.020`) rather than repeating frame 99 (`0.099`)
+        // and skipping to `22.0` on frame 51!
+        struct RampLoopSource {
+            pos: usize,
+            total: usize,
+            loop_start: usize,
+        }
+        impl SourceDecoder for RampLoopSource {
+            fn next_frames(&mut self, out: &mut [f32]) -> usize {
+                let avail = self.total.saturating_sub(self.pos);
+                let n = (out.len() / 2).min(avail);
+                for i in 0..n {
+                    let v = (self.pos + i) as f32 / 1000.0;
+                    out[i * 2] = v;
+                    out[i * 2 + 1] = v;
+                }
+                self.pos += n;
+                n
+            }
+            fn info(&self) -> crate::modern::decode::StreamInfo {
+                crate::modern::decode::StreamInfo {
+                    sample_rate: 2000,
+                    source_channels: 2,
+                    total_frames: Some(self.total as u64),
+                    loop_start_frame: Some(self.loop_start as u64),
+                }
+            }
+            fn seek_to_start(&mut self) -> Result<(), crate::modern::decode::DecodeError> {
+                self.pos = 0;
+                Ok(())
+            }
+            fn seek_to_frame(
+                &mut self,
+                frame: u64,
+            ) -> Result<(), crate::modern::decode::DecodeError> {
+                self.pos = (frame as usize).min(self.total);
+                Ok(())
+            }
+        }
+
+        let mut mx = Mixer::new(1000);
+        mx.play(
+            Box::new(RampLoopSource {
+                pos: 0,
+                total: 100,
+                loop_start: 20,
+            }),
+            Bus::Bgm,
+            &PlayOptions {
+                loop_audio: true,
+                ..PlayOptions::default()
+            },
+        );
+        let mut out = vec![0.0f32; 55 * 2];
+        mx.render_into(&mut out);
+        assert!(
+            (out[49 * 2] - 0.098).abs() < 1e-5,
+            "frame 49 = source 98: {}",
+            out[49 * 2]
+        );
+        assert!(
+            (out[50 * 2] - 0.020).abs() < 1e-5,
+            "frame 50 must fold immediately to loop_start frame 20 (0.020), got {}",
+            out[50 * 2]
+        );
+        assert!(
+            (out[51 * 2] - 0.022).abs() < 1e-5,
+            "frame 51 must continue at source frame 22 (0.022), got {}",
+            out[51 * 2]
         );
     }
 }
