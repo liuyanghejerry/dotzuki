@@ -702,17 +702,37 @@ fn compile_assign(
                 .collect();
             let target = storyline_call_ident(callee, shadowed_fns);
             let callee_lit = serde_json::to_string(callee).unwrap();
-            let js = format!(
-                "{}{} = await {}({});\n{}game.__completeStoryline?.({});\n",
-                pad,
-                name,
-                target,
-                args_js.join(", "),
-                pad,
-                callee_lit
-            );
-            *line += 2;
-            js
+            if args_js.is_empty() {
+                let inner = indent(depth + 1);
+                let js = format!(
+                    "{pad}game.__enterStoryline?.({callee_lit});\n\
+                     {pad}try {{\n\
+                     {inner}{name} = await {target}();\n\
+                     {inner}game.__completeStoryline?.({callee_lit});\n\
+                     {pad}}} finally {{\n\
+                     {inner}game.__leaveStoryline?.();\n\
+                     {pad}}}\n"
+                );
+                *line += 7;
+                js
+            } else {
+                let l1 = indent(depth + 1);
+                let l2 = indent(depth + 2);
+                let js = format!(
+                    "{pad}for (const __a of [[{}]]) {{\n\
+                     {l1}game.__enterStoryline?.({callee_lit});\n\
+                     {l1}try {{\n\
+                     {l2}{name} = await {target}(...__a);\n\
+                     {l2}game.__completeStoryline?.({callee_lit});\n\
+                     {l1}}} finally {{\n\
+                     {l2}game.__leaveStoryline?.();\n\
+                     {l1}}}\n\
+                     {pad}}}\n",
+                    args_js.join(", ")
+                );
+                *line += 9;
+                js
+            }
         }
         Expression::Call { callee, args } => {
             let args_js: Vec<String> = args
@@ -761,16 +781,37 @@ fn compile_command(
     if storylines.contains(name) {
         let target = storyline_call_ident(name, shadowed_fns);
         let name_lit = serde_json::to_string(name).unwrap();
-        let js = format!(
-            "{}await {}({});\n{}game.__completeStoryline?.({});\n",
-            pad,
-            target,
-            args_js.join(", "),
-            pad,
-            name_lit
-        );
-        *line += 2;
-        js
+        if args_js.is_empty() {
+            let inner = indent(depth + 1);
+            let js = format!(
+                "{pad}game.__enterStoryline?.({name_lit});\n\
+                 {pad}try {{\n\
+                 {inner}await {target}();\n\
+                 {inner}game.__completeStoryline?.({name_lit});\n\
+                 {pad}}} finally {{\n\
+                 {inner}game.__leaveStoryline?.();\n\
+                 {pad}}}\n"
+            );
+            *line += 7;
+            js
+        } else {
+            let l1 = indent(depth + 1);
+            let l2 = indent(depth + 2);
+            let js = format!(
+                "{pad}for (const __a of [[{}]]) {{\n\
+                 {l1}game.__enterStoryline?.({name_lit});\n\
+                 {l1}try {{\n\
+                 {l2}await {target}(...__a);\n\
+                 {l2}game.__completeStoryline?.({name_lit});\n\
+                 {l1}}} finally {{\n\
+                 {l2}game.__leaveStoryline?.();\n\
+                 {l1}}}\n\
+                 {pad}}}\n",
+                args_js.join(", ")
+            );
+            *line += 9;
+            js
+        }
     } else {
         let js = format!("{}await game[\"{}\"]({});\n", pad, name, args_js.join(", "));
         *line += 1;

@@ -6514,3 +6514,142 @@ fn autonomous_npc_spawn_save_reload_and_transparent_ambient_tint_override_round_
     );
     assert_eq!(legacy_loaded.ambient_tint(), Some(Rgba::new(0, 0, 0, 0)));
 }
+
+#[test]
+fn sight_encounter_selects_intro_route_before_arming_sight_flag_and_enforces_subroutine_depth_in_native_and_boa(
+) {
+    // 1. Sight-triggered NPC where `sightFlag = "MET_GUARD"` also gates the
+    //    follow-up route `after = "MET_GUARD"`: the first automatic line-of-sight
+    //    encounter MUST run `"guard_intro"` (NOT skip straight to `"guard_followup"`),
+    //    and a subsequent manual talk MUST run `"guard_followup"`!
+    {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 1,
+                        "name": "Guard",
+                        "x": 1,
+                        "y": 3,
+                        "facing": "right",
+                        "talk": "guard_intro",
+                        "sightRange": 3,
+                        "sightFlag": "MET_GUARD"
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            br#"game_scene Town {
+  @storyline("guard_intro") {
+    setFlag("INTRO_RAN")
+    @say("Guard") { "Halt! First time meeting you." }
+  }
+  @storyline("guard_followup") {
+    @trigger(map = "Town", npc = "Guard", after = "MET_GUARD")
+    setFlag("FOLLOWUP_RAN")
+    @say("Guard") { "Good to see you again." }
+  }
+}
+"#
+            .to_vec(),
+        );
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        game.debug_place(3, 3, Direction::Left);
+        for _ in 0..50 {
+            step_frame(&mut game, 0);
+            if game.dialogue_text().is_some() {
+                break;
+            }
+        }
+        assert_eq!(
+            game.dialogue_text(),
+            Some("Guard: Halt! First time meeting you."),
+            "first automatic sight encounter must run intro route before MET_GUARD unlocks after='MET_GUARD'"
+        );
+        assert!(game.flag("MET_GUARD"));
+        assert!(game.flag("INTRO_RAN"));
+        assert!(!game.flag("FOLLOWUP_RAN"));
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(game.dialogue_text(), None);
+
+        // Now Guard stands at (2, 3) adjacent to player at (3, 3), and `MET_GUARD` is set:
+        // talking manually runs `guard_followup`!
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(game.dialogue_text(), Some("Guard: Good to see you again."));
+        assert!(game.flag("FOLLOWUP_RAN"));
+    }
+
+    // 2. Dialogue-yielding recursive `@storyline` terminates at depth 32 identically
+    //    in BOTH Native and Boa (showing 31 lines and failing on the 32nd nested call,
+    //    never recording the aborted recursive storyline as completed).
+    for force_boa in [false, true] {
+        let mut files = build_wild_test_files();
+        let boa_block = if force_boa { "    @run {}\n" } else { "" };
+        let script = format!(
+            r#"game_scene Town {{
+  @storyline("recurse") {{
+    @trigger(map = "Town", coord = [2, 2])
+{boa_block}    @say("Echo") {{ "tick" }}
+    recurse()
+    setFlag("UNREACHABLE_POST_RECURSE")
+  }}
+}}
+"#
+        );
+        files.insert("data/maps/Town/script.scene".into(), script.into_bytes());
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        game.debug_place(2, 3, Direction::Up);
+        step_frame(&mut game, GbButton::Up.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+
+        // Top-level frame (depth 1) + 31 nested calls (depths 2..=32) each yield 1 dialogue line = 32 lines total,
+        // and dismissing the 32nd line attempts nested call #32 (`depth == 32 >= 32`), terminating with an error!
+        let mut shown = 0usize;
+        for _ in 0..80 {
+            if game.dialogue_text().is_none() {
+                break;
+            }
+            shown += 1;
+            press_btn(&mut game, GbButton::A);
+        }
+        assert_eq!(
+            shown, 32,
+            "recursive storyline must terminate at MAX_CALL_DEPTH=32 in both backends (force_boa={force_boa})"
+        );
+        assert!(!game.flag("UNREACHABLE_POST_RECURSE"));
+        assert!(
+            !game
+                .snapshot_save()
+                .completed_storylines
+                .contains("recurse"),
+            "aborted recursive storyline must not mark completion (force_boa={force_boa})"
+        );
+    }
+}

@@ -67,6 +67,10 @@ pub enum EngineState {
     Finished,
 }
 
+/// Maximum active `@storyline` call depth (counting the top-level storyline
+/// frame plus nested subroutine frames), matching the native AST interpreter.
+const MAX_STORYLINE_CALL_DEPTH: usize = 32;
+
 struct PendingResolve {
     resolve_fn: JsFunction,
 }
@@ -90,6 +94,9 @@ pub struct SharedBridge {
     /// Authored storyline subroutines that completed without error during the
     /// active top-level `call_function` invocation.
     completed_storylines: Vec<String>,
+    /// Current `@storyline` call depth (`1` at top-level entry; incremented on
+    /// nested subroutine calls and capped at [`MAX_STORYLINE_CALL_DEPTH`]).
+    storyline_call_depth: usize,
     player_x: u8,
     player_y: u8,
     pub lang: String,
@@ -111,6 +118,7 @@ impl SharedBridge {
             texts: std::collections::HashMap::new(),
             sets: std::collections::HashMap::new(),
             completed_storylines: Vec::new(),
+            storyline_call_depth: 0,
             player_x: 0,
             player_y: 0,
             lang: "en".to_string(),
@@ -433,7 +441,11 @@ impl ScriptEngine {
         log::info!(target: "dotzuki::overworld", "[ScriptEngine] Calling function '{}'...", fn_name);
         self.active_promise = None;
         self.last_rejected = false;
-        self.bridge.borrow_mut().completed_storylines.clear();
+        {
+            let mut b = self.bridge.borrow_mut();
+            b.completed_storylines.clear();
+            b.storyline_call_depth = 1;
+        }
         let result = func_obj.call(&JsValue::undefined(), args, &mut self.context);
 
         match result {
@@ -787,6 +799,58 @@ fn register_core_game_api(context: &mut Context, bridge: Rc<RefCell<SharedBridge
             context,
         )
         .expect("failed to register game.__completeStoryline");
+
+    let enter_bridge = bridge.clone();
+    // SAFETY: captures only `Rc<RefCell<SharedBridge>>` (no Boa GC-traced types).
+    let enter_fn = unsafe {
+        NativeFunction::from_closure(
+            move |_this: &JsValue, args: &[JsValue], ctx: &mut Context| -> JsResult<JsValue> {
+                let name = match args.first() {
+                    Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+                    None => String::new(),
+                };
+                let mut b = enter_bridge.borrow_mut();
+                let depth = b.storyline_call_depth.max(1);
+                if depth >= MAX_STORYLINE_CALL_DEPTH {
+                    return Err(boa_engine::JsNativeError::error()
+                        .with_message(format!(
+                            "maximum storyline call depth ({MAX_STORYLINE_CALL_DEPTH}) exceeded calling '{name}'"
+                        ))
+                        .into());
+                }
+                b.storyline_call_depth = depth + 1;
+                Ok(JsValue::undefined())
+            },
+        )
+    };
+    game_obj
+        .set(
+            js_string!("__enterStoryline"),
+            enter_fn.to_js_function(context.realm()),
+            true,
+            context,
+        )
+        .expect("failed to register game.__enterStoryline");
+
+    let leave_bridge = bridge.clone();
+    // SAFETY: captures only `Rc<RefCell<SharedBridge>>` (no Boa GC-traced types).
+    let leave_fn = unsafe {
+        NativeFunction::from_closure(
+            move |_this: &JsValue, _args: &[JsValue], _ctx: &mut Context| -> JsResult<JsValue> {
+                let mut b = leave_bridge.borrow_mut();
+                b.storyline_call_depth = b.storyline_call_depth.saturating_sub(1).max(1);
+                Ok(JsValue::undefined())
+            },
+        )
+    };
+    game_obj
+        .set(
+            js_string!("__leaveStoryline"),
+            leave_fn.to_js_function(context.realm()),
+            true,
+            context,
+        )
+        .expect("failed to register game.__leaveStoryline");
 
     // game.showRandomText(a, b, c, ...) OR game.showRandomText([a, b, c])
     //   -> Promise<void>

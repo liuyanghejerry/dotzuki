@@ -11,7 +11,7 @@ import { registerMapArt } from './mapArt'
 import { registerSprites } from './sprites'
 import { resetConfigCache } from '../projectConfig'
 import { createProjectContext } from '../../context/projectContext'
-import { parseRulesRon, updateTypeChartInRon, validateRulesRonText } from '../../rulesEngine'
+import { parseRulesRon, preserveJson64BitSeeds, updateTypeChartInRon, validateRulesRonText } from '../../rulesEngine'
 import { scaffoldProject } from '../../scaffold'
 import { encodePNG, decodePNG, newImg } from '../../spriteSheet/image'
 import { convertToRunnerWalkSheet, WALK_CELL_H, WALK_CELL_W } from '../../walkSheet'
@@ -716,5 +716,16 @@ Ruleset(
     const updatedObjects = JSON.parse(fs.readFileSync(objectsPath, 'utf-8'))
     const elderNpc = updatedObjects.npcs.find((n: any) => n.id === 99)
     expect(elderNpc?.sprite).toBe('overworld/elder/sheet.png')
+  })
+
+  it('preserveJson64BitSeeds quotes only top-level PRNG seed and leaves nested vars.seed numeric', () => {
+    const raw =
+      '{"seed":15020157042553782273,"vars":{"seed":42,"label":"seed"},"save_snapshot":{"vars":{"seed":7}}}'
+    const parsed = JSON.parse(preserveJson64BitSeeds(raw))
+    expect(parsed.seed).toBe('15020157042553782273')
+    expect(parsed.vars.seed).toBe(42)
+    expect(typeof parsed.vars.seed).toBe('number')
+    expect(parsed.save_snapshot.vars.seed).toBe(7)
+    expect(typeof parsed.save_snapshot.vars.seed).toBe('number')
   })
 })

@@ -303,13 +303,33 @@ impl<H: ScriptHost> Interpreter<H> {
         }
     }
 
-    /// Register a callable sibling/imported `@storyline` body by name so
-    /// storylines in this scene can invoke it as a subroutine (`name()`).
+    /// Register a callable sibling/imported `@storyline` body by its authored
+    /// storyline name verbatim (for example from [`crate::ast::Storyline::name`]),
+    /// so `@storyline("help")` and `@storyline("storyline_help")` retain distinct
+    /// callable identities (`help()` vs `storyline_help()`).
     pub fn register_function(&mut self, name: impl Into<String>, stmts: Vec<StoryStmt>) {
-        let name = name.into();
-        let shared: alloc::rc::Rc<[StoryStmt]> = stmts.into();
-        let authored = name.strip_prefix("storyline_").unwrap_or(&name);
-        self.functions.insert(authored.to_string(), shared);
+        self.functions.insert(name.into(), stmts.into());
+    }
+
+    /// Register all authored `@storyline` blocks from a parsed scene AST.
+    pub fn register_scene_storylines(&mut self, storylines: &[crate::ast::Storyline]) {
+        for st in storylines {
+            self.register_function(st.name.clone(), st.statements.clone());
+        }
+    }
+
+    /// Register a compiled `storyline_<authored>` export entry (stripping one
+    /// leading `"storyline_"` prefix so `storyline_help` registers authored
+    /// `"help"` and `storyline_storyline_help` registers authored `"storyline_help"`).
+    /// Returns `false` if `export_name` is not a `storyline_`-prefixed export
+    /// (for example `<Scene>OnLoad`).
+    pub fn register_exported_function(&mut self, export_name: &str, stmts: Vec<StoryStmt>) -> bool {
+        if let Some(authored) = export_name.strip_prefix("storyline_") {
+            self.functions.insert(authored.to_string(), stmts.into());
+            true
+        } else {
+            false
+        }
     }
 
     /// Resolve a subroutine storyline body from `self.functions` or lazily from
@@ -1778,7 +1798,7 @@ mod tests {
         // `helper` reads module variable `score` before returning; in JS
         // (`score = await storyline_helper()`), `helper` observes the pre-call
         // value `10`, and only upon return is `score` overwritten with `undefined`.
-        interp.register_function(
+        interp.register_exported_function(
             "storyline_helper",
             vec![
                 StoryStmt::Assign {
@@ -1845,7 +1865,8 @@ mod tests {
     #[test]
     fn register_function_keeps_authored_storyline_prefix_distinct_from_export_alias() {
         for help_first in [true, false] {
-            let mut interp = Interpreter::new(FakeHost::new());
+            // 1. Authored AST registration (`register_function` preserves exact authored names):
+            let mut ast_interp = Interpreter::new(FakeHost::new());
             let help_body = vec![StoryStmt::Speaker {
                 name: Expression::StringLit("Sys".into()),
                 portrait: None,
@@ -1859,11 +1880,11 @@ mod tests {
                 span: span(),
             }];
             if help_first {
-                interp.register_function("storyline_help", help_body);
-                interp.register_function("storyline_storyline_help", prefixed_body);
+                ast_interp.register_function("help", help_body.clone());
+                ast_interp.register_function("storyline_help", prefixed_body.clone());
             } else {
-                interp.register_function("storyline_storyline_help", prefixed_body);
-                interp.register_function("storyline_help", help_body);
+                ast_interp.register_function("storyline_help", prefixed_body.clone());
+                ast_interp.register_function("help", help_body.clone());
             }
 
             let caller = vec![
@@ -1878,29 +1899,65 @@ mod tests {
                     span: span(),
                 },
             ];
-            interp.load_scene_function(&caller, &[]).unwrap();
+            ast_interp.load_scene_function(&caller, &[]).unwrap();
             assert_eq!(
-                interp.tick().unwrap(),
+                ast_interp.tick().unwrap(),
                 Some(ScriptCommand::ShowText {
                     text: "Sys: ran help".into()
                 }),
-                "order help_first={help_first}"
+                "authored order help_first={help_first}"
             );
             assert_eq!(
-                interp.signal_done(CommandResult::Void).unwrap(),
+                ast_interp.signal_done(CommandResult::Void).unwrap(),
                 Some(ScriptCommand::ShowText {
                     text: "Sys: ran storyline_help".into()
                 }),
-                "order help_first={help_first}"
+                "authored order help_first={help_first}"
             );
-            assert!(interp.signal_done(CommandResult::Void).unwrap().is_none());
+            assert!(ast_interp
+                .signal_done(CommandResult::Void)
+                .unwrap()
+                .is_none());
+
+            // 2. Compiled export registration (`register_exported_function` strips one `storyline_`):
+            let mut exp_interp = Interpreter::new(FakeHost::new());
+            if help_first {
+                assert!(exp_interp.register_exported_function("storyline_help", help_body));
+                assert!(exp_interp
+                    .register_exported_function("storyline_storyline_help", prefixed_body));
+            } else {
+                assert!(exp_interp
+                    .register_exported_function("storyline_storyline_help", prefixed_body));
+                assert!(exp_interp.register_exported_function("storyline_help", help_body));
+            }
+            assert!(!exp_interp.register_exported_function("TownOnLoad", vec![]));
+
+            exp_interp.load_scene_function(&caller, &[]).unwrap();
+            assert_eq!(
+                exp_interp.tick().unwrap(),
+                Some(ScriptCommand::ShowText {
+                    text: "Sys: ran help".into()
+                }),
+                "export order help_first={help_first}"
+            );
+            assert_eq!(
+                exp_interp.signal_done(CommandResult::Void).unwrap(),
+                Some(ScriptCommand::ShowText {
+                    text: "Sys: ran storyline_help".into()
+                }),
+                "export order help_first={help_first}"
+            );
+            assert!(exp_interp
+                .signal_done(CommandResult::Void)
+                .unwrap()
+                .is_none());
         }
 
-        // When ONLY `@storyline("help")` (`storyline_help`) is registered, calling
-        // `storyline_help()` must NOT alias `help` (matching JS/Boa where only
-        // authored storyline names are callable as subroutines).
+        // When ONLY `@storyline("help")` (`storyline_help`) is registered via
+        // `register_exported_function`, calling `storyline_help()` must NOT alias
+        // `help` (matching JS/Boa where only authored storyline names are callable).
         let mut only_help = Interpreter::new(FakeHost::new());
-        only_help.register_function(
+        assert!(only_help.register_exported_function(
             "storyline_help",
             vec![StoryStmt::Speaker {
                 name: Expression::StringLit("Sys".into()),
@@ -1908,7 +1965,7 @@ mod tests {
                 texts: vec!["ran help".into()],
                 span: span(),
             }],
-        );
+        ));
         let unaliased_call = vec![StoryStmt::Command {
             name: "storyline_help".into(),
             args: vec![],

@@ -645,19 +645,23 @@ impl RunnerGame {
             self.retained.invalidate();
         }
         self.mode = Mode::Overworld;
+        // Restore the pre-encounter `sight_flag` value while `talk_to` evaluates
+        // `@trigger(..., after = ...)` eligibility; `talk_to` immediately re-arms
+        // `sight_flag` before activating the chosen storyline (and leaves it rolled
+        // back if activation fails), matching manual interaction route selection.
+        if let Some((flag_name, prev_flag)) = state.sight_flag_rollback {
+            match prev_flag {
+                Some(v) => {
+                    std::rc::Rc::make_mut(&mut self.flags).insert(flag_name, v);
+                }
+                None => {
+                    std::rc::Rc::make_mut(&mut self.flags).remove(&flag_name);
+                }
+            }
+        }
         if !self.talk_to(state.npc_index) {
             if let Some(npc_state) = self.npc_states.get_mut(state.npc_index) {
                 npc_state.sight_suppressed = true;
-            }
-            if let Some((flag_name, prev_flag)) = state.sight_flag_rollback {
-                match prev_flag {
-                    Some(v) => {
-                        std::rc::Rc::make_mut(&mut self.flags).insert(flag_name, v);
-                    }
-                    None => {
-                        std::rc::Rc::make_mut(&mut self.flags).remove(&flag_name);
-                    }
-                }
             }
         }
     }

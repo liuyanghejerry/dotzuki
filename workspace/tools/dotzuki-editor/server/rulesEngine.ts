@@ -1560,9 +1560,49 @@ export function preserveJson64BitSeeds(rawJson: string): string {
   let out = ''
   let i = 0
   const n = rawJson.length
+  const containers: Array<'{' | '['> = []
+  let expectingObjectKey = false
+
   while (i < n) {
     const ch = rawJson[i]!
+    if (ch === '{') {
+      containers.push('{')
+      expectingObjectKey = true
+      out += ch
+      i++
+      continue
+    }
+    if (ch === '[') {
+      containers.push('[')
+      expectingObjectKey = false
+      out += ch
+      i++
+      continue
+    }
+    if (ch === '}' || ch === ']') {
+      containers.pop()
+      expectingObjectKey = false
+      out += ch
+      i++
+      continue
+    }
+    if (ch === ',') {
+      expectingObjectKey = containers[containers.length - 1] === '{'
+      out += ch
+      i++
+      continue
+    }
+    if (ch === ':') {
+      expectingObjectKey = false
+      out += ch
+      i++
+      continue
+    }
     if (ch === '"') {
+      const isTopLevelKey =
+        containers.length === 1 &&
+        containers[0] === '{' &&
+        expectingObjectKey
       const start = i
       i++
       while (i < n) {
@@ -1578,12 +1618,13 @@ export function preserveJson64BitSeeds(rawJson: string): string {
       }
       const lit = rawJson.slice(start, i)
       out += lit
-      if (lit === '"seed"') {
+      if (isTopLevelKey && lit === '"seed"') {
         let j = i
         while (j < n && (rawJson[j] === ' ' || rawJson[j] === '\t' || rawJson[j] === '\r' || rawJson[j] === '\n')) {
           j++
         }
         if (rawJson[j] === ':') {
+          expectingObjectKey = false
           j++
           while (j < n && (rawJson[j] === ' ' || rawJson[j] === '\t' || rawJson[j] === '\r' || rawJson[j] === '\n')) {
             j++
