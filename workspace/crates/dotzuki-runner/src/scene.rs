@@ -241,6 +241,10 @@ pub(crate) struct RunnerHost {
     rng: dotzuki_engine_script::ScriptRng,
     query: SceneQueryState,
     pending_portrait: Option<String>,
+    native_scene: Option<(
+        Rc<NativeScene<crate::compiled_scenes::FunctionBody>>,
+        std::sync::Arc<dyn crate::ProjectFiles>,
+    )>,
 }
 
 impl ScriptHost for RunnerHost {
@@ -263,6 +267,25 @@ impl ScriptHost for RunnerHost {
 
     fn set_portrait(&mut self, portrait: Option<String>) {
         self.pending_portrait = portrait;
+    }
+
+    fn resolve_function(
+        &mut self,
+        name: &str,
+    ) -> Result<Option<std::borrow::Cow<'_, [StoryStmt]>>, String> {
+        let Some((scene, files)) = &self.native_scene else {
+            return Ok(None);
+        };
+        let key = name
+            .strip_prefix("storyline_")
+            .map_or_else(|| format!("storyline_{name}"), |s| format!("storyline_{s}"));
+        let Some(body) = scene.functions.get(&key) else {
+            return Ok(None);
+        };
+        let stmts = body
+            .statements(files.as_ref())
+            .map_err(|e| format!("subroutine {name}: {e}"))?;
+        Ok(Some(std::borrow::Cow::Borrowed(stmts)))
     }
 
     fn call(&mut self, name: &str, args: &[Value]) -> Result<HostCall, String> {
@@ -546,17 +569,9 @@ impl SceneVm {
                 rng: Default::default(),
                 query,
                 pending_portrait: None,
+                native_scene: Some((Rc::clone(native), std::sync::Arc::clone(project.files()))),
             };
             let mut vm = Interpreter::new(host);
-            for (fn_key, fn_body) in &native.functions {
-                if let Some(short) = fn_key.strip_prefix("storyline_") {
-                    let stmts = fn_body
-                        .statements(project.files().as_ref())
-                        .map_err(|e| format!("{scene}::{fn_key}: {e}"))?;
-                    vm.register_function(short, stmts.to_vec());
-                    vm.register_function(fn_key, stmts.to_vec());
-                }
-            }
             vm.load_scene_function(body, &native.variables)?;
             let cmd = vm.tick()?;
             return Ok((Self::Native(Box::new(vm)), cmd));

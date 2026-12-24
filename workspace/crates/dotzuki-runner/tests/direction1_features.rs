@@ -1824,4 +1824,76 @@ fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
             "compact {w}x{h} battle HUD should render visible panels, got {non_black} non-black px"
         );
     }
+
+    // 4. `RunnerOptions { fresh: true }` on a project with `titleScreen: true`:
+    //    suppresses `Continue` (rows = ["New Game", "Options"], cursor = 0)
+    //    even when Slot 0 is occupied on disk, while still routing `New Game`
+    //    to empty Slot 1 (or overwrite confirmation if all 3 slots are full)!
+    let fresh_tmp = TestDir::new("fresh-title");
+    let fresh_save_path = fresh_tmp.path().join(".dotzuki-save.json");
+    let mut fresh_files = HashMap::new();
+    fresh_files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Fresh Title Check",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } }
+            ],
+            "game": { "entryMap": "Town", "titleScreen": true }
+        }))
+        .unwrap(),
+    );
+    fresh_files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    fresh_files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+
+    let slot0 = dotzuki_runner::GameSave {
+        version: dotzuki_runner::save::SAVE_VERSION,
+        map: Some("Town".into()),
+        player: dotzuki_runner::save::PlayerSave {
+            x: 2,
+            y: 2,
+            facing: "down".into(),
+            level: 0,
+        },
+        heal_point: None,
+        flags: HashMap::from([("OLD_SAVE".into(), true)]),
+        lang: Some("en".into()),
+        party: None,
+        inventory: None,
+        money: Some(500),
+        party_roster: None,
+        object_states: HashMap::new(),
+        vars: HashMap::new(),
+        play_time_secs: 99,
+    };
+    slot0.write_slot(&fresh_save_path, 0).unwrap();
+
+    let fresh_proj =
+        LoadedProject::load_with_files(Arc::new(MemoryFiles::new(fresh_files))).unwrap();
+    let mut fresh_game = RunnerGame::new(
+        fresh_proj,
+        RunnerOptions {
+            headless: true,
+            fresh: true,
+            write_saves: true,
+            save_file: Some(fresh_save_path.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(fresh_game.in_title_screen());
+    assert_eq!(
+        fresh_game.title_lines().unwrap(),
+        vec!["New Game".to_string(), "Options".to_string()],
+        "--fresh must suppress Continue on Title Screen"
+    );
+    // Blindly pressing A starts New Game (in empty Slot 1, protecting Slot 0!)
+    press_btn(&mut fresh_game, GbButton::A);
+    assert!(!fresh_game.in_title_screen());
+    assert!(!fresh_game.flag("OLD_SAVE"));
+    assert_eq!(fresh_game.active_save_slot(), 1);
 }

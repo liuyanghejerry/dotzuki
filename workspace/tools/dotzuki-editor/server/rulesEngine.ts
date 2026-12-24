@@ -373,9 +373,9 @@ export function validateRulesRonText(src: string): string[] {
     return diags
   }
 
-  const rulesetHead = /^\s*Ruleset\s*\(/.exec(clean)
+  const rulesetHead = /^\s*(?:#!\[[^\]]*\]\s*)*(?:Ruleset\s*)?\(/.exec(clean)
   if (!rulesetHead) {
-    diags.push('top-level value must be `Ruleset(...)`')
+    diags.push('top-level value must be `Ruleset(...)` or `(...)`')
     return diags
   }
   const rootOpen = rulesetHead[0].length - 1
@@ -628,18 +628,28 @@ export function updateTypeChartInRon(
     return src.slice(0, m.index) + replacement + src.slice(closeIdx + 1)
   }
 
+  const insertFieldAtStructTop = (src: string, formattedField: string): string => {
+    const clean = stripRonComments(src)
+    const head = /^\s*(?:#!\[[^\]]*\]\s*)*(?:Ruleset\s*)?\(/.exec(clean)
+    if (!head) {
+      throw new Error('Cannot update type_chart: rules.ron must start with a top-level `Ruleset(...)` or `(...)` struct.')
+    }
+    const openParenIdx = head[0].length - 1
+    return `${src.slice(0, openParenIdx + 1)}\n    ${formattedField},${src.slice(openParenIdx + 1)}`
+  }
+
   const withTypes = replaceSpan(out, 'types', formattedTypes)
   if (withTypes) {
     out = withTypes
   } else {
-    out = out.replace(/Ruleset\s*\(/, `Ruleset(\n    ${formattedTypes},`)
+    out = insertFieldAtStructTop(out, formattedTypes)
   }
 
   const withChart = replaceSpan(out, 'type_chart', formattedChart)
   if (withChart) {
     out = withChart
   } else {
-    out = out.replace(/Ruleset\s*\(/, `Ruleset(\n    ${formattedChart},`)
+    out = insertFieldAtStructTop(out, formattedChart)
   }
   return out
 }

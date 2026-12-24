@@ -995,10 +995,11 @@ fn validate_maps(
 
 // ── Scene AST cross-reference checks (`startBattle`, `openShop`, audio, warp) ─
 
-/// Discover known audio track IDs under `<dataRoot>/<audioDir>/`:
-/// 1. `TrackDef` JSON files (`id` property + filename stem);
-/// 2. Modern audio files (`.wav`, `.ogg`, `.flac`, `.mp3`) relative to `audio/`
-///    without extension (and filename stem).
+/// Discover known runtime audio track IDs under `<dataRoot>/audio/`:
+/// 1. `TrackDef` JSON files (keyed solely by their declared `"id"` property,
+///    excluding `loops.json` and `*.meta.json` loop-point metadata sidecars);
+/// 2. Modern audio files (`.wav`, `.ogg`, `.flac`, `.mp3`) keyed solely by
+///    their extension-stripped `audio/`-relative POSIX path (e.g. `music/town`).
 fn discover_audio_tracks(manifest: &Manifest, root: &Path) -> (bool, HashSet<String>) {
     let audio_rel = manifest
         .activities
@@ -1022,30 +1023,28 @@ fn discover_audio_tracks(manifest: &Manifest, root: &Path) -> (bool, HashSet<Str
             if p.is_dir() {
                 walk_audio(base, &p, ids);
             } else if p.is_file() {
+                let file_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if file_name == "loops.json" || file_name.ends_with(".meta.json") {
+                    continue;
+                }
                 let ext = p
                     .extension()
                     .and_then(|e| e.to_str())
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                let stem = p
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
                 if ext == "json" {
-                    if !stem.is_empty() {
-                        ids.insert(stem);
-                    }
                     if let Ok(text) = fs::read_to_string(&p) {
                         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
-                            if let Some(id) = val.get("id").and_then(|v| v.as_str()) {
+                            if let Some(id) = val
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                            {
                                 ids.insert(id.to_string());
                             }
                         }
                     }
                 } else if matches!(ext.as_str(), "wav" | "ogg" | "flac" | "mp3") {
-                    if !stem.is_empty() {
-                        ids.insert(stem);
-                    }
                     if let Ok(rel) = p.strip_prefix(base) {
                         let rel_no_ext = rel.with_extension("");
                         let posix = rel_no_ext
@@ -2071,6 +2070,8 @@ mod tests {
                 "town.json",
                 r#"{"id":"TownTheme","kind":"music","channels":[]}"#,
             ),
+            ("audio/music", "overworld.ogg", "OggS"),
+            ("audio", "loops.json", r#"{"music/overworld": 1.5}"#),
         ] {
             let p = root.join("data").join(dir);
             fs::create_dir_all(&p).unwrap();
@@ -2079,12 +2080,13 @@ mod tests {
         fs::create_dir_all(root.join("assets/scenes")).unwrap();
         fs::write(
             root.join("assets/scenes/main.scene"),
-            "game_scene Main {\n    @storylines {\n        result = startBattle(\"missing_boss\")\n        openShop([\"potion\", \"missing_sword\"])\n        @command(\"playMusic\", \"MissingTrack\")\n        @command(\"playSound\", \"MissingSfx\")\n    }\n}\n",
+            "game_scene Main {\n    @storylines {\n        result = startBattle(\"missing_boss\")\n        openShop([\"potion\", \"missing_sword\"])\n        @command(\"playMusic\", \"TownTheme\")\n        @command(\"playMusic\", \"music/overworld\")\n        @command(\"playMusic\", \"town\")\n        @command(\"playMusic\", \"overworld\")\n        @command(\"playMusic\", \"loops\")\n        @command(\"playSound\", \"MissingSfx\")\n    }\n}\n",
         )
         .unwrap();
 
         let diags = diagnose(&root).unwrap();
         let all: Vec<&String> = diags.all().collect();
+        let combined = format!("{:?} {:?}", all, diags.warnings);
         assert!(
             all.iter().any(|d| d.contains("missing_boss")),
             "startBattle missing enemy detected: {all:?}"
@@ -2094,12 +2096,24 @@ mod tests {
             "openShop missing item detected: {all:?}"
         );
         assert!(
-            all.iter().any(|d| d.contains("MissingTrack")),
-            "playMusic missing track detected when audio dir has tracks: {all:?}"
+            !combined.contains("\"TownTheme\"") && !combined.contains("\"music/overworld\""),
+            "valid runtime IDs TownTheme and music/overworld must pass: {combined}"
         );
         assert!(
-            all.iter().any(|d| d.contains("MissingSfx")),
-            "playSound missing sfx detected: {all:?}"
+            combined.contains("'town'"),
+            "bare JSON filename stem 'town' (vs declared id 'TownTheme') must be flagged: {combined}"
+        );
+        assert!(
+            combined.contains("'overworld'"),
+            "bare OGG stem 'overworld' (vs 'music/overworld') must be flagged: {combined}"
+        );
+        assert!(
+            combined.contains("'loops'"),
+            "loops.json metadata file must never register as a playable track: {combined}"
+        );
+        assert!(
+            combined.contains("MissingSfx"),
+            "playSound missing sfx detected: {combined}"
         );
     }
 }

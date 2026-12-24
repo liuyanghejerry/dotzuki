@@ -57,8 +57,10 @@ pub struct LoadedProject {
     stem_to_name: HashMap<String, String>,
     /// Compiled scene name → `.scene` file stem.
     name_to_stem: HashMap<String, String>,
-    pub(crate) native_scenes:
-        BTreeMap<String, crate::scene::NativeScene<crate::compiled_scenes::FunctionBody>>,
+    pub(crate) native_scenes: BTreeMap<
+        String,
+        std::rc::Rc<crate::scene::NativeScene<crate::compiled_scenes::FunctionBody>>,
+    >,
 }
 
 impl LoadedProject {
@@ -107,6 +109,10 @@ impl LoadedProject {
 
         let (report, native_scenes) = crate::compiled_scenes::load(files.as_ref(), &manifest)?;
         validate_dsl(&report, &native_scenes, "compile")?;
+        let native_scenes = native_scenes
+            .into_iter()
+            .map(|(k, v)| (k, std::rc::Rc::new(v)))
+            .collect();
 
         let (stem_to_name, name_to_stem) = stem_indexes(&report);
 
@@ -162,7 +168,10 @@ impl LoadedProject {
         self.report = report;
         self.stem_to_name = stem_to_name;
         self.name_to_stem = name_to_stem;
-        self.native_scenes = native_scenes;
+        self.native_scenes = native_scenes
+            .into_iter()
+            .map(|(k, v)| (k, std::rc::Rc::new(v)))
+            .collect();
         Ok(())
     }
 

@@ -173,7 +173,7 @@ impl RunnerGame {
             && opts.map.is_none()
             && seed.is_none();
         if want_title {
-            game.open_title_screen();
+            game.open_title_screen(opts.fresh);
             return Ok(game);
         }
 

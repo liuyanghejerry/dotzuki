@@ -184,6 +184,15 @@ pub trait ScriptHost {
     /// (`Some(id)` when `portrait = ...` is set, `None` otherwise) right
     /// before [`ScriptCommand::ShowText`] is yielded.
     fn set_portrait(&mut self, _portrait: Option<String>) {}
+
+    /// Lazily resolve a sibling or `@import`ed `@storyline` subroutine by name
+    /// when not pre-registered via [`Interpreter::register_function`].
+    fn resolve_function(
+        &mut self,
+        _name: &str,
+    ) -> Result<Option<alloc::borrow::Cow<'_, [StoryStmt]>>, String> {
+        Ok(None)
+    }
 }
 
 /// Interpreter execution state (mirrors `dotzuki_engine_script::EngineState`).
@@ -228,6 +237,10 @@ struct Frame {
     /// up to and including this frame; lexical variable lookup stops here).
     #[serde(default)]
     is_function_root: bool,
+    /// Pending caller variable assignment (`target = helper()`) applied when
+    /// this subroutine root frame exits, matching JS `target = await helper()`.
+    #[serde(default)]
+    return_assign: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -266,8 +279,8 @@ pub struct Interpreter<H: ScriptHost> {
     pending_command: Option<ScriptCommand>,
     #[serde(default)]
     module_vars: HashMap<String, Value>,
-    #[serde(default)]
-    functions: HashMap<String, Vec<StoryStmt>>,
+    #[serde(skip)]
+    functions: HashMap<String, alloc::rc::Rc<[StoryStmt]>>,
 }
 
 impl<H: ScriptHost> Interpreter<H> {
@@ -287,10 +300,24 @@ impl<H: ScriptHost> Interpreter<H> {
     /// storylines in this scene can invoke it as a subroutine (`name()`).
     pub fn register_function(&mut self, name: impl Into<String>, stmts: Vec<StoryStmt>) {
         let name = name.into();
+        let shared: alloc::rc::Rc<[StoryStmt]> = stmts.into();
         if let Some(short) = name.strip_prefix("storyline_") {
-            self.functions.insert(short.to_string(), stmts.clone());
+            self.functions
+                .insert(short.to_string(), alloc::rc::Rc::clone(&shared));
         }
-        self.functions.insert(name, stmts);
+        self.functions.insert(name, shared);
+    }
+
+    /// Resolve a subroutine storyline body from `self.functions` or lazily from `self.host`.
+    fn lookup_subroutine(&mut self, name: &str) -> Result<Option<Frame>, String> {
+        if let Some(stmts) = self.functions.get(name).cloned() {
+            return Ok(Some(self.build_function_frame(&stmts)));
+        }
+        let resolved = self
+            .host
+            .resolve_function(name)?
+            .map(|cow| cow.into_owned());
+        Ok(resolved.map(|stmts| self.build_function_frame(&stmts)))
     }
 
     /// Clear all registered subroutine storylines.
@@ -358,6 +385,7 @@ impl<H: ScriptHost> Interpreter<H> {
                 .collect(),
             each: None,
             is_function_root: true,
+            return_assign: None,
         }
     }
 
@@ -480,6 +508,7 @@ impl<H: ScriptHost> Interpreter<H> {
                     locals: HashMap::default(),
                     each: None,
                     is_function_root: false,
+                    return_assign: None,
                 });
                 Ok(())
             }
@@ -515,7 +544,11 @@ impl<H: ScriptHost> Interpreter<H> {
                     continue;
                 }
                 Some(_) => {
-                    self.stack.pop();
+                    if let Some(popped) = self.stack.pop() {
+                        if let Some(target) = popped.return_assign {
+                            self.bind_local(target, Value::Undefined);
+                        }
+                    }
                     continue;
                 }
             }
@@ -649,6 +682,7 @@ impl<H: ScriptHost> Interpreter<H> {
                         next: 1,
                     }),
                     is_function_root: false,
+                    return_assign: None,
                 });
                 Ok(StepOutcome::Continue)
             }
@@ -659,9 +693,13 @@ impl<H: ScriptHost> Interpreter<H> {
             )),
             StoryStmt::Return { .. } => {
                 // Exit only the current storyline function (returning control
-                // to any caller storyline on the stack).
+                // to any caller storyline on the stack and applying any
+                // deferred `target = callee()` assignment on return).
                 while let Some(popped) = self.stack.pop() {
                     if popped.is_function_root {
+                        if let Some(target) = popped.return_assign {
+                            self.bind_local(target, Value::Undefined);
+                        }
                         break;
                     }
                 }
@@ -671,7 +709,7 @@ impl<H: ScriptHost> Interpreter<H> {
             }
             StoryStmt::Assign { name, value, .. } => {
                 if let Expression::Call { callee, args } = &value {
-                    if let Some(sub_stmts) = self.functions.get(callee).cloned() {
+                    if let Some(mut sub_frame) = self.lookup_subroutine(callee)? {
                         for arg in args {
                             if let Eval::Command(cmd) = self.eval(arg)? {
                                 return Err(format!(
@@ -686,9 +724,8 @@ impl<H: ScriptHost> Interpreter<H> {
                                 "maximum storyline call depth ({MAX_CALL_DEPTH}) exceeded calling '{callee}'"
                             ));
                         }
-                        self.bind_local(name, Value::Undefined);
                         self.advance_top_index();
-                        let sub_frame = self.build_function_frame(&sub_stmts);
+                        sub_frame.return_assign = Some(name);
                         self.stack.push(sub_frame);
                         return Ok(StepOutcome::Continue);
                     }
@@ -721,7 +758,7 @@ impl<H: ScriptHost> Interpreter<H> {
                         }
                     }
                 }
-                if let Some(sub_stmts) = self.functions.get(&name).cloned() {
+                if let Some(sub_frame) = self.lookup_subroutine(&name)? {
                     let depth = self.stack.iter().filter(|f| f.is_function_root).count();
                     if depth >= MAX_CALL_DEPTH {
                         return Err(format!(
@@ -729,7 +766,6 @@ impl<H: ScriptHost> Interpreter<H> {
                         ));
                     }
                     self.advance_top_index();
-                    let sub_frame = self.build_function_frame(&sub_stmts);
                     self.stack.push(sub_frame);
                     return Ok(StepOutcome::Continue);
                 }
@@ -1033,6 +1069,7 @@ impl<H: ScriptHost> Interpreter<H> {
             locals: HashMap::default(),
             each: None,
             is_function_root: false,
+            return_assign: None,
         });
     }
 }
@@ -1687,5 +1724,75 @@ mod tests {
             interp.host().portraits,
             vec![Some("aria_smile".to_string()), None]
         );
+    }
+
+    #[test]
+    fn assign_from_storyline_subroutine_defers_binding_until_callee_returns() {
+        let mut interp = Interpreter::new(FakeHost::new());
+        // `helper` reads module variable `score` before returning; in JS
+        // (`score = await storyline_helper()`), `helper` observes the pre-call
+        // value `10`, and only upon return is `score` overwritten with `undefined`.
+        interp.register_function(
+            "storyline_helper",
+            vec![
+                StoryStmt::Assign {
+                    name: "score".into(),
+                    value: Expression::BinaryOp {
+                        op: BinOp::Add,
+                        left: Box::new(Expression::Variable("score".into())),
+                        right: Box::new(Expression::NumberLit(5.0)),
+                    },
+                    span: span(),
+                },
+                StoryStmt::Speaker {
+                    name: Expression::StringLit("Helper".into()),
+                    portrait: None,
+                    texts: vec!["saw {score}".into()],
+                    span: span(),
+                },
+            ],
+        );
+
+        let main_stmts = vec![
+            StoryStmt::Assign {
+                name: "score".into(),
+                value: Expression::Call {
+                    callee: "helper".into(),
+                    args: vec![],
+                },
+                span: span(),
+            },
+            StoryStmt::Speaker {
+                name: Expression::StringLit("Caller".into()),
+                portrait: None,
+                texts: vec!["after {score}".into()],
+                span: span(),
+            },
+        ];
+        let vars = vec![crate::ast::VariableDecl {
+            name: "score".into(),
+            value: Expression::NumberLit(10.0),
+            span: span(),
+        }];
+        interp.load_scene_function(&main_stmts, &vars).unwrap();
+
+        let c1 = interp.tick().unwrap().expect("helper spoke");
+        assert_eq!(
+            c1,
+            ScriptCommand::ShowText {
+                text: "Helper: saw 15".into()
+            }
+        );
+        let c2 = interp
+            .signal_done(CommandResult::Void)
+            .unwrap()
+            .expect("caller resumed");
+        assert_eq!(
+            c2,
+            ScriptCommand::ShowText {
+                text: "Caller: after undefined".into()
+            }
+        );
+        assert!(interp.signal_done(CommandResult::Void).unwrap().is_none());
     }
 }

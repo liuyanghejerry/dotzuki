@@ -222,12 +222,27 @@ fn drain_narration(battle: &mut Battle) {
     }
 }
 
+fn effective_sim_roster<'a>(
+    project: &'a LoadedProject,
+    opts: &'a BattleSimOptions,
+) -> Option<&'a [String]> {
+    opts.party_override.as_deref().or_else(|| {
+        project
+            .manifest()
+            .battle
+            .as_ref()
+            .and_then(|b| b.party.as_ref())
+            .and_then(|p| p.starting.as_deref())
+    })
+}
+
 /// Build an optional initial `PartyMemberState` vector when level overrides
 /// are supplied. Passing `hp: u32::MAX, mp: u32::MAX` lets `start_with_roster`
 /// recompute grown stats and clamp HP/MP to full max pools.
 fn build_level_overrides(
     setup: &BattleSetup,
     opts: &BattleSimOptions,
+    roster: Option<&[String]>,
 ) -> Result<Option<Vec<PartyMemberState>>> {
     if opts.party_level.is_none() && opts.member_levels.is_empty() {
         return Ok(None);
@@ -237,7 +252,7 @@ fn build_level_overrides(
         Box::new(XorshiftRng::seed(1)),
         None,
         None,
-        opts.party_override.as_deref(),
+        roster,
     )?;
     let states = probe
         .party()
@@ -369,7 +384,8 @@ pub fn simulate_battle(
     let chart = load_project_chart(project);
     let runs = opts.runs.max(1);
     let max_turns = opts.max_turns.max(1);
-    let party_template = build_level_overrides(&setup, opts)?;
+    let roster = effective_sim_roster(project, opts);
+    let party_template = build_level_overrides(&setup, opts, roster)?;
 
     let mut wins = 0u32;
     let mut wipes = 0u32;
@@ -393,7 +409,7 @@ pub fn simulate_battle(
             rng,
             party_template.as_deref(),
             None,
-            opts.party_override.as_deref(),
+            roster,
         )?;
         battle.begin();
         drain_narration(&mut battle);
@@ -1762,5 +1778,94 @@ game_scene Arena {
             "mid-battle snapshot must report live battle HP, got {:?}",
             rep.save_snapshot.party[0]
         );
+    }
+
+    #[test]
+    fn simulate_battle_honors_manifest_starting_party_roster() {
+        let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "Starting Roster Sim",
+                "dataRoot": "./data",
+                "activities": [
+                    {
+                        "id": "data",
+                        "type": "data",
+                        "enabled": true,
+                        "config": {
+                            "tables": [
+                                { "id": "heroes", "dir": "heroes", "fields": [] },
+                                { "id": "monsters", "dir": "monsters", "fields": [] },
+                                { "id": "spells", "dir": "spells", "fields": [] }
+                            ]
+                        }
+                    }
+                ],
+                "battle": {
+                    "party": { "table": "heroes", "starting": ["aria"] },
+                    "enemies": { "table": "monsters" },
+                    "skills": { "table": "spells" },
+                    "levels": { "max": 20, "expPerLevel": 100 }
+                }
+            }))
+            .unwrap(),
+        );
+        // Aria alone (5 HP, 1 ATK) always wipes against the Boss; overpowered Bryn
+        // (999 HP, 999 ATK) sits in `data/heroes/` as a later recruit and must NOT
+        // be included unless `party_override` explicitly requests him!
+        files.insert(
+            "data/heroes/aria.json".into(),
+            br#"{"id":"aria","name":"Aria","hp":5,"attack":1,"defense":1,"speed":1,"skills":["poke"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/heroes/bryn.json".into(),
+            br#"{"id":"bryn","name":"Bryn","hp":999,"attack":999,"defense":999,"speed":999,"skills":["nuke"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/monsters/boss.json".into(),
+            br#"{"id":"boss","name":"Boss","hp":120,"attack":80,"defense":30,"speed":50,"skills":["nuke"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/spells/poke.json".into(),
+            br#"{"id":"poke","name":"Poke","category":"attack","power":5}"#.to_vec(),
+        );
+        files.insert(
+            "data/spells/nuke.json".into(),
+            br#"{"id":"nuke","name":"Nuke","category":"attack","power":200}"#.to_vec(),
+        );
+
+        let proj = LoadedProject::load_with_files(std::sync::Arc::new(
+            crate::vfs::MemoryFiles::new(files),
+        ))
+        .unwrap();
+        let default_rep = simulate_battle(
+            &proj,
+            &BattleSimOptions {
+                encounter_id: "boss".into(),
+                runs: 5,
+                party_level: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            default_rep.win_rate, 0.0,
+            "default simulation must use manifest battle.party.starting ([aria] only), got: {default_rep:?}"
+        );
+        assert!(!default_rep.skill_usage_counts.contains_key("nuke"));
+
+        // Explicit `party_override` bringing Bryn wins 100%!
+        let override_rep = simulate_battle(
+            &proj,
+            &BattleSimOptions {
+                encounter_id: "boss".into(),
+                runs: 5,
+                party_override: Some(vec!["aria".into(), "bryn".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(override_rep.win_rate, 1.0);
     }
 }

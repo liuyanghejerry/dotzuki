@@ -246,5 +246,36 @@ describe('Battle Rules & Closed-Loop Studio routes (/api/rules, /api/studio/*)',
       type: 'Fire',
       power: 40,
     })
+
+    // 4. Unnamed top-level RON struct `(types: ["Fire"], effects: [])` without
+    //    an existing `type_chart` field must insert `type_chart` cleanly and
+    //    pass PUT /api/rules validation!
+    const unnamedStructRon = `(
+    types: ["Fire", "Ice"],
+    effects: [],
+)`
+    const unnamedUpd = await call(
+      server.routes,
+      '/api/rules/update-chart',
+      mockReq(
+        'POST',
+        {
+          content: unnamedStructRon,
+          types: ['Fire', 'Ice'],
+          type_chart: [{ atk: 'Fire', def: 'Ice', mult: [2, 1] }],
+        },
+        '/api/rules/update-chart',
+      ),
+    )
+    expect(unnamedUpd.status).toBe(200)
+    expect(unnamedUpd.json().parsed.type_chart).toEqual([
+      { atk: 'Fire', def: 'Ice', mult: [2, 1] },
+    ])
+    const unnamedPut = await call(
+      server.routes,
+      '/api/rules',
+      mockReq('PUT', { content: unnamedUpd.json().content }, '/api/rules'),
+    )
+    expect(unnamedPut.status).toBe(200)
   })
 })

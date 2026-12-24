@@ -33,6 +33,10 @@ pub(crate) struct TitleState {
     pub note: Option<String>,
     /// Cached save-slot metadata so idle title frames do not re-read disk saves.
     pub slots: Vec<crate::save::SaveSlotMeta>,
+    /// `false` when booted with `--fresh` (`RunnerOptions::fresh`): suppresses
+    /// offering/defaulting to `Continue` while still preserving overwrite
+    /// protection against occupied disk save slots.
+    pub allow_continue: bool,
 }
 
 impl RunnerGame {
@@ -118,7 +122,7 @@ impl RunnerGame {
         }
     }
 
-    pub(crate) fn open_title_screen(&mut self) {
+    pub(crate) fn open_title_screen(&mut self, fresh: bool) {
         let gfx_root = self.project.gfx_root_rel();
         let bg = [
             join_path(&gfx_root, "title.png"),
@@ -159,15 +163,18 @@ impl RunnerGame {
         }
 
         let slots = self.save_slots();
-        let has_save = slots.iter().any(|s| s.occupied);
+        let allow_continue = !fresh;
+        let can_continue = allow_continue && slots.iter().any(|s| s.occupied);
         self.mode = Mode::Title(Box::new(TitleState {
             view: TitleSubView::Root,
-            // Default to `Continue` (index 1) whenever a save exists so a blind
-            // confirm never accidentally starts a fresh game over prior progress.
-            cursor: usize::from(has_save),
+            // Default to `Continue` (index 1) whenever continuation is enabled
+            // and a save exists so a blind confirm never accidentally starts a
+            // fresh game over prior progress.
+            cursor: usize::from(can_continue),
             bg,
             note: None,
             slots,
+            allow_continue,
         }));
         self.retained.invalidate();
     }
@@ -194,7 +201,7 @@ impl RunnerGame {
 
     pub(crate) fn title_lines_for(&self, state: &TitleState) -> Vec<String> {
         let zh = self.lang == "zh";
-        let has_save = state.slots.iter().any(|s| s.occupied);
+        let can_continue = state.allow_continue && state.slots.iter().any(|s| s.occupied);
         match state.view {
             TitleSubView::Root => {
                 let mut rows = vec![if zh {
@@ -202,7 +209,7 @@ impl RunnerGame {
                 } else {
                     "New Game".to_string()
                 }];
-                if has_save {
+                if can_continue {
                     rows.push(if zh {
                         "继续游戏".to_string()
                     } else {
@@ -275,7 +282,8 @@ impl RunnerGame {
         match state.view {
             TitleSubView::Root => {
                 if confirmed {
-                    let has_save = state.slots.iter().any(|s| s.occupied);
+                    let can_continue =
+                        state.allow_continue && state.slots.iter().any(|s| s.occupied);
                     let pick = state.cursor % n;
                     if pick == 0 {
                         self.play_sfx_cue("confirm");
@@ -292,7 +300,7 @@ impl RunnerGame {
                         // (with a follow-up confirmation) before enabling autosaves.
                         state.view = TitleSubView::NewGameOverwriteSlots;
                         state.cursor = 0;
-                    } else if has_save && pick == 1 {
+                    } else if can_continue && pick == 1 {
                         self.play_sfx_cue("confirm");
                         state.slots = self.save_slots();
                         let first_occ = state.slots.iter().position(|s| s.occupied).unwrap_or(0);
@@ -339,7 +347,8 @@ impl RunnerGame {
                 if cancelled {
                     self.play_sfx_cue("cancel");
                     state.view = TitleSubView::Root;
-                    state.cursor = usize::from(state.slots.iter().any(|s| s.occupied));
+                    state.cursor =
+                        usize::from(state.allow_continue && state.slots.iter().any(|s| s.occupied));
                 } else if confirmed {
                     let slot = state.cursor % crate::save::SAVE_SLOTS;
                     if self.load_from_slot(slot) {
@@ -359,7 +368,8 @@ impl RunnerGame {
                 if cancelled {
                     self.play_sfx_cue("cancel");
                     state.view = TitleSubView::Root;
-                    state.cursor = usize::from(state.slots.iter().any(|s| s.occupied));
+                    state.cursor =
+                        usize::from(state.allow_continue && state.slots.iter().any(|s| s.occupied));
                 } else {
                     let left = input.is_just_pressed(GbButton::Left);
                     let right = input.is_just_pressed(GbButton::Right);
@@ -384,7 +394,9 @@ impl RunnerGame {
                         3 if confirmed => {
                             self.play_sfx_cue("cancel");
                             state.view = TitleSubView::Root;
-                            state.cursor = usize::from(state.slots.iter().any(|s| s.occupied));
+                            state.cursor = usize::from(
+                                state.allow_continue && state.slots.iter().any(|s| s.occupied),
+                            );
                         }
                         _ => {}
                     }

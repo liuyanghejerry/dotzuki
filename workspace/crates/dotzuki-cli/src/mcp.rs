@@ -449,7 +449,9 @@ fn resolve_project_root(args: &Value, default_project: &Path) -> Result<(PathBuf
         .with_context(|| format!("failed to read {}", manifest_path.display()))?;
     let manifest: Manifest = serde_json::from_str(&text)
         .with_context(|| format!("failed to parse {}", manifest_path.display()))?;
-    Ok((root, manifest))
+    let canon_root = fs::canonicalize(&root)
+        .with_context(|| format!("failed to canonicalize project root {}", root.display()))?;
+    Ok((canon_root, manifest))
 }
 
 fn safe_id(id: &str, label: &str) -> Result<String> {
@@ -465,20 +467,21 @@ fn safe_id(id: &str, label: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
-fn resolve_data_dir(root: &Path, manifest: &Manifest, sub: &str) -> PathBuf {
+fn resolve_data_dir(root: &Path, manifest: &Manifest, sub: &str) -> Result<PathBuf> {
     let dr = manifest
         .data_root
         .strip_prefix("./")
         .unwrap_or(&manifest.data_root);
     let sc = sub.strip_prefix("./").unwrap_or(sub);
-    if dr.is_empty() || dr == "." {
+    let raw = if dr.is_empty() || dr == "." {
         root.join(sc)
     } else {
         root.join(dr).join(sc)
-    }
+    };
+    ensure_within_base(root, &raw, "data directory")
 }
 
-fn maps_dir_for(root: &Path, manifest: &Manifest) -> PathBuf {
+fn maps_dir_for(root: &Path, manifest: &Manifest) -> Result<PathBuf> {
     let rel = manifest
         .activities
         .iter()
@@ -489,13 +492,14 @@ fn maps_dir_for(root: &Path, manifest: &Manifest) -> PathBuf {
     resolve_data_dir(root, manifest, rel)
 }
 
-fn rules_path_for(root: &Path, manifest: &Manifest) -> PathBuf {
+fn rules_path_for(root: &Path, manifest: &Manifest) -> Result<PathBuf> {
     let rel = manifest
         .battle
         .as_ref()
         .and_then(|b| b.rules.as_deref())
         .unwrap_or(DEFAULT_RULES_FILE);
-    root.join(rel.strip_prefix("./").unwrap_or(rel))
+    let raw = root.join(rel.strip_prefix("./").unwrap_or(rel));
+    ensure_within_base(root, &raw, "battle.rules path")
 }
 
 fn dispatch_tool(name: &str, args: &Value, default_project: &Path) -> Value {
@@ -514,9 +518,9 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
             let tables: Vec<Value> = schemas
                 .iter()
                 .map(|t| {
-                    let dir = resolve_data_dir(&root, &manifest, &t.dir);
-                    let count = fs::read_dir(&dir)
+                    let count = resolve_data_dir(&root, &manifest, &t.dir)
                         .ok()
+                        .and_then(|dir| fs::read_dir(dir).ok())
                         .map(|it| {
                             it.flatten()
                                 .filter(|e| {
@@ -545,66 +549,67 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 })
                 .collect();
 
-            let maps_dir = maps_dir_for(&root, &manifest);
             let mut maps = Vec::new();
-            if let Ok(entries) = fs::read_dir(&maps_dir) {
-                let mut dirs: Vec<PathBuf> = entries
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.is_dir())
-                    .collect();
-                dirs.sort();
-                for d in dirs {
-                    let id = d
-                        .file_name()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let tmx_path = d.join("map.tmx.json");
-                    let (w, h) = fs::read_to_string(&tmx_path)
-                        .ok()
-                        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                        .map(|v| {
-                            (
-                                v.get("width").and_then(Value::as_i64).unwrap_or(0),
-                                v.get("height").and_then(Value::as_i64).unwrap_or(0),
-                            )
-                        })
-                        .unwrap_or((0, 0));
-                    maps.push(json!({
-                        "id": id,
-                        "has_tmx": tmx_path.is_file(),
-                        "width": w,
-                        "height": h,
-                        "has_objects": d.join(OBJECTS_SIDECAR).is_file() || d.join(LEGACY_SIDECAR).is_file(),
-                        "has_script": d.join("script.scene").is_file(),
-                    }));
+            if let Ok(maps_dir) = maps_dir_for(&root, &manifest) {
+                if let Ok(entries) = fs::read_dir(&maps_dir) {
+                    let mut dirs: Vec<PathBuf> = entries
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| p.is_dir() && ensure_within_base(&root, p, "map").is_ok())
+                        .collect();
+                    dirs.sort();
+                    for d in dirs {
+                        let id = d
+                            .file_name()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let tmx_path = d.join("map.tmx.json");
+                        let (w, h) = fs::read_to_string(&tmx_path)
+                            .ok()
+                            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                            .map(|v| {
+                                (
+                                    v.get("width").and_then(Value::as_i64).unwrap_or(0),
+                                    v.get("height").and_then(Value::as_i64).unwrap_or(0),
+                                )
+                            })
+                            .unwrap_or((0, 0));
+                        maps.push(json!({
+                            "id": id,
+                            "has_tmx": tmx_path.is_file(),
+                            "width": w,
+                            "height": h,
+                            "has_objects": d.join(OBJECTS_SIDECAR).is_file() || d.join(LEGACY_SIDECAR).is_file(),
+                            "has_script": d.join("script.scene").is_file(),
+                        }));
+                    }
                 }
             }
 
             let scenes = collect_project_scenes(&root, &manifest);
-            let rules_path = rules_path_for(&root, &manifest);
-            let rules_summary = if rules_path.is_file() {
-                match fs::read_to_string(&rules_path)
-                    .ok()
-                    .and_then(|t| dotzuki_rules::Ruleset::from_ron(&t).ok())
-                {
-                    Some(rs) => json!({
-                        "exists": true,
-                        "path": rules_path.strip_prefix(&root).unwrap_or(&rules_path).display().to_string(),
-                        "types": rs.types,
-                        "stats": rs.stats,
-                        "resources": rs.resources,
-                        "type_chart_edges": rs.type_chart.len(),
-                        "effect_ids": rs.effects.iter().map(|e| &e.id).collect::<Vec<_>>(),
-                    }),
-                    None => json!({
-                        "exists": true,
-                        "path": rules_path.strip_prefix(&root).unwrap_or(&rules_path).display().to_string(),
-                        "parse_error": true
-                    }),
+            let rules_summary = match rules_path_for(&root, &manifest) {
+                Ok(rules_path) if rules_path.is_file() => {
+                    match fs::read_to_string(&rules_path)
+                        .ok()
+                        .and_then(|t| dotzuki_rules::Ruleset::from_ron(&t).ok())
+                    {
+                        Some(rs) => json!({
+                            "exists": true,
+                            "path": rules_path.strip_prefix(&root).unwrap_or(&rules_path).display().to_string(),
+                            "types": rs.types,
+                            "stats": rs.stats,
+                            "resources": rs.resources,
+                            "type_chart_edges": rs.type_chart.len(),
+                            "effect_ids": rs.effects.iter().map(|e| &e.id).collect::<Vec<_>>(),
+                        }),
+                        None => json!({
+                            "exists": true,
+                            "path": rules_path.strip_prefix(&root).unwrap_or(&rules_path).display().to_string(),
+                            "parse_error": true
+                        }),
+                    }
                 }
-            } else {
-                json!({ "exists": false })
+                _ => json!({ "exists": false }),
             };
 
             Ok(text_ok(json!({
@@ -639,13 +644,16 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 .iter()
                 .find(|t| t.id == table_id)
                 .with_context(|| format!("unknown data table '{table_id}'"))?;
-            let dir = resolve_data_dir(&root, &manifest, &schema.dir);
+            let dir = resolve_data_dir(&root, &manifest, &schema.dir)?;
             let mut records = Vec::new();
             if dir.is_dir() {
                 let mut files: Vec<PathBuf> = fs::read_dir(&dir)?
                     .flatten()
                     .map(|e| e.path())
-                    .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+                    .filter(|p| {
+                        p.extension().and_then(|x| x.to_str()) == Some("json")
+                            && ensure_within_base(&dir, p, "record file").is_ok()
+                    })
                     .collect();
                 files.sort();
                 for f in files {
@@ -681,7 +689,8 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 .iter()
                 .find(|t| t.id == table_id)
                 .with_context(|| format!("unknown data table '{table_id}'"))?;
-            let file = resolve_data_dir(&root, &manifest, &schema.dir).join(format!("{id}.json"));
+            let dir = resolve_data_dir(&root, &manifest, &schema.dir)?;
+            let file = ensure_within_base(&dir, &dir.join(format!("{id}.json")), "record file")?;
             if !file.is_file() {
                 bail!(
                     "record '{id}' not found in table '{table_id}' ({})",
@@ -725,9 +734,9 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 bail!("record validation failed:\n  {}", errs.join("\n  "));
             }
 
-            let dir = resolve_data_dir(&root, &manifest, &schema.dir);
+            let dir = resolve_data_dir(&root, &manifest, &schema.dir)?;
+            let file = ensure_within_base(&dir, &dir.join(format!("{id}.json")), "record file")?;
             fs::create_dir_all(&dir)?;
-            let file = dir.join(format!("{id}.json"));
             fs::write(&file, serde_json::to_string_pretty(&record)? + "\n")?;
             Ok(text_ok(json!({
                 "ok": true,
@@ -795,7 +804,7 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
         }
 
         "read_rules" => {
-            let path = rules_path_for(&root, &manifest);
+            let path = rules_path_for(&root, &manifest)?;
             let rel = path
                 .strip_prefix(&root)
                 .unwrap_or(&path)
@@ -853,7 +862,7 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                     diags.join("\n  ")
                 );
             }
-            let path = rules_path_for(&root, &manifest);
+            let path = rules_path_for(&root, &manifest)?;
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -872,7 +881,8 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                     .context("'map' is required")?,
                 "map name",
             )?;
-            let map_dir = maps_dir_for(&root, &manifest).join(&map_id);
+            let maps_dir = maps_dir_for(&root, &manifest)?;
+            let map_dir = ensure_within_base(&maps_dir, &maps_dir.join(&map_id), "map directory")?;
             if !map_dir.is_dir() {
                 bail!("map '{}' does not exist at {}", map_id, map_dir.display());
             }
@@ -898,7 +908,8 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
             let parsed: dotzuki_runner::MapObjects = serde_json::from_value(objects_val.clone())
                 .context("invalid objects.json structure")?;
 
-            let map_dir = maps_dir_for(&root, &manifest).join(&map_id);
+            let maps_dir = maps_dir_for(&root, &manifest)?;
+            let map_dir = ensure_within_base(&maps_dir, &maps_dir.join(&map_id), "map directory")?;
             if !map_dir.is_dir() {
                 bail!("map '{}' does not exist at {}", map_id, map_dir.display());
             }
@@ -931,7 +942,8 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 }
             }
 
-            let out_path = map_dir.join(OBJECTS_SIDECAR);
+            let out_path =
+                ensure_within_base(&map_dir, &map_dir.join(OBJECTS_SIDECAR), "objects.json")?;
             fs::write(
                 &out_path,
                 serde_json::to_string_pretty(&objects_val)? + "\n",
@@ -1050,18 +1062,18 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 }
             }
             let seed = args.get("seed").and_then(Value::as_u64);
-            let screenshot = args
+            let screenshot = match args
                 .get("screenshot")
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
-                .map(|s| {
+            {
+                Some(s) => {
                     let p = PathBuf::from(s);
-                    if p.is_absolute() {
-                        p
-                    } else {
-                        root.join(p)
-                    }
-                });
+                    let candidate = if p.is_absolute() { p } else { root.join(p) };
+                    Some(ensure_within_base(&root, &candidate, "screenshot path")?)
+                }
+                None => None,
+            };
 
             let project = LoadedProject::load(&root)?;
             let (report, png_bytes) = run_playtest_with_frame(
@@ -1107,11 +1119,14 @@ fn collect_project_scenes(root: &Path, manifest: &Manifest) -> Vec<Value> {
     let mut scene_entries: Vec<(String, String)> = Vec::new();
     let mut seen_full = std::collections::HashSet::new();
     for dir in manifest.dsl_dirs(root) {
-        if !dir.is_dir() {
+        if !dir.is_dir() || ensure_within_base(root, &dir, "DSL dir").is_err() {
             continue;
         }
         for (ext, full_str) in discover_dsl_files(&dir) {
             if !seen_full.insert(full_str.clone()) {
+                continue;
+            }
+            if ensure_within_base(root, Path::new(&full_str), "DSL file").is_err() {
                 continue;
             }
             let text = fs::read_to_string(&full_str).unwrap_or_default();
@@ -1209,39 +1224,112 @@ fn collect_project_scenes(root: &Path, manifest: &Manifest) -> Vec<Value> {
     seen.into_values().collect()
 }
 
-fn canonical_inside(base: &Path, candidate: &Path) -> bool {
-    let norm = normalize_lexically(candidate);
-    let base_norm = normalize_lexically(base);
-    norm == base_norm || norm.starts_with(&base_norm)
+/// Resolve `path` component-by-component, following both live and dangling
+/// filesystem symlinks so containment checks reflect actual OS kernel path
+/// resolution even before non-existent leaf directories/files are created.
+fn resolve_real_path(path: &Path) -> Result<PathBuf> {
+    resolve_real_path_bounded(path, 16)
 }
 
-fn normalize_lexically(path: &Path) -> PathBuf {
+fn resolve_real_path_bounded(path: &Path, hops_left: usize) -> Result<PathBuf> {
     use std::path::Component;
-    let mut out = PathBuf::new();
-    for comp in path.components() {
+    if hops_left == 0 {
+        bail!("too many symlink hops while resolving '{}'", path.display());
+    }
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+    let comps: Vec<Component<'_>> = abs.components().collect();
+    let mut acc = PathBuf::new();
+    for (idx, comp) in comps.iter().enumerate() {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
-                out.pop();
+                acc.pop();
             }
-            other => out.push(other.as_os_str()),
+            Component::Prefix(_) | Component::RootDir => {
+                acc.push(comp.as_os_str());
+            }
+            Component::Normal(seg) => {
+                acc.push(seg);
+                if let Ok(meta) = fs::symlink_metadata(&acc) {
+                    if meta.file_type().is_symlink() {
+                        if acc.exists() {
+                            acc = fs::canonicalize(&acc)?;
+                        } else {
+                            let link_target = fs::read_link(&acc)?;
+                            let parent = acc.parent().unwrap_or_else(|| Path::new("/"));
+                            let mut redirected = if link_target.is_absolute() {
+                                link_target
+                            } else {
+                                parent.join(link_target)
+                            };
+                            for rest in &comps[idx + 1..] {
+                                redirected.push(rest.as_os_str());
+                            }
+                            return resolve_real_path_bounded(&redirected, hops_left - 1);
+                        }
+                    } else {
+                        acc = fs::canonicalize(&acc)?;
+                    }
+                }
+            }
         }
     }
-    out
+    Ok(acc)
+}
+
+fn ensure_within_base(base: &Path, candidate: &Path, label: &str) -> Result<PathBuf> {
+    let real_base = resolve_real_path(base)?;
+    let real_cand = resolve_real_path(candidate)?;
+    if real_cand == real_base || real_cand.starts_with(&real_base) {
+        Ok(real_cand)
+    } else {
+        bail!(
+            "access denied: {label} '{}' escapes project boundary '{}'",
+            candidate.display(),
+            real_base.display()
+        )
+    }
+}
+
+fn allowed_canonical_dsl_dirs(root: &Path, manifest: &Manifest) -> Result<Vec<PathBuf>> {
+    let real_root = resolve_real_path(root)?;
+    let mut dirs = Vec::new();
+    for dir in manifest.dsl_dirs(root) {
+        if let Ok(real_dir) = resolve_real_path(&dir) {
+            if real_dir == real_root || real_dir.starts_with(&real_root) {
+                dirs.push(real_dir);
+            }
+        }
+    }
+    Ok(dirs)
 }
 
 fn resolve_existing_scene_path(root: &Path, manifest: &Manifest, query: &str) -> Result<PathBuf> {
     let q = query.trim().trim_start_matches("./");
-    let direct = normalize_lexically(&root.join(q));
-    if canonical_inside(root, &direct) && direct.is_file() {
-        return Ok(direct);
+    let allowed_dirs = allowed_canonical_dsl_dirs(root, manifest)?;
+    if let Ok(direct) = ensure_within_base(root, &root.join(q), "scene path") {
+        if direct.is_file()
+            && allowed_dirs
+                .iter()
+                .any(|d| direct == *d || direct.starts_with(d))
+        {
+            return Ok(direct);
+        }
     }
-    for dir in manifest.dsl_dirs(root) {
-        for (ext, full_str) in discover_dsl_files(&dir) {
+    for dir in &allowed_dirs {
+        for (ext, full_str) in discover_dsl_files(dir) {
             if ext != "scene" {
                 continue;
             }
-            let full = PathBuf::from(&full_str);
+            let Ok(full) = ensure_within_base(dir, Path::new(&full_str), "scene path") else {
+                continue;
+            };
             let stem = full
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -1251,10 +1339,11 @@ fn resolve_existing_scene_path(root: &Path, manifest: &Manifest, query: &str) ->
                 .and_then(|p| p.file_name())
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let full_norm = full.to_string_lossy();
             if stem == q
                 || (stem == "script" && parent_name == q)
-                || full_str.ends_with(&format!("/{q}"))
-                || full_str.ends_with(&format!("/{q}.scene"))
+                || full_norm.ends_with(&format!("/{q}"))
+                || full_norm.ends_with(&format!("/{q}.scene"))
             {
                 return Ok(full);
             }
@@ -1265,18 +1354,27 @@ fn resolve_existing_scene_path(root: &Path, manifest: &Manifest, query: &str) ->
 
 fn resolve_writable_scene_path(root: &Path, manifest: &Manifest, rel: &str) -> Result<PathBuf> {
     let clean = rel.trim().trim_start_matches("./");
-    if !clean.ends_with(".scene") {
-        bail!("scene path '{}' must end with '.scene'", rel);
+    if !clean.ends_with(".scene") || Path::new(clean).is_absolute() {
+        bail!(
+            "scene path '{}' must be a project-relative '.scene' file",
+            rel
+        );
     }
-    let target = normalize_lexically(&root.join(clean));
-    if !canonical_inside(root, &target) {
-        bail!("access denied: '{}' escapes project root", rel);
-    }
-    let allowed_dirs = manifest.dsl_dirs(root);
-    if !allowed_dirs.iter().any(|d| canonical_inside(d, &target)) {
+    let real_target = ensure_within_base(root, &root.join(clean), "scene path")?;
+    let allowed_dirs = allowed_canonical_dsl_dirs(root, manifest)?;
+    if !allowed_dirs
+        .iter()
+        .any(|d| real_target == *d || real_target.starts_with(d))
+    {
+        let real_root = resolve_real_path(root)?;
         let allowed_labels: Vec<String> = allowed_dirs
             .iter()
-            .map(|d| d.strip_prefix(root).unwrap_or(d).display().to_string())
+            .map(|d| {
+                d.strip_prefix(&real_root)
+                    .unwrap_or(d)
+                    .display()
+                    .to_string()
+            })
             .collect();
         bail!(
             "scene path '{}' must reside inside one of the project's DSL directories: {:?}",
@@ -1284,7 +1382,7 @@ fn resolve_writable_scene_path(root: &Path, manifest: &Manifest, rel: &str) -> R
             allowed_labels
         );
     }
-    Ok(target)
+    Ok(real_target)
 }
 
 /// Build an LLM-friendly map inspection payload including an ASCII collision
@@ -1658,5 +1756,95 @@ mod tests {
             .decode(blocks[1]["data"].as_str().unwrap())
             .unwrap();
         assert_eq!(&decoded_png[0..4], b"\x89PNG");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mcp_enforces_canonical_project_boundaries_against_symlinks_and_manifest_escapes() {
+        use std::os::unix::fs::symlink;
+
+        let (_tmp, proj) = seed_tutorial_project("boundary");
+        let outside = TestDir::new("outside-secret");
+        let outside_scene = outside.0.join("escaped.scene");
+        let outside_rules = outside.0.join("escaped.ron");
+        let outside_dir = outside.0.join("sub");
+        fs::create_dir_all(&outside_dir).unwrap();
+
+        let call = |id: u32, tool: &str, args: Value| -> Value {
+            let req = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": tool, "arguments": args }
+            });
+            handle_rpc_request(&req, &proj).expect("response")
+        };
+
+        // 1. Dangling symlink inside `assets/scenes/` pointing outside project root
+        fs::create_dir_all(proj.join("assets/scenes")).unwrap();
+        symlink(&outside_scene, proj.join("assets/scenes/dangling.scene")).unwrap();
+        let sym_file_res = call(
+            1,
+            "write_scene",
+            json!({
+                "path": "assets/scenes/dangling.scene",
+                "content": "game_scene Evil {\n  @storyline(\"main\") { @speaker(\"X\") { \"Hi\" } }\n}\n"
+            }),
+        );
+        assert_eq!(sym_file_res["result"]["isError"], true, "{sym_file_res}");
+        assert!(
+            !outside_scene.exists(),
+            "must never follow symlink outside project"
+        );
+
+        // 2. Directory symlink inside `assets/scenes/linked_dir` pointing outside project root
+        symlink(&outside_dir, proj.join("assets/scenes/linked_dir")).unwrap();
+        let sym_dir_res = call(
+            2,
+            "write_scene",
+            json!({
+                "path": "assets/scenes/linked_dir/evil.scene",
+                "content": "game_scene Evil {\n  @storyline(\"main\") { @speaker(\"X\") { \"Hi\" } }\n}\n"
+            }),
+        );
+        assert_eq!(sym_dir_res["result"]["isError"], true, "{sym_dir_res}");
+        assert!(!outside_dir.join("evil.scene").exists());
+
+        // 3. Manifest-derived paths (`battle.rules` absolute path & table `dir` with `..`)
+        let manifest_path = proj.join(".dotzuki-editor.json");
+        let mut manifest_json: Value =
+            serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        manifest_json["battle"]["rules"] = Value::String(outside_rules.display().to_string());
+        if let Some(tables) = manifest_json["activities"]
+            .as_array_mut()
+            .and_then(|acts| acts.iter_mut().find(|a| a["type"] == "data"))
+            .and_then(|a| a["config"]["tables"].as_array_mut())
+        {
+            tables[0]["dir"] = Value::String("../../../escaped_table".into());
+        }
+        fs::write(
+            &manifest_path,
+            serde_json::to_string_pretty(&manifest_json).unwrap(),
+        )
+        .unwrap();
+
+        let esc_rules = call(
+            3,
+            "write_rules",
+            json!({ "content": "Ruleset(types: [\"Fire\"], effects: [])" }),
+        );
+        assert_eq!(esc_rules["result"]["isError"], true, "{esc_rules}");
+        assert!(!outside_rules.exists());
+
+        let esc_rec = call(
+            4,
+            "write_record",
+            json!({
+                "table": "heroes",
+                "id": "pwn",
+                "record": { "name": "Pwn", "hp": 10, "mp": 5, "atk": 5, "def": 5, "spd": 5, "element": "None", "skills": [] }
+            }),
+        );
+        assert_eq!(esc_rec["result"]["isError"], true, "{esc_rec}");
     }
 }
