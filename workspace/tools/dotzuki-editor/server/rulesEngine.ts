@@ -1506,10 +1506,110 @@ export interface BattleSimRequest {
   encounter: string
   runs?: number
   maxTurns?: number
-  seed?: number
+  seed?: string | number
   level?: number
   party?: string[]
   skills?: string[]
+}
+
+const U64_MAX = 0xffff_ffff_ffff_ffffn
+
+/**
+ * Normalize a 64-bit unsigned PRNG seed to its exact base-10 string without
+ * routing decimal/hex strings through IEEE-754 `Number`. Rejects unsafe JS
+ * numbers (`> Number.MAX_SAFE_INTEGER`) so rounded seeds fail loudly instead
+ * of silently replaying a different PRNG stream.
+ */
+export function normalizeU64Seed(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw === 'bigint') {
+    if (raw < 0n || raw > U64_MAX) {
+      throw new Error(`seed out of u64 range: ${raw.toString()}`)
+    }
+    return raw.toString(10)
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw) || raw < 0) {
+      throw new Error(
+        `seed ${String(raw)} is not a non-negative safe integer; pass 64-bit seeds as decimal strings`,
+      )
+    }
+    return String(raw)
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return undefined
+    if (!/^(?:0|[1-9]\d*|0[xX][0-9a-fA-F]+)$/.test(trimmed)) {
+      throw new Error(`invalid 64-bit seed "${raw}" (expected decimal digits or 0x hex)`)
+    }
+    const parsed = BigInt(trimmed)
+    if (parsed < 0n || parsed > U64_MAX) {
+      throw new Error(`seed "${raw}" exceeds u64 maximum`)
+    }
+    return parsed.toString(10)
+  }
+  throw new Error('seed must be a decimal string or non-negative safe integer')
+}
+
+/**
+ * Quote raw unquoted integer `"seed": <digits>` tokens inside JSON text before
+ * `JSON.parse` so 64-bit integers beyond `Number.MAX_SAFE_INTEGER` are never
+ * rounded by V8's JSON parser.
+ */
+export function preserveJson64BitSeeds(rawJson: string): string {
+  let out = ''
+  let i = 0
+  const n = rawJson.length
+  while (i < n) {
+    const ch = rawJson[i]!
+    if (ch === '"') {
+      const start = i
+      i++
+      while (i < n) {
+        if (rawJson[i] === '\\') {
+          i += 2
+          continue
+        }
+        if (rawJson[i] === '"') {
+          i++
+          break
+        }
+        i++
+      }
+      const lit = rawJson.slice(start, i)
+      out += lit
+      if (lit === '"seed"') {
+        let j = i
+        while (j < n && (rawJson[j] === ' ' || rawJson[j] === '\t' || rawJson[j] === '\r' || rawJson[j] === '\n')) {
+          j++
+        }
+        if (rawJson[j] === ':') {
+          j++
+          while (j < n && (rawJson[j] === ' ' || rawJson[j] === '\t' || rawJson[j] === '\r' || rawJson[j] === '\n')) {
+            j++
+          }
+          const numStart = j
+          while (j < n && rawJson[j]! >= '0' && rawJson[j]! <= '9') {
+            j++
+          }
+          const nextCh = rawJson[j]
+          const isPureInt =
+            j > numStart &&
+            nextCh !== '.' &&
+            nextCh !== 'e' &&
+            nextCh !== 'E'
+          if (isPureInt) {
+            out += rawJson.slice(i, numStart) + `"${rawJson.slice(numStart, j)}"`
+            i = j
+          }
+        }
+      }
+      continue
+    }
+    out += ch
+    i++
+  }
+  return out
 }
 
 export async function runBattleSimulation(project: ProjectContext, req: BattleSimRequest): Promise<any> {
@@ -1519,6 +1619,7 @@ export async function runBattleSimulation(project: ProjectContext, req: BattleSi
       'dotzuki CLI binary not found — build it with `cd workspace && cargo build --bin dotzuki` to run Monte Carlo battle simulations',
     )
   }
+  const seedArg = normalizeU64Seed(req.seed)
   const args = [
     'simulate', 'battle', project.root,
     '--encounter', req.encounter,
@@ -1526,7 +1627,7 @@ export async function runBattleSimulation(project: ProjectContext, req: BattleSi
     '--max-turns', String(req.maxTurns ?? 100),
     '--json',
   ]
-  if (req.seed !== undefined) args.push('--seed', String(req.seed))
+  if (seedArg !== undefined) args.push('--seed', seedArg)
   if (req.level !== undefined) args.push('--level', String(req.level))
   if (req.party?.length) args.push('--party', req.party.join(','))
   if (req.skills?.length) args.push('--skills', req.skills.join(','))
@@ -1535,7 +1636,7 @@ export async function runBattleSimulation(project: ProjectContext, req: BattleSi
   if (res.code !== 0) {
     throw new Error(res.stderr || res.stdout || `dotzuki simulate battle exited with ${res.code}`)
   }
-  return JSON.parse(res.stdout)
+  return JSON.parse(preserveJson64BitSeeds(res.stdout))
 }
 
 export interface HeadlessPlaytestRequest {
@@ -1545,7 +1646,7 @@ export interface HeadlessPlaytestRequest {
   pos?: string
   flags?: Record<string, boolean>
   vars?: Record<string, string | number>
-  seed?: number
+  seed?: string | number
 }
 
 export async function runHeadlessPlaytestBridge(
@@ -1556,6 +1657,7 @@ export async function runHeadlessPlaytestBridge(
   if (!cli) {
     throw new Error('dotzuki CLI binary not found — build it with `cd workspace && cargo build --bin dotzuki` to run headless playtests')
   }
+  const seedArg = normalizeU64Seed(req.seed)
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dotzuki-playtest-'))
   const tmpPng = path.join(tmpDir, 'shot.png')
   try {
@@ -1564,7 +1666,7 @@ export async function runHeadlessPlaytestBridge(
     else if (req.frames) args.push('--frames', String(req.frames))
     if (req.map) args.push('--map', req.map)
     if (req.pos) args.push('--pos', req.pos)
-    if (req.seed !== undefined) args.push('--seed', String(req.seed))
+    if (seedArg !== undefined) args.push('--seed', seedArg)
     if (req.flags) {
       for (const [k, v] of Object.entries(req.flags)) args.push('--flag', `${k}=${v}`)
     }
@@ -1575,7 +1677,7 @@ export async function runHeadlessPlaytestBridge(
     if (res.code !== 0) {
       throw new Error(res.stderr || res.stdout || `dotzuki simulate playtest exited with ${res.code}`)
     }
-    const report = JSON.parse(res.stdout)
+    const report = JSON.parse(preserveJson64BitSeeds(res.stdout))
     const screenshotBase64 = fs.existsSync(tmpPng)
       ? fs.readFileSync(tmpPng).toString('base64')
       : null

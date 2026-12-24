@@ -6084,3 +6084,126 @@ fn subroutine_completions_unlock_after_gates_in_native_and_boa_while_excluding_f
         );
     }
 }
+
+#[test]
+fn failed_sight_encounter_suppresses_auto_retrigger_until_player_leaves_sight_while_allowing_manual_retry(
+) {
+    for (force_boa, manual_retry) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 1,
+                        "name": "Scout",
+                        "x": 1,
+                        "y": 3,
+                        "facing": "right",
+                        "sightRange": 3,
+                        "sightFlag": "SCOUT_LOS"
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        let fail_body = if force_boa {
+            "    @run {\n      throw new Error(\"startup failure\");\n    }\n"
+        } else {
+            "    bad = 42\n    @each item in bad {\n      setFlag(\"NEVER\")\n    }\n"
+        };
+        let script = format!(
+            r#"game_scene Town {{
+  @storyline("scout_sight") {{
+    @trigger(map = "Town", npc = "Scout")
+    @if (!getFlag("FIX_UNLOCKED")) {{
+{fail_body}    }}
+    setFlag("FIXED_SIGHT_RAN")
+    @say("Scout") {{ "Recovered encounter!" }}
+  }}
+
+  @storyline("arm_fix") {{
+    @trigger(map = "Town", coord = [4, 3])
+    setFlag("FIX_UNLOCKED")
+  }}
+}}
+"#
+        );
+        files.insert("data/maps/Town/script.scene".into(), script.into_bytes());
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Place player at (3, 3) in Scout's sight (2 tiles right of (1, 3)):
+        // Scout approaches 1 tile to (2, 3), `broken_sight` fails startup, and `SCOUT_LOS` rolls back!
+        game.debug_place(3, 3, Direction::Left);
+        for _ in 0..60 {
+            step_frame(&mut game, 0);
+        }
+        assert!(
+            !game.flag("SCOUT_LOS"),
+            "failed sight storyline must roll back SCOUT_LOS (force_boa={force_boa})"
+        );
+
+        // Player MUST NOT be trapped: step Right to (4, 3) (still inside Scout's 3-tile sight ray
+        // from (2, 3)!), firing `arm_fix` (`FIX_UNLOCKED = true`) while remaining suppressed!
+        step_frame(&mut game, GbButton::Right.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+        assert_eq!(game.snapshot_save().player.x, 4);
+        assert!(game.flag("FIX_UNLOCKED"));
+        for _ in 0..20 {
+            step_frame(&mut game, 0);
+        }
+        assert!(
+            !game.flag("FIXED_SIGHT_RAN"),
+            "automatic sight retry must stay suppressed until player leaves sight"
+        );
+
+        if manual_retry {
+            // Walk Left back adjacent to Scout at (3, 3) (still inside sight) and press A manually:
+            // manual retry MUST succeed even while automatic sight attempts are suppressed!
+            step_frame(&mut game, GbButton::Left.bit_mask());
+            while game.is_player_moving() {
+                step_frame(&mut game, 0);
+            }
+            press_btn(&mut game, GbButton::A);
+            assert!(
+                game.flag("SCOUT_LOS") && game.flag("FIXED_SIGHT_RAN"),
+                "manual A-button retry must succeed while still in sight (force_boa={force_boa})"
+            );
+            assert_eq!(game.dialogue_text(), Some("Scout: Recovered encounter!"));
+        } else {
+            // Step Down out of Scout's sight ray to (4, 4), lifting suppression, then step Up
+            // back into sight at (4, 3): automatic encounter MUST now re-engage!
+            step_frame(&mut game, GbButton::Down.bit_mask());
+            while game.is_player_moving() {
+                step_frame(&mut game, 0);
+            }
+            step_frame(&mut game, GbButton::Up.bit_mask());
+            while game.is_player_moving() {
+                step_frame(&mut game, 0);
+            }
+            for _ in 0..45 {
+                step_frame(&mut game, 0);
+                if game.dialogue_text().is_some() {
+                    break;
+                }
+            }
+            assert!(
+                game.flag("SCOUT_LOS") && game.flag("FIXED_SIGHT_RAN"),
+                "re-entering sight after leaving must retry automatic encounter (force_boa={force_boa})"
+            );
+            assert_eq!(game.dialogue_text(), Some("Scout: Recovered encounter!"));
+        }
+    }
+}

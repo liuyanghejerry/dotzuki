@@ -377,7 +377,7 @@ fn tool_definitions() -> Vec<Value> {
                     "encounter": { "type": "string", "description": "Encounter id or enemy id." },
                     "runs": { "type": "integer", "default": 200 },
                     "max_turns": { "type": "integer", "default": 100 },
-                    "seed": { "type": "integer" },
+                    "seed": { "type": ["string", "integer"], "description": "Optional 64-bit PRNG seed (decimal string or integer)." },
                     "party_level": { "type": "integer", "description": "Optional uniform level override (1-255)." },
                     "party_override": { "type": "array", "items": { "type": "string" } },
                     "skill_rotation": { "type": "array", "items": { "type": "string" } }
@@ -399,12 +399,31 @@ fn tool_definitions() -> Vec<Value> {
                     "player_y": { "type": "integer" },
                     "flags": { "type": "object", "description": "Optional initial boolean flags ({ \"FLAG\": true })." },
                     "vars": { "type": "object", "description": "Optional initial variables ({ \"score\": 10 })." },
-                    "seed": { "type": "integer" },
+                    "seed": { "type": ["string", "integer"], "description": "Optional 64-bit PRNG seed (decimal string or integer)." },
                     "screenshot": { "type": "string", "description": "Optional project-relative or absolute path to also save the final PNG on disk." }
                 }
             }
         }),
     ]
+}
+
+fn parse_u64_seed_json(val: &Value) -> anyhow::Result<u64> {
+    if let Some(n) = val.as_u64() {
+        return Ok(n);
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        let parsed = if let Some(hex) = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+        {
+            u64::from_str_radix(hex, 16)
+        } else {
+            trimmed.parse::<u64>()
+        };
+        return parsed.map_err(|e| anyhow::anyhow!("invalid 64-bit seed '{s}': {e}"));
+    }
+    anyhow::bail!("seed must be a non-negative 64-bit integer or decimal string")
 }
 
 fn text_ok(val: Value) -> Value {
@@ -980,10 +999,10 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 .and_then(Value::as_u64)
                 .map(|n| n as u32)
                 .unwrap_or(100);
-            let seed = args
-                .get("seed")
-                .and_then(Value::as_u64)
-                .unwrap_or(DEFAULT_SIM_SEED);
+            let seed = match args.get("seed").filter(|v| !v.is_null()) {
+                Some(v) => parse_u64_seed_json(v)?,
+                None => DEFAULT_SIM_SEED,
+            };
             let party_level = args
                 .get("party_level")
                 .and_then(Value::as_u64)
@@ -1066,7 +1085,10 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                     }
                 }
             }
-            let seed = args.get("seed").and_then(Value::as_u64);
+            let seed = match args.get("seed").filter(|v| !v.is_null()) {
+                Some(v) => Some(parse_u64_seed_json(v)?),
+                None => None,
+            };
             let screenshot = match args
                 .get("screenshot")
                 .and_then(Value::as_str)

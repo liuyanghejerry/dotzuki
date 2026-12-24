@@ -36,6 +36,10 @@ pub(crate) struct NpcLiveState {
     pub move_timer: u16,
     pub patrol_idx: usize,
     pub auto_steps: u32,
+    /// Set when an automatic `sightRange` encounter failed to start its storyline,
+    /// suppressing repeated automatic `"!"` approaches while the player remains in
+    /// sight (manual `A`-button retries still run) and clearing once out of sight.
+    pub sight_suppressed: bool,
 }
 
 impl NpcLiveState {
@@ -50,6 +54,7 @@ impl NpcLiveState {
             move_timer: 0,
             patrol_idx: 0,
             auto_steps: 0,
+            sight_suppressed: false,
         }
     }
 
@@ -517,6 +522,39 @@ impl RunnerGame {
         }
     }
 
+    /// Return `Some((flag_name, facing, approach_steps))` when visible NPC `index`
+    /// has `sightRange > 0` and unobstructed line of sight to `player_tile`.
+    fn npc_sight_ray_hit(
+        &self,
+        index: usize,
+        map_id: &str,
+        player_tile: (i32, i32),
+        npc_count: usize,
+    ) -> Option<(String, Direction, usize)> {
+        if !self.is_npc_visible(index) {
+            return None;
+        }
+        let map = self.map.as_ref()?;
+        let npc = map.objects().npcs.get(index)?;
+        let flag_name = Self::npc_sight_flag_name(map_id, npc)?;
+        let state = self.npc_states.get(index)?;
+        let npc_tile = state.actor.tile();
+        let facing = state.actor.facing();
+        let (dx, dy) = direction_delta(facing);
+        for dist in 1..=npc.sight_range {
+            let probe = (npc_tile.0 + dx * dist, npc_tile.1 + dy * dist);
+            if probe == player_tile {
+                return Some((flag_name, facing, (dist - 1) as usize));
+            }
+            if map.is_blocked(probe.0, probe.1)
+                || (0..npc_count).any(|j| j != index && self.npc_tile(j) == Some(probe))
+            {
+                break;
+            }
+        }
+        None
+    }
+
     /// Check if any visible NPC with `sightRange > 0` currently has unobstructed
     /// line-of-sight to the stationary player; if so, mark its sight flag, show
     /// an `"!"` bubble, and start [`Mode::Approach`].
@@ -533,55 +571,28 @@ impl RunnerGame {
 
         let mut spotted: Option<(usize, String, Direction, usize)> = None;
         for i in 0..npc_count {
-            if !self.is_npc_visible(i) {
+            let Some((flag_name, facing, step_count)) =
+                self.npc_sight_ray_hit(i, &map_id, player_tile, npc_count)
+            else {
+                // Once the player is no longer in this NPC's line of sight, lift any
+                // temporary failure suppression so re-entering sight can retry.
+                if let Some(st) = self.npc_states.get_mut(i) {
+                    st.sight_suppressed = false;
+                }
+                continue;
+            };
+            let is_busy_or_suppressed = self
+                .npc_states
+                .get(i)
+                .is_none_or(|st| st.is_busy() || st.sight_suppressed);
+            if is_busy_or_suppressed || self.flag(&flag_name) {
                 continue;
             }
-            let (flag_name, sight_range, npc_tile, facing) = {
-                let Some(map) = &self.map else {
-                    return false;
-                };
-                let npc = &map.objects().npcs[i];
-                let Some(flag_name) = Self::npc_sight_flag_name(&map_id, npc) else {
-                    continue;
-                };
-                if self.flag(&flag_name) {
-                    continue;
-                }
-                let Some(state) = self.npc_states.get(i) else {
-                    continue;
-                };
-                if state.is_busy() {
-                    continue;
-                }
-                (
-                    flag_name,
-                    npc.sight_range,
-                    state.actor.tile(),
-                    state.actor.facing(),
-                )
-            };
             if !self.npc_has_eligible_interaction(i) {
                 continue;
             }
-            let Some(map) = &self.map else {
-                return false;
-            };
-            let (dx, dy) = direction_delta(facing);
-            for dist in 1..=sight_range {
-                let probe = (npc_tile.0 + dx * dist, npc_tile.1 + dy * dist);
-                if probe == player_tile {
-                    spotted = Some((i, flag_name, facing, (dist - 1) as usize));
-                    break;
-                }
-                if map.is_blocked(probe.0, probe.1)
-                    || (0..npc_count).any(|j| j != i && self.npc_tile(j) == Some(probe))
-                {
-                    break;
-                }
-            }
-            if spotted.is_some() {
-                break;
-            }
+            spotted = Some((i, flag_name, facing, step_count));
+            break;
         }
 
         let Some((npc_index, flag_name, facing, step_count)) = spotted else {
@@ -635,6 +646,9 @@ impl RunnerGame {
         }
         self.mode = Mode::Overworld;
         if !self.talk_to(state.npc_index) {
+            if let Some(npc_state) = self.npc_states.get_mut(state.npc_index) {
+                npc_state.sight_suppressed = true;
+            }
             if let Some((flag_name, prev_flag)) = state.sight_flag_rollback {
                 match prev_flag {
                     Some(v) => {

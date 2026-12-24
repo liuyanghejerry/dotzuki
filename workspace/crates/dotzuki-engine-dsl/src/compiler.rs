@@ -917,6 +917,123 @@ fn resolve_import_path<'a>(
     Some((joined, orig_path, src))
 }
 
+fn collect_expr_var_refs(expr: &ast::Expression, out: &mut Vec<String>) {
+    match expr {
+        ast::Expression::Variable(name) => {
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        ast::Expression::ArrayLit(items) => {
+            for item in items {
+                collect_expr_var_refs(item, out);
+            }
+        }
+        ast::Expression::ObjectLit(fields) => {
+            for (_, val) in fields {
+                collect_expr_var_refs(val, out);
+            }
+        }
+        ast::Expression::Call { args, .. } => {
+            for arg in args {
+                collect_expr_var_refs(arg, out);
+            }
+        }
+        ast::Expression::UnaryOp { operand, .. } => collect_expr_var_refs(operand, out),
+        ast::Expression::BinaryOp { left, right, .. } => {
+            collect_expr_var_refs(left, out);
+            collect_expr_var_refs(right, out);
+        }
+        ast::Expression::TernaryOp {
+            condition,
+            then_expr,
+            else_expr,
+        } => {
+            collect_expr_var_refs(condition, out);
+            collect_expr_var_refs(then_expr, out);
+            collect_expr_var_refs(else_expr, out);
+        }
+        ast::Expression::StringLit(_)
+        | ast::Expression::NumberLit(_)
+        | ast::Expression::BoolLit(_)
+        | ast::Expression::Localized(_) => {}
+    }
+}
+
+/// Topologically order merged `@variables` declarations so overriding an
+/// imported variable preserves initializer dependencies in both directions
+/// (imported initializers depending on a locally overridden variable, or a
+/// local override depending on other local/imported variables), picking the
+/// earliest declaration index whenever multiple variables are ready.
+fn order_merged_variable_decls(
+    decls: Vec<ast::VariableDecl>,
+) -> Result<Vec<ast::VariableDecl>, String> {
+    let n = decls.len();
+    if n <= 1 {
+        return Ok(decls);
+    }
+    let name_to_idx: std::collections::HashMap<String, usize> = decls
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d.name.clone(), i))
+        .collect();
+
+    let mut in_degree = vec![0usize; n];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, decl) in decls.iter().enumerate() {
+        let mut refs = Vec::new();
+        collect_expr_var_refs(&decl.value, &mut refs);
+        for r in refs {
+            if r == decl.name {
+                return Err(format!(
+                    "{}:{}: circular @variables initializer dependency involving '{}'",
+                    decl.span.line_start, decl.span.col_start, decl.name
+                ));
+            }
+            if let Some(&dep_idx) = name_to_idx.get(&r) {
+                dependents[dep_idx].push(i);
+                in_degree[i] += 1;
+            }
+        }
+    }
+
+    let mut emitted = vec![false; n];
+    let mut ordered_indices = Vec::with_capacity(n);
+    for _ in 0..n {
+        let Some(next) = (0..n).find(|&i| !emitted[i] && in_degree[i] == 0) else {
+            let cyc = (0..n).find(|&i| !emitted[i]).unwrap();
+            let d = &decls[cyc];
+            return Err(format!(
+                "{}:{}: circular @variables initializer dependency involving '{}'",
+                d.span.line_start, d.span.col_start, d.name
+            ));
+        };
+        emitted[next] = true;
+        ordered_indices.push(next);
+        for &dep in &dependents[next] {
+            in_degree[dep] -= 1;
+        }
+    }
+
+    let mut slots: Vec<Option<ast::VariableDecl>> = decls.into_iter().map(Some).collect();
+    Ok(ordered_indices
+        .into_iter()
+        .map(|i| slots[i].take().unwrap())
+        .collect())
+}
+
+fn validate_merged_scene_semantics(scene: &ast::GameScene) -> Result<(), String> {
+    let semantic_errors = parser::validate_scene_semantics(scene);
+    if !semantic_errors.is_empty() {
+        let msgs: Vec<String> = semantic_errors
+            .iter()
+            .map(|e| format!("{}:{}: {e}", e.span().line_start, e.span().col_start))
+            .collect();
+        return Err(msgs.join("; "));
+    }
+    Ok(())
+}
+
 fn parse_single_scene(
     source: &str,
     file_path: &str,
@@ -931,16 +1048,9 @@ fn parse_single_scene(
                 .collect();
             msgs.join("; ")
         })?;
-    let (doc, parse_errors, semantic_errors) = parser::parse_and_validate(tokens, &stripped);
+    let (doc, parse_errors) = parser::parse_unvalidated(tokens, &stripped);
     if !parse_errors.is_empty() {
         let msgs: Vec<String> = parse_errors
-            .iter()
-            .map(|e| format!("{}:{}: {e}", e.span().line_start, e.span().col_start))
-            .collect();
-        return Err(msgs.join("; "));
-    }
-    if !semantic_errors.is_empty() {
-        let msgs: Vec<String> = semantic_errors
             .iter()
             .map(|e| format!("{}:{}: {e}", e.span().line_start, e.span().col_start))
             .collect();
@@ -950,6 +1060,9 @@ fn parse_single_scene(
     let ast::Document::Scene(scene) = doc else {
         return Err(format!("expected game_scene in {file_path}"));
     };
+    if imports.is_empty() {
+        validate_merged_scene_semantics(&scene)?;
+    }
     Ok((imports, scene))
 }
 
@@ -1011,17 +1124,25 @@ fn parse_scene_with_imports(
         &mut collected,
     )?;
 
-    let local_vars: std::collections::HashSet<String> = scene
-        .variables
-        .as_ref()
-        .map(|v| v.decls.iter().map(|d| d.name.clone()).collect())
-        .unwrap_or_default();
+    let local_var_block = scene.variables.take();
+    let mut local_var_overrides: std::collections::HashMap<String, ast::VariableDecl> =
+        std::collections::HashMap::new();
+    let mut local_var_order: Vec<String> = Vec::new();
+    if let Some(ref vb) = local_var_block {
+        for decl in &vb.decls {
+            if !local_var_overrides.contains_key(&decl.name) {
+                local_var_order.push(decl.name.clone());
+            }
+            local_var_overrides.insert(decl.name.clone(), decl.clone());
+        }
+    }
     let local_stories: std::collections::HashSet<String> =
         scene.storylines.iter().map(|s| s.name.clone()).collect();
 
     let mut imported_var_origins: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     let mut merged_vars: Vec<ast::VariableDecl> = Vec::new();
+    let mut placed_local_vars: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut imported_story_origins: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     let mut merged_stories: Vec<ast::Storyline> = Vec::new();
@@ -1038,7 +1159,12 @@ fn parse_scene_with_imports(
                     ));
                 }
                 imported_var_origins.insert(decl.name.clone(), origin_path.clone());
-                if !local_vars.contains(&decl.name) {
+                if let Some(override_decl) = local_var_overrides.get(&decl.name) {
+                    // Replace the imported declaration in place with the local override,
+                    // then topologically order all merged declarations below.
+                    placed_local_vars.insert(decl.name.clone());
+                    merged_vars.push(override_decl.clone());
+                } else {
                     merged_vars.push(decl);
                 }
             }
@@ -1066,19 +1192,26 @@ fn parse_scene_with_imports(
         }
     }
 
-    if !merged_vars.is_empty() {
-        if let Some(mut local) = scene.variables.take() {
-            merged_vars.extend(local.decls);
-            local.decls = merged_vars;
-            scene.variables = Some(local);
-        } else {
-            scene.variables = Some(ast::VariablesBlock {
-                decls: merged_vars,
-                span: scene.span.clone(),
-            });
+    for name in local_var_order {
+        if !placed_local_vars.contains(&name) {
+            if let Some(decl) = local_var_overrides.remove(&name) {
+                merged_vars.push(decl);
+            }
         }
     }
+
+    if !merged_vars.is_empty() {
+        let ordered_vars = order_merged_variable_decls(merged_vars)?;
+        let span = local_var_block
+            .map(|vb| vb.span)
+            .unwrap_or_else(|| scene.span.clone());
+        scene.variables = Some(ast::VariablesBlock {
+            decls: ordered_vars,
+            span,
+        });
+    }
     scene.storylines.extend(merged_stories);
+    validate_merged_scene_semantics(&scene)?;
     Ok((scene, imported_storylines))
 }
 
@@ -3313,5 +3446,94 @@ game_scene CommentedImports {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overriding_imported_variables_preserves_initializer_dependency_order_and_rejects_cycles() {
+        let common = r#"game_scene Common {
+  @variables {
+    base = 10
+    cost = base * 2
+  }
+}
+"#;
+        let importer = r#"@import "common.scene"
+game_scene Shop {
+  @variables {
+    bonus = 5
+    base = 20 + bonus
+    final_price = cost + 3
+  }
+  @storylines {
+    @if (final_price == 53) {
+      @say("Clerk") { "{final_price}" }
+    }
+  }
+}
+"#;
+        let sources = vec![("maps/Town/common.scene".to_string(), common.to_string())];
+        let ast = compile_scene_to_ast_with_sources(importer, "maps/Town/script.scene", &sources)
+            .expect("overriding imported base variable with local dependency must compile");
+        let names: Vec<&str> = ast
+            .variables
+            .as_ref()
+            .unwrap()
+            .decls
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["bonus", "base", "cost", "final_price"],
+            "merged @variables must respect initializer dependencies across overrides"
+        );
+
+        // Execute through the native AST interpreter to confirm `final_price` evaluates to 53!
+        struct DummyHost;
+        impl crate::interpreter::ScriptHost for DummyHost {
+            fn call(
+                &mut self,
+                name: &str,
+                args: &[crate::interpreter::Value],
+            ) -> Result<crate::interpreter::HostCall, String> {
+                if let Some(cmd) = crate::core_host::dispatch_core_async(name, args)? {
+                    return Ok(crate::interpreter::HostCall::Command(cmd));
+                }
+                Err(format!("unexpected call {name}"))
+            }
+        }
+        let mut interp = crate::interpreter::Interpreter::new(DummyHost);
+        interp
+            .load_scene_function(
+                &ast.storylines[0].statements,
+                &ast.variables.as_ref().unwrap().decls,
+            )
+            .expect("native interpreter must initialize merged variables without error");
+        let cmd = interp.tick().expect("tick must succeed");
+        assert_eq!(
+            cmd,
+            Some(dotzuki_engine_script::command::ScriptCommand::ShowText {
+                text: "Clerk: 53".to_string()
+            })
+        );
+
+        // Circular override (`base = cost + 1` while `cost = base * 2`) must fail compilation cleanly.
+        let cyclic_importer = r#"@import "common.scene"
+game_scene BadShop {
+  @variables {
+    base = cost + 1
+  }
+  @storylines {
+    heal()
+  }
+}
+"#;
+        let cyc_err =
+            compile_scene_to_ast_with_sources(cyclic_importer, "maps/Town/script.scene", &sources)
+                .expect_err("circular @variables override must be rejected at compile time");
+        assert!(
+            cyc_err.contains("circular @variables"),
+            "expected circular @variables diagnostic, got: {cyc_err}"
+        );
     }
 }

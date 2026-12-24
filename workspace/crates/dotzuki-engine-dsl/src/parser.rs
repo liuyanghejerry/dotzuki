@@ -2786,16 +2786,27 @@ pub fn parse_with_components(
     Parser::new(tokens, "").with_components(decls).parse()
 }
 
+pub fn parse_unvalidated(
+    tokens: Vec<SpannedToken>,
+    source: &str,
+) -> (Option<Document>, Vec<ParseError>) {
+    Parser::new(tokens, source).parse()
+}
+
+pub fn validate_scene_semantics(scene: &GameScene) -> Vec<SemanticError> {
+    let mut validator = SemanticValidator::new();
+    validator.validate_scene(scene);
+    validator.errors
+}
+
 pub fn parse_and_validate(
     tokens: Vec<SpannedToken>,
     source: &str,
 ) -> (Option<Document>, Vec<ParseError>, Vec<SemanticError>) {
-    let (doc, parse_errors) = Parser::new(tokens, source).parse();
+    let (doc, parse_errors) = parse_unvalidated(tokens, source);
     let mut semantic_errors = Vec::new();
     if let Some(Document::Scene(ref scene)) = doc {
-        let mut validator = SemanticValidator::new();
-        validator.validate_scene(scene);
-        semantic_errors = validator.errors;
+        semantic_errors = validate_scene_semantics(scene);
     }
     (doc, parse_errors, semantic_errors)
 }

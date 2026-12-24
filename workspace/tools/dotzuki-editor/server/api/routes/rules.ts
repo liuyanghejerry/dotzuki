@@ -7,6 +7,7 @@ import { createProjectContext } from '../../context/projectContext'
 import {
   DEFAULT_RULES_RON_TEMPLATE,
   parseRulesRon,
+  preserveJson64BitSeeds,
   runBattleSimulation,
   runHeadlessPlaytestBridge,
   runProjectIntegrityCheck,
@@ -141,7 +142,7 @@ export function registerRules(server: any) {
   server.middlewares.use('/api/studio/simulate-battle', async (req, res) => {
     if (req.method !== 'POST') { res.writeHead(405); res.end('Method Not Allowed'); return }
     try {
-      const body = JSON.parse((await readBody(req)) || '{}')
+      const body = JSON.parse(preserveJson64BitSeeds((await readBody(req)) || '{}'))
       if (!body.encounter || typeof body.encounter !== 'string') {
         return sendError(res, 'encounter (string) is required', 400)
       }
@@ -156,7 +157,7 @@ export function registerRules(server: any) {
   server.middlewares.use('/api/studio/playtest', async (req, res) => {
     if (req.method !== 'POST') { res.writeHead(405); res.end('Method Not Allowed'); return }
     try {
-      const body = JSON.parse((await readBody(req)) || '{}')
+      const body = JSON.parse(preserveJson64BitSeeds((await readBody(req)) || '{}'))
       const result = await runHeadlessPlaytestBridge(createProjectContext(getProjectRoot()), body)
       sendJson(res, { ok: true, ...result })
     } catch (e) {

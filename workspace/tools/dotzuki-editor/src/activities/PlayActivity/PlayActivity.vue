@@ -755,6 +755,7 @@ import {
   computeBundlePartyMaxima,
   discoverBundleMaps,
   extractBundleStartingInventory,
+  applyDebugWarp,
   type DebugPartyMember,
   type DebugSaveState,
   type PartyStatField,
@@ -933,13 +934,7 @@ function applyDebugSaveLive(): boolean {
 function warpAndReload() {
   const target = warpTarget.value
   const ok = mutateLiveDebugSave((live) => {
-    live.hasMap = true
-    live.map = target.map
-    live.player = {
-      x: Math.floor(Number(target.x) || 0),
-      y: Math.floor(Number(target.y) || 0),
-      facing: target.facing || 'down',
-    }
+    applyDebugWarp(live, target)
   })
   if (!ok) return
   if (runner) {

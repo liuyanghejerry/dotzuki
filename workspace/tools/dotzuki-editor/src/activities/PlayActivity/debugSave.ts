@@ -743,6 +743,43 @@ export function canMutateLiveDebugState(opts: {
 export type PartyStatField = 'level' | 'hp' | 'mp'
 
 /**
+ * Apply a Debug Drawer warp target onto a fresh `live` export: resets player
+ * elevation (`player.level`) when changing maps or coordinates, and clears
+ * map-specific `activeWeather` / `activeAmbientTint` overrides when changing
+ * maps while retaining persistent `scriptedWeather` / `scriptedAmbientTint`.
+ */
+export function applyDebugWarp(
+  live: DebugSaveState,
+  target: { map: string; x: number; y: number; facing?: string },
+): void {
+  const nextX = Math.floor(Number(target.x) || 0)
+  const nextY = Math.floor(Number(target.y) || 0)
+  const mapChanged = !live.hasMap || live.map !== target.map
+  const coordsChanged = nextX !== live.player.x || nextY !== live.player.y
+
+  live.hasMap = true
+  live.map = target.map
+  live.player = {
+    x: nextX,
+    y: nextY,
+    facing: target.facing || 'down',
+  }
+
+  if (mapChanged || coordsChanged) {
+    if (live._raw.player && typeof live._raw.player === 'object' && !Array.isArray(live._raw.player)) {
+      const nextRawPlayer = { ...(live._raw.player as Record<string, unknown>) }
+      delete nextRawPlayer.level
+      live._raw.player = nextRawPlayer
+    }
+  }
+
+  if (mapChanged) {
+    delete live._raw.activeWeather
+    delete live._raw.activeAmbientTint
+  }
+}
+
+/**
  * Apply a single edited party stat (`level`, `hp`, or `mp`) onto a fresh
  * `live` export without overwriting the member's other two fields (which may
  * have changed in gameplay while the input was focused).

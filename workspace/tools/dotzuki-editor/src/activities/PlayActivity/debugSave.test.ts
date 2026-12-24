@@ -5,6 +5,7 @@ import {
   cloneDebugSave,
   hasDebugSaveEdits,
   mergeDebugSaveEdits,
+  applyDebugWarp,
   applyPartyMemberFieldEdit,
   canMutateLiveDebugState,
   canRestoreSaveAgainstBundle,
@@ -560,5 +561,43 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
         hasLiveSession: false,
       }),
     ).toEqual({ kind: 'reboot', save: null, resumeImmediately: false })
+  })
+
+  it('applyDebugWarp resets elevation and clears map-specific active overrides when changing maps while retaining scripted overrides', () => {
+    const rawSave = {
+      version: 3,
+      map: 'Clearing',
+      player: { x: 8, y: 4, facing: 'up', level: 2 },
+      flags: {},
+      money: 100,
+      scriptedWeather: 'rain',
+      scriptedAmbientTint: [10, 20, 30, 40],
+      activeWeather: 'snow',
+      activeAmbientTint: [50, 60, 70, 80],
+    }
+
+    // 1. Warping to different coordinates on the SAME map resets elevation (`player.level`),
+    //    while keeping map-specific `activeWeather` and `activeAmbientTint`:
+    const sameMap = normalizeDebugSave(rawSave)
+    applyDebugWarp(sameMap, { map: 'Clearing', x: 2, y: 3, facing: 'down' })
+    const sameSerialized = JSON.parse(serializeDebugSave(sameMap))
+    expect(sameSerialized.map).toBe('Clearing')
+    expect(sameSerialized.player).toEqual({ x: 2, y: 3, facing: 'down' })
+    expect(sameSerialized.activeWeather).toBe('snow')
+    expect(sameSerialized.activeAmbientTint).toEqual([50, 60, 70, 80])
+    expect(sameSerialized.scriptedWeather).toBe('rain')
+    expect(sameSerialized.scriptedAmbientTint).toEqual([10, 20, 30, 40])
+
+    // 2. Warping to a DIFFERENT map resets elevation AND removes `activeWeather` / `activeAmbientTint`
+    //    so the destination map's defaults apply, while preserving `scriptedWeather` / `scriptedAmbientTint`:
+    const crossMap = normalizeDebugSave(rawSave)
+    applyDebugWarp(crossMap, { map: 'Hometown', x: 5, y: 6, facing: 'left' })
+    const crossSerialized = JSON.parse(serializeDebugSave(crossMap))
+    expect(crossSerialized.map).toBe('Hometown')
+    expect(crossSerialized.player).toEqual({ x: 5, y: 6, facing: 'left' })
+    expect(crossSerialized.activeWeather).toBeUndefined()
+    expect(crossSerialized.activeAmbientTint).toBeUndefined()
+    expect(crossSerialized.scriptedWeather).toBe('rain')
+    expect(crossSerialized.scriptedAmbientTint).toEqual([10, 20, 30, 40])
   })
 })

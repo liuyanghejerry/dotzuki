@@ -31,6 +31,53 @@ use crate::vfs::join_path;
 /// Default seed for reproducible Monte Carlo battle simulations.
 pub const DEFAULT_SIM_SEED: u64 = 0xD072_5140_0000_0001;
 
+/// Serialize `u64` PRNG seeds as decimal strings so 64-bit seeds past
+/// `Number.MAX_SAFE_INTEGER` (such as [`DEFAULT_SIM_SEED`]) round-trip
+/// losslessly through JavaScript `JSON.parse` bridges, while accepting either
+/// decimal strings or JSON integers when deserializing.
+mod u64_decimal_str {
+    use serde::de::{self, Visitor};
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(val: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&val.to_string())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        struct SeedVisitor;
+
+        impl Visitor<'_> for SeedVisitor {
+            type Value = u64;
+
+            fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+                f.write_str("a 64-bit unsigned integer or decimal string")
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<u64, E> {
+                Ok(v)
+            }
+
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<u64, E> {
+                u64::try_from(v).map_err(|_| E::custom("negative seed"))
+            }
+
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<u64, E> {
+                let trimmed = s.trim();
+                if let Some(hex) = trimmed
+                    .strip_prefix("0x")
+                    .or_else(|| trimmed.strip_prefix("0X"))
+                {
+                    u64::from_str_radix(hex, 16).map_err(E::custom)
+                } else {
+                    trimmed.parse::<u64>().map_err(E::custom)
+                }
+            }
+        }
+
+        deserializer.deserialize_any(SeedVisitor)
+    }
+}
+
 /// Configuration for [`simulate_battle`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BattleSimOptions {
@@ -44,7 +91,7 @@ pub struct BattleSimOptions {
     #[serde(default = "default_max_turns")]
     pub max_turns: u32,
     /// Base deterministic PRNG seed (run `i` mixes `seed` with `i`).
-    #[serde(default = "default_seed")]
+    #[serde(default = "default_seed", with = "u64_decimal_str")]
     pub seed: u64,
     /// Optional explicit active party roster ids (overrides `battle.party`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,7 +156,9 @@ pub struct BattleSimReport {
     pub runs: u32,
     /// Max turns cap per battle.
     pub max_turns: u32,
-    /// Deterministic base seed used.
+    /// Deterministic base seed used (serialized as a decimal string so 64-bit
+    /// values survive JavaScript `JSON.parse` without rounding).
+    #[serde(with = "u64_decimal_str")]
     pub seed: u64,
     /// Raw win count.
     pub wins: u32,

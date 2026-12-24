@@ -96,7 +96,7 @@ export function readToolImpls(ctx: ActionContext) {
       encounter: string
       runs?: number
       maxTurns?: number
-      seed?: number
+      seed?: string | number
       level?: number
       party?: string[]
       skills?: string[]
@@ -111,7 +111,7 @@ export function readToolImpls(ctx: ActionContext) {
       pos?: string
       flags?: Record<string, boolean>
       vars?: Record<string, string | number>
-      seed?: number
+      seed?: string | number
     } = {}) => {
       try {
         const { report, screenshotBase64 } = await runHeadlessPlaytestBridge(p, args ?? {})
@@ -852,7 +852,7 @@ export async function buildReadTools(ctx: ActionContext): Promise<Record<string,
         encounter: z.string().describe('Encounter id or enemy record id'),
         runs: z.number().min(1).max(2000).optional(),
         maxTurns: z.number().min(1).max(500).optional(),
-        seed: z.number().optional(),
+        seed: z.union([z.string(), z.number()]).optional().describe('Optional 64-bit PRNG seed (decimal string or safe integer)'),
         level: z.number().min(1).max(100).optional(),
         party: z.array(z.string()).optional(),
         skills: z.array(z.string()).optional(),
@@ -868,7 +868,7 @@ export async function buildReadTools(ctx: ActionContext): Promise<Record<string,
         pos: z.string().optional().describe('Optional "x,y" override'),
         flags: z.record(z.string(), z.boolean()).optional(),
         vars: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
-        seed: z.number().optional(),
+        seed: z.union([z.string(), z.number()]).optional().describe('Optional 64-bit PRNG seed (decimal string or safe integer)'),
       }),
       execute: impl.run_headless_playtest,
     }),

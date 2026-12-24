@@ -81,8 +81,37 @@ describe('Battle Rules & Closed-Loop Studio routes (/api/rules, /api/studio/*)',
       expect(simRes.status).toBe(200)
       const sim = simRes.json()
       expect(sim.runs).toBe(30)
+      expect(sim.seed).toBe('42')
       expect(sim.win_rate).toBeGreaterThanOrEqual(0)
       expect(sim.win_rate).toBeLessThanOrEqual(1)
+
+      // Default 64-bit DEFAULT_SIM_SEED (0xD072_5140_0000_0001 = 15020157042553782273 > Number.MAX_SAFE_INTEGER)
+      // must return as its exact decimal string and replay bit-identically without rounding!
+      const expectedDefaultSeed = BigInt('0xd072514000000001').toString(10)
+      const defaultSeedRes = await call(
+        server.routes,
+        '/api/studio/simulate-battle',
+        mockReq('POST', { encounter: 'bug-catcher', runs: 25 }, '/api/studio/simulate-battle'),
+      )
+      expect(defaultSeedRes.status).toBe(200)
+      const firstDefault = defaultSeedRes.json()
+      expect(firstDefault.seed).toBe(expectedDefaultSeed)
+
+      const replayRes = await call(
+        server.routes,
+        '/api/studio/simulate-battle',
+        mockReq(
+          'POST',
+          { encounter: 'bug-catcher', runs: 25, seed: firstDefault.seed },
+          '/api/studio/simulate-battle',
+        ),
+      )
+      expect(replayRes.status).toBe(200)
+      const replayed = replayRes.json()
+      expect(replayed.seed).toBe(expectedDefaultSeed)
+      expect(replayed.wins).toBe(firstDefault.wins)
+      expect(replayed.turns_avg).toBe(firstDefault.turns_avg)
+      expect(replayed.sample_log).toEqual(firstDefault.sample_log)
     } else {
       expect(simRes.status).toBe(400)
       expect(simRes.json().error).toContain('dotzuki CLI binary not found')
