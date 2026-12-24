@@ -287,8 +287,6 @@ pub struct Interpreter<H: ScriptHost> {
     completed_subroutines: Vec<String>,
     #[serde(skip)]
     functions: HashMap<String, alloc::rc::Rc<[StoryStmt]>>,
-    #[serde(skip)]
-    export_aliases: HashMap<String, alloc::rc::Rc<[StoryStmt]>>,
 }
 
 impl<H: ScriptHost> Interpreter<H> {
@@ -302,7 +300,6 @@ impl<H: ScriptHost> Interpreter<H> {
             module_vars: HashMap::default(),
             completed_subroutines: Vec::new(),
             functions: HashMap::default(),
-            export_aliases: HashMap::default(),
         }
     }
 
@@ -311,31 +308,16 @@ impl<H: ScriptHost> Interpreter<H> {
     pub fn register_function(&mut self, name: impl Into<String>, stmts: Vec<StoryStmt>) {
         let name = name.into();
         let shared: alloc::rc::Rc<[StoryStmt]> = stmts.into();
-        if let Some(authored) = name.strip_prefix("storyline_") {
-            // Store authored names in `self.functions` and generated
-            // `storyline_<authored>` export names separately in
-            // `self.export_aliases` so `storyline_help` (the export for
-            // `@storyline("help")`) never shadows `@storyline("storyline_help")`.
-            self.functions
-                .insert(authored.to_string(), alloc::rc::Rc::clone(&shared));
-            self.export_aliases.insert(name, shared);
-        } else {
-            self.functions.insert(name, shared);
-        }
+        let authored = name.strip_prefix("storyline_").unwrap_or(&name);
+        self.functions.insert(authored.to_string(), shared);
     }
 
-    /// Resolve a subroutine storyline body from `self.functions`, generated
-    /// `self.export_aliases`, or lazily from `self.host`.
+    /// Resolve a subroutine storyline body from `self.functions` or lazily from
+    /// `self.host` strictly by authored storyline name.
     fn lookup_subroutine(&mut self, name: &str) -> Result<Option<Frame>, String> {
         if let Some(stmts) = self.functions.get(name).cloned() {
             let mut frame = self.build_function_frame(&stmts);
             frame.subroutine_name = Some(name.to_string());
-            return Ok(Some(frame));
-        }
-        if let Some(stmts) = self.export_aliases.get(name).cloned() {
-            let mut frame = self.build_function_frame(&stmts);
-            let authored = name.strip_prefix("storyline_").unwrap_or(name);
-            frame.subroutine_name = Some(authored.to_string());
             return Ok(Some(frame));
         }
         let resolved = self
@@ -364,7 +346,6 @@ impl<H: ScriptHost> Interpreter<H> {
     /// Clear all registered subroutine storylines.
     pub fn clear_functions(&mut self) {
         self.functions.clear();
-        self.export_aliases.clear();
     }
 
     pub fn host(&self) -> &H {
@@ -1914,5 +1895,30 @@ mod tests {
             );
             assert!(interp.signal_done(CommandResult::Void).unwrap().is_none());
         }
+
+        // When ONLY `@storyline("help")` (`storyline_help`) is registered, calling
+        // `storyline_help()` must NOT alias `help` (matching JS/Boa where only
+        // authored storyline names are callable as subroutines).
+        let mut only_help = Interpreter::new(FakeHost::new());
+        only_help.register_function(
+            "storyline_help",
+            vec![StoryStmt::Speaker {
+                name: Expression::StringLit("Sys".into()),
+                portrait: None,
+                texts: vec!["ran help".into()],
+                span: span(),
+            }],
+        );
+        let unaliased_call = vec![StoryStmt::Command {
+            name: "storyline_help".into(),
+            args: vec![],
+            span: span(),
+        }];
+        only_help.load_scene_function(&unaliased_call, &[]).unwrap();
+        let err = only_help
+            .tick()
+            .expect_err("generated export name storyline_help() must not alias authored help()");
+        assert!(err.contains("storyline_help"), "got: {err}");
+        assert!(only_help.completed_subroutines().is_empty());
     }
 }

@@ -284,15 +284,12 @@ impl ScriptHost for RunnerHost {
         let Some((scene, files)) = &self.native_scene else {
             return Ok(None);
         };
-        // Always probe `storyline_<authored_name>` first so an authored
-        // `@storyline("storyline_help")` resolves to `storyline_storyline_help`
-        // (matching JS codegen) instead of stripping the authored prefix.
+        // Resolve strictly against authored `@storyline("<name>")` exports
+        // (`storyline_<name>`), matching JS/Boa subroutine dispatch 1:1 so a
+        // generated export name like `storyline_help()` never aliases
+        // `@storyline("help")` unless `@storyline("storyline_help")` exists.
         let prefixed = format!("storyline_{name}");
-        let Some(body) = scene
-            .functions
-            .get(&prefixed)
-            .or_else(|| scene.functions.get(name))
-        else {
+        let Some(body) = scene.functions.get(&prefixed) else {
             return Ok(None);
         };
         let stmts = body
@@ -1422,6 +1419,55 @@ mod tests {
         );
         drop(vm);
         assert_eq!(Rc::strong_count(&flags), 1);
+    }
+
+    #[test]
+    fn native_subroutine_lookup_rejects_generated_export_aliases_matching_boa() {
+        let proj = project(
+            r#"game_scene Test {
+  @load {
+    setFlag("ONLOAD_RAN")
+  }
+  @storyline("help") {
+    setFlag("HELP_RAN")
+  }
+}"#,
+        );
+        let native = Rc::clone(proj.native_scenes.get("Test").expect("native Test scene"));
+        for bad_callee in ["storyline_help", "TestOnLoad"] {
+            let host = RunnerHost {
+                flags: SceneFlags::from_snapshot(Rc::new(HashMap::new())),
+                lang: "en".into(),
+                position: (0, 0),
+                rng: Default::default(),
+                query: SceneQueryState::default(),
+                pending_portrait: None,
+                native_scene: Some((Rc::clone(&native), std::sync::Arc::clone(proj.files()))),
+            };
+            let mut interp = Interpreter::new(host);
+            let stmts = vec![StoryStmt::Command {
+                name: bad_callee.into(),
+                args: vec![],
+                span: dotzuki_engine_dsl::ast::SourceSpan {
+                    file: "Test.scene".into(),
+                    line_start: 1,
+                    col_start: 1,
+                    line_end: 1,
+                    col_end: 1,
+                    byte_start: 0,
+                    byte_end: 0,
+                },
+            }];
+            interp.load_scene_function(&stmts, &[]).unwrap();
+            let err = interp
+                .tick()
+                .expect_err("generated export names must not resolve as native subroutines");
+            assert!(
+                err.contains(bad_callee),
+                "expected unknown function error for {bad_callee}, got: {err}"
+            );
+            assert!(interp.completed_subroutines().is_empty());
+        }
     }
 
     #[cfg(feature = "script-boa")]

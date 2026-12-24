@@ -396,8 +396,7 @@ impl RunnerGame {
         self.overworld_weather = self.scripted_weather.clone();
         self.scripted_ambient_tint = save
             .scripted_ambient_tint
-            .map(|[r, g, b, a]| Rgba::new(r, g, b, a))
-            .filter(|c| c.a > 0);
+            .map(|[r, g, b, a]| Rgba::new(r, g, b, a));
         self.ambient_tint = self.scripted_ambient_tint;
         self.flags = Rc::new(save.flags);
         self.vars = save.vars;
@@ -453,19 +452,322 @@ impl RunnerGame {
         let (x, y) = (save.player.x, save.player.y);
         let facing = parse_facing(&save.player.facing);
         let level = save.player.level.min((map.level_count() - 1) as u8);
-        self.place_on_map(map, (x, y), facing, level);
+        self.resume_on_map(map, (x, y), facing, level, &save.npc_states);
         if let Some(active_w) = normalize_overworld_weather(save.active_weather.as_deref()) {
             self.overworld_weather = Some(active_w);
         }
         if let Some(active_t) = save
             .active_ambient_tint
             .map(|[r, g, b, a]| Rgba::new(r, g, b, a))
-            .filter(|c| c.a > 0)
         {
             self.ambient_tint = Some(active_t);
         }
         self.mode = Mode::Overworld;
         true
+    }
+
+    fn export_npc_states(&self) -> Vec<crate::save::NpcStateSave> {
+        let Some(map) = &self.map else {
+            return Vec::new();
+        };
+        map.objects()
+            .npcs
+            .iter()
+            .enumerate()
+            .zip(&self.npc_states)
+            .filter_map(|((index, def), state)| {
+                let (x, y) = state.actor.tile();
+                let facing = facing_name(state.actor.facing());
+                let def_facing = facing_name(parse_facing(&def.facing));
+                if (x, y) == (def.x, def.y) && facing == def_facing && state.patrol_idx == 0 {
+                    return None;
+                }
+                Some(crate::save::NpcStateSave {
+                    id: def.id,
+                    index: Some(index),
+                    x,
+                    y,
+                    facing: facing.to_string(),
+                    patrol_idx: state.patrol_idx,
+                })
+            })
+            .collect()
+    }
+
+    /// Install `map` during save restoration, restoring saved live NPC states
+    /// and relocating any conflicting autonomous NPC away from a walkable
+    /// `spawn` tile so saving on a wandering/patrolling NPC's authored spawn
+    /// tile round-trips the player's position cleanly (including legacy saves
+    /// without `npcStates`).
+    fn resume_on_map(
+        &mut self,
+        map: RuntimeMap,
+        spawn: (i32, i32),
+        facing: Direction,
+        level: u8,
+        saved_npcs: &[crate::save::NpcStateSave],
+    ) {
+        let tile = map.tile_size().0 as i32;
+        self.camera.clamp_to_bounds(Rect::new(
+            0.0,
+            0.0,
+            map.pixel_width() as f32,
+            map.pixel_height() as f32,
+        ));
+        self.retained.invalidate();
+        self.install_map(map);
+
+        // 1. Apply persisted live NPC positions/facings when valid on the loaded map.
+        if !saved_npcs.is_empty() {
+            if let Some(loaded_map) = &self.map {
+                let npcs = &loaded_map.objects().npcs;
+                let mut matched = vec![false; npcs.len()];
+                for ns in saved_npcs {
+                    let target_idx = ns
+                        .index
+                        .filter(|&i| i < npcs.len() && !matched[i] && npcs[i].id == ns.id)
+                        .or_else(|| {
+                            (0..npcs.len()).find(|&i| !matched[i] && npcs[i].id == ns.id)
+                        });
+                    let Some(idx) = target_idx else {
+                        continue;
+                    };
+                    matched[idx] = true;
+                    let def = &npcs[idx];
+                    let is_autonomous = Self::npc_can_move_off_spawn(def);
+                    let on_warp = is_autonomous
+                        && loaded_map
+                            .objects()
+                            .warps
+                            .iter()
+                            .any(|w| (w.x, w.y) == (ns.x, ns.y) && !w.dest_map.is_empty());
+                    let npc_clash = (0..npcs.len()).any(|j| {
+                        j != idx
+                            && matched[j]
+                            && Self::npc_visible_in(loaded_map.id(), &npcs[j], &self.object_states)
+                            && self
+                                .npc_states
+                                .get(j)
+                                .is_some_and(|s| s.actor.tile() == (ns.x, ns.y))
+                    });
+                    let restored_facing = parse_facing(&ns.facing);
+                    if let Some(state) = self.npc_states.get_mut(idx) {
+                        if !loaded_map.is_blocked(ns.x, ns.y) && !on_warp && !npc_clash {
+                            state.actor.place(ns.x, ns.y, restored_facing);
+                        } else {
+                            state.actor.set_facing(restored_facing);
+                        }
+                        if !def.patrol.is_empty() {
+                            state.patrol_idx = ns.patrol_idx % def.patrol.len();
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. If `spawn` is walkable on `level` and no stationary visible NPC occupies
+        //    it, relocate any visible mobile/autonomous NPC currently sitting on `spawn`.
+        let map_blocked = self
+            .map
+            .as_ref()
+            .is_none_or(|m| m.is_blocked_at(level, spawn.0, spawn.1));
+        if !map_blocked && !self.stationary_visible_npc_at(spawn) {
+            let conflicting_auto: Vec<usize> = self
+                .map
+                .as_ref()
+                .map(|m| {
+                    (0..m.objects().npcs.len())
+                        .filter(|&i| {
+                            Self::npc_can_move_off_spawn(&m.objects().npcs[i])
+                                && self.is_npc_visible(i)
+                                && self
+                                    .npc_states
+                                    .get(i)
+                                    .is_some_and(|s| s.actor.tile() == spawn)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            for idx in conflicting_auto {
+                self.displace_autonomous_npc_from(idx, spawn);
+            }
+        }
+
+        let (final_spawn, final_level) = if map_blocked || self.any_visible_live_npc_at(spawn) {
+            let fallback = self.find_spawn_avoiding_live_npcs();
+            if let Some(m) = &self.map {
+                log::warn!(
+                    "map {}: tile {spawn:?} on level {level} is blocked, using {fallback:?}",
+                    m.id()
+                );
+            }
+            (fallback, 0)
+        } else {
+            (spawn, level)
+        };
+
+        if let Some(m) = &self.map {
+            log::info!("loaded map {} @ {final_spawn:?} on level {final_level}", m.id());
+        }
+        let mut actor = OverworldActor::new(final_spawn.0, final_spawn.1, tile);
+        actor.place(final_spawn.0, final_spawn.1, facing);
+        actor.set_elevation(final_level);
+        self.actor = actor;
+        self.center_camera();
+        self.camera.update(0.0);
+    }
+
+    fn npc_can_move_off_spawn(def: &crate::map::NpcDef) -> bool {
+        let mode = def.movement.trim();
+        (mode.eq_ignore_ascii_case("wander") && def.radius > 0)
+            || (mode.eq_ignore_ascii_case("patrol") && !def.patrol.is_empty())
+            || def.sight_range > 0
+    }
+
+    fn any_visible_live_npc_at(&self, tile: (i32, i32)) -> bool {
+        let Some(map) = &self.map else {
+            return false;
+        };
+        (0..map.objects().npcs.len()).any(|i| {
+            self.is_npc_visible(i)
+                && self
+                    .npc_states
+                    .get(i)
+                    .is_some_and(|s| s.actor.tile() == tile)
+        })
+    }
+
+    fn stationary_visible_npc_at(&self, tile: (i32, i32)) -> bool {
+        let Some(map) = &self.map else {
+            return false;
+        };
+        (0..map.objects().npcs.len()).any(|i| {
+            !Self::npc_can_move_off_spawn(&map.objects().npcs[i])
+                && self.is_npc_visible(i)
+                && self
+                    .npc_states
+                    .get(i)
+                    .is_some_and(|s| s.actor.tile() == tile)
+        })
+    }
+
+    fn find_spawn_avoiding_live_npcs(&self) -> (i32, i32) {
+        let Some(map) = &self.map else {
+            return (0, 0);
+        };
+        let (cx, cy) = (map.width() as i32 / 2, map.height() as i32 / 2);
+        let max_r = (map.width().max(map.height()) as i32) + 1;
+        for r in 0..max_r {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs().max(dy.abs()) != r {
+                        continue;
+                    }
+                    let (x, y) = (cx + dx, cy + dy);
+                    if !map.is_blocked(x, y) && !self.any_visible_live_npc_at((x, y)) {
+                        return (x, y);
+                    }
+                }
+            }
+        }
+        (cx, cy)
+    }
+
+    fn displace_autonomous_npc_from(&mut self, npc_index: usize, avoid_tile: (i32, i32)) {
+        let Some(map) = &self.map else {
+            return;
+        };
+        let Some(def) = map.objects().npcs.get(npc_index) else {
+            return;
+        };
+        let origin = (def.x, def.y);
+        let is_wander = def.movement.trim().eq_ignore_ascii_case("wander");
+        let wander_r = if is_wander { def.radius.max(0) } else { 0 };
+        let patrol = if def.movement.trim().eq_ignore_ascii_case("patrol") {
+            def.patrol.clone()
+        } else {
+            Vec::new()
+        };
+
+        let is_free = |this: &Self, cand: (i32, i32)| -> bool {
+            let Some(m) = &this.map else {
+                return false;
+            };
+            if cand == avoid_tile || m.is_blocked(cand.0, cand.1) {
+                return false;
+            }
+            if m.objects()
+                .warps
+                .iter()
+                .any(|w| (w.x, w.y) == cand && !w.dest_map.is_empty())
+            {
+                return false;
+            }
+            !(0..m.objects().npcs.len()).any(|j| {
+                j != npc_index
+                    && this.is_npc_visible(j)
+                    && this
+                        .npc_states
+                        .get(j)
+                        .is_some_and(|s| s.actor.tile() == cand)
+            })
+        };
+
+        // 1. Prefer an authored patrol waypoint (and advance patrol_idx past it).
+        for (pidx, &wp) in patrol.iter().enumerate() {
+            if is_free(self, wp) {
+                if let Some(state) = self.npc_states.get_mut(npc_index) {
+                    let f = state.actor.facing();
+                    state.actor.place(wp.0, wp.1, f);
+                    state.patrol_idx = (pidx + 1) % patrol.len();
+                }
+                return;
+            }
+        }
+
+        // 2. Next prefer tiles within `wander` Chebyshev radius of authored origin.
+        if wander_r > 0 {
+            for r in 1..=wander_r {
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        if dx.abs().max(dy.abs()) != r {
+                            continue;
+                        }
+                        let cand = (origin.0 + dx, origin.1 + dy);
+                        if is_free(self, cand) {
+                            if let Some(state) = self.npc_states.get_mut(npc_index) {
+                                let f = state.actor.facing();
+                                state.actor.place(cand.0, cand.1, f);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Fallback: nearest free walkable non-warp tile around authored origin.
+        let max_r = self
+            .map
+            .as_ref()
+            .map_or(1, |m| (m.width().max(m.height()) as i32) + 1);
+        for r in 1..max_r {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs().max(dy.abs()) != r {
+                        continue;
+                    }
+                    let cand = (origin.0 + dx, origin.1 + dy);
+                    if is_free(self, cand) {
+                        if let Some(state) = self.npc_states.get_mut(npc_index) {
+                            let f = state.actor.facing();
+                            state.actor.place(cand.0, cand.1, f);
+                        }
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     /// Write the current state to the save file. Called only from **stable**
@@ -793,6 +1095,7 @@ impl RunnerGame {
                     .then(|| self.ambient_tint.map(|c| [c.r, c.g, c.b, c.a]))
                     .flatten()
             },
+            npc_states: self.export_npc_states(),
         }
     }
 

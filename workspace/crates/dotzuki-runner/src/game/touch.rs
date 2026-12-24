@@ -765,5 +765,23 @@ mod tests {
             detect_walk_frame_size(120, 128, WalkSheetMeta::default()),
             (24, 32)
         );
+        // 5-column square walk+run sheets (16×16, 24×24, 32×32, 48×48) must
+        // resolve to square frames before 3-col / 4-col divisibility fallbacks.
+        assert_eq!(
+            detect_walk_frame_size(80, 64, WalkSheetMeta::default()),
+            (16, 16)
+        );
+        assert_eq!(
+            detect_walk_frame_size(120, 96, WalkSheetMeta::default()),
+            (24, 24)
+        );
+        assert_eq!(
+            detect_walk_frame_size(160, 128, WalkSheetMeta::default()),
+            (32, 32)
+        );
+        assert_eq!(
+            detect_walk_frame_size(240, 192, WalkSheetMeta::default()),
+            (48, 48)
+        );
     }
 }

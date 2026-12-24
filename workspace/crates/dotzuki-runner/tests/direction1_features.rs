@@ -1520,6 +1520,7 @@ game_scene RainTown {
         scripted_ambient_tint: None,
         active_weather: None,
         active_ambient_tint: None,
+        npc_states: Vec::new(),
     };
     existing_slot0.write_slot(&save_file, 0).unwrap();
 
@@ -1888,6 +1889,7 @@ fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
         scripted_ambient_tint: None,
         active_weather: None,
         active_ambient_tint: None,
+        npc_states: Vec::new(),
     };
     slot0.write_slot(&fresh_save_path, 0).unwrap();
 
@@ -2471,6 +2473,7 @@ fn round9_title_continue_32px_tile_size_and_portrait_inline_precedence() {
         scripted_ambient_tint: None,
         active_weather: None,
         active_ambient_tint: None,
+        npc_states: Vec::new(),
     };
     saved.write_slot(&save_path, 0).unwrap();
 
@@ -4012,6 +4015,7 @@ fn round20_failed_storyline_blocks_after_on_enter_depth_oversized_party_scroll_a
         scripted_ambient_tint: None,
         active_weather: None,
         active_ambient_tint: None,
+        npc_states: Vec::new(),
     };
     valid_slot0.write_slot(&save_path, 0).unwrap();
 
@@ -4540,6 +4544,7 @@ fn native_save_slots_hide_continue_for_deleted_maps_while_retaining_overwrite_pr
             scripted_ambient_tint: None,
             active_weather: None,
             active_ambient_tint: None,
+            npc_states: Vec::new(),
         };
         stale.write_slot(&save_file, slot).unwrap();
     }
@@ -4711,6 +4716,7 @@ fn ingame_save_menu_flags_incompatible_saves_and_requires_explicit_overwrite_con
         scripted_ambient_tint: None,
         active_weather: None,
         active_ambient_tint: None,
+        npc_states: Vec::new(),
     };
     stale.write_slot(&save_file, 1).unwrap();
 
@@ -6352,4 +6358,159 @@ fn out_of_range_save_slots_are_rejected_and_mid_warp_restore_clears_transition()
         (game.snapshot_save().player.x, game.snapshot_save().player.y),
         (4, 4)
     );
+}
+
+#[test]
+fn autonomous_npc_spawn_save_reload_and_transparent_ambient_tint_override_round_trip() {
+    let tmp = TestDir::new("auto-npc-spawn-and-zero-alpha-tint");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "ambientTint": "night",
+            "npcs": [
+                {
+                    "id": 1,
+                    "name": "Patroller",
+                    "x": 2,
+                    "y": 2,
+                    "facing": "right",
+                    "movement": "patrol",
+                    "patrol": [[2, 2], [4, 2]],
+                    "moveInterval": 12
+                }
+            ],
+            "warps": []
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        b"game_scene Town {\n  @storyline(\"suppress_tint\") {\n    @trigger(map = \"Town\", coord = [2, 2])\n    setAmbientTint(0, 0, 0, 0)\n    setFlag(\"SUPPRESSED_TINT\")\n  }\n}\n"
+            .to_vec(),
+    );
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let mut game = RunnerGame::new(
+        LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Initially `Town` displays its declared `"night"` tint (`alpha > 0`).
+    assert_eq!(game.ambient_tint(), Some(Rgba::new(0x10, 0x18, 0x48, 96)));
+
+    // Place player out of the patrol lane at (2, 3) facing Up, let Patroller
+    // walk away from its authored spawn `(2, 2)` toward `(4, 2)`, then walk
+    // the player onto `(2, 2)` (triggering `setAmbientTint(0, 0, 0, 0)`).
+    game.debug_place(2, 3, Direction::Up);
+    for _ in 0..30 {
+        step_frame(&mut game, 0);
+    }
+    step_frame(&mut game, GbButton::Up.bit_mask());
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(
+        (game.snapshot_save().player.x, game.snapshot_save().player.y),
+        (2, 2),
+        "player must occupy Patroller's authored spawn tile once Patroller moved away"
+    );
+    assert!(game.flag("SUPPRESSED_TINT"));
+    assert_eq!(
+        game.ambient_tint(),
+        Some(Rgba::new(0, 0, 0, 0)),
+        "setAmbientTint(0, 0, 0, 0) must suppress map tint"
+    );
+    assert!(
+        !game.snapshot_save().npc_states.is_empty(),
+        "moved autonomous NPC state must be captured in GameSave::npc_states"
+    );
+
+    let mut fb_before = FrameBuffer::new(
+        dotzuki_engine::render_config::RenderConfig::new(320, 240),
+        Rgba::BLACK,
+    );
+    game.draw(&mut fb_before);
+
+    assert!(game.save_to_slot(0));
+    let exported = game.export_save().expect("stable overworld save");
+
+    // 1. Reload via `load_from_slot(0)`: player MUST remain at `(2, 2)` AND
+    //    `ambient_tint()` MUST stay `Some(Rgba(0, 0, 0, 0))` (not revert to `"night"`!).
+    let mut disk_loaded = RunnerGame::new(
+        LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+        RunnerOptions {
+            headless: true,
+            fresh: true,
+            save_file: Some(save_file),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(disk_loaded.load_from_slot(0));
+    assert_eq!(
+        (
+            disk_loaded.snapshot_save().player.x,
+            disk_loaded.snapshot_save().player.y
+        ),
+        (2, 2),
+        "loading save on autonomous NPC spawn tile must preserve player position"
+    );
+    assert_eq!(
+        disk_loaded.ambient_tint(),
+        Some(Rgba::new(0, 0, 0, 0)),
+        "transparent ambient tint override must survive disk save load"
+    );
+    let mut fb_after = FrameBuffer::new(
+        dotzuki_engine::render_config::RenderConfig::new(320, 240),
+        Rgba::BLACK,
+    );
+    disk_loaded.draw(&mut fb_after);
+    assert_eq!(
+        fb_before.get_pixel(8, 8),
+        fb_after.get_pixel(8, 8),
+        "map corner pixel must remain untinted after loading zero-alpha ambient tint override"
+    );
+
+    // 2. Legacy save without `npcStates` where `player` is on `(2, 2)` (Patroller's
+    //    authored spawn tile): restoring via `import_save` MUST displace the
+    //    conflicting autonomous NPC and STILL preserve `player` at `(2, 2)`!
+    let mut legacy_val: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    legacy_val.as_object_mut().unwrap().remove("npcStates");
+    let legacy_json = serde_json::to_string(&legacy_val).unwrap();
+
+    let mut legacy_loaded = RunnerGame::new(
+        LoadedProject::load_with_files(mem).unwrap(),
+        RunnerOptions {
+            headless: true,
+            fresh: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(legacy_loaded.import_save(&legacy_json));
+    assert_eq!(
+        (
+            legacy_loaded.snapshot_save().player.x,
+            legacy_loaded.snapshot_save().player.y
+        ),
+        (2, 2),
+        "legacy save without npcStates must displace conflicting autonomous NPC rather than relocating player"
+    );
+    assert!(
+        legacy_loaded
+            .snapshot_save()
+            .npc_states
+            .iter()
+            .all(|ns| (ns.x, ns.y) != (2, 2)),
+        "displaced autonomous NPC must not overlap player at (2, 2)"
+    );
+    assert_eq!(legacy_loaded.ambient_tint(), Some(Rgba::new(0, 0, 0, 0)));
 }

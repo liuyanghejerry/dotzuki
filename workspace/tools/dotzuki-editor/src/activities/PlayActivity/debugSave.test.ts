@@ -574,10 +574,11 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
       scriptedAmbientTint: [10, 20, 30, 40],
       activeWeather: 'snow',
       activeAmbientTint: [50, 60, 70, 80],
+      npcStates: [{ id: 1, index: 0, x: 4, y: 2, facing: 'right' }],
     }
 
     // 1. Warping to different coordinates on the SAME map resets elevation (`player.level`),
-    //    while keeping map-specific `activeWeather` and `activeAmbientTint`:
+    //    while keeping map-specific `activeWeather`, `activeAmbientTint`, and `npcStates`:
     const sameMap = normalizeDebugSave(rawSave)
     applyDebugWarp(sameMap, { map: 'Clearing', x: 2, y: 3, facing: 'down' })
     const sameSerialized = JSON.parse(serializeDebugSave(sameMap))
@@ -585,10 +586,11 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
     expect(sameSerialized.player).toEqual({ x: 2, y: 3, facing: 'down' })
     expect(sameSerialized.activeWeather).toBe('snow')
     expect(sameSerialized.activeAmbientTint).toEqual([50, 60, 70, 80])
+    expect(sameSerialized.npcStates).toEqual([{ id: 1, index: 0, x: 4, y: 2, facing: 'right' }])
     expect(sameSerialized.scriptedWeather).toBe('rain')
     expect(sameSerialized.scriptedAmbientTint).toEqual([10, 20, 30, 40])
 
-    // 2. Warping to a DIFFERENT map resets elevation AND removes `activeWeather` / `activeAmbientTint`
+    // 2. Warping to a DIFFERENT map resets elevation AND removes `activeWeather` / `activeAmbientTint` / `npcStates`
     //    so the destination map's defaults apply, while preserving `scriptedWeather` / `scriptedAmbientTint`:
     const crossMap = normalizeDebugSave(rawSave)
     applyDebugWarp(crossMap, { map: 'Hometown', x: 5, y: 6, facing: 'left' })
@@ -597,6 +599,7 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
     expect(crossSerialized.player).toEqual({ x: 5, y: 6, facing: 'left' })
     expect(crossSerialized.activeWeather).toBeUndefined()
     expect(crossSerialized.activeAmbientTint).toBeUndefined()
+    expect(crossSerialized.npcStates).toBeUndefined()
     expect(crossSerialized.scriptedWeather).toBe('rain')
     expect(crossSerialized.scriptedAmbientTint).toEqual([10, 20, 30, 40])
   })

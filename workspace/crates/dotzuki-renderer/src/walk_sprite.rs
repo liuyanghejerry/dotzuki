@@ -113,13 +113,27 @@ impl WalkSprite {
                     fb.set_pixel(ux, uy, c);
                 } else {
                     let dst = fb.get_pixel(ux, uy).unwrap_or(Rgba::TRANSPARENT);
-                    let sa = u32::from(c.a);
-                    let inv = 255 - sa;
-                    let r = ((u32::from(c.r) * sa + u32::from(dst.r) * inv + 127) / 255) as u8;
-                    let g = ((u32::from(c.g) * sa + u32::from(dst.g) * inv + 127) / 255) as u8;
-                    let b = ((u32::from(c.b) * sa + u32::from(dst.b) * inv + 127) / 255) as u8;
-                    let a = (sa + (u32::from(dst.a) * inv + 127) / 255).min(255) as u8;
-                    fb.set_pixel(ux, uy, Rgba::new(r, g, b, a));
+                    if dst.a == 0 {
+                        fb.set_pixel(ux, uy, c);
+                    } else {
+                        let sa = u32::from(c.a);
+                        let da = u32::from(dst.a);
+                        let src_w = sa * 255;
+                        let dst_w = da * (255 - sa);
+                        let out_a_scaled = src_w + dst_w;
+                        let half = out_a_scaled / 2;
+                        let r = ((u32::from(c.r) * src_w + u32::from(dst.r) * dst_w + half)
+                            / out_a_scaled)
+                            .min(255) as u8;
+                        let g = ((u32::from(c.g) * src_w + u32::from(dst.g) * dst_w + half)
+                            / out_a_scaled)
+                            .min(255) as u8;
+                        let b = ((u32::from(c.b) * src_w + u32::from(dst.b) * dst_w + half)
+                            / out_a_scaled)
+                            .min(255) as u8;
+                        let a = ((out_a_scaled + 127) / 255).min(255) as u8;
+                        fb.set_pixel(ux, uy, Rgba::new(r, g, b, a));
+                    }
                 }
             }
         }
@@ -140,5 +154,31 @@ mod tests {
         assert!(blended.r >= 99 && blended.r <= 101, "r={}", blended.r);
         assert!(blended.g >= 49 && blended.g <= 51, "g={}", blended.g);
         assert_eq!(blended.a, 255);
+
+        // Straight-alpha source-over onto a transparent destination must preserve
+        // full source chromaticity `(200, 0, 0, 128)` without darkening RGB.
+        let mut transparent_fb = FrameBuffer::new(RenderConfig::new(4, 4), Rgba::TRANSPARENT);
+        sprite.draw_on_tile(&mut transparent_fb, 0, 0, 0, 0, 1);
+        assert_eq!(
+            transparent_fb.get_pixel(0, 0),
+            Some(Rgba::new(200, 0, 0, 128))
+        );
+
+        // Straight-alpha source-over onto a semi-transparent destination `(0, 200, 0, 128)`.
+        let mut semi_fb = FrameBuffer::new(RenderConfig::new(4, 4), Rgba::new(0, 200, 0, 128));
+        sprite.draw_on_tile(&mut semi_fb, 0, 0, 0, 0, 1);
+        let semi_blended = semi_fb.get_pixel(0, 0).unwrap();
+        assert!(
+            semi_blended.r >= 133 && semi_blended.r <= 135,
+            "r={}",
+            semi_blended.r
+        );
+        assert!(
+            semi_blended.g >= 65 && semi_blended.g <= 67,
+            "g={}",
+            semi_blended.g
+        );
+        assert_eq!(semi_blended.b, 0);
+        assert_eq!(semi_blended.a, 192);
     }
 }

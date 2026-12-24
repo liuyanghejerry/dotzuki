@@ -323,6 +323,30 @@ fn is_zero(v: &u32) -> bool {
     *v == 0
 }
 
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
+/// Persisted live placement of one NPC on [`GameSave::map`] when it has moved
+/// or turned away from its authored `objects.json` definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NpcStateSave {
+    /// NPC `id` in `objects.json`.
+    pub id: u32,
+    /// Optional 0-based index in `objects.json` `npcs` (disambiguates duplicate ids).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+    /// Current tile X coordinate.
+    pub x: i32,
+    /// Current tile Y coordinate.
+    pub y: i32,
+    /// Current facing (`"up"` | `"down"` | `"left"` | `"right"`).
+    pub facing: String,
+    /// Current patrol waypoint cursor (`0` when unused or at start).
+    #[serde(default, rename = "patrolIdx", skip_serializing_if = "is_zero_usize")]
+    pub patrol_idx: usize,
+}
+
 /// Last on-map healing location, including facing and elevation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HealPoint {
@@ -446,6 +470,12 @@ pub struct GameSave {
         skip_serializing_if = "Option::is_none"
     )]
     pub active_ambient_tint: Option<[u8; 4]>,
+    /// Non-default live NPC placements on `map` (autonomous wander/patrol or
+    /// scripted `setNpcPosition` / `faceNpc`), persisted so loading a save
+    /// taken on an autonomous NPC's original spawn tile preserves both the
+    /// player's saved position and moved NPC placements.
+    #[serde(default, rename = "npcStates", skip_serializing_if = "Vec::is_empty")]
+    pub npc_states: Vec<NpcStateSave>,
 }
 
 impl GameSave {
@@ -615,6 +645,7 @@ mod tests {
             scripted_ambient_tint: None,
             active_weather: None,
             active_ambient_tint: None,
+            npc_states: Vec::new(),
             heal_point: None,
         }
     }

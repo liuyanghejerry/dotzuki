@@ -723,11 +723,9 @@ pub(crate) fn detect_walk_frame_size(w: u32, h: u32, meta: WalkSheetMeta) -> (u3
         if fh == 32 && w >= 24 && w.is_multiple_of(24) && w <= 24 * 8 {
             return (24, 32);
         }
-        // Square frames: 3-col (48×64, 144×192) or 4-col (64×64, 128×128, 192×192).
-        if w == 3 * fh {
-            return (fh, fh);
-        }
-        if w == 4 * fh {
+        // Square frames: 3-col (48×64, 144×192), 4-col (64×64, 128×128, 192×192),
+        // or 5-col walk+run (80×64, 120×96, 160×128, 240×192).
+        if w == 3 * fh || w == 4 * fh || w == 5 * fh {
             return (fh, fh);
         }
         // Tall 3:4 frames across 3, 4, or 5 columns (e.g. 36×64, 48×64, 60×64).

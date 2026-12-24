@@ -776,6 +776,7 @@ export function applyDebugWarp(
   if (mapChanged) {
     delete live._raw.activeWeather
     delete live._raw.activeAmbientTint
+    delete live._raw.npcStates
   }
 }
 
