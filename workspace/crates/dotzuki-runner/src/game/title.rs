@@ -314,26 +314,38 @@ impl RunnerGame {
                     let pick = state.cursor % n;
                     if pick == 0 {
                         self.play_sfx_cue("confirm");
-                        if self.external_saves {
-                            self.boot_new_game_from_title(0);
-                            return;
-                        }
                         state.slots = self.save_slots();
-                        // Only auto-select a slot when NO file exists on disk for it;
-                        // incompatible/corrupt save files still require explicit
-                        // overwrite confirmation rather than being silently destroyed.
-                        if let Some(empty_slot) = state
-                            .slots
-                            .iter()
-                            .position(|s| !s.occupied && !s.file_exists)
-                        {
-                            self.boot_new_game_from_title(empty_slot);
-                            return;
+                        if self.external_saves {
+                            if state
+                                .slots
+                                .first()
+                                .is_some_and(|s| s.occupied || s.file_exists)
+                            {
+                                state.view = TitleSubView::ConfirmOverwrite { slot: 0 };
+                                // Default cursor to `Cancel` (0) so double-tapping never
+                                // overwrites the staged external save without moving Down first.
+                                state.cursor = 0;
+                            } else {
+                                self.boot_new_game_from_title(0);
+                                return;
+                            }
+                        } else {
+                            // Only auto-select a slot when NO file exists on disk for it;
+                            // incompatible/corrupt save files still require explicit
+                            // overwrite confirmation rather than being silently destroyed.
+                            if let Some(empty_slot) = state
+                                .slots
+                                .iter()
+                                .position(|s| !s.occupied && !s.file_exists)
+                            {
+                                self.boot_new_game_from_title(empty_slot);
+                                return;
+                            }
+                            // Every save slot is occupied: ask which slot to overwrite
+                            // (with a follow-up confirmation) before enabling autosaves.
+                            state.view = TitleSubView::NewGameOverwriteSlots;
+                            state.cursor = 0;
                         }
-                        // Every save slot is occupied: ask which slot to overwrite
-                        // (with a follow-up confirmation) before enabling autosaves.
-                        state.view = TitleSubView::NewGameOverwriteSlots;
-                        state.cursor = 0;
                     } else if can_continue && pick == 1 {
                         if self.external_saves {
                             if self.load_from_slot(0) {
@@ -379,8 +391,15 @@ impl RunnerGame {
             TitleSubView::ConfirmOverwrite { slot } => {
                 if cancelled {
                     self.play_sfx_cue("cancel");
-                    state.view = TitleSubView::NewGameOverwriteSlots;
-                    state.cursor = slot;
+                    if self.external_saves {
+                        state.view = TitleSubView::Root;
+                        state.cursor = usize::from(
+                            state.allow_continue && state.slots.iter().any(|s| s.occupied),
+                        );
+                    } else {
+                        state.view = TitleSubView::NewGameOverwriteSlots;
+                        state.cursor = slot;
+                    }
                 } else if confirmed {
                     if state.cursor % 2 == 1 {
                         self.play_sfx_cue("confirm");
@@ -388,8 +407,15 @@ impl RunnerGame {
                         return;
                     }
                     self.play_sfx_cue("cancel");
-                    state.view = TitleSubView::NewGameOverwriteSlots;
-                    state.cursor = slot;
+                    if self.external_saves {
+                        state.view = TitleSubView::Root;
+                        state.cursor = usize::from(
+                            state.allow_continue && state.slots.iter().any(|s| s.occupied),
+                        );
+                    } else {
+                        state.view = TitleSubView::NewGameOverwriteSlots;
+                        state.cursor = slot;
+                    }
                 }
             }
             TitleSubView::ContinueSlots => {
@@ -487,6 +513,7 @@ impl RunnerGame {
     pub(crate) fn boot_new_game_from_title(&mut self, slot: usize) {
         self.audio.clear_bgm_stack();
         self.external_save = None;
+        self.external_save_present = false;
         self.flags = std::rc::Rc::default();
         self.vars.clear();
         self.party_state = None;

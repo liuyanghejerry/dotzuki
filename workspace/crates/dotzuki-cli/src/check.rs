@@ -964,6 +964,14 @@ fn validate_maps(
                 tile_w,
                 tile_h
             ));
+        } else if tile_w != tile_h {
+            diags.push(format!(
+                "map '{}' ({}): non-square tile dimensions ({}x{}); runtime renderer requires tilewidth == tileheight",
+                map_id,
+                tmx_path.display(),
+                tile_w,
+                tile_h
+            ));
         }
 
         // Validate required runtime `tileset.png` for every authored TMX map
@@ -2471,6 +2479,47 @@ mod tests {
                 .any(|d| d.contains("phantom_bolt") && d.contains("imp")),
             "expected missing object-format learnset skill diagnostic, got: {:?}",
             ls_diags.data_diags
+        );
+
+        // Non-square tile dimensions (e.g. 16x8 with a matching 16x8 tileset.png)
+        // must be rejected by `dotzuki check` because `RuntimeMap::check_square_tiles`
+        // refuses to render non-square tiles at runtime!
+        let ns_dir = tempfile::tempdir().unwrap();
+        let ns_root = ns_dir.path();
+        fs::create_dir_all(ns_root.join("data/maps/RectMap")).unwrap();
+        fs::create_dir_all(ns_root.join("assets/scenes")).unwrap();
+        fs::write(
+            ns_root.join(".dotzuki-editor.json"),
+            r#"{"name":"NonSquareCheck","dataRoot":"./data","activities":[{"id":"maps","type":"map","enabled":true,"config":{"mapsDir":"maps"}}],"game":{"entryMap":"RectMap","scenesDir":"assets/scenes"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            ns_root.join("assets/scenes/main.scene"),
+            "game_scene Main { @storyline(\"main\") { @say(\"\") { \"hi\" } } }\n",
+        )
+        .unwrap();
+        fs::write(
+            ns_root.join("data/maps/RectMap/map.tmx.json"),
+            r#"{"width":2,"height":2,"tilewidth":16,"tileheight":8,"layers":[{"name":"Ground","type":"tilelayer","width":2,"height":2,"data":[1,1,1,1]}],"tilesets":[{"firstgid":1,"name":"tileset"}]}"#,
+        )
+        .unwrap();
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 16, 8);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().unwrap();
+            writer.write_image_data(&vec![255u8; 16 * 8 * 4]).unwrap();
+        }
+        fs::write(ns_root.join("data/maps/RectMap/tileset.png"), png_bytes).unwrap();
+        let ns_diags = diagnose_with_options(ns_root, false).unwrap();
+        assert!(
+            ns_diags
+                .map_diags
+                .iter()
+                .any(|d| d.contains("RectMap") && d.contains("16x8") && d.contains("non-square")),
+            "expected non-square tile dimension diagnostic, got: {:?}",
+            ns_diags.map_diags
         );
     }
 }

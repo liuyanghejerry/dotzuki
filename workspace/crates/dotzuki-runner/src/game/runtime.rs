@@ -146,6 +146,7 @@ impl RunnerGame {
             write_saves: opts.write_saves,
             external_saves: opts.external_saves,
             external_save: None,
+            external_save_present: false,
             rng_script: opts.rng_script.clone(),
             party_state: None,
             party_roster: None,
@@ -508,7 +509,7 @@ impl RunnerGame {
                 if self.external_saves {
                     let staged = (slot == 0).then_some(self.external_save.as_ref()).flatten();
                     let mut meta = GameSave::slot_meta(slot, staged);
-                    if staged.is_some() {
+                    if staged.is_some() || (slot == 0 && self.external_save_present) {
                         meta.file_exists = true;
                     }
                     return meta;
@@ -537,6 +538,7 @@ impl RunnerGame {
         self.active_save_slot = slot;
         if self.external_saves && slot == 0 {
             self.external_save = Some(self.current_save());
+            self.external_save_present = true;
         }
         self.write_save_slot(slot);
     }
@@ -812,11 +814,17 @@ impl RunnerGame {
     /// immediately into the saved state. Returns `false` if `json` is invalid,
     /// from a newer save version, or names a map that cannot load.
     pub fn boot_external_save(&mut self, json: &str) -> bool {
+        let non_empty = !json.trim().is_empty();
         let Some(save) = self.parse_valid_save(json) else {
+            if non_empty && self.in_title_screen() {
+                self.external_save_present = true;
+                self.refresh_title_slots();
+            }
             return false;
         };
         if self.in_title_screen() {
             self.external_save = Some(save);
+            self.external_save_present = true;
             self.refresh_title_slots();
             return true;
         }
@@ -825,6 +833,7 @@ impl RunnerGame {
         if resumed {
             if self.external_saves {
                 self.external_save = Some(cloned);
+                self.external_save_present = true;
             }
             if self.panel.is_some() {
                 self.cancel_pointer_input();
@@ -847,6 +856,7 @@ impl RunnerGame {
         if resumed {
             if self.external_saves {
                 self.external_save = Some(cloned);
+                self.external_save_present = true;
             }
             if self.panel.is_some() {
                 self.cancel_pointer_input();

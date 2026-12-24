@@ -815,8 +815,12 @@ fn parse_scene_with_imports(
     if !imported_stories.is_empty() {
         let existing: std::collections::HashSet<String> =
             scene.storylines.iter().map(|s| s.name.clone()).collect();
-        for story in imported_stories {
+        for mut story in imported_stories {
             if !existing.contains(&story.name) {
+                // Trigger routes belong exclusively to the scene that locally
+                // declared the storyline; importing scenes inherit only the
+                // callable storyline body for subroutine calls.
+                story.triggers.clear();
                 scene.storylines.push(story);
             }
         }
@@ -2213,5 +2217,81 @@ game_scene BadSingle {
             err.contains("storyline 'helper' is async"),
             "unexpected diagnostic: {err}"
         );
+    }
+
+    #[test]
+    fn imported_storyline_retains_subroutine_body_without_duplicating_trigger_routes() {
+        let shared = r#"
+game_scene SharedLib {
+  @variables {
+    owner = "SharedLib"
+  }
+  @storyline("trap_tile") {
+    @trigger(map = "Arena", coords = [2, 3])
+    @say("") { "{owner}" }
+  }
+  @storyline("helper_fn") {
+    setFlag("HELPER_RAN")
+  }
+}
+"#;
+        let importer = r#"
+@import "shared.scene"
+game_scene ArenaImporter {
+  @variables {
+    owner = "ArenaImporter"
+  }
+  @storyline("local_entry") {
+    @trigger(map = "Arena", on_enter = true)
+    helper_fn()
+  }
+}
+"#;
+        let files = vec![
+            (
+                "scene".to_string(),
+                "maps/Arena/a_importer.scene".to_string(),
+                importer.to_string(),
+            ),
+            (
+                "scene".to_string(),
+                "maps/Arena/shared.scene".to_string(),
+                shared.to_string(),
+            ),
+        ];
+        let mut ast_scenes = Vec::new();
+        let report = compile_files_with_scene_asts(&files, None, |s| ast_scenes.push(s));
+        assert!(
+            report.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            report.diagnostics
+        );
+        // `trap_tile` route MUST only be owned by `SharedLib`, never duplicated under `ArenaImporter`!
+        let trap_routes: Vec<_> = report
+            .routes
+            .iter()
+            .filter(|r| r.storyline == "trap_tile")
+            .collect();
+        assert_eq!(trap_routes.len(), 1, "routes: {:?}", report.routes);
+        assert_eq!(trap_routes[0].scene.as_deref(), Some("SharedLib"));
+
+        // Meanwhile `ArenaImporter` still compiles `helper_fn` for subroutine calls,
+        // and its AST carries zero triggers on imported storylines.
+        let (_, importer_js, _) = report
+            .scenes
+            .iter()
+            .find(|(name, _, _)| name == "ArenaImporter")
+            .expect("ArenaImporter compiled");
+        assert!(importer_js.contains("storyline_helper_fn"));
+        let importer_ast = ast_scenes
+            .iter()
+            .find(|s| s.name == "ArenaImporter")
+            .expect("ArenaImporter AST");
+        let imported_trap = importer_ast
+            .storylines
+            .iter()
+            .find(|s| s.name == "trap_tile")
+            .expect("imported storyline body retained");
+        assert!(imported_trap.triggers.is_empty());
     }
 }

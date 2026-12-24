@@ -28,6 +28,7 @@ import { convertToRunnerWalkSheet } from '../walkSheet'
 import {
   parseRulesRon, validateRulesRonText, runProjectIntegrityCheck, runBattleSimulation, runHeadlessPlaytestBridge,
 } from '../rulesEngine'
+import { validateTrackDefJson } from './apply'
 import {
   listImageProviders, generateMapBackdrop, editMapBackdrop, traceBackdropToMap, generateTitleBackdrop,
 } from '../backdropTools'
@@ -432,8 +433,9 @@ export function proposeToolImpls(ctx: ActionContext, cs: ChangeSet) {
       const norm = normalizeJson(content)
       if (norm.error) return 'ERROR: ' + norm.error
       const parsed = JSON.parse(norm.text)
-      if (!parsed?.id || (parsed.kind !== 'music' && parsed.kind !== 'sfx') || !Array.isArray(parsed.channels)) {
-        return 'ERROR: audio track JSON must include string "id", "kind" ("music" | "sfx"), and "channels" array'
+      const trackErr = validateTrackDefJson(parsed)
+      if (trackErr) {
+        return 'ERROR: ' + trackErr
       }
       let relFile = file.trim().replace(/\\/g, '/').replace(/^\/+/, '')
       if (!relFile.endsWith('.json')) relFile += '.json'

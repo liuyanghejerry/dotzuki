@@ -522,6 +522,11 @@ describe('closed-loop AI studio tools (rules, inspect_map, map-tiles, audio, che
 
     const bad = await propose.propose_audio_write({ file: 'music/Bad.json', content: '{"id":"bad"}' })
     expect(String(bad)).toMatch(/ERROR/)
+    const badChannel = await propose.propose_audio_write({
+      file: 'music/Bad.json',
+      content: '{"id":"bad","kind":"music","channels":[{}]}',
+    })
+    expect(String(badChannel)).toMatch(/ERROR.*hw/)
 
     const track = JSON.stringify({ id: 'TownTheme', kind: 'music', tempo: 120, channels: [] }, null, 2)
     const ok = await propose.propose_audio_write({ file: 'music/TownTheme.json', content: track })

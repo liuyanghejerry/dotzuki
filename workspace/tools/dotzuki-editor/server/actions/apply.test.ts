@@ -6,7 +6,7 @@ import os from 'os'
 import path from 'path'
 import { createProjectContext } from '../context/projectContext'
 import { getProjectRoot, setProjectRootDir } from '../api/projectConfig'
-import { applyChange } from './apply'
+import { applyChange, validateTrackDefJson } from './apply'
 
 let ROOT = ''
 function write(rel: string, content: string) {
@@ -287,5 +287,65 @@ describe('applyChange — map-tilemap (delete / restore the authored tilemap)', 
     expect(() => applyChange(p, { target: { kind: 'map-tilemap', map: 'BareTown', path: '' }, op: 'delete' })).toThrow(/no tilemap/)
     expect(fs.existsSync(path.join(ROOT, 'data/maps/BareTown'))).toBe(true)
     expect(() => applyChange(p, { target: { kind: 'map-tilemap', map: '../evil', path: '' }, op: 'delete' })).toThrow()
+  })
+
+  it('validates complete TrackDef schemas and allows op="restore" rollback of malformed original rules and audio', () => {
+    const p = createProjectContext(ROOT)
+
+    // 1. Malformed ChannelDef / AudioCommand shapes are rejected on write
+    expect(validateTrackDefJson({ id: 'bad', kind: 'music', channels: [{}] })).toMatch(/hw/)
+    expect(
+      validateTrackDefJson({
+        id: 'bad',
+        kind: 'music',
+        channels: [{ hw: 'pulse1', commands: [{ type: 'note', pitch: 999, length: 8 }] }],
+      }),
+    ).toMatch(/pitch/)
+    expect(() =>
+      applyChange(p, {
+        target: { kind: 'audio', file: 'music/Bad.json', path: 'data/audio/music/Bad.json' },
+        after: JSON.stringify({ id: 'bad', kind: 'music', channels: [{}] }),
+      }),
+    ).toThrow(/hw/)
+
+    // Every real TrackDef in examples/vertical-slice/data/audio passes full schema validation
+    const vsAudioDir = path.resolve(__dirname, '../../../../examples/vertical-slice/data/audio')
+    for (const sub of ['music', 'sfx']) {
+      for (const fn of fs.readdirSync(path.join(vsAudioDir, sub)).filter(f => f.endsWith('.json'))) {
+        const raw = JSON.parse(fs.readFileSync(path.join(vsAudioDir, sub, fn), 'utf-8'))
+        expect(validateTrackDefJson(raw)).toBeNull()
+      }
+    }
+
+    // 2. Repairing a malformed rules.ron or malformed audio track returns the broken backup,
+    //    and op="restore" restores that exact original content without re-triggering validation!
+    const brokenRon = 'Ruleset(broken_syntax'
+    write('data/rules.ron', brokenRon)
+    const repairedRon = 'Ruleset(\n  stats: ["hp", "attack", "defense", "speed"],\n  types: ["Fire"],\n  resources: ["mp"],\n  type_chart: [],\n  effects: [],\n)\n'
+    const rulesTarget = { kind: 'rules', path: 'data/rules.ron' } as const
+    const appliedRules = applyChange(p, { target: rulesTarget, after: repairedRon, expect: brokenRon })
+    expect(appliedRules.ok).toBe(true)
+    expect(appliedRules.backup).toBe(brokenRon)
+    // Normal write rejects brokenRon, while restore succeeds verbatim!
+    expect(() => applyChange(p, { target: rulesTarget, after: brokenRon })).toThrow(/Invalid rules\.ron/)
+    const restoredRules = applyChange(p, { target: rulesTarget, op: 'restore', after: appliedRules.backup! })
+    expect(restoredRules.ok).toBe(true)
+    expect(read('data/rules.ron')).toBe(brokenRon)
+
+    const brokenTrack = '{"id":"broken","kind":"music","channels":[{}]}'
+    write('audio/music/Broken.json', brokenTrack)
+    const fixedTrack = JSON.stringify({
+      id: 'broken',
+      kind: 'music',
+      tempo: 256,
+      channels: [{ hw: 'pulse1', commands: [{ type: 'note', pitch: 0, length: 8 }, { type: 'end_of_data' }] }],
+    })
+    const audioTarget = { kind: 'audio', file: 'music/Broken.json', path: 'audio/music/Broken.json' } as const
+    const appliedAudio = applyChange(p, { target: audioTarget, after: fixedTrack, expect: brokenTrack })
+    expect(appliedAudio.ok).toBe(true)
+    expect(appliedAudio.backup).toBe(brokenTrack)
+    const restoredAudio = applyChange(p, { target: audioTarget, op: 'restore', after: appliedAudio.backup! })
+    expect(restoredAudio.ok).toBe(true)
+    expect(read('audio/music/Broken.json')).toBe(brokenTrack)
   })
 })

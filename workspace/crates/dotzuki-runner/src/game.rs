@@ -504,6 +504,10 @@ pub struct RunnerGame {
     /// Validated external host save (WASM `localStorage` / mobile host) staged
     /// for Title Screen `Continue` and single-slot metadata queries.
     external_save: Option<GameSave>,
+    /// True whenever the external host passed a non-empty persisted save payload
+    /// (even if incompatible/corrupt), so Title Screen `New Game` still prompts
+    /// overwrite confirmation before wiping host storage.
+    external_save_present: bool,
     /// Deterministic battle rng byte script (see [`RunnerOptions::rng_script`]).
     rng_script: Option<Vec<u8>>,
     /// The persistent party state (v2-b): every party member's current

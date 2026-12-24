@@ -3322,11 +3322,39 @@ fn round16_external_save_title_staging_on_enter_priority_after_party_cursor_cach
         ])
     );
 
-    // Move Up to `New Game` (index 0) and press A: starts fresh on Town and fires
-    // `dispatch_opening` honoring `priority` + dynamic `after` prerequisites!
+    // Move Up to `New Game` (index 0) and press A: because slot 0 holds a staged
+    // external save, Title Screen MUST prompt `ConfirmOverwrite` (defaulting to
+    // `Cancel`) instead of silently destroying the host's persisted progress!
     press_btn(&mut game, GbButton::Up);
     press_btn(&mut game, GbButton::A);
+    assert!(
+        game.in_title_screen(),
+        "New Game with a staged external save must enter ConfirmOverwrite"
+    );
+    assert_eq!(
+        game.title_lines(),
+        Some(vec!["Cancel".to_string(), "Overwrite Slot 1".to_string()])
+    );
+    // Confirming the default `Cancel` row returns to Root with external_save intact!
+    press_btn(&mut game, GbButton::A);
+    assert!(game.in_title_screen());
+    assert!(game.save_slots()[0].occupied);
+    assert_eq!(
+        game.title_lines(),
+        Some(vec![
+            "New Game".to_string(),
+            "Continue".to_string(),
+            "Options".to_string()
+        ])
+    );
+    // Now move Up to `New Game`, press A -> Down (`Overwrite Slot 1`) -> A to confirm:
+    // starts fresh on Town and fires `dispatch_opening` honoring `priority` + dynamic `after`!
+    press_btn(&mut game, GbButton::Up);
+    press_btn(&mut game, GbButton::A);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A);
     assert!(!game.in_title_screen());
+    assert!(!game.save_slots()[0].occupied);
     assert!(!game.flag("FROM_EXTERNAL_SAVE"));
     assert!(
         !game.flag("RAN_BLOCKED_QUEST"),

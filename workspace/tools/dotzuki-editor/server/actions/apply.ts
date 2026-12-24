@@ -30,8 +30,13 @@ import { validateRulesRonWithRuntime } from '../rulesEngine'
 
 export interface ApplyChangeRequest {
   target: ChangeTarget
-  /** 'write' (default) applies `after`; 'delete' removes the target file (revert of a create). */
-  op?: 'write' | 'delete'
+  /**
+   * 'write' (default) validates and applies `after`;
+   * 'delete' removes the target file (revert of a create);
+   * 'restore' restores an exact `backup` snapshot during Revert without running
+   * new-content validation (so repairing a malformed file remains revertible).
+   */
+  op?: 'write' | 'delete' | 'restore'
   after?: string
   /**
    * The file content the proposal's diff was computed against (`before`): a
@@ -180,6 +185,125 @@ function resolveTargetPath(project: ProjectContext, t: ChangeTarget): string {
   }
 }
 
+function isPlainObject(v: unknown): v is Record<string, any> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+function isU8(v: unknown): boolean {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 0xff
+}
+
+function isU16(v: unknown): boolean {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 0xffff
+}
+
+const VALID_HW_CHANNELS = new Set(['pulse1', 'pulse2', 'wave', 'noise'])
+
+/**
+ * Validate a parsed JSON value against `dotzuki_audio::format::TrackDef`
+ * (`id`, `kind`, optional `name` & `u16` `tempo`, `channels: ChannelDef[]`,
+ * and every `AudioCommand` variant + integer bounds). Returns `null` when
+ * valid, or a descriptive error message when deserialization would fail in
+ * `dotzuki-runner/src/audio.rs::load_library`.
+ */
+export function validateTrackDefJson(parsed: unknown): string | null {
+  if (!isPlainObject(parsed)) {
+    return 'Audio track must be a JSON object'
+  }
+  if (typeof parsed.id !== 'string' || parsed.id.trim().length === 0) {
+    return 'Audio track requires a non-empty string "id"'
+  }
+  if (parsed.kind !== 'music' && parsed.kind !== 'sfx') {
+    return 'Audio track requires "kind" ("music" | "sfx")'
+  }
+  if (parsed.name !== undefined && parsed.name !== null && typeof parsed.name !== 'string') {
+    return 'Audio track "name" must be a string or null'
+  }
+  if (parsed.tempo !== undefined && !isU16(parsed.tempo)) {
+    return 'Audio track "tempo" must be an integer in 0..65535'
+  }
+  if (!Array.isArray(parsed.channels)) {
+    return 'Audio track requires a "channels" array'
+  }
+  for (let ci = 0; ci < parsed.channels.length; ci++) {
+    const ch = parsed.channels[ci]
+    if (!isPlainObject(ch)) {
+      return `channels[${ci}] must be an object with "hw" and "commands"`
+    }
+    if (typeof ch.hw !== 'string' || !VALID_HW_CHANNELS.has(ch.hw)) {
+      return `channels[${ci}].hw must be one of "pulse1", "pulse2", "wave", "noise"`
+    }
+    if (!Array.isArray(ch.commands)) {
+      return `channels[${ci}].commands must be an array`
+    }
+    for (let ki = 0; ki < ch.commands.length; ki++) {
+      const cmd = ch.commands[ki]
+      const loc = `channels[${ci}].commands[${ki}]`
+      if (!isPlainObject(cmd) || typeof cmd.type !== 'string') {
+        return `${loc} must be an object with a string "type"`
+      }
+      switch (cmd.type) {
+        case 'note':
+          if (!isU8(cmd.pitch) || !isU8(cmd.length)) return `${loc} ("note") requires u8 "pitch" and u8 "length"`
+          break
+        case 'drum_note':
+          if (!isU8(cmd.length) || !isU8(cmd.instrument)) return `${loc} ("drum_note") requires u8 "length" and u8 "instrument"`
+          break
+        case 'rest':
+          if (!isU8(cmd.length)) return `${loc} ("rest") requires u8 "length"`
+          break
+        case 'note_type':
+          if (!isU8(cmd.speed) || !isU8(cmd.param)) return `${loc} ("note_type") requires u8 "speed" and u8 "param"`
+          break
+        case 'octave':
+        case 'duty_cycle':
+        case 'stereo_panning':
+        case 'unknown_ef':
+        case 'volume':
+        case 'duty_cycle_pattern':
+          if (!isU8(cmd.value)) return `${loc} ("${cmd.type}") requires u8 "value"`
+          break
+        case 'tempo':
+          if (!isU16(cmd.value)) return `${loc} ("tempo") requires u16 "value"`
+          break
+        case 'vibrato':
+          if (!isU8(cmd.delay) || !isU8(cmd.depth_rate)) return `${loc} ("vibrato") requires u8 "delay" and u8 "depth_rate"`
+          break
+        case 'pitch_slide':
+          if (!isU8(cmd.length_modifier) || !isU8(cmd.octave_pitch)) return `${loc} ("pitch_slide") requires u8 "length_modifier" and u8 "octave_pitch"`
+          break
+        case 'sound_call':
+          if (!isU16(cmd.offset)) return `${loc} ("sound_call") requires u16 "offset"`
+          break
+        case 'sound_loop':
+          if (!isU8(cmd.count) || !isU16(cmd.offset)) return `${loc} ("sound_loop") requires u8 "count" and u16 "offset"`
+          break
+        case 'pitch_sweep':
+          if (!isU8(cmd.param)) return `${loc} ("pitch_sweep") requires u8 "param"`
+          break
+        case 'sfx_square_note':
+          if (!isU8(cmd.length) || !isU8(cmd.volume_envelope) || !isU16(cmd.frequency)) {
+            return `${loc} ("sfx_square_note") requires u8 "length", u8 "volume_envelope", and u16 "frequency"`
+          }
+          break
+        case 'sfx_noise_note':
+          if (!isU8(cmd.length) || !isU8(cmd.volume_envelope) || !isU8(cmd.noise_params)) {
+            return `${loc} ("sfx_noise_note") requires u8 "length", u8 "volume_envelope", and u8 "noise_params"`
+          }
+          break
+        case 'toggle_perfect_pitch':
+        case 'execute_music':
+        case 'sound_ret':
+        case 'end_of_data':
+          break
+        default:
+          return `${loc}: unknown AudioCommand type "${cmd.type}"`
+      }
+    }
+  }
+  return null
+}
+
 export function applyChange(project: ProjectContext, req: ApplyChangeRequest): ApplyChangeResult {
   // Revert of a scaffold: resolve against the pre-switch location (the root
   // moved INTO the new project when the scaffold was applied).
@@ -211,6 +335,19 @@ export function applyChange(project: ProjectContext, req: ApplyChangeRequest): A
 
   if (typeof req.after !== 'string') throw new Error('after content is required for a write')
 
+  if (req.op === 'restore') {
+    if (req.target.kind === 'map-tilemap') return restoreMapTilemap(project, req.target, req.after)
+    if (req.target.kind === 'project-scaffold' || req.target.kind === 'map-create') {
+      throw new Error(`cannot restore directory creation target "${req.target.kind}" with op="restore"; use op="delete"`)
+    }
+    const prev = fs.existsSync(abs) && fs.statSync(abs).isFile() ? fs.readFileSync(abs, 'utf-8') : null
+    const relPath = path.relative(project.root, abs)
+    fs.mkdirSync(path.dirname(abs), { recursive: true })
+    fs.writeFileSync(abs, req.after, 'utf-8')
+    if (req.target.kind === 'project-config') { resetConfigCache(); project.resetConfigCache() }
+    return { ok: true, backup: prev, path: relPath }
+  }
+
   if (req.target.kind === 'project-scaffold') return applyScaffold(abs, req)
   if (req.target.kind === 'map-create') return applyMapCreate(project, abs, req)
   if (req.target.kind === 'map-tilemap') return restoreMapTilemap(project, req.target, req.after)
@@ -222,10 +359,11 @@ export function applyChange(project: ProjectContext, req: ApplyChangeRequest): A
     }
   }
   if (req.target.kind === 'audio') {
-    let parsed: any
+    let parsed: unknown
     try { parsed = JSON.parse(req.after) } catch { throw new Error('Audio track must be valid JSON') }
-    if (!parsed?.id || (parsed.kind !== 'music' && parsed.kind !== 'sfx') || !Array.isArray(parsed.channels)) {
-      throw new Error('Audio track requires string "id", "kind" ("music"|"sfx"), and "channels" array')
+    const trackErr = validateTrackDefJson(parsed)
+    if (trackErr) {
+      throw new Error(trackErr)
     }
   }
 
