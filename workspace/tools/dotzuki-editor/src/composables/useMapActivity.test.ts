@@ -105,17 +105,43 @@ describe('useMapActivity.resizeMap', () => {
     ])
   })
 
-  it('undo of a resize moves entities back to where they were', () => {
+  it('undo of a resize moves entities and NPC patrol waypoints back to where they were', () => {
     const store = useMapActivity()
     store.tmx = makeMap()
-    store.objects = { npcs: [{ id: 1, x: 0, y: 0 }], warps: [{ x: 1, y: 1 }] }
+    store.objects = {
+      npcs: [
+        {
+          id: 1,
+          x: 0,
+          y: 0,
+          movement: 'patrol',
+          patrol: [[0, 0], [1, 0], { x: 1, y: 1 }],
+        },
+      ],
+      warps: [{ x: 1, y: 1 }],
+      encounters: { rate: 16, zones: [{ x: 0, y: 1, w: 2, h: 1, table: [{ id: 'slime', weight: 1 }] }] },
+    }
     store.resizeMap(4, 4, 'right', 'bottom') // offset (2,2)
-    expect(store.objects!.npcs[0]).toMatchObject({ x: 2, y: 2 })
+    expect(store.objects!.npcs[0]).toMatchObject({
+      x: 2,
+      y: 2,
+      patrol: [[2, 2], [3, 2], { x: 3, y: 3 }],
+    })
+    expect(store.objects!.encounters!.zones[0]).toMatchObject({ x: 2, y: 3 })
     store.undo()
-    expect(store.objects!.npcs[0]).toMatchObject({ x: 0, y: 0 })
+    expect(store.objects!.npcs[0]).toMatchObject({
+      x: 0,
+      y: 0,
+      patrol: [[0, 0], [1, 0], { x: 1, y: 1 }],
+    })
     expect(store.objects!.warps[0]).toMatchObject({ x: 1, y: 1 })
+    expect(store.objects!.encounters!.zones[0]).toMatchObject({ x: 0, y: 1 })
     store.redo()
-    expect(store.objects!.npcs[0]).toMatchObject({ x: 2, y: 2 })
+    expect(store.objects!.npcs[0]).toMatchObject({
+      x: 2,
+      y: 2,
+      patrol: [[2, 2], [3, 2], { x: 3, y: 3 }],
+    })
   })
 
   it('keeps paint-stroke history alongside a resize (independent undo steps)', () => {

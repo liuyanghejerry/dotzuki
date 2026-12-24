@@ -7783,3 +7783,241 @@ fn round40_context_aware_after_chain_depth_and_narrow_viewport_whiteout_paginati
         );
     }
 }
+
+#[test]
+fn round41_hot_reload_cancels_deleted_or_reordered_npc_approach_and_memoizes_deep_branching_triggers(
+) {
+    // 1. Hot-reload (`reload_current_map`) during an active `Mode::Approach`
+    //    when the approaching NPC is DELETED or REORDERED in `objects.json`:
+    //    MUST NOT panic or activate a bystander NPC at the old index, and MUST
+    //    roll back the uncommitted `sightFlag`!
+    {
+        struct MutableFiles(std::sync::RwLock<HashMap<String, Vec<u8>>>);
+        impl dotzuki_runner::ProjectFiles for MutableFiles {
+            fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+                let norm = path.trim_start_matches("./").trim_start_matches('/');
+                self.0
+                    .read()
+                    .unwrap()
+                    .get(norm)
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("missing {norm}"))
+            }
+            fn list(&self, prefix: &str) -> Vec<String> {
+                let norm = prefix
+                    .trim_start_matches("./")
+                    .trim_start_matches('/')
+                    .trim_end_matches('/');
+                let map = self.0.read().unwrap();
+                let mut out: Vec<String> = map
+                    .keys()
+                    .filter(|k| {
+                        norm.is_empty()
+                            || *k == norm
+                            || k.strip_prefix(norm)
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })
+                    .cloned()
+                    .collect();
+                out.sort();
+                out
+            }
+        }
+
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 1,
+                        "name": "Scout",
+                        "x": 1,
+                        "y": 3,
+                        "facing": "right",
+                        "sightRange": 3,
+                        "sightFlag": "SCOUT_SPOTTED",
+                        "talk": "Scout spotted you!"
+                    },
+                    {
+                        "id": 2,
+                        "name": "Bystander",
+                        "x": 4,
+                        "y": 1,
+                        "facing": "down",
+                        "talk": "Bystander wrong dialogue!"
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            b"game_scene Town {\n}\n".to_vec(),
+        );
+
+        let shared = Arc::new(MutableFiles(std::sync::RwLock::new(files)));
+        let proj = LoadedProject::load_with_files(shared.clone()).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Place player in Scout's line of sight at (3, 3) and step 2 frames so
+        // `Mode::Approach` is active mid-`"!"`-alert (`SCOUT_SPOTTED` provisionally true).
+        game.debug_place(3, 3, Direction::Left);
+        step_frame(&mut game, 0);
+        step_frame(&mut game, 0);
+        assert!(game.flag("SCOUT_SPOTTED"));
+
+        // Case A: Delete `Scout` AND leave `Bystander` at index 0 (or delete all NPCs)!
+        // First test reordering where `Bystander` moves to index 0 and `Scout` is moved out of sight:
+        shared.0.write().unwrap().insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 2,
+                        "name": "Bystander",
+                        "x": 4,
+                        "y": 1,
+                        "facing": "down",
+                        "talk": "Bystander wrong dialogue!"
+                    },
+                    {
+                        "id": 1,
+                        "name": "Scout",
+                        "x": 1,
+                        "y": 1,
+                        "facing": "up",
+                        "sightRange": 3,
+                        "sightFlag": "SCOUT_SPOTTED",
+                        "talk": "Scout spotted you!"
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        assert!(game.reload_current_map());
+        assert!(
+            !game.flag("SCOUT_SPOTTED"),
+            "hot-reloading map mid-approach must roll back uncommitted sightFlag"
+        );
+        for _ in 0..45 {
+            step_frame(&mut game, 0);
+        }
+        assert_eq!(
+            game.dialogue_text(),
+            None,
+            "cancelled approach must not talk to Bystander now occupying index 0"
+        );
+
+        // Case B: Re-arm `Scout` back at (1, 3) -> enter `Mode::Approach` -> delete ALL NPCs -> reload!
+        shared.0.write().unwrap().insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 1,
+                        "name": "Scout",
+                        "x": 1,
+                        "y": 3,
+                        "facing": "right",
+                        "sightRange": 3,
+                        "sightFlag": "SCOUT_SPOTTED",
+                        "talk": "Scout spotted you!"
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        assert!(game.reload_current_map());
+        step_frame(&mut game, 0);
+        assert!(game.flag("SCOUT_SPOTTED"));
+
+        shared.0.write().unwrap().insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        assert!(game.reload_current_map());
+        assert!(!game.flag("SCOUT_SPOTTED"));
+        for _ in 0..45 {
+            step_frame(&mut game, 0);
+        }
+        assert_eq!(game.dialogue_text(), None);
+    }
+
+    // 2. Branching trigger-chain memoization (`AfterDepthResolver`):
+    //    Construct a 28-level diamond chain (`stage_0` .. `stage_27`), where EVERY
+    //    storyline `stage_k` (`k >= 1`) declares TWO eligible `@trigger`s on `(Town, Guide)`
+    //    pointing to `stage_{k-1}` (via two parallel storylines `a_{k}` and `b_{k}` or two
+    //    triggers on `stage_k`), creating `2^28 = 268,435,456` paths if unmemoized!
+    //    Verify interaction dispatch completes in linear time (< 500ms even in debug builds)
+    //    and selects the deepest link `stage_27`!
+    {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    { "id": 1, "name": "Guide", "x": 2, "y": 2, "facing": "down" },
+                    { "id": 2, "name": "Helper", "x": 3, "y": 2, "facing": "down" }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        let mut scene = String::from("game_scene Town {\n");
+        scene.push_str(
+            "  @storyline(\"stage_0\") {\n    @trigger(map = \"Town\", npc = \"Guide\")\n    @trigger(map = \"Town\", npc = \"Guide\")\n    @say(\"Guide\") { \"Stage 0\" }\n  }\n",
+        );
+        let mut completed = std::collections::BTreeSet::new();
+        completed.insert("stage_0".to_string());
+        for k in 1..=27 {
+            let prev = k - 1;
+            if k < 27 {
+                completed.insert(format!("stage_{k}"));
+            }
+            // Two eligible Tier-0 triggers (`npc = "Guide"`) on the exact same storyline at every level!
+            scene.push_str(&format!(
+                "  @storyline(\"stage_{k}\") {{\n    @trigger(map = \"Town\", npc = \"Guide\", after = \"stage_{prev}\")\n    @trigger(map = \"Town\", npc = \"Guide\", after = \"stage_{prev}\")\n    @say(\"Guide\") {{ \"Stage {k}\" }}\n  }}\n"
+            ));
+        }
+        scene.push_str("}\n");
+        files.insert("data/maps/Town/script.scene".into(), scene.into_bytes());
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        let mut seeded_save = game.snapshot_save();
+        seeded_save.completed_storylines = completed;
+        assert!(game.import_save(&seeded_save.to_json()));
+        game.debug_place(2, 3, Direction::Up);
+
+        let t0 = std::time::Instant::now();
+        press_btn(&mut game, GbButton::A);
+        let elapsed = t0.elapsed();
+        assert_eq!(game.dialogue_text(), Some("Guide: Stage 27"));
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "28-level branching trigger chain must resolve in O(R) time, took {elapsed:?}"
+        );
+    }
+}

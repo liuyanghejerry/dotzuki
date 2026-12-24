@@ -75,6 +75,7 @@ export interface NpcDef {
   facing?: string
   sprite?: string
   talk?: string
+  patrol?: Array<[number, number] | { x: number; y: number }>
   [k: string]: unknown
 }
 
@@ -884,7 +885,24 @@ export const useMapActivity = defineStore('mapActivity', () => {
    *  undo/redo so entities track the tiles they sit on. */
   function shiftEntities(dx: number, dy: number): void {
     if (!objects.value || (dx === 0 && dy === 0)) return
-    for (const n of objects.value.npcs) { n.x += dx; n.y += dy }
+    for (const n of objects.value.npcs) {
+      n.x += dx
+      n.y += dy
+      if (Array.isArray(n.patrol)) {
+        for (const wp of n.patrol) {
+          if (Array.isArray(wp) && wp.length >= 2 && typeof wp[0] === 'number' && typeof wp[1] === 'number') {
+            wp[0] += dx
+            wp[1] += dy
+          } else if (wp && typeof wp === 'object' && !Array.isArray(wp)) {
+            const pt = wp as Record<string, unknown>
+            if (typeof pt.x === 'number' && typeof pt.y === 'number') {
+              pt.x += dx
+              pt.y += dy
+            }
+          }
+        }
+      }
+    }
     for (const w of objects.value.warps) { w.x += dx; w.y += dy }
     for (const s of objects.value.signs ?? []) { s.x += dx; s.y += dy }
     for (const z of objects.value.encounters?.zones ?? []) { z.x += dx; z.y += dy }

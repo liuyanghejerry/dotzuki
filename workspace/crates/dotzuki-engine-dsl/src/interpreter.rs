@@ -269,6 +269,40 @@ enum StepOutcome {
     Continue,
 }
 
+mod serde_functions {
+    use super::{HashMap, StoryStmt};
+    use alloc::collections::BTreeMap;
+    use alloc::rc::Rc;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+    use serde::ser::SerializeMap;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S>(
+        map: &HashMap<String, Rc<[StoryStmt]>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut ser_map = serializer.serialize_map(Some(map.len()))?;
+        for (k, v) in map {
+            ser_map.serialize_entry(k, &**v)?;
+        }
+        ser_map.end()
+    }
+
+    pub fn deserialize<'de, D>(
+        deserializer: D,
+    ) -> Result<HashMap<String, Rc<[StoryStmt]>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = <BTreeMap<String, Vec<StoryStmt>>>::deserialize(deserializer)?;
+        Ok(raw.into_iter().map(|(k, v)| (k, v.into())).collect())
+    }
+}
+
 /// A suspended-statement interpreter for one storyline function.
 ///
 /// `load_function` starts a fresh execution (fresh locals — same as calling
@@ -285,7 +319,11 @@ pub struct Interpreter<H: ScriptHost> {
     module_vars: HashMap<String, Value>,
     #[serde(default)]
     completed_subroutines: Vec<String>,
-    #[serde(skip)]
+    #[serde(
+        default,
+        skip_serializing_if = "HashMap::is_empty",
+        with = "serde_functions"
+    )]
     functions: HashMap<String, alloc::rc::Rc<[StoryStmt]>>,
 }
 
@@ -1977,5 +2015,94 @@ mod tests {
             .expect_err("generated export name storyline_help() must not alias authored help()");
         assert!(err.contains("storyline_help"), "got: {err}");
         assert!(only_help.completed_subroutines().is_empty());
+    }
+
+    #[test]
+    fn registered_subroutines_survive_interpreter_serialization_round_trip() {
+        #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+        struct SerdeHost;
+
+        impl ScriptHost for SerdeHost {
+            fn call(&mut self, name: &str, args: &[Value]) -> Result<HostCall, String> {
+                if let Some(cmd) = crate::core_host::dispatch_core_async(name, args)? {
+                    return Ok(HostCall::Command(cmd));
+                }
+                Err(format!(
+                    "unexpected host call '{name}' (subroutine was dropped!)"
+                ))
+            }
+        }
+
+        let src = r#"game_scene SubSerde {
+  @variables {
+    counter = 10
+  }
+
+  @storyline("helper_bonus") {
+    counter = counter + 5
+    @say("Helper") { "Bonus is {counter}!" }
+    return
+  }
+
+  @storyline("main") {
+    @say("Main") { "Suspending before helper..." }
+    res = helper_bonus()
+    @say("Main") { "Counter after helper is {counter}." }
+  }
+}
+"#;
+        let tokens = crate::lexer::Lexer::new(src, "sub_serde.scene")
+            .tokenize()
+            .unwrap();
+        let (doc, errs, _) = crate::parser::parse_and_validate(tokens, src);
+        assert!(errs.is_empty(), "parse errors: {errs:?}");
+        let Some(crate::ast::Document::Scene(scene)) = doc else {
+            panic!("expected GameScene");
+        };
+
+        let mut interp = Interpreter::new(SerdeHost);
+        interp.register_scene_storylines(&scene.storylines);
+        let main_stmts = &scene
+            .storylines
+            .iter()
+            .find(|s| s.name == "main")
+            .unwrap()
+            .statements;
+        let var_decls = scene
+            .variables
+            .as_ref()
+            .map_or(&[][..], |v| v.decls.as_slice());
+        interp.load_scene_function(main_stmts, var_decls).unwrap();
+
+        // Advance to the first `@say` suspension BEFORE `helper_bonus()` has been called.
+        assert_eq!(
+            interp.tick().unwrap(),
+            Some(ScriptCommand::ShowText {
+                text: "Main: Suspending before helper...".into()
+            })
+        );
+
+        // Serialize and deserialize the suspended `Interpreter`: registered
+        // subroutines (`helper_bonus`) MUST survive and execute on resume!
+        let snapshot = serde_json::to_string(&interp).unwrap();
+        let mut restored: Interpreter<SerdeHost> = serde_json::from_str(&snapshot).unwrap();
+
+        assert_eq!(
+            restored.signal_done(CommandResult::Void).unwrap(),
+            Some(ScriptCommand::ShowText {
+                text: "Helper: Bonus is 15!".into()
+            })
+        );
+        assert_eq!(
+            restored.signal_done(CommandResult::Void).unwrap(),
+            Some(ScriptCommand::ShowText {
+                text: "Main: Counter after helper is 15.".into()
+            })
+        );
+        assert_eq!(restored.signal_done(CommandResult::Void).unwrap(), None);
+        assert_eq!(
+            restored.completed_subroutines(),
+            &["helper_bonus".to_string()]
+        );
     }
 }

@@ -620,6 +620,26 @@ impl RunnerGame {
         true
     }
 
+    /// Cancel an active [`Mode::Approach`] sequence (for example when hot-reload
+    /// replaces the map's NPC list), restoring the pre-encounter `sightFlag`
+    /// state and returning to `Mode::Overworld`.
+    pub(crate) fn cancel_active_approach(&mut self) {
+        if matches!(self.mode, Mode::Approach(_)) {
+            if let Mode::Approach(state) = std::mem::replace(&mut self.mode, Mode::Overworld) {
+                if let Some((flag_name, prev_flag)) = state.sight_flag_rollback {
+                    match prev_flag {
+                        Some(v) => {
+                            std::rc::Rc::make_mut(&mut self.flags).insert(flag_name, v);
+                        }
+                        None => {
+                            std::rc::Rc::make_mut(&mut self.flags).remove(&flag_name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Advance an active [`Mode::Approach`] sequence one frame.
     pub(crate) fn update_approach(&mut self, mut state: ApproachState) {
         if state.alert_frames > 0 {

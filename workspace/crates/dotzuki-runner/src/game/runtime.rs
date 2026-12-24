@@ -238,6 +238,7 @@ impl RunnerGame {
     }
 
     fn install_map(&mut self, map: RuntimeMap) {
+        self.cancel_active_approach();
         if let Some(track) = map.music().filter(|t| self.audio.has_track(t)) {
             self.audio.play_music(track);
         } else {
@@ -1310,24 +1311,26 @@ impl RunnerGame {
         };
         let map_id = map.id().to_string();
 
-        let mut on_enters: Vec<PendingOnEnter> = self
-            .project
-            .routes()
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.map == map_id && r.on_enter)
-            .filter_map(|(idx, r)| {
-                self.resolve_route_scene(&map_id, r)
-                    .map(|scene| PendingOnEnter {
-                        order: idx,
-                        priority: r.priority.unwrap_or(0),
-                        depth: self.after_chain_depth_for_route(&scene, idx),
-                        after: r.after.clone(),
-                        scene,
-                        storyline: r.storyline.clone(),
-                    })
-            })
-            .collect();
+        let mut on_enters: Vec<PendingOnEnter> = {
+            let mut depth_resolver = self.after_depth_resolver();
+            self.project
+                .routes()
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.map == map_id && r.on_enter)
+                .filter_map(|(idx, r)| {
+                    self.resolve_route_scene(&map_id, r)
+                        .map(|scene| PendingOnEnter {
+                            order: idx,
+                            priority: r.priority.unwrap_or(0),
+                            depth: depth_resolver.depth_for(&scene, idx),
+                            after: r.after.clone(),
+                            scene,
+                            storyline: r.storyline.clone(),
+                        })
+                })
+                .collect()
+        };
         if !on_enters.is_empty() {
             on_enters.sort_by(|a, b| {
                 b.priority
@@ -1591,123 +1594,10 @@ impl RunnerGame {
         after.is_none_or(|prereq| self.completed_storylines.contains(prereq) || self.flag(prereq))
     }
 
-    /// Compute the `after`-chain depth of compiled route `route_idx` (`0` when
-    /// `after` is `None`, `1 + depth(parent)` across context-matched routes
-    /// with a route-index cycle guard) so later links in an `after` chain
-    /// supersede earlier links at equal `priority` without inheriting an
-    /// unrelated map's or unmet sibling trigger's chain depth.
-    pub(crate) fn after_chain_depth_for_route(&self, ctx_scene: &str, route_idx: usize) -> usize {
-        let mut visited = Vec::new();
-        self.route_after_depth_inner(ctx_scene, route_idx, &mut visited)
-    }
-
-    fn route_after_depth_inner(
-        &self,
-        ctx_scene: &str,
-        route_idx: usize,
-        visited: &mut Vec<usize>,
-    ) -> usize {
-        let routes = self.project.routes();
-        let Some(route) = routes.get(route_idx) else {
-            return 0;
-        };
-        let Some(target) = route.after.as_deref() else {
-            return 0;
-        };
-        if visited.contains(&route_idx) {
-            return 0;
-        }
-
-        let same_slot = |a: &dotzuki_engine_dsl::compiler::RouteEntry,
-                         b: &dotzuki_engine_dsl::compiler::RouteEntry|
-         -> bool {
-            (a.on_enter && b.on_enter)
-                || (!a.on_enter
-                    && !b.on_enter
-                    && ((a.npc.is_some() && a.npc == b.npc)
-                        || (!a.coords.is_empty() && a.coords.iter().any(|c| b.coords.contains(c)))))
-        };
-
-        let mut best_tier = u8::MAX;
-        let mut candidates: Vec<(u8, usize, Option<String>)> = Vec::new();
-        for (cand_idx, cand) in routes.iter().enumerate() {
-            if cand_idx == route_idx || cand.storyline != target {
-                continue;
-            }
-            let cand_scene = self
-                .resolve_route_scene(&cand.map, cand)
-                .or_else(|| cand.scene.clone());
-            let same_scene = cand_scene.as_deref() == Some(ctx_scene);
-            let same_map = cand.map == route.map;
-            let tier = if same_scene && same_map && same_slot(cand, route) {
-                0
-            } else if same_scene && same_map {
-                1
-            } else if same_scene {
-                2
-            } else if same_map {
-                3
-            } else {
-                4
-            };
-            if tier < best_tier {
-                best_tier = tier;
-            }
-            candidates.push((tier, cand_idx, cand_scene));
-        }
-
-        if candidates.is_empty() {
-            // Flag or unrouted subroutine prerequisite: explicit `after` has depth 1.
-            return 1;
-        }
-
-        candidates.retain(|(tier, _, _)| *tier == best_tier);
-
-        // Group matching prerequisite triggers by owning `(scene, map)` so multiple
-        // triggers on the same storyline resolve against satisfied triggers (taking
-        // the deepest satisfied branch on that storyline), while ambiguous foreign
-        // storylines sharing a name across distinct maps/scenes take the conservative
-        // minimum rather than inheriting an unrelated map's deeper chain.
-        let mut owners: Vec<(Option<String>, &str, Vec<usize>)> = Vec::new();
-        for (_, cand_idx, cand_scene) in candidates {
-            let cand_map = routes[cand_idx].map.as_str();
-            if let Some((_, _, list)) = owners
-                .iter_mut()
-                .find(|(s, m, _)| *s == cand_scene && *m == cand_map)
-            {
-                list.push(cand_idx);
-            } else {
-                owners.push((cand_scene, cand_map, vec![cand_idx]));
-            }
-        }
-
-        visited.push(route_idx);
-        let mut min_across_owners: Option<usize> = None;
-        for (owner_scene, _, idxs) in owners {
-            let any_satisfied = idxs
-                .iter()
-                .any(|&i| self.is_after_satisfied(routes[i].after.as_deref()));
-            let mut max_for_owner = 0usize;
-            for cand_idx in idxs {
-                if any_satisfied && !self.is_after_satisfied(routes[cand_idx].after.as_deref()) {
-                    continue;
-                }
-                let next_scene = owner_scene
-                    .as_deref()
-                    .unwrap_or_else(|| routes[cand_idx].map.as_str());
-                let d = self.route_after_depth_inner(next_scene, cand_idx, visited);
-                if d > max_for_owner {
-                    max_for_owner = d;
-                }
-            }
-            min_across_owners = Some(match min_across_owners {
-                Some(cur) => cur.min(max_for_owner),
-                None => max_for_owner,
-            });
-        }
-        visited.pop();
-
-        1usize.saturating_add(min_across_owners.unwrap_or(0))
+    /// Build a per-dispatch memoized resolver for context-aware `after`-chain
+    /// depths across compiled storyline routes.
+    fn after_depth_resolver(&self) -> AfterDepthResolver<'_> {
+        AfterDepthResolver::new(self)
     }
 
     /// Pop the next highest-priority eligible `on_enter` storyline (whose
@@ -1716,22 +1606,31 @@ impl RunnerGame {
     /// live state) and activate it. Clears remaining unsatisfied entries and
     /// returns `false` once none can fire.
     fn pop_pending_scene(&mut self) -> bool {
-        while let Some(pos) = self
-            .pending_scenes
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| self.is_after_satisfied(p.after.as_deref()))
-            .max_by(|(ia, a), (ib, b)| {
-                let da = self.after_chain_depth_for_route(&a.scene, a.order);
-                let db = self.after_chain_depth_for_route(&b.scene, b.order);
-                a.priority
-                    .cmp(&b.priority)
-                    .then_with(|| da.cmp(&db))
-                    .then_with(|| b.order.cmp(&a.order))
-                    .then_with(|| ib.cmp(ia))
-            })
-            .map(|(idx, _)| idx)
-        {
+        while !self.pending_scenes.is_empty() {
+            let best_pos = {
+                let mut depth_resolver = self.after_depth_resolver();
+                let mut best: Option<(usize, i32, usize, usize)> = None;
+                for (pos, p) in self.pending_scenes.iter().enumerate() {
+                    if !self.is_after_satisfied(p.after.as_deref()) {
+                        continue;
+                    }
+                    let d = depth_resolver.depth_for(&p.scene, p.order);
+                    let replace = match best {
+                        None => true,
+                        Some((_, bp, bd, bo)) => {
+                            (p.priority, d, std::cmp::Reverse(p.order))
+                                > (bp, bd, std::cmp::Reverse(bo))
+                        }
+                    };
+                    if replace {
+                        best = Some((pos, p.priority, d, p.order));
+                    }
+                }
+                best.map(|(pos, _, _, _)| pos)
+            };
+            let Some(pos) = best_pos else {
+                break;
+            };
             let next = self.pending_scenes.remove(pos);
             if self.activate(&next.scene, &next.storyline) {
                 return true;
@@ -3208,29 +3107,32 @@ impl RunnerGame {
             return false;
         };
         let map_id = map.id().to_string();
-        let mut candidates: Vec<(usize, i32, usize, String, String)> = self
-            .project
-            .routes()
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| {
-                r.map == map_id
-                    && !r.on_enter
-                    && r.coords.contains(&(cx, cy))
-                    && self.is_after_satisfied(r.after.as_deref())
-            })
-            .filter_map(|(idx, r)| {
-                self.resolve_route_scene(&map_id, r).map(|scene| {
-                    (
-                        idx,
-                        r.priority.unwrap_or(0),
-                        self.after_chain_depth_for_route(&scene, idx),
-                        scene,
-                        r.storyline.clone(),
-                    )
+        let mut candidates: Vec<(usize, i32, usize, String, String)> = {
+            let mut depth_resolver = self.after_depth_resolver();
+            self.project
+                .routes()
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| {
+                    r.map == map_id
+                        && !r.on_enter
+                        && r.coords.contains(&(cx, cy))
+                        && self.is_after_satisfied(r.after.as_deref())
                 })
-            })
-            .collect();
+                .filter_map(|(idx, r)| {
+                    self.resolve_route_scene(&map_id, r).map(|scene| {
+                        let depth = depth_resolver.depth_for(&scene, idx);
+                        (
+                            idx,
+                            r.priority.unwrap_or(0),
+                            depth,
+                            scene,
+                            r.storyline.clone(),
+                        )
+                    })
+                })
+                .collect()
+        };
         candidates.sort_by(|a, b| {
             b.1.cmp(&a.1)
                 .then_with(|| b.2.cmp(&a.2))
@@ -3387,8 +3289,13 @@ impl RunnerGame {
     /// Read the sign at `index`: its `text` is plain text, shown as one-off
     /// pages (same shape as an NPC's raw `talk` fallback).
     fn read_sign(&mut self, index: usize) {
-        let map = self.map.as_ref().expect("read_sign requires a map");
-        let text = map.objects().signs[index].text.clone();
+        let Some(map) = self.map.as_ref() else {
+            return;
+        };
+        let Some(sign) = map.objects().signs.get(index) else {
+            return;
+        };
+        let text = sign.text.clone();
         if text.is_empty() {
             return;
         }
@@ -3470,8 +3377,12 @@ impl RunnerGame {
     /// retrigger an automatic line-of-sight approach on the next frame.
     fn talk_to(&mut self, index: usize) -> bool {
         let (map_id, npc_name, npc_id, talk, sight_flag) = {
-            let map = self.map.as_ref().expect("talk requires a map");
-            let npc = &map.objects().npcs[index];
+            let Some(map) = self.map.as_ref() else {
+                return false;
+            };
+            let Some(npc) = map.objects().npcs.get(index) else {
+                return false;
+            };
             let m_id = map.id().to_string();
             let s_flag = Self::npc_sight_flag_name(&m_id, npc);
             (
@@ -3518,31 +3429,34 @@ impl RunnerGame {
         //    declaring scene. Evaluating explicit routes before `npc.talk`
         //    ensures `after` prerequisites and `priority` ordering cannot be
         //    bypassed or shadowed when `npc.talk` also names a routed storyline.
-        let mut npc_routes: Vec<(usize, i32, usize, String, String)> = self
-            .project
-            .routes()
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| {
-                r.map == map_id
-                    && !r.on_enter
-                    && self.is_after_satisfied(r.after.as_deref())
-                    && r.npc
-                        .as_deref()
-                        .is_some_and(|n| (!npc_name.is_empty() && n == npc_name) || n == npc_id_str)
-            })
-            .filter_map(|(idx, r)| {
-                self.resolve_route_scene(&map_id, r).map(|scene| {
-                    (
-                        idx,
-                        r.priority.unwrap_or(0),
-                        self.after_chain_depth_for_route(&scene, idx),
-                        scene,
-                        r.storyline.clone(),
-                    )
+        let mut npc_routes: Vec<(usize, i32, usize, String, String)> = {
+            let mut depth_resolver = self.after_depth_resolver();
+            self.project
+                .routes()
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| {
+                    r.map == map_id
+                        && !r.on_enter
+                        && self.is_after_satisfied(r.after.as_deref())
+                        && r.npc
+                            .as_deref()
+                            .is_some_and(|n| (!npc_name.is_empty() && n == npc_name) || n == npc_id_str)
                 })
-            })
-            .collect();
+                .filter_map(|(idx, r)| {
+                    self.resolve_route_scene(&map_id, r).map(|scene| {
+                        let depth = depth_resolver.depth_for(&scene, idx);
+                        (
+                            idx,
+                            r.priority.unwrap_or(0),
+                            depth,
+                            scene,
+                            r.storyline.clone(),
+                        )
+                    })
+                })
+                .collect()
+        };
         npc_routes.sort_by(|a, b| {
             b.1.cmp(&a.1)
                 .then_with(|| b.2.cmp(&a.2))
@@ -3970,6 +3884,184 @@ impl RunnerGame {
     /// Frames updated so far.
     pub fn frame_count(&self) -> u64 {
         self.frame_count
+    }
+}
+
+/// Per-dispatch memoized resolver for context-aware `@trigger(..., after = ...)`
+/// chain depths. Pre-indexes compiled routes by storyline name and pre-resolves
+/// owning scenes once in `O(R)`, caching every acyclic `(ctx_scene, route_idx)`
+/// evaluation while retaining exact stack-position cycle handling.
+struct AfterDepthResolver<'a> {
+    game: &'a RunnerGame,
+    routes: &'a [dotzuki_engine_dsl::compiler::RouteEntry],
+    resolved_scenes: Vec<Option<String>>,
+    by_storyline: HashMap<&'a str, Vec<usize>>,
+    memo: HashMap<(String, usize), usize>,
+}
+
+impl<'a> AfterDepthResolver<'a> {
+    fn new(game: &'a RunnerGame) -> Self {
+        let routes = game.project.routes();
+        let mut resolved_scenes = Vec::with_capacity(routes.len());
+        let mut by_storyline: HashMap<&'a str, Vec<usize>> = HashMap::new();
+        for (idx, r) in routes.iter().enumerate() {
+            let scene = game
+                .resolve_route_scene(&r.map, r)
+                .or_else(|| r.scene.clone());
+            resolved_scenes.push(scene);
+            by_storyline
+                .entry(r.storyline.as_str())
+                .or_default()
+                .push(idx);
+        }
+        Self {
+            game,
+            routes,
+            resolved_scenes,
+            by_storyline,
+            memo: HashMap::new(),
+        }
+    }
+
+    fn depth_for(&mut self, ctx_scene: &str, route_idx: usize) -> usize {
+        let mut stack = Vec::new();
+        self.eval(ctx_scene, route_idx, &mut stack).0
+    }
+
+    /// Returns `(depth, earliest_open_cycle_stack_pos)`. A `None` second element
+    /// means the computed depth did not depend on breaking a cycle to any
+    /// ancestor strictly above this frame, so it is safe to store in `memo`.
+    fn eval(
+        &mut self,
+        ctx_scene: &str,
+        route_idx: usize,
+        stack: &mut Vec<(String, usize)>,
+    ) -> (usize, Option<usize>) {
+        let Some(route) = self.routes.get(route_idx) else {
+            return (0, None);
+        };
+        let Some(target) = route.after.as_deref() else {
+            return (0, None);
+        };
+        let key = (ctx_scene.to_string(), route_idx);
+        if let Some(&cached) = self.memo.get(&key) {
+            return (cached, None);
+        }
+        if let Some(pos) = stack
+            .iter()
+            .position(|(s, idx)| *idx == route_idx && s == ctx_scene)
+        {
+            return (0, Some(pos));
+        }
+        // Also guard against same-route cycles entered under a different scene context.
+        if let Some(pos) = stack.iter().position(|(_, idx)| *idx == route_idx) {
+            return (0, Some(pos));
+        }
+
+        let Some(matching_idxs) = self.by_storyline.get(target) else {
+            self.memo.insert(key, 1);
+            return (1, None);
+        };
+
+        let same_slot = |a: &dotzuki_engine_dsl::compiler::RouteEntry,
+                         b: &dotzuki_engine_dsl::compiler::RouteEntry|
+         -> bool {
+            (a.on_enter && b.on_enter)
+                || (!a.on_enter
+                    && !b.on_enter
+                    && ((a.npc.is_some() && a.npc == b.npc)
+                        || (!a.coords.is_empty() && a.coords.iter().any(|c| b.coords.contains(c)))))
+        };
+
+        let mut best_tier = u8::MAX;
+        let mut candidates: Vec<(u8, usize)> = Vec::new();
+        for &cand_idx in matching_idxs {
+            if cand_idx == route_idx {
+                continue;
+            }
+            let cand = &self.routes[cand_idx];
+            let cand_scene = self.resolved_scenes[cand_idx].as_deref();
+            let same_scene = cand_scene == Some(ctx_scene);
+            let same_map = cand.map == route.map;
+            let tier = if same_scene && same_map && same_slot(cand, route) {
+                0
+            } else if same_scene && same_map {
+                1
+            } else if same_scene {
+                2
+            } else if same_map {
+                3
+            } else {
+                4
+            };
+            if tier < best_tier {
+                best_tier = tier;
+            }
+            candidates.push((tier, cand_idx));
+        }
+
+        if candidates.is_empty() {
+            self.memo.insert(key, 1);
+            return (1, None);
+        }
+
+        candidates.retain(|(tier, _)| *tier == best_tier);
+
+        let mut owners: Vec<(Option<String>, String, Vec<usize>)> = Vec::new();
+        for (_, cand_idx) in candidates {
+            let cand_scene = self.resolved_scenes[cand_idx].clone();
+            let cand_map = self.routes[cand_idx].map.clone();
+            if let Some((_, _, list)) = owners
+                .iter_mut()
+                .find(|(s, m, _)| *s == cand_scene && *m == cand_map)
+            {
+                list.push(cand_idx);
+            } else {
+                owners.push((cand_scene, cand_map, vec![cand_idx]));
+            }
+        }
+
+        let my_pos = stack.len();
+        stack.push(key.clone());
+        let mut earliest_above: Option<usize> = None;
+        let mut min_across_owners: Option<usize> = None;
+
+        for (owner_scene, owner_map, idxs) in owners {
+            let any_satisfied = idxs
+                .iter()
+                .any(|&i| self.game.is_after_satisfied(self.routes[i].after.as_deref()));
+            let next_scene = owner_scene.unwrap_or(owner_map);
+            let mut max_for_owner = 0usize;
+            for cand_idx in idxs {
+                if any_satisfied
+                    && !self
+                        .game
+                        .is_after_satisfied(self.routes[cand_idx].after.as_deref())
+                {
+                    continue;
+                }
+                let (d, child_cycle) = self.eval(&next_scene, cand_idx, stack);
+                if let Some(c_pos) = child_cycle {
+                    if c_pos < my_pos {
+                        earliest_above = Some(earliest_above.map_or(c_pos, |cur| cur.min(c_pos)));
+                    }
+                }
+                if d > max_for_owner {
+                    max_for_owner = d;
+                }
+            }
+            min_across_owners = Some(match min_across_owners {
+                Some(cur) => cur.min(max_for_owner),
+                None => max_for_owner,
+            });
+        }
+        stack.pop();
+
+        let depth = 1usize.saturating_add(min_across_owners.unwrap_or(0));
+        if earliest_above.is_none() {
+            self.memo.insert(key, depth);
+        }
+        (depth, earliest_above)
     }
 }
 
