@@ -3,6 +3,7 @@ import {
   normalizeDebugSave,
   serializeDebugSave,
   computeBundlePartyMaxima,
+  discoverBundleMaps,
   extractBundleStartingInventory,
 } from './debugSave'
 
@@ -169,5 +170,30 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
 
     const maxima = computeBundlePartyMaxima(bundleFiles, state.party)
     expect(maxima.get('aria')).toEqual({ maxHp: 155, maxMp: 33 })
+  })
+
+  it('discoverBundleMaps resolves custom dataRoot + config.mapsDir and skips unplayable backdrop-only directories', () => {
+    const bundleFiles: Record<string, string> = {
+      '.dotzuki-editor.json': b64({
+        name: 'CustomWorldsTest',
+        dataRoot: './content',
+        activities: [
+          {
+            id: 'world-maps',
+            type: 'map',
+            enabled: true,
+            config: { mapsDir: 'worlds' },
+          },
+        ],
+      }),
+      'content/worlds/Town/map.tmx.json': b64({ width: 4, height: 4 }),
+      'content/worlds/Forest/map.tmx.json': b64({ width: 8, height: 8 }),
+      // Backdrop-only directory (no map.tmx.json) must not appear as a playable warp target
+      'content/worlds/DraftBackdrop/objects.json': b64({ npcs: [] }),
+      // Unrelated directory outside configured mapsDir must be ignored
+      'content/maps/Decoy/map.tmx.json': b64({ width: 2, height: 2 }),
+    }
+
+    expect(discoverBundleMaps(bundleFiles)).toEqual(['Forest', 'Town'])
   })
 })

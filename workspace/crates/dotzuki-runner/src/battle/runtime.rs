@@ -151,6 +151,16 @@ impl Battle {
         self.anim.vfx.as_ref().map(|v| v.kind)
     }
 
+    /// Side currently performing an attack lunge animation, if any (tests).
+    pub fn active_lunge_side(&self) -> Option<Side> {
+        self.anim.lunge_fx.as_ref().map(|l| l.side)
+    }
+
+    /// Side currently flashing/shaking from a landed hit, if any (tests).
+    pub fn active_hit_side(&self) -> Option<Side> {
+        self.anim.hit_fx.as_ref().map(|h| h.side)
+    }
+
     /// Remaining entry transition frames (`0` once finished).
     pub fn entry_transition_frames(&self) -> u8 {
         self.anim.entry_frames
@@ -237,6 +247,113 @@ impl Battle {
         });
     }
 
+    fn apply_queued_fx(&mut self, fx: QueuedBattleFx) {
+        match fx {
+            QueuedBattleFx::Attack {
+                attacker,
+                target,
+                vfx_kind,
+                damage,
+                crit,
+                effectiveness,
+            } => {
+                self.anim.lunge_fx = Some(LungeFx {
+                    side: attacker,
+                    timer: 12,
+                });
+                self.anim.vfx = Some(ElementVfx {
+                    kind: vfx_kind,
+                    target,
+                    timer: 18,
+                    duration: 18,
+                });
+                if let Some(dmg) = damage {
+                    self.anim.hit_fx = Some(HitFx {
+                        side: target,
+                        timer: 16,
+                    });
+                    match target {
+                        Side::Player => self.anim.player_trail_hold = 10,
+                        Side::Enemy => self.anim.enemy_trail_hold = 10,
+                    }
+                    self.sfx_queue.push("hit");
+                    self.spawn_popup(
+                        target,
+                        format!("-{dmg}"),
+                        if crit {
+                            Rgba::rgb(0xFF, 0xE0, 0x48)
+                        } else {
+                            Rgba::rgb(0xFF, 0x68, 0x60)
+                        },
+                        0,
+                    );
+                    if crit {
+                        self.spawn_popup(
+                            target,
+                            "CRIT!".to_string(),
+                            Rgba::rgb(0xFF, 0xE8, 0x58),
+                            -12,
+                        );
+                    } else if effectiveness > 0 {
+                        self.spawn_popup(
+                            target,
+                            "SUPER!".to_string(),
+                            Rgba::rgb(0xFF, 0xA8, 0x38),
+                            -12,
+                        );
+                    }
+                }
+            }
+            QueuedBattleFx::Heal {
+                target,
+                amount,
+                is_mp,
+            } => {
+                self.anim.vfx = Some(ElementVfx {
+                    kind: VfxKind::Heal,
+                    target,
+                    timer: 18,
+                    duration: 18,
+                });
+                self.sfx_queue.push("heal");
+                if amount > 0 {
+                    let (label, color) = if is_mp {
+                        (format!("+{amount}MP"), Rgba::rgb(0x68, 0xB8, 0xFF))
+                    } else {
+                        (format!("+{amount}"), Rgba::rgb(0x58, 0xF0, 0x88))
+                    };
+                    self.spawn_popup(target, label, color, 0);
+                }
+            }
+        }
+    }
+
+    fn enqueue_or_apply_fx(&mut self, fx: QueuedBattleFx) {
+        let can_fire_now = self.anim.queued_fx.is_empty()
+            && self.anim.action_line_anchor <= self.anim.narrate_line_idx
+            && self.anim.vfx.is_none()
+            && self.anim.lunge_fx.is_none()
+            && self.anim.hit_fx.is_none();
+        if can_fire_now {
+            self.apply_queued_fx(fx);
+        } else {
+            self.anim
+                .queued_fx
+                .push_back((self.anim.action_line_anchor, fx));
+        }
+    }
+
+    fn drain_ready_queued_fx(&mut self, flush_all: bool) {
+        while let Some((trigger_idx, _)) = self.anim.queued_fx.front() {
+            if flush_all || *trigger_idx <= self.anim.narrate_line_idx {
+                let (_, fx) = self.anim.queued_fx.pop_front().unwrap();
+                self.apply_queued_fx(fx);
+            } else {
+                break;
+            }
+        }
+    }
+
     fn trigger_attack_fx(
         &mut self,
         attacker: Side,
@@ -246,60 +363,22 @@ impl Battle {
         crit: bool,
         effectiveness: i8,
     ) {
-        self.anim.lunge_fx = Some(LungeFx {
-            side: attacker,
-            timer: 12,
-        });
-        self.anim.vfx = Some(ElementVfx {
-            kind: vfx_kind,
+        self.enqueue_or_apply_fx(QueuedBattleFx::Attack {
+            attacker,
             target,
-            timer: 18,
-            duration: 18,
+            vfx_kind,
+            damage,
+            crit,
+            effectiveness,
         });
-        if let Some(dmg) = damage {
-            self.anim.hit_fx = Some(HitFx {
-                side: target,
-                timer: 16,
-            });
-            match target {
-                Side::Player => self.anim.player_trail_hold = 10,
-                Side::Enemy => self.anim.enemy_trail_hold = 10,
-            }
-            self.sfx_queue.push("hit");
-            self.spawn_popup(
-                target,
-                format!("-{dmg}"),
-                if crit {
-                    Rgba::rgb(0xFF, 0xE0, 0x48)
-                } else {
-                    Rgba::rgb(0xFF, 0x68, 0x60)
-                },
-                0,
-            );
-            if crit {
-                self.spawn_popup(target, "CRIT!".to_string(), Rgba::rgb(0xFF, 0xE8, 0x58), -12);
-            } else if effectiveness > 0 {
-                self.spawn_popup(target, "SUPER!".to_string(), Rgba::rgb(0xFF, 0xA8, 0x38), -12);
-            }
-        }
     }
 
     fn trigger_heal_fx(&mut self, target: Side, amount: u32, is_mp: bool) {
-        self.anim.vfx = Some(ElementVfx {
-            kind: VfxKind::Heal,
+        self.enqueue_or_apply_fx(QueuedBattleFx::Heal {
             target,
-            timer: 18,
-            duration: 18,
+            amount,
+            is_mp,
         });
-        self.sfx_queue.push("heal");
-        if amount > 0 {
-            let (label, color) = if is_mp {
-                (format!("+{amount}MP"), Rgba::rgb(0x68, 0xB8, 0xFF))
-            } else {
-                (format!("+{amount}"), Rgba::rgb(0x58, 0xF0, 0x88))
-            };
-            self.spawn_popup(target, label, color, 0);
-        }
     }
 
     /// A party with no living member loses before the first frame.
@@ -847,6 +926,8 @@ impl Battle {
                 if input.is_just_pressed(GbButton::A) {
                     self.sfx_queue.push("confirm");
                     lines.pop_front();
+                    self.anim.narrate_line_idx = self.anim.narrate_line_idx.saturating_add(1);
+                    self.drain_ready_queued_fx(lines.is_empty());
                 }
                 if lines.is_empty() && input.is_just_pressed(GbButton::A) {
                     match after {
@@ -906,8 +987,15 @@ impl Battle {
         player: Option<RoundAction>,
         enemy: Option<RoundAction>,
     ) {
+        self.anim.queued_fx.clear();
+        self.anim.action_line_anchor = 0;
+        self.anim.narrate_line_idx = 0;
+        self.anim.hit_fx = None;
+        self.anim.lunge_fx = None;
+        self.anim.vfx = None;
         let mut lines = VecDeque::new();
         let after = self.drive_round(first, player, enemy, &mut lines);
+        self.drain_ready_queued_fx(lines.is_empty());
         self.phase = Phase::Narrate { lines, after };
     }
 
@@ -1121,8 +1209,9 @@ impl Battle {
     }
 
     /// Override the active enemy's level (`startWildBattle(species, level)`),
-    /// recomputing grown stats when a `levels` block is configured and syncing
-    /// the RON opponent mirror.
+    /// recomputing grown stats when a `levels` block is configured, rebuilding
+    /// the enemy's skill list from its base record + `learnset` up to `level`,
+    /// and syncing the RON opponent mirror.
     pub fn override_enemy_level(&mut self, level: u8) {
         if level == 0 {
             return;
@@ -1133,7 +1222,7 @@ impl Battle {
             self.enemy.hp = self.enemy.max_hp;
             self.enemy.mp = self.enemy.max_mp;
         }
-        let _ = self.enemy.unlock_skills_up_to_level();
+        self.enemy.rebuild_skills_for_level();
         self.anim.enemy_disp_hp = self.enemy.hp as f32;
         self.anim.enemy_trail_hp = self.enemy.hp as f32;
         if let Some(hooks) = &mut self.hooks {
@@ -1147,6 +1236,7 @@ impl Battle {
     }
 
     fn use_item_on(&mut self, target_idx: usize, item: &BattleItem, lines: &mut VecDeque<String>) {
+        self.anim.action_line_anchor = lines.len();
         if let Some(count) = self.inventory.get_mut(&item.id) {
             *count = count.saturating_sub(1);
             if *count == 0 {
@@ -1295,6 +1385,7 @@ impl Battle {
     /// A RON-taken-over skill runs through the stack interpreter instead
     /// ([`perform_ron`](Self::perform_ron)).
     fn perform(&mut self, side: Side, skill: &Skill, lines: &mut VecDeque<String>) {
+        self.anim.action_line_anchor = lines.len();
         let attacker = match side {
             Side::Player => &mut self.party[self.active],
             Side::Enemy => &mut self.enemy,

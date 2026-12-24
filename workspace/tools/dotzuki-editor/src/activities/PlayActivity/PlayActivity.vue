@@ -641,6 +641,7 @@ import {
   normalizeDebugSave as parseDebugSave,
   serializeDebugSave,
   computeBundlePartyMaxima,
+  discoverBundleMaps,
   extractBundleStartingInventory,
   type DebugPartyMember,
   type DebugSaveState,
@@ -660,16 +661,6 @@ const newVarKey = ref('')
 const newVarVal = ref('')
 const newItemId = ref('')
 const newItemQty = ref(1)
-
-function discoverBundleMaps(files: Record<string, string> | null): string[] {
-  if (!files) return []
-  const maps = new Set<string>()
-  for (const key of Object.keys(files)) {
-    const m = /(?:^|\/)maps\/([^/]+)\/(?:map\.tmx\.json|objects\.json|map\.json)$/.exec(key)
-    if (m?.[1]) maps.add(m[1])
-  }
-  return [...maps].sort()
-}
 
 function normalizeDebugSave(raw: any): DebugSaveState {
   const starting = extractBundleStartingInventory(bundleFiles)

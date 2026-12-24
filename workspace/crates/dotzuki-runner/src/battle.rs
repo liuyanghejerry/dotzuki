@@ -748,6 +748,13 @@ pub struct Combatant {
     pub max_mp: u32,
     /// Move list (never empty: falls back to the built-in Attack).
     pub skills: Vec<Skill>,
+    /// Explicitly authored base skills from the combatant's record (empty when
+    /// no starting skills were authored and `basic_attack()` was synthesized),
+    /// used to rebuild `skills` on downward level overrides and to preserve
+    /// explicitly authored `"basic"` skills when unlocking `learnset` moves.
+    pub base_skills: Vec<Skill>,
+    /// True while `skills` holds only the synthesized `basic_attack()` fallback.
+    pub synthetic_basic: bool,
     /// Equipped item ids keyed by slot id (carried through battle into save).
     pub equipment: HashMap<String, String>,
     /// The persistent non-volatile status (a `kind: Status` RON record id),
@@ -806,18 +813,39 @@ impl Combatant {
 
     /// Ensure any `learnset` skills with `req_level <= self.level` are present
     /// in `self.skills` (returning the newly unlocked skills in order).
+    /// Only replaces `"basic"` when it was synthesized as an empty-list fallback
+    /// (`self.synthetic_basic == true`); an explicitly authored `"basic"` skill
+    /// is always preserved.
     pub fn unlock_skills_up_to_level(&mut self) -> Vec<Skill> {
         let mut unlocked = Vec::new();
         for (req_lv, skill) in &self.learnset {
-            if *req_lv <= self.level && !self.skills.iter().any(|s| s.id == skill.id) {
-                if self.skills.len() == 1 && self.skills[0].id == "basic" {
+            if *req_lv <= self.level
+                && (self.synthetic_basic || !self.skills.iter().any(|s| s.id == skill.id))
+            {
+                if self.synthetic_basic {
                     self.skills.clear();
+                    self.synthetic_basic = false;
                 }
                 self.skills.push(skill.clone());
                 unlocked.push(skill.clone());
             }
         }
         unlocked
+    }
+
+    /// Rebuild `self.skills` from `self.base_skills` (or the synthesized
+    /// `basic_attack()` fallback when `base_skills` is empty) and unlock all
+    /// `learnset` skills up to `self.level`. Used when `override_enemy_level`
+    /// lowers a combatant's level below its initial construction level.
+    pub fn rebuild_skills_for_level(&mut self) {
+        if self.base_skills.is_empty() {
+            self.skills = vec![basic_attack()];
+            self.synthetic_basic = true;
+        } else {
+            self.skills = self.base_skills.clone();
+            self.synthetic_basic = false;
+        }
+        let _ = self.unlock_skills_up_to_level();
     }
 }
 
@@ -1804,6 +1832,13 @@ impl BattleSetup {
             .unwrap_or(0);
         let learnset = self.load_learnset(&record);
         let sprite = self.load_battle_sprite(id, &record, is_party);
+        let base_skills = self.load_authored_skills(&record);
+        let synthetic_basic = base_skills.is_empty();
+        let skills = if synthetic_basic {
+            vec![basic_attack()]
+        } else {
+            base_skills.clone()
+        };
         let mut combatant = Combatant {
             id: id.to_string(),
             name: get_str(&record, "name").unwrap_or(id).to_string(),
@@ -1820,7 +1855,9 @@ impl BattleSetup {
             stages: Stages::default(),
             mp,
             max_mp: mp,
-            skills: self.load_skills(&record),
+            skills,
+            base_skills,
+            synthetic_basic,
             equipment: HashMap::new(),
             status: None,
             ability: get_str(&record, "ability").map(str::to_string),
@@ -1962,13 +1999,13 @@ impl BattleSetup {
         total
     }
 
-    /// A combatant's move list: the configured skills field (an array of
-    /// skill ids looked up in the skills table; unknown ids are skipped with
-    /// a warning) — or just the built-in Attack when no skills table is
-    /// configured or the list is empty/missing.
-    fn load_skills(&self, record: &serde_json::Value) -> Vec<Skill> {
+    /// Explicitly authored starting skills from the configured `skills` field
+    /// (empty when no skills table is configured or no valid skill IDs are listed,
+    /// allowing `Combatant` to distinguish synthesized `basic_attack()` fallbacks
+    /// from an explicitly authored `"basic"` skill record).
+    fn load_authored_skills(&self, record: &serde_json::Value) -> Vec<Skill> {
         let Some(skills_dir) = &self.skills_dir else {
-            return vec![basic_attack()];
+            return Vec::new();
         };
         let mut skills = Vec::new();
         if let Some(ids) = record.get(&self.skills_field).and_then(|v| v.as_array()) {
@@ -1981,9 +2018,6 @@ impl BattleSetup {
                     Err(e) => log::warn!("unknown skill id '{id}' skipped: {e:#}"),
                 }
             }
-        }
-        if skills.is_empty() {
-            skills.push(basic_attack());
         }
         skills
     }
@@ -2163,9 +2197,27 @@ struct PopupFx {
     y_bias: i32,
 }
 
+#[derive(Debug, Clone)]
+enum QueuedBattleFx {
+    Attack {
+        attacker: Side,
+        target: Side,
+        vfx_kind: VfxKind,
+        damage: Option<u32>,
+        crit: bool,
+        effectiveness: i8,
+    },
+    Heal {
+        target: Side,
+        amount: u32,
+        is_mp: bool,
+    },
+}
+
 /// Non-blocking visual presentation state for battle juice (entry transition,
 /// smooth HP/MP bar tweening + damage trail, hit shake/flash, attacker lunge,
-/// elemental VFX, and floating damage/heal/crit callouts).
+/// elemental VFX, floating damage/heal/crit callouts, and per-action queued FX
+/// synchronized with narration lines).
 #[derive(Debug, Clone, Default)]
 struct BattleAnimState {
     tick: u32,
@@ -2183,6 +2235,9 @@ struct BattleAnimState {
     lunge_fx: Option<LungeFx>,
     vfx: Option<ElementVfx>,
     popups: Vec<PopupFx>,
+    action_line_anchor: usize,
+    narrate_line_idx: usize,
+    queued_fx: VecDeque<(usize, QueuedBattleFx)>,
 }
 
 /// A live battle: the player's party (the active member fights) against one

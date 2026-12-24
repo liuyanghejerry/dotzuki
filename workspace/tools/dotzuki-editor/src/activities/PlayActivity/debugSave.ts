@@ -317,3 +317,44 @@ export function computeBundlePartyMaxima(
 
   return result
 }
+
+/**
+ * Discover playable maps (`<mapsPrefix>/<MapId>/map.tmx.json`) from a base64
+ * project bundle, honoring `dataRoot` and the map activity's `config.mapsDir`
+ * identically to `dotzuki_runner::LoadedProject::maps_dir_rel`.
+ */
+export function discoverBundleMaps(
+  bundleFiles: Record<string, string> | null,
+): string[] {
+  if (!bundleFiles) return []
+  const manifest = decodeBase64Json(bundleFiles['.dotzuki-editor.json'])
+  let mapsPrefix: string | null = null
+  if (manifest) {
+    const dataRoot = String(manifest.dataRoot ?? 'data')
+    const acts = Array.isArray(manifest.activities) ? manifest.activities : []
+    const mapAct =
+      acts.find((a: any) => a?.type === 'map' && a?.enabled !== false) ??
+      acts.find((a: any) => a?.type === 'map')
+    const mapsDirCfg =
+      typeof mapAct?.config?.mapsDir === 'string' && mapAct.config.mapsDir.trim()
+        ? mapAct.config.mapsDir.trim()
+        : 'maps'
+    mapsPrefix = joinPosix(dataRoot, mapsDirCfg)
+  }
+
+  const maps = new Set<string>()
+  for (const rawKey of Object.keys(bundleFiles)) {
+    const key = rawKey.replace(/^\.?\//, '')
+    if (mapsPrefix !== null) {
+      const prefixWithSlash = mapsPrefix ? `${mapsPrefix}/` : ''
+      if (!key.startsWith(prefixWithSlash)) continue
+      const rest = key.slice(prefixWithSlash.length)
+      const m = /^([^/]+)\/map\.tmx\.json$/.exec(rest)
+      if (m?.[1]) maps.add(m[1])
+    } else {
+      const m = /(?:^|\/)maps\/([^/]+)\/map\.tmx\.json$/.exec(key)
+      if (m?.[1]) maps.add(m[1])
+    }
+  }
+  return [...maps].sort()
+}

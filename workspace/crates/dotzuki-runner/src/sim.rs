@@ -1116,6 +1116,11 @@ pub fn run_playtest_with_frame(
                     input.begin_frame();
                     frames_executed += 1;
                 }
+                // Release buttons cleanly in logical input state even when
+                // `settle_frames == 0`, so consecutive `press:A:0, press:A:0`
+                // steps always generate distinct `just_pressed` edges.
+                input.set_from_bitmask(0);
+                input.begin_frame();
             }
             PlaytestStep::Hold { mask, frames } => {
                 for _ in 0..frames {
@@ -1189,6 +1194,8 @@ pub fn run_playtest_with_frame(
                     input.begin_frame();
                     frames_executed += 1;
                 }
+                input.set_from_bitmask(0);
+                input.begin_frame();
             }
         }
 
@@ -2047,6 +2054,51 @@ game_scene Arena {
             Some(&true),
             "suspended scene VM setFlag must be visible in playtest snapshot"
         );
+
+        // Consecutive `press:A:0, press:A:0` steps must emit two distinct
+        // `just_pressed(A)` edges even with 0 settle frames!
+        let mut two_line_files: HashMap<String, Vec<u8>> = HashMap::new();
+        two_line_files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "Zero Settle Tap Edge Test",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "scenes", "extension": ".scene" } }
+                ]
+            }))
+            .unwrap(),
+        );
+        two_line_files.insert(
+            "data/scenes/Main.scene".into(),
+            br#"game_scene Main {
+  @storyline("main") {
+    @speaker("Guide") { "Line 1" }
+    @speaker("Guide") { "Line 2" }
+    setFlag("DISMISSED_BOTH_LINES")
+  }
+}
+"#
+            .to_vec(),
+        );
+        let tap_proj = LoadedProject::load_with_files(std::sync::Arc::new(
+            crate::vfs::MemoryFiles::new(two_line_files),
+        ))
+        .unwrap();
+        let (tap_rep, _) = run_playtest_with_frame(
+            tap_proj,
+            &PlaytestOptions {
+                steps: parse_playtest_steps("press:A:0, press:A:0").unwrap(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            tap_rep.save_snapshot.flags.get("DISMISSED_BOTH_LINES"),
+            Some(&true),
+            "press:A:0, press:A:0 must dismiss both dialogue lines via two distinct button edges"
+        );
+        assert!(tap_rep.save_snapshot.active_dialogue.is_none());
     }
 
     #[test]

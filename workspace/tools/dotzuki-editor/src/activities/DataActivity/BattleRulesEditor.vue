@@ -659,7 +659,18 @@ async function loadEncounterCandidates() {
       const resp = await fetch(`api/data/list/${encodeURIComponent(tid)}`)
       if (!resp.ok) continue
       const rows = (await resp.json()) as Array<Record<string, unknown>>
-      for (const r of rows) if (r?.id) ids.add(String(r.id))
+      for (const r of rows) {
+        if (!r || r._error) continue
+        // `dotzuki-runner`'s `RecordStore` addresses encounter and enemy records
+        // by filename stem (`_file` without `.json`), regardless of custom `idField`
+        // or omitted/divergent `id` values inside the JSON body.
+        const fileStem =
+          typeof r._file === 'string' && r._file.endsWith('.json')
+            ? r._file.slice(0, -5)
+            : ''
+        const candidate = fileStem || (typeof r.id === 'string' ? r.id : '')
+        if (candidate) ids.add(candidate)
+      }
     } catch { /* ignore */ }
   }
   encounterCandidates.value = [...ids]

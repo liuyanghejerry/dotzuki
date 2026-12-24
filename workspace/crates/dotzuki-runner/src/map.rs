@@ -732,7 +732,18 @@ impl RuntimeMap {
             .iter()
             .map(|&i| &self.data.state.layers[i])
             .filter(|l| keep(l.level));
-        let has_anim = !self.data.tile_animations.is_empty();
+        // Pre-resolve all animated tile base GIDs once per render pass into an
+        // O(1) lookup table instead of hashing & summing frame durations per pixel.
+        let anim_lut: Option<Vec<u16>> = if self.data.tile_animations.is_empty() {
+            None
+        } else {
+            let max_gid = self.data.tile_animations.keys().copied().max().unwrap_or(0) as usize;
+            let mut lut: Vec<u16> = (0..=max_gid).map(|g| g as u16).collect();
+            for &base_gid in self.data.tile_animations.keys() {
+                lut[base_gid as usize] = self.resolve_animated_gid(base_gid, elapsed_ms);
+            }
+            Some(lut)
+        };
         self.compositor
             .lock()
             .unwrap_or_else(|err| err.into_inner())
@@ -744,10 +755,9 @@ impl RuntimeMap {
                 size,
                 self.data.tile_w,
                 |gid, _pal, px, py| {
-                    let g = if has_anim {
-                        self.resolve_animated_gid(gid, elapsed_ms)
-                    } else {
-                        gid
+                    let g = match &anim_lut {
+                        Some(lut) => lut.get(gid as usize).copied().unwrap_or(gid),
+                        None => gid,
                     };
                     self.gid_pixel(g, px, py)
                 },
