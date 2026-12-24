@@ -118,10 +118,6 @@ impl RunnerGame {
         }
     }
 
-    pub(crate) fn has_any_save_slot(&self) -> bool {
-        self.save_slots().iter().any(|s| s.occupied)
-    }
-
     pub(crate) fn open_title_screen(&mut self) {
         let gfx_root = self.project.gfx_root_rel();
         let bg = [

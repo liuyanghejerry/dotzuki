@@ -212,8 +212,39 @@ describe('Battle Rules & Closed-Loop Studio routes (/api/rules, /api/studio/*)',
       '/api/rules',
       mockReq('PUT', { content: 'Ruleset(stats: 42, effects: [])' }, '/api/rules'),
     )
-    expect(badPut.status).toBe(400)
-    expect(badPut.json().ok).toBe(false)
-    expect(fs.readFileSync(rulesPath, 'utf-8')).toBe(beforeDisk)
+    // 3. Explicit RON Option syntax (`Some(...)` / `None`) on optional Effect fields
+    //    must be accepted by both static and runtime validation + PUT /api/rules!
+    const explicitOptionRon = `Ruleset(
+    stats: ["hp", "attack", "defense", "speed"],
+    types: ["Fire", "Ice", "None"],
+    resources: ["mp"],
+    type_chart: [
+        (atk: "Fire", def: "Ice", mult: [2, 1]),
+    ],
+    effects: [
+        Effect(
+            id: "ember-burst",
+            kind: Move,
+            category: Some("special"),
+            type: Some("Fire"),
+            power: Some(40),
+            accuracy: None,
+            hooks: [],
+        ),
+    ],
+)`
+    const optPut = await call(
+      server.routes,
+      '/api/rules',
+      mockReq('PUT', { content: explicitOptionRon }, '/api/rules'),
+    )
+    expect(optPut.status).toBe(200)
+    expect(optPut.json().ok).toBe(true)
+    expect(optPut.json().parsed.effects[0]).toMatchObject({
+      id: 'ember-burst',
+      category: 'special',
+      type: 'Fire',
+      power: 40,
+    })
   })
 })

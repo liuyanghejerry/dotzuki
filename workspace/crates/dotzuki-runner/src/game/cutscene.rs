@@ -150,7 +150,7 @@ impl RunnerGame {
     }
 
     /// Current tile of NPC `index` (live actor position, falling back to sidecar).
-    pub(crate) fn npc_tile(&self, index: usize) -> Option<(i32, i32)> {
+    pub fn npc_tile(&self, index: usize) -> Option<(i32, i32)> {
         if !self.is_npc_visible(index) {
             return None;
         }
@@ -362,6 +362,7 @@ impl RunnerGame {
         let player_tile = self.actor.tile();
         let npc_count = map.objects().npcs.len();
         let mut actions: Vec<(usize, Direction, Option<usize>)> = Vec::new();
+        let mut reserved_tiles: HashSet<(i32, i32)> = HashSet::new();
 
         for i in 0..npc_count {
             if !self.is_npc_visible(i) {
@@ -414,7 +415,10 @@ impl RunnerGame {
                     if (next.0 - npc.x).abs() > radius || (next.1 - npc.y).abs() > radius {
                         continue;
                     }
-                    if self.tile_free_for_npc(i, next, player_tile) {
+                    if !reserved_tiles.contains(&next)
+                        && self.tile_free_for_npc(i, next, player_tile)
+                    {
+                        reserved_tiles.insert(next);
                         chosen = Some(dir);
                         break;
                     }
@@ -436,7 +440,10 @@ impl RunnerGame {
                     let dir = direction_toward(cur, wp);
                     let (dx, dy) = direction_delta(dir);
                     let next = (cur.0 + dx, cur.1 + dy);
-                    if self.tile_free_for_npc(i, next, player_tile) {
+                    if !reserved_tiles.contains(&next)
+                        && self.tile_free_for_npc(i, next, player_tile)
+                    {
+                        reserved_tiles.insert(next);
                         if let Some(state) = self.npc_states.get_mut(i) {
                             state.move_timer = 0;
                         }

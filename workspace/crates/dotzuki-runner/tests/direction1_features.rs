@@ -1631,3 +1631,197 @@ game_scene RainTown {
     press_btn(&mut wasm_like, GbButton::B);
     assert_eq!(wasm_like.current_map_id(), Some("SunnyField"));
 }
+
+#[test]
+fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
+    // 1. Two opposing patrol NPCs targeting the same empty middle tile (2, 2)
+    //    on the exact same movement interval must NEVER collide onto (2, 2)!
+    let mut patrol_files = HashMap::new();
+    patrol_files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Patrol Collision Guard",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } }
+            ],
+            "game": { "entryMap": "Arena" }
+        }))
+        .unwrap(),
+    );
+    patrol_files.insert(
+        "data/maps/Arena/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    patrol_files.insert("data/maps/Arena/tileset.png".into(), flat_tileset_png());
+    patrol_files.insert(
+        "data/maps/Arena/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [
+                {
+                    "id": 1,
+                    "name": "LeftGuard",
+                    "x": 1,
+                    "y": 2,
+                    "facing": "right",
+                    "movement": "patrol",
+                    "moveInterval": 12,
+                    "patrol": [[2, 2], [1, 2]]
+                },
+                {
+                    "id": 2,
+                    "name": "RightGuard",
+                    "x": 3,
+                    "y": 2,
+                    "facing": "left",
+                    "movement": "patrol",
+                    "moveInterval": 12,
+                    "patrol": [[2, 2], [3, 2]]
+                }
+            ]
+        }))
+        .unwrap(),
+    );
+    let patrol_proj =
+        LoadedProject::load_with_files(Arc::new(MemoryFiles::new(patrol_files))).unwrap();
+    let mut patrol_game = RunnerGame::new(
+        patrol_proj,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    patrol_game.debug_place(1, 4, Direction::Down);
+    for tick in 0..90 {
+        step_frame(&mut patrol_game, 0);
+        let t0 = patrol_game.npc_tile(0).unwrap();
+        let t1 = patrol_game.npc_tile(1).unwrap();
+        assert_ne!(
+            t0, t1,
+            "tick {tick}: autonomous patrol NPCs must never share destination tile {t0:?}"
+        );
+    }
+
+    // 2. Dialogue-only project with `titleScreen: true`: finishing `main`
+    //    autosaves; selecting `Continue` on a reboot restores flags AND
+    //    re-enters `main` rather than stranding the player on `Mode::Idle`.
+    let tmp = TestDir::new("dialogue-only-continue");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut vn_files = HashMap::new();
+    vn_files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "月见视觉小说",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "scenes", "extension": ".scene" } }
+            ],
+            "game": {
+                "titleScreen": true
+            }
+        }))
+        .unwrap(),
+    );
+    vn_files.insert(
+        "data/scenes/Main.scene".into(),
+        br#"game_scene Main {
+  @storyline("main") {
+    @if (getFlag("PLAYED_ONCE")) {
+      @speaker("Narrator") { "Welcome back to Chapter 2!" }
+    } @else {
+      setFlag("PLAYED_ONCE")
+      @speaker("Narrator") { "Prologue complete!" }
+    }
+  }
+}
+"#
+        .to_vec(),
+    );
+    let vn_mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(vn_files));
+    let vn_proj1 = LoadedProject::load_with_files(Arc::clone(&vn_mem)).unwrap();
+    let mut vn_game1 = RunnerGame::new(
+        vn_proj1,
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(vn_game1.in_title_screen());
+    press_btn(&mut vn_game1, GbButton::A); // New Game -> runs `main`
+    assert!(
+        vn_game1
+            .dialogue_text()
+            .is_some_and(|t| t.contains("Prologue complete!")),
+        "got: {:?}",
+        vn_game1.dialogue_text()
+    );
+    press_btn(&mut vn_game1, GbButton::A); // Finish `main` -> autosaves PLAYED_ONCE
+    assert!(vn_game1.dialogue_text().is_none());
+
+    let vn_proj2 = LoadedProject::load_with_files(vn_mem).unwrap();
+    let mut vn_game2 = RunnerGame::new(
+        vn_proj2,
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(vn_game2.in_title_screen());
+    // Default cursor is `Continue` (index 1); press A -> ContinueSlots -> press A on Slot 1!
+    press_btn(&mut vn_game2, GbButton::A);
+    press_btn(&mut vn_game2, GbButton::A);
+    assert!(!vn_game2.in_title_screen());
+    assert!(
+        vn_game2
+            .dialogue_text()
+            .is_some_and(|t| t.contains("Welcome back to Chapter 2!")),
+        "Continue on dialogue-only project must restore flags and launch entry scene `main`, got: {:?}",
+        vn_game2.dialogue_text()
+    );
+
+    // 3. Compact battle HUD (`160×144` and `128×96`): must draw enemy + player
+    //    panels cleanly within small logical viewports without overlap/overflow.
+    for (w, h) in [(160u32, 144u32), (128u32, 96u32)] {
+        let mut bfiles = build_wild_test_files();
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&bfiles[".dotzuki-editor.json"]).unwrap();
+        manifest["game"]["screenWidth"] = serde_json::json!(w);
+        manifest["game"]["screenHeight"] = serde_json::json!(h);
+        bfiles.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&manifest).unwrap(),
+        );
+        let bproj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(bfiles))).unwrap();
+        let mut bgame = RunnerGame::new(
+            bproj,
+            RunnerOptions {
+                headless: true,
+                rng_script: Some(vec![20, 12, 1]),
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(bgame.screen_size(), (w, h));
+        while !bgame.battle().unwrap().in_menu() {
+            press_btn(&mut bgame, GbButton::A);
+        }
+        let mut fb = FrameBuffer::new(RenderConfig::new(w, h), Rgba::BLACK);
+        bgame.draw(&mut fb);
+        let non_black = fb
+            .data
+            .chunks_exact(4)
+            .filter(|px| px[0] != 0 || px[1] != 0 || px[2] != 0)
+            .count();
+        assert!(
+            non_black > 200,
+            "compact {w}x{h} battle HUD should render visible panels, got {non_black} non-black px"
+        );
+    }
+}

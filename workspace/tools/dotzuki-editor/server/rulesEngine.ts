@@ -19,6 +19,7 @@ export interface TypeChartEdge {
 export interface ParsedRuleEffect {
   id: string
   kind: string
+  category?: string
   power?: number
   accuracy?: number
   type?: string
@@ -175,6 +176,16 @@ function parseStructFields(body: string): { fields: Map<string, string>; malform
   return { fields, malformed }
 }
 
+function unwrapRonOption(raw: string): { isNone: boolean; inner: string } {
+  const t = raw.trim()
+  if (t === 'None') return { isNone: true, inner: '' }
+  const m = /^Some\s*\(([\s\S]*)\)$/.exec(t)
+  if (m && findBalancedEnd(t, t.indexOf('(')) === t.length - 1) {
+    return { isNone: false, inner: m[1]!.trim() }
+  }
+  return { isNone: false, inner: t }
+}
+
 function parseRonStringLiteral(raw: string | undefined): string | null {
   if (!raw) return null
   const m = /^"((?:[^"\\]|\\.)*)"$/.exec(raw.trim())
@@ -288,13 +299,15 @@ export function parseRulesRon(src: string): ParsedRuleset {
         const body = inner.slice(eOpen + 1, eClose)
         const id = /\bid\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? ''
         const kind = /\bkind\s*:\s*([A-Za-z_]\w*)/.exec(body)?.[1] ?? ''
-        const powerM = /\bpower\s*:\s*(\d+)/.exec(body)
-        const accM = /\baccuracy\s*:\s*(\d+)/.exec(body)
-        const typeM = /\btype\s*:\s*"([^"]+)"/.exec(body)
+        const catM = /\bcategory\s*:\s*(?:Some\s*\(\s*)?"([^"]+)"/.exec(body)
+        const powerM = /\bpower\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
+        const accM = /\baccuracy\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
+        const typeM = /\btype\s*:\s*(?:Some\s*\(\s*)?"([^"]+)"/.exec(body)
         const hookEvents = [...body.matchAll(/\bHook\s*\([^(]*?\bon\s*:\s*"([^"]+)"/g)].map(x => x[1]!)
         effects.push({
           id,
           kind,
+          ...(catM ? { category: catM[1] } : {}),
           ...(powerM ? { power: Number(powerM[1]) } : {}),
           ...(accM ? { accuracy: Number(accM[1]) } : {}),
           ...(typeM ? { type: typeM[1] } : {}),
@@ -412,10 +425,18 @@ export function validateRulesRonText(src: string): string[] {
       for (const [ek, ev] of ef.fields.entries()) {
         if (!ALLOWED_EFFECT_FIELDS.has(ek)) {
           diags.push(`Effect: unknown field \`${ek}\``)
-        } else if ((ek === 'id' || ek === 'category' || ek === 'type') && parseRonStringLiteral(ev) === null) {
-          diags.push(`Effect.\`${ek}\` must be a string literal`)
-        } else if ((ek === 'power' || ek === 'accuracy') && !/^\d+$/.test(ev)) {
-          diags.push(`Effect.\`${ek}\` must be an unsigned integer`)
+        } else if (ek === 'id') {
+          if (parseRonStringLiteral(ev) === null) diags.push('Effect.`id` must be a string literal')
+        } else if (ek === 'category' || ek === 'type') {
+          const opt = unwrapRonOption(ev)
+          if (!opt.isNone && parseRonStringLiteral(opt.inner) === null) {
+            diags.push(`Effect.\`${ek}\` must be a string literal or Some("...") / None`)
+          }
+        } else if (ek === 'power' || ek === 'accuracy') {
+          const opt = unwrapRonOption(ev)
+          if (!opt.isNone && !/^\d+$/.test(opt.inner)) {
+            diags.push(`Effect.\`${ek}\` must be an unsigned integer or Some(n) / None`)
+          }
         } else if ((ek === 'hooks' || ek === 'cost') && (!ev.startsWith('[') || findBalancedEnd(ev, 0) !== ev.length - 1)) {
           diags.push(`Effect.\`${ek}\` must be a list \`[...]\``)
         }
@@ -523,11 +544,8 @@ export function validateRulesRonText(src: string): string[] {
  * Rust `dotzuki-rules` runtime deserializer (`dotzuki check --rules-only`).
  */
 export function validateRulesRonWithRuntime(src: string): string[] {
-  const staticDiags = validateRulesRonText(src)
-  if (staticDiags.length > 0) return staticDiags
-
   const cli = findDotzukiCli()
-  if (!cli) return staticDiags
+  if (!cli) return validateRulesRonText(src)
 
   const tmpFile = path.join(
     os.tmpdir(),
@@ -539,7 +557,7 @@ export function validateRulesRonWithRuntime(src: string): string[] {
       encoding: 'utf-8',
       timeout: 15_000,
     })
-    if (res.error) return staticDiags
+    if (res.error) return validateRulesRonText(src)
     const out = (res.stdout ?? '').trim()
     if (out) {
       try {

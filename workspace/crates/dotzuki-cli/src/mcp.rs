@@ -775,7 +775,7 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 .display()
                 .to_string();
 
-            let diags = check::check_single_scene(&rel_label, content);
+            let diags = check::check_scene_in_project(&root, &manifest, &target, content);
             if !diags.is_empty() {
                 bail!(
                     ".scene compile check failed ({} error(s)):\n  {}",
@@ -1103,69 +1103,110 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
 // ── Scene & Map inspection helpers ──────────────────────────────────────────
 
 fn collect_project_scenes(root: &Path, manifest: &Manifest) -> Vec<Value> {
-    let mut out = Vec::new();
-    let mut seen = BTreeMap::new();
+    let mut raw_files: Vec<(String, String, String)> = Vec::new();
+    let mut scene_entries: Vec<(String, String)> = Vec::new();
+    let mut seen_full = std::collections::HashSet::new();
     for dir in manifest.dsl_dirs(root) {
+        if !dir.is_dir() {
+            continue;
+        }
         for (ext, full_str) in discover_dsl_files(&dir) {
-            if ext != "scene" {
+            if !seen_full.insert(full_str.clone()) {
                 continue;
             }
-            let full = PathBuf::from(&full_str);
-            let rel = full
-                .strip_prefix(root)
-                .unwrap_or(&full)
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            if seen.contains_key(&rel) {
-                continue;
+            let text = fs::read_to_string(&full_str).unwrap_or_default();
+            if ext == "scene" {
+                let full = PathBuf::from(&full_str);
+                let rel = full
+                    .strip_prefix(root)
+                    .unwrap_or(&full)
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                scene_entries.push((rel, full_str.clone()));
             }
-            let text = fs::read_to_string(&full).unwrap_or_default();
-            let mut parsed_scene = None;
-            let single = vec![("scene".to_string(), rel.clone(), text)];
-            let rep = compile_files_with_scene_asts(&single, None, |scene| {
-                parsed_scene = Some(scene.clone());
-            });
-            let info = if let Some(scene) = parsed_scene.filter(|_| rep.diagnostics.is_empty()) {
-                let storylines: Vec<Value> = scene
-                    .storylines
-                    .iter()
-                    .map(|sl| {
-                        let triggers: Vec<Value> = sl
-                            .triggers
-                            .iter()
-                            .map(|t| {
-                                json!({
-                                    "map": t.map,
-                                    "npc": t.npc,
-                                    "on_enter": t.on_enter
-                                })
-                            })
-                            .collect();
-                        json!({
-                            "name": sl.name,
-                            "triggers": triggers
-                        })
-                    })
-                    .collect();
-                json!({
-                    "path": rel,
-                    "scene_name": scene.name,
-                    "storylines": storylines
-                })
-            } else {
-                json!({
-                    "path": rel,
-                    "parse_error": true,
-                    "diagnostics": rep.diagnostics
-                })
-            };
-            seen.insert(rel, info);
+            raw_files.push((ext, full_str, text));
         }
     }
-    out.extend(seen.into_values());
-    out
+
+    // Compile all project DSL files together so cross-file `@import "..."`
+    // scenes resolve properly in `project_overview`.
+    let mut ast_queue = Vec::new();
+    let rep = compile_files_with_scene_asts(&raw_files, None, |scene| {
+        ast_queue.push(scene);
+    });
+    let mut scenes_by_source: std::collections::HashMap<
+        String,
+        dotzuki_engine_dsl::ast::GameScene,
+    > = std::collections::HashMap::new();
+    let mut sorted_scene_files: Vec<&String> = raw_files
+        .iter()
+        .filter(|(ext, _, _)| ext == "scene")
+        .map(|(_, path, _)| path)
+        .collect();
+    sorted_scene_files.sort();
+    // `compile_files_with_scene_asts` sorts `files` by path and invokes
+    // `on_scene` once per succeeded `.scene` file (those present in `rep.scenes`).
+    let succeeded_sources: std::collections::HashSet<&str> =
+        rep.scenes.iter().map(|(_, _, src)| src.as_str()).collect();
+    let mut ast_iter = ast_queue.into_iter();
+    for path in sorted_scene_files {
+        if succeeded_sources.contains(path.as_str()) {
+            if let Some(scene) = ast_iter.next() {
+                scenes_by_source.insert(path.clone(), scene);
+            }
+        }
+    }
+
+    let mut seen = BTreeMap::new();
+    for (rel, full_str) in scene_entries {
+        if seen.contains_key(&rel) {
+            continue;
+        }
+        let info = if let Some(scene) = scenes_by_source.get(&full_str) {
+            let storylines: Vec<Value> = scene
+                .storylines
+                .iter()
+                .map(|sl| {
+                    let triggers: Vec<Value> = sl
+                        .triggers
+                        .iter()
+                        .map(|t| {
+                            json!({
+                                "map": t.map,
+                                "npc": t.npc,
+                                "on_enter": t.on_enter
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "name": sl.name,
+                        "triggers": triggers
+                    })
+                })
+                .collect();
+            json!({
+                "path": rel,
+                "scene_name": scene.name,
+                "storylines": storylines
+            })
+        } else {
+            let file_diags: Vec<String> = rep
+                .diagnostics
+                .iter()
+                .filter(|d| d.contains(&full_str) || d.contains(&rel))
+                .cloned()
+                .collect();
+            json!({
+                "path": rel,
+                "parse_error": true,
+                "diagnostics": if file_diags.is_empty() { rep.diagnostics.clone() } else { file_diags }
+            })
+        };
+        seen.insert(rel, info);
+    }
+    seen.into_values().collect()
 }
 
 fn canonical_inside(base: &Path, candidate: &Path) -> bool {
@@ -1537,6 +1578,41 @@ mod tests {
             }),
         );
         assert_eq!(ok_scene["result"]["isError"], false, "{ok_scene}");
+
+        // 4b. write_scene resolves cross-file `@import` against the full project DSL
+        let common_lib = call(
+            70,
+            "write_scene",
+            json!({
+                "path": "assets/scenes/common.scene",
+                "content": "game_scene Common {\n  @storyline(\"shared_greeting\") {\n    @speaker(\"Guide\") { \"Hello from common!\" }\n  }\n}\n"
+            }),
+        );
+        assert_eq!(common_lib["result"]["isError"], false, "{common_lib}");
+        let importing_scene = call(
+            71,
+            "write_scene",
+            json!({
+                "path": "assets/scenes/bonus.scene",
+                "content": "@import \"common.scene\"\n\ngame_scene Bonus {\n  @storyline(\"greet\") {\n    shared_greeting()\n    @speaker(\"Wolf\") { \"Awooo!\" }\n  }\n}\n"
+            }),
+        );
+        assert_eq!(
+            importing_scene["result"]["isError"], false,
+            "write_scene must resolve @import against project scenes: {importing_scene}"
+        );
+        let ov_after = call(72, "project_overview", json!({}));
+        let ov_after_json: Value =
+            serde_json::from_str(ov_after["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        let bonus_entry = ov_after_json["scenes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["path"] == "assets/scenes/bonus.scene")
+            .expect("bonus.scene listed in project_overview");
+        assert_eq!(bonus_entry["scene_name"], "Bonus", "{bonus_entry}");
+        assert!(bonus_entry.get("parse_error").is_none(), "{bonus_entry}");
 
         // 5. read_rules & write_rules validation
         let rules_rd = call(8, "read_rules", json!({}));

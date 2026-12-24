@@ -572,6 +572,10 @@ impl RunnerGame {
                 let level = save.player.level.min((map.level_count() - 1) as u8);
                 self.place_on_map(map, (x, y), facing, level);
                 self.mode = Mode::Overworld;
+            } else if let Ok(scene) = self.project.entry_scene_name().map(str::to_string) {
+                if !self.activate(&scene, "main") {
+                    self.mode = Mode::Idle;
+                }
             } else {
                 self.mode = Mode::Idle;
             }

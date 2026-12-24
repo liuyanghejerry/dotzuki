@@ -386,7 +386,6 @@ const BOTTOM: u32 = DIALOG_AREA.ty * 8 - 8;
 const ROW: u32 = 32;
 const PAGE: u32 = ROW * 4;
 const MAX_LINES: usize = (PAGE / ROW * 2) as usize;
-const LABEL: u32 = WIDTH - 36;
 // In a compact landscape window the pad and B key can cover the ends of
 // the list. Keep the separate page controls closer to the center.
 const PAGER_WIDTH: u32 = 120;

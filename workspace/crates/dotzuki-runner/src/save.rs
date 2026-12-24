@@ -118,10 +118,16 @@ pub fn slot_path(base: &Path, slot: usize) -> PathBuf {
 }
 
 /// Convert a project display name into a filesystem-safe lowercase slug.
+///
+/// Pure-ASCII names produce human-readable slugs (`"Moonvale"` → `"moonvale"`).
+/// Names containing non-ASCII characters (e.g. CJK titles) or no ASCII
+/// alphanumerics append a deterministic 8-hex-digit FNV-1a hash of the trimmed
+/// name so distinct non-ASCII games never share a fallback save directory.
 pub fn slugify_project_name(name: &str) -> String {
+    let trimmed = name.trim();
     let mut slug = String::new();
     let mut prev_dash = false;
-    for ch in name.chars() {
+    for ch in trimmed.chars() {
         if ch.is_ascii_alphanumeric() {
             slug.push(ch.to_ascii_lowercase());
             prev_dash = false;
@@ -133,10 +139,19 @@ pub fn slugify_project_name(name: &str) -> String {
     while slug.ends_with('-') {
         slug.pop();
     }
-    if slug.is_empty() {
-        "dotzuki-game".to_string()
+    let needs_hash = slug.is_empty() || !trimmed.is_ascii();
+    let base = if slug.is_empty() {
+        "dotzuki-game"
     } else {
-        slug
+        slug.as_str()
+    };
+    if needs_hash {
+        let hash = trimmed.bytes().fold(0x811C_9DC5_u32, |h, b| {
+            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        });
+        format!("{base}-{hash:08x}")
+    } else {
+        base.to_string()
     }
 }
 
@@ -681,6 +696,18 @@ mod tests {
     #[test]
     fn resolve_bundle_save_path_falls_back_when_dir_unwritable() {
         assert_eq!(slugify_project_name("Vertical Slice!"), "vertical-slice");
+        // Distinct non-ASCII / CJK game names must produce distinct deterministic slugs
+        // rather than colliding on a shared `"dotzuki-game"` save directory.
+        let cjk_a = slugify_project_name("月见山谷");
+        let cjk_b = slugify_project_name("仙侠奇缘");
+        assert_ne!(cjk_a, cjk_b);
+        assert_eq!(cjk_a, slugify_project_name("  月见山谷  "));
+        assert!(cjk_a.starts_with("dotzuki-game-"), "{cjk_a}");
+        let mixed_a = slugify_project_name("Project 月");
+        let mixed_b = slugify_project_name("Project 星");
+        assert_ne!(mixed_a, mixed_b);
+        assert!(mixed_a.starts_with("project-"), "{mixed_a}");
+
         let writable_dir =
             std::env::temp_dir().join(format!("dotzuki-save-writable-{}", std::process::id()));
         std::fs::create_dir_all(&writable_dir).unwrap();

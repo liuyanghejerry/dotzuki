@@ -1315,23 +1315,61 @@ fn validate_scene_references(
     }
 }
 
-/// Parse a standalone `.scene` source string and compile-check it in memory
-/// (used by `dotzuki mcp`'s `write_scene` tool).
-pub fn check_single_scene(source_path: &str, content: &str) -> Vec<String> {
-    let files = vec![(
-        "scene".to_string(),
-        source_path.to_string(),
-        content.to_string(),
-    )];
-    let mut saw_scene = false;
-    let report = compile_files_with_scene_asts(&files, None, |_| {
-        saw_scene = true;
-    });
+/// Compile-check a proposed `.scene` edit against the full project DSL file set
+/// (resolving relative `@import "..."` directives and cross-file `@trigger`
+/// route conflicts in memory before writing to disk).
+pub fn check_scene_in_project(
+    root: &Path,
+    manifest: &Manifest,
+    target_abs: &Path,
+    content: &str,
+) -> Vec<String> {
+    let mut target_key = target_abs.to_string_lossy().into_owned();
+    let dirs = manifest.dsl_dirs(root);
+    let target_norm = fs::canonicalize(target_abs).unwrap_or_else(|_| target_abs.to_path_buf());
+    let mut raw_files: Vec<(String, String, String)> = Vec::new();
+    let mut seen_paths = HashSet::new();
+    let mut replaced = false;
+
+    for dir in &dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        for (ext, file_path) in discover_dsl_files(dir) {
+            if !seen_paths.insert(file_path.clone()) {
+                continue;
+            }
+            let p = Path::new(&file_path);
+            let p_norm = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            if p == target_abs || p_norm == target_norm {
+                target_key = file_path.clone();
+                raw_files.push(("scene".to_string(), file_path, content.to_string()));
+                replaced = true;
+            } else if let Ok(existing) = fs::read_to_string(&file_path) {
+                raw_files.push((ext, file_path, existing));
+            }
+        }
+    }
+    if !replaced {
+        raw_files.push(("scene".to_string(), target_key.clone(), content.to_string()));
+    }
+
+    let report = compile_files_with_scene_asts(&raw_files, None, |_| {});
     if !report.diagnostics.is_empty() {
         return report.diagnostics;
     }
-    if !saw_scene {
-        return vec![format!("{source_path}: expected a `game_scene` document")];
+    let has_game_scene = report
+        .scenes
+        .iter()
+        .any(|(_, _, source_path)| source_path == &target_key);
+    if !has_game_scene {
+        return vec![format!(
+            "{}: expected a `game_scene` document",
+            target_abs
+                .strip_prefix(root)
+                .unwrap_or(target_abs)
+                .display()
+        )];
     }
     Vec::new()
 }

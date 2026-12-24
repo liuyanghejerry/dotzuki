@@ -2061,130 +2061,240 @@ impl Battle {
     ) -> Option<ListCursor> {
         let sw = fb.width();
         let sh = fb.height();
-        let horizon = (sh * 130 / 240).max(64);
+        let compact = sw < 240 || sh < 200;
+        let dialog_h = (crate::game::dialog_area_for(sw, sh).th * 8).min(sh);
+        let avail_h = sh.saturating_sub(dialog_h);
+        let horizon = if compact {
+            (avail_h * 3 / 5).max(24)
+        } else {
+            (sh * 130 / 240).max(64)
+        };
         // Field backdrop with subtle horizon band.
         fb.fill_rect(0, 0, sw, sh, Rgba::rgb(0x18, 0x18, 0x28));
         fb.fill_rect(0, horizon.saturating_sub(4), sw, 4, Rgba::rgb(0x26, 0x2A, 0x3C));
         fb.fill_rect(0, horizon, sw, sh - horizon, Rgba::rgb(0x20, 0x2A, 0x20));
 
         let prompt = self.command_prompt();
-        let enemy_x = if touch_ui && !external_panel {
+        let (enemy_spr, player_spr) = if compact {
+            let sz = (avail_h / 2).clamp(20, 40) as i32;
+            (sz, sz)
+        } else {
+            (56i32, 64i32)
+        };
+        let enemy_x = if compact {
+            (sw as i32 - enemy_spr - 4).max(0)
+        } else if touch_ui && !external_panel {
             sw as i32 - 64
         } else {
             sw as i32 - 92
         };
-        let enemy_y = 28i32;
-        let player_x = if touch_ui && !external_panel { 4i32 } else { 24i32 };
-        let player_y = horizon as i32 - 22;
+        let enemy_y = if compact { 4i32 } else { 28i32 };
+        let player_x = if compact || (touch_ui && !external_panel) {
+            4i32
+        } else {
+            24i32
+        };
+        let player_y = if compact {
+            (horizon as i32 - player_spr / 2).max(0)
+        } else {
+            horizon as i32 - 22
+        };
 
         // Keep the fighters in place when commands give way to narration.
         if touch_ui && !external_panel {
-            self.draw_combatant_visual(fb, Side::Enemy, &self.enemy, enemy_x, enemy_y, 56);
-            self.draw_combatant_visual(fb, Side::Player, self.player(), player_x, player_y, 64);
-            self.draw_vfx_and_popups(fb, (player_x, player_y, 64), (enemy_x, enemy_y, 56));
+            self.draw_combatant_visual(fb, Side::Enemy, &self.enemy, enemy_x, enemy_y, enemy_spr);
+            self.draw_combatant_visual(
+                fb,
+                Side::Player,
+                self.player(),
+                player_x,
+                player_y,
+                player_spr,
+            );
+            self.draw_vfx_and_popups(
+                fb,
+                (player_x, player_y, player_spr),
+                (enemy_x, enemy_y, enemy_spr),
+            );
             if self.in_menu() {
                 self.draw_touch_status(fb, prompt);
                 self.draw_entry_wipe(fb);
                 return None;
             }
         } else {
-            self.draw_combatant_visual(fb, Side::Enemy, &self.enemy, enemy_x, enemy_y, 56);
-            self.draw_combatant_visual(fb, Side::Player, self.player(), player_x, player_y, 64);
-            self.draw_vfx_and_popups(fb, (player_x, player_y, 64), (enemy_x, enemy_y, 56));
-        }
-
-        // Enemy panel: name + level/status + element + animated HP bar.
-        draw_panel(fb, 8, 8, 184, 46);
-        let enemy_header = if self.levels.is_some() {
-            format!("{} Lv{}", self.enemy.name, self.enemy.level)
-        } else {
-            self.enemy.name.clone()
-        };
-        text(fb, &enemy_header, 16, 14, Rgba::rgb(0xF0, 0xF0, 0xF0));
-        if let Some(st) = &self.enemy.status {
-            text(
+            self.draw_combatant_visual(fb, Side::Enemy, &self.enemy, enemy_x, enemy_y, enemy_spr);
+            self.draw_combatant_visual(
                 fb,
-                &st.to_ascii_uppercase(),
-                152,
-                14,
-                Rgba::rgb(0xF0, 0x90, 0xD8),
+                Side::Player,
+                self.player(),
+                player_x,
+                player_y,
+                player_spr,
+            );
+            self.draw_vfx_and_popups(
+                fb,
+                (player_x, player_y, player_spr),
+                (enemy_x, enemy_y, enemy_spr),
             );
         }
-        if let Some(element) = &self.enemy.element {
-            text(fb, element, 16, 26, Rgba::rgb(0x90, 0xA8, 0xC8));
-        }
-        draw_bar_animated(
-            fb,
-            80,
-            28,
-            104,
-            6,
-            self.anim.enemy_disp_hp,
-            self.anim.enemy_trail_hp,
-            self.enemy.max_hp,
-        );
 
-        // Player panel (the ACTIVE member): name + HP bar + numbers + MP + MP bar.
-        let panel_x = sw.saturating_sub(228).max(8);
-        let panel_y = sh.saturating_sub(104);
-        draw_panel(fb, panel_x, panel_y, 160, 46);
-        let player_header = if self.levels.is_some() {
-            format!("{} Lv{}", self.player().name, self.player().level)
-        } else {
-            self.player().name.clone()
-        };
-        text(
-            fb,
-            &player_header,
-            panel_x + 8,
-            panel_y + 6,
-            Rgba::rgb(0xF0, 0xF0, 0xF0),
-        );
-        if let Some(st) = &self.player().status {
+        if compact {
+            // Compact HUD for narrow/short viewports (e.g. 160×144 or 128×96):
+            // stack enemy panel (top-left) and player panel (lower-right) strictly
+            // within `avail_h` above the dialogue box without horizontal overflow
+            // or vertical overlap.
+            let panel_h = (avail_h.saturating_sub(4) / 2).clamp(18, 36);
+            let enemy_pw = (sw * 3 / 5).clamp(72, sw.saturating_sub(6)).min(sw);
+            let enemy_px = 3u32.min(sw.saturating_sub(enemy_pw));
+            let enemy_py = 2u32;
+            draw_panel(fb, enemy_px, enemy_py, enemy_pw, panel_h);
+            let enemy_header = if self.levels.is_some() {
+                format!("{} L{}", self.enemy.name, self.enemy.level)
+            } else {
+                self.enemy.name.clone()
+            };
             text(
                 fb,
-                &st.to_ascii_uppercase(),
-                panel_x + 120,
+                &enemy_header,
+                enemy_px + 4,
+                enemy_py + 3,
+                Rgba::rgb(0xF0, 0xF0, 0xF0),
+            );
+            let e_bar_w = enemy_pw.saturating_sub(10).max(16);
+            let e_bar_y = (enemy_py + panel_h.saturating_sub(7)).max(enemy_py + 12);
+            draw_bar_animated(
+                fb,
+                enemy_px + 5,
+                e_bar_y,
+                e_bar_w,
+                4,
+                self.anim.enemy_disp_hp,
+                self.anim.enemy_trail_hp,
+                self.enemy.max_hp,
+            );
+
+            let player_pw = (sw * 2 / 3).clamp(76, sw.saturating_sub(6)).min(sw);
+            let player_px = sw.saturating_sub(player_pw + 3);
+            let player_py = avail_h
+                .saturating_sub(panel_h + 2)
+                .max(enemy_py + panel_h + 2)
+                .min(avail_h.saturating_sub(panel_h));
+            draw_panel(fb, player_px, player_py, player_pw, panel_h);
+            let shown_hp = (self.anim.player_disp_hp.round() as u32).min(self.player().max_hp);
+            let player_header = format!("{} {shown_hp}", self.player().name);
+            text(
+                fb,
+                &player_header,
+                player_px + 4,
+                player_py + 3,
+                Rgba::rgb(0xF0, 0xF0, 0xF0),
+            );
+            let p_bar_w = player_pw.saturating_sub(10).max(16);
+            let p_bar_y = (player_py + panel_h.saturating_sub(7)).max(player_py + 12);
+            draw_bar_animated(
+                fb,
+                player_px + 5,
+                p_bar_y,
+                p_bar_w,
+                4,
+                self.anim.player_disp_hp,
+                self.anim.player_trail_hp,
+                self.player().max_hp,
+            );
+        } else {
+            // Enemy panel: name + level/status + element + animated HP bar.
+            draw_panel(fb, 8, 8, 184, 46);
+            let enemy_header = if self.levels.is_some() {
+                format!("{} Lv{}", self.enemy.name, self.enemy.level)
+            } else {
+                self.enemy.name.clone()
+            };
+            text(fb, &enemy_header, 16, 14, Rgba::rgb(0xF0, 0xF0, 0xF0));
+            if let Some(st) = &self.enemy.status {
+                text(
+                    fb,
+                    &st.to_ascii_uppercase(),
+                    152,
+                    14,
+                    Rgba::rgb(0xF0, 0x90, 0xD8),
+                );
+            }
+            if let Some(element) = &self.enemy.element {
+                text(fb, element, 16, 26, Rgba::rgb(0x90, 0xA8, 0xC8));
+            }
+            draw_bar_animated(
+                fb,
+                80,
+                28,
+                104,
+                6,
+                self.anim.enemy_disp_hp,
+                self.anim.enemy_trail_hp,
+                self.enemy.max_hp,
+            );
+
+            // Player panel (the ACTIVE member): name + HP bar + numbers + MP + MP bar.
+            let panel_x = sw.saturating_sub(228).max(8);
+            let panel_y = sh.saturating_sub(104);
+            draw_panel(fb, panel_x, panel_y, 160, 46);
+            let player_header = if self.levels.is_some() {
+                format!("{} Lv{}", self.player().name, self.player().level)
+            } else {
+                self.player().name.clone()
+            };
+            text(
+                fb,
+                &player_header,
+                panel_x + 8,
                 panel_y + 6,
-                Rgba::rgb(0xF0, 0x90, 0xD8),
+                Rgba::rgb(0xF0, 0xF0, 0xF0),
             );
-        }
-        draw_bar_animated(
-            fb,
-            panel_x + 8,
-            panel_y + 20,
-            88,
-            6,
-            self.anim.player_disp_hp,
-            self.anim.player_trail_hp,
-            self.player().max_hp,
-        );
-        let shown_hp = (self.anim.player_disp_hp.round() as u32).min(self.player().max_hp);
-        text(
-            fb,
-            &format!("{}/{}", shown_hp, self.player().max_hp),
-            panel_x + 102,
-            panel_y + 18,
-            Rgba::rgb(0xC8, 0xC8, 0xC8),
-        );
-        let shown_mp = (self.anim.player_disp_mp.round() as u32).min(self.player().max_mp);
-        text(
-            fb,
-            &format!("MP {}/{}", shown_mp, self.player().max_mp),
-            panel_x + 8,
-            panel_y + 32,
-            Rgba::rgb(0x90, 0xA8, 0xC8),
-        );
-        if self.player().max_mp > 0 {
-            draw_mp_bar(
+            if let Some(st) = &self.player().status {
+                text(
+                    fb,
+                    &st.to_ascii_uppercase(),
+                    panel_x + 120,
+                    panel_y + 6,
+                    Rgba::rgb(0xF0, 0x90, 0xD8),
+                );
+            }
+            draw_bar_animated(
                 fb,
-                panel_x + 76,
-                panel_y + 35,
-                76,
-                5,
-                self.anim.player_disp_mp,
-                self.player().max_mp,
+                panel_x + 8,
+                panel_y + 20,
+                88,
+                6,
+                self.anim.player_disp_hp,
+                self.anim.player_trail_hp,
+                self.player().max_hp,
             );
+            let shown_hp = (self.anim.player_disp_hp.round() as u32).min(self.player().max_hp);
+            text(
+                fb,
+                &format!("{}/{}", shown_hp, self.player().max_hp),
+                panel_x + 102,
+                panel_y + 18,
+                Rgba::rgb(0xC8, 0xC8, 0xC8),
+            );
+            let shown_mp = (self.anim.player_disp_mp.round() as u32).min(self.player().max_mp);
+            text(
+                fb,
+                &format!("MP {}/{}", shown_mp, self.player().max_mp),
+                panel_x + 8,
+                panel_y + 32,
+                Rgba::rgb(0x90, 0xA8, 0xC8),
+            );
+            if self.player().max_mp > 0 {
+                draw_mp_bar(
+                    fb,
+                    panel_x + 76,
+                    panel_y + 35,
+                    76,
+                    5,
+                    self.anim.player_disp_mp,
+                    self.player().max_mp,
+                );
+            }
         }
 
         if external_panel {
@@ -2232,8 +2342,10 @@ impl Battle {
             let elapsed = p.duration.saturating_sub(p.timer) as i32;
             let rise = (elapsed * 18) / p.duration.max(1) as i32;
             let tw = embedded_font::measure_text(&p.text) as i32;
-            let tx = (sx + sz / 2 - tw / 2).clamp(2, fb.width() as i32 - tw - 2);
-            let ty = (sy + 4 + p.y_bias - rise).clamp(2, fb.height() as i32 - 14);
+            let max_tx = (fb.width() as i32 - tw - 2).max(2);
+            let max_ty = (fb.height() as i32 - 14).max(2);
+            let tx = (sx + sz / 2 - tw / 2).clamp(2, max_tx);
+            let ty = (sy + 4 + p.y_bias - rise).clamp(2, max_ty);
             text(fb, &p.text, (tx + 1) as u32, (ty + 1) as u32, Rgba::rgb(0x08, 0x08, 0x10));
             text(fb, &p.text, tx as u32, ty as u32, p.color);
         }
