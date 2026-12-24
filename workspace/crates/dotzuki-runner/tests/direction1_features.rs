@@ -2560,3 +2560,169 @@ fn round9_title_continue_32px_tile_size_and_portrait_inline_precedence() {
         "Boa: consumed portraits must not leak to next line, got red={b_red2}, blue={b_blue2}, green={b_green2}"
     );
 }
+
+#[test]
+fn round10_title_music_stops_on_unscored_exit_and_portrait_var_interpolation_parity() {
+    // 1. Exiting a Title Screen with `game.titleMusic = "title_bgm"` into an
+    //    unscored map (`music` unset) via EITHER `New Game` or `Continue` MUST
+    //    stop `"title_bgm"` rather than leaving it playing indefinitely!
+    let tmp = TestDir::new("title-music-unscored-stop");
+    let save_path = tmp.path().join(".dotzuki-save.json");
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Title Music Stop Test",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } },
+                { "id": "audio", "type": "audio", "enabled": true, "config": { "audioDir": "audio" } }
+            ],
+            "game": {
+                "entryMap": "QuietField",
+                "titleScreen": true,
+                "titleMusic": "title_bgm"
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/QuietField/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    files.insert(
+        "data/maps/QuietField/tileset.png".into(),
+        flat_tileset_png(),
+    );
+    files.insert(
+        "data/audio/title_bgm.json".into(),
+        chip_track("title_bgm", "music", 2, true),
+    );
+    // Portraits: `aria_happy.png` (red) vs `bryn.png` (blue).
+    // When `portraitId = "aria_{mood}"` (a dynamic variable holding braces),
+    // BOTH Native and Boa must treat `portrait = portraitId` identically as the
+    // literal string `"aria_{mood}"` (falling back to no portrait, NOT resolving
+    // `aria_happy.png` only in Native!), while direct string literal
+    // `portrait = "aria_{mood}"` resolves `aria_happy.png` in BOTH Native and Boa!
+    files.insert(
+        "gfx/portraits/aria_happy.png".into(),
+        png_bytes(16, 16, |_, _| [0xF0, 0x10, 0x10, 0xFF]),
+    );
+    files.insert(
+        "data/maps/QuietField/script.scene".into(),
+        br#"game_scene QuietField {
+  @variables {
+    mood = "happy"
+    portraitId = "aria_{mood}"
+  }
+  @storyline("native_expr") {
+    @trigger(map = "QuietField", coords = [2, 2])
+    @speaker("Narrator", portrait = portraitId) { "Var portrait in Native" }
+    @speaker("Narrator", portrait = "aria_{mood}") { "Literal portrait in Native" }
+  }
+  @storyline("boa_expr") {
+    @trigger(map = "QuietField", coords = [3, 2])
+    delay("0")
+    @speaker("Narrator", portrait = portraitId) { "Var portrait in Boa" }
+    @speaker("Narrator", portrait = "aria_{mood}") { "Literal portrait in Boa" }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+
+    // A) New Game from Title Screen -> unscored `QuietField` stops `title_bgm`!
+    let mut ng_game = RunnerGame::new(
+        LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+        RunnerOptions {
+            headless: true,
+            pcm_audio: true,
+            write_saves: true,
+            save_file: Some(save_path.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(ng_game.in_title_screen());
+    assert_eq!(ng_game.audio().current_music_id(), Some("title_bgm"));
+    press_btn(&mut ng_game, GbButton::A); // New Game
+    assert!(!ng_game.in_title_screen());
+    assert_eq!(
+        ng_game.audio().current_music_id(),
+        None,
+        "titleMusic must stop when New Game enters an unscored map"
+    );
+    ng_game.debug_place(1, 2, Direction::Right);
+    ng_game.save_to_slot(0);
+
+    // B) Continue from Title Screen -> unscored `QuietField` ALSO stops `title_bgm`!
+    let mut cont_game = RunnerGame::new(
+        LoadedProject::load_with_files(mem).unwrap(),
+        RunnerOptions {
+            headless: true,
+            pcm_audio: true,
+            save_file: Some(save_path),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(cont_game.in_title_screen());
+    assert_eq!(cont_game.audio().current_music_id(), Some("title_bgm"));
+    press_btn(&mut cont_game, GbButton::A); // Continue -> ContinueSlots
+    press_btn(&mut cont_game, GbButton::A); // Load Slot 1
+    assert!(!cont_game.in_title_screen());
+    assert_eq!(
+        cont_game.audio().current_music_id(),
+        None,
+        "titleMusic must stop when Continue loads an unscored map"
+    );
+
+    let count_red_px = |g: &mut RunnerGame| -> usize {
+        let (sw, sh) = g.screen_size();
+        let mut fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
+        g.draw(&mut fb);
+        fb.data
+            .chunks_exact(4)
+            .filter(|px| px[0] > 200 && px[1] < 40 && px[2] < 40)
+            .count()
+    };
+
+    // Step Right from (1, 2) -> (2, 2) (`native_expr`):
+    step_frame(&mut cont_game, GbButton::Right.bit_mask());
+    while cont_game.is_player_moving() {
+        step_frame(&mut cont_game, 0);
+    }
+    assert_eq!(
+        count_red_px(&mut cont_game),
+        0,
+        "Native: variable expression `portrait = portraitId` must not double-interpolate `{{mood}}`"
+    );
+    press_btn(&mut cont_game, GbButton::A);
+    assert!(
+        count_red_px(&mut cont_game) >= 64,
+        "Native: string literal `portrait = \"aria_{{mood}}\"` must interpolate `{{mood}}`"
+    );
+    press_btn(&mut cont_game, GbButton::A);
+
+    // Step Right from (2, 2) -> (3, 2) (`boa_expr`): identical to Native!
+    step_frame(&mut cont_game, GbButton::Right.bit_mask());
+    while cont_game.is_player_moving() {
+        step_frame(&mut cont_game, 0);
+    }
+    if cont_game.dialogue_text().is_none() {
+        step_frame(&mut cont_game, 0);
+    }
+    assert_eq!(
+        count_red_px(&mut cont_game),
+        0,
+        "Boa: variable expression `portrait = portraitId` must match Native (0 red px)"
+    );
+    press_btn(&mut cont_game, GbButton::A);
+    assert!(
+        count_red_px(&mut cont_game) >= 64,
+        "Boa: string literal `portrait = \"aria_{{mood}}\"` must match Native (>=64 red px)"
+    );
+}

@@ -2254,7 +2254,8 @@ include!("battle/runtime.rs");
 /// `Heal` skill exists; otherwise maximizes type-chart-weighted power against
 /// `target` (preserving exact highest-power order for untyped skills).
 fn ai_pick(combatant: &Combatant, target: &Combatant, chart: &TypeChart) -> Skill {
-    let low_hp = combatant.max_hp > 0 && combatant.hp * 100 < combatant.max_hp * 40;
+    let low_hp =
+        combatant.max_hp > 0 && u64::from(combatant.hp) * 100 < u64::from(combatant.max_hp) * 40;
     if low_hp {
         if let Some(heal) = combatant
             .skills

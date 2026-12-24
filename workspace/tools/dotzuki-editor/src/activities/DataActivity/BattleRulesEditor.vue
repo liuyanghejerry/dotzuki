@@ -246,6 +246,7 @@ interface CachedRulesDraft {
   savedContent: string
   parsed: any
   diagnostics: string[]
+  parsedInSync: boolean
 }
 // Persist unsaved rules.ron drafts across activity navigation (keyed by project root).
 const rulesDraftCache = new Map<string, CachedRulesDraft>()
@@ -336,6 +337,7 @@ function snapshotToCache() {
       effects: new Array(effectsCount.value).fill({}),
     },
     diagnostics: diagnostics.value,
+    parsedInSync: parsedRevision === docRevision,
   })
 }
 
@@ -545,11 +547,22 @@ async function loadRules(forceDisk = false) {
     exists.value = cached.exists
     content.value = cached.content
     savedContent.value = cached.savedContent
-    applyParsed(cached.parsed, cached.diagnostics, docRevision)
+    stats.value = Array.isArray(cached.parsed?.stats) ? cached.parsed.stats : []
+    types.value = Array.isArray(cached.parsed?.types) ? cached.parsed.types : []
+    resources.value = Array.isArray(cached.parsed?.resources) ? cached.parsed.resources : []
+    edges.value = Array.isArray(cached.parsed?.type_chart) ? cached.parsed.type_chart : []
+    effectsCount.value = Array.isArray(cached.parsed?.effects) ? cached.parsed.effects.length : 0
+    diagnostics.value = Array.isArray(cached.diagnostics) ? cached.diagnostics : []
+    // Only mark the cached matrix as current when it was already validated
+    // against `cached.content`; if the user left mid-debounce, keep
+    // `parsedRevision !== docRevision` so `enqueueChartMutation` awaits
+    // fresh `validateNow()` before applying any Type Matrix edit.
+    parsedRevision = cached.parsedInSync ? docRevision : -1
     await nextTick()
     createEditor(content.value)
-    // Re-sync cached draft against live validator in case cached text was mid-debounce
-    void validateNow()
+    if (!cached.parsedInSync) {
+      void validateNow()
+    }
     return
   }
   try {

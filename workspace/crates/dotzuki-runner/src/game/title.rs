@@ -480,6 +480,7 @@ impl RunnerGame {
             .unwrap_or(DEFAULT_START_MONEY);
 
         if self.project.map_ids().is_empty() {
+            self.audio.stop_music();
             if let Ok(scene) = self.project.entry_scene_name().map(str::to_string) {
                 if !self.activate(&scene, "main") {
                     self.mode = Mode::Idle;
@@ -492,11 +493,14 @@ impl RunnerGame {
         if let Ok(map_id) = self.project.entry_map() {
             if let Err(e) = self.boot_map(&map_id) {
                 log::error!("title New Game failed to load '{map_id}': {e:#}");
+                self.audio.stop_music();
                 self.mode = Mode::Idle;
                 return;
             }
             self.mode = Mode::Overworld;
             self.dispatch_opening();
+        } else {
+            self.audio.stop_music();
         }
     }
 

@@ -244,9 +244,21 @@ impl RunnerGame {
         self.map = Some(map);
     }
 
+    /// Stop any lingering title/previous-session music when entering a
+    /// destination that defines no playable background music track of its own.
+    pub(crate) fn stop_music_if_unscored(&mut self, dest_map: Option<&RuntimeMap>) {
+        let has_dest_bgm = dest_map
+            .and_then(|m| m.music())
+            .is_some_and(|track| self.audio.has_track(track));
+        if !has_dest_bgm {
+            self.audio.stop_music();
+        }
+    }
+
     /// Load `map_id` as the first map, spawning at its centre.
     fn boot_map(&mut self, map_id: &str) -> Result<()> {
         let map = self.project.load_map(map_id)?;
+        self.stop_music_if_unscored(Some(&map));
         let spawn = find_spawn_with_states(&map, &self.object_states);
         let tile = map.tile_size().0 as i32;
         self.camera.clamp_to_bounds(Rect::new(
@@ -340,6 +352,7 @@ impl RunnerGame {
             }
         };
         self.cancel_pointer_input();
+        self.stop_music_if_unscored(saved_map.as_ref());
         self.pending_portrait = None;
         self.flags = Rc::new(save.flags);
         self.vars = save.vars;
@@ -553,6 +566,7 @@ impl RunnerGame {
 
             // Validation succeeded: atomically replace all live progress.
             self.cancel_pointer_input();
+            self.stop_music_if_unscored(preloaded_map.as_ref());
             self.active_save_slot = slot;
             self.flags = Rc::new(save.flags);
             self.vars = save.vars;

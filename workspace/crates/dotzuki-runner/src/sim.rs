@@ -313,8 +313,9 @@ fn choose_skill_index(
         return Some(idx);
     }
 
-    // Low HP (< 35%): prioritize an affordable healing skill.
-    let low_hp = player.max_hp > 0 && player.hp * 100 < player.max_hp * 35;
+    // Low HP (< 35%): prioritize an affordable healing skill (widen to u64 so
+    // large u32 HP pools > 42,949,672 never overflow).
+    let low_hp = player.max_hp > 0 && u64::from(player.hp) * 100 < u64::from(player.max_hp) * 35;
     if low_hp {
         if let Some((idx, _)) = player
             .skills
@@ -338,14 +339,15 @@ fn choose_skill_index(
                 let acc = (s.accuracy.min(100) as f64) / 100.0;
                 match s.category {
                     SkillCategory::Heal => {
-                        if player.hp * 100 < player.max_hp * 50 {
+                        if u64::from(player.hp) * 100 < u64::from(player.max_hp) * 50 {
                             (s.power.max(1) as f64) * 1.1
                         } else {
                             0.1
                         }
                     }
                     SkillCategory::Buff | SkillCategory::Debuff => {
-                        if turn == 0 && player.hp * 100 >= player.max_hp * 70 {
+                        if turn == 0 && u64::from(player.hp) * 100 >= u64::from(player.max_hp) * 70
+                        {
                             22.0 * acc
                         } else {
                             2.0 * acc
@@ -410,12 +412,15 @@ pub fn simulate_battle(
     let mut sample_log = Vec::new();
     let mut sample_trace = Vec::new();
 
-    for run_idx in 0..runs {
-        if run_idx == 0 {
+    struct TraceCleanupGuard;
+    impl Drop for TraceCleanupGuard {
+        fn drop(&mut self) {
             let _ = dotzuki_rules::take_trace();
-            dotzuki_rules::enable_trace();
         }
+    }
+    let _trace_guard = TraceCleanupGuard;
 
+    for run_idx in 0..runs {
         let rng = Box::new(XorshiftRng::seed(run_seed(opts.seed, run_idx)));
         let mut battle = setup.start_with_roster_and_levels(
             &opts.encounter_id,
@@ -426,6 +431,10 @@ pub fn simulate_battle(
             level_overrides.as_ref(),
             None,
         )?;
+        if run_idx == 0 {
+            let _ = dotzuki_rules::take_trace();
+            dotzuki_rules::enable_trace();
+        }
         battle.begin();
         drain_narration(&mut battle);
 
@@ -460,7 +469,8 @@ pub fn simulate_battle(
             let player = battle.player();
             let has_explicit_rotation_move =
                 find_affordable_rotation_skill(player, &opts.skill_rotation, turns).is_some();
-            let low_hp = player.max_hp > 0 && player.hp * 100 < player.max_hp * 35;
+            let low_hp =
+                player.max_hp > 0 && u64::from(player.hp) * 100 < u64::from(player.max_hp) * 35;
             let has_heal_skill = player
                 .skills
                 .iter()
@@ -2257,5 +2267,91 @@ game_scene Arena {
             "level-3 learnset skill must unlock at --level 3: {:?}",
             lv3_rep.skill_usage_counts
         );
+    }
+
+    #[test]
+    fn simulate_battle_cleans_up_trace_on_init_error_and_handles_large_u32_hp() {
+        let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "Trace Guard & Big HP",
+                "dataRoot": "./data",
+                "activities": [
+                    {
+                        "id": "data",
+                        "type": "data",
+                        "enabled": true,
+                        "config": {
+                            "tables": [
+                                { "id": "heroes", "dir": "heroes", "fields": [] },
+                                { "id": "monsters", "dir": "monsters", "fields": [] },
+                                { "id": "spells", "dir": "spells", "fields": [] }
+                            ]
+                        }
+                    }
+                ],
+                "battle": {
+                    "party": { "table": "heroes" },
+                    "enemies": { "table": "monsters" },
+                    "skills": { "table": "spells" }
+                }
+            }))
+            .unwrap(),
+        );
+        // 100,000,000 HP (> u32::MAX / 100 = 42,949,672) exercises u64 HP% widening
+        files.insert(
+            "data/heroes/titan.json".into(),
+            br#"{"id":"titan","name":"Titan","hp":100000000,"attack":60000000,"defense":10,"speed":20,"skills":["smash","mend"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/monsters/colossus.json".into(),
+            br#"{"id":"colossus","name":"Colossus","hp":80000000,"attack":70000000,"defense":10,"speed":10,"skills":["smash"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/spells/smash.json".into(),
+            br#"{"id":"smash","name":"Smash","type":"attack","power":10,"accuracy":100}"#.to_vec(),
+        );
+        files.insert(
+            "data/spells/mend.json".into(),
+            br#"{"id":"mend","name":"Mend","type":"heal","heal":50000000,"accuracy":100}"#.to_vec(),
+        );
+
+        let proj = LoadedProject::load_with_files(std::sync::Arc::new(
+            crate::vfs::MemoryFiles::new(files),
+        ))
+        .unwrap();
+
+        // 1. Failing battle init (`party_override` naming nonexistent member) must
+        //    NOT leave thread-local `dotzuki_rules` tracing enabled!
+        let _ = dotzuki_rules::take_trace();
+        let err = simulate_battle(
+            &proj,
+            &BattleSimOptions {
+                encounter_id: "colossus".into(),
+                runs: 3,
+                party_override: Some(vec!["no_such_hero".into()]),
+                ..Default::default()
+            },
+        );
+        assert!(err.is_err());
+        assert!(
+            dotzuki_rules::take_trace().is_none(),
+            "failed simulate_battle initialization must never leave thread-local tracing enabled"
+        );
+
+        // 2. Large u32 HP (> 42,949,672) must simulate without multiplication overflow!
+        let big_rep = simulate_battle(
+            &proj,
+            &BattleSimOptions {
+                encounter_id: "colossus".into(),
+                runs: 5,
+                max_turns: 10,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(big_rep.runs, 5);
+        assert!(dotzuki_rules::take_trace().is_none());
     }
 }

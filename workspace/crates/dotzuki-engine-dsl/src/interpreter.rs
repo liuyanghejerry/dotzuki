@@ -587,7 +587,12 @@ impl<H: ScriptHost> Interpreter<H> {
                 texts,
                 ..
             } => {
+                // Only direct string literals interpolate `{var}` placeholders,
+                // matching `speaker_text`'s `name` attribute and JS codegen's
+                // `compile_speaker` 1:1 (dynamic variable/call expressions pass
+                // their evaluated string value verbatim without second-pass interpolation).
                 let resolved_portrait = match portrait {
+                    Some(Expression::StringLit(s)) => Some(self.interpolate(&s)),
                     Some(expr) => {
                         let raw = match self.eval(&expr)? {
                             Eval::Value(v) => v.to_text(),
@@ -598,7 +603,7 @@ impl<H: ScriptHost> Interpreter<H> {
                                 ))
                             }
                         };
-                        Some(self.interpolate(&raw))
+                        Some(raw)
                     }
                     None => None,
                 };

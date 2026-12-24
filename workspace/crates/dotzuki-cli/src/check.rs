@@ -745,7 +745,20 @@ fn validate_maps(
 ) -> BTreeMap<String, ParsedMapSummary> {
     let mut maps = BTreeMap::new();
     let maps_dir = maps_dir_path(manifest, root);
+    let entry_map = manifest
+        .game
+        .as_ref()
+        .and_then(|g| g.entry_map.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     if !maps_dir.is_dir() {
+        if let Some(entry) = entry_map {
+            diags.push(format!(
+                "game.entryMap '{}' does not match any map with map.tmx.json under {}",
+                entry,
+                maps_dir.display()
+            ));
+        }
         return maps;
     }
 
@@ -859,14 +872,11 @@ fn validate_maps(
         );
     }
 
-    // Validate `game.entryMap` when declared and maps exist on disk.
-    if let Some(entry_map) = manifest
-        .game
-        .as_ref()
-        .and_then(|g| g.entry_map.as_deref())
-        .filter(|s| !s.is_empty())
-    {
-        if !maps.is_empty() && !maps.contains_key(entry_map) {
+    // Validate `game.entryMap` whenever explicitly declared — including when
+    // `maps` is empty because every directory under `maps_dir` is backdrop-only
+    // (`source.png` without `map.tmx.json`).
+    if let Some(entry_map) = entry_map {
+        if !maps.contains_key(entry_map) {
             diags.push(format!(
                 "game.entryMap '{}' does not match any map with map.tmx.json under {}",
                 entry_map,
@@ -2137,6 +2147,38 @@ mod tests {
                 .any(|d| d.contains("missing sprite 'guide'")),
             "extensionless sprite 'guide' at gfx/overworld/guide.png must pass: {:?}",
             diags_with_npc.map_diags
+        );
+
+        // When `game.entryMap` is explicitly configured to a backdrop-only map
+        // directory (`source.png` without `map.tmx.json`) and no playable maps
+        // exist yet, `dotzuki check` MUST still report the missing `map.tmx.json`!
+        let bd_tmp = TestDir::new("backdrop-only-entry-map");
+        let bd_root = bd_tmp.0.join("proj");
+        fs::create_dir_all(bd_root.join("data/maps/BackdropTown")).unwrap();
+        fs::create_dir_all(bd_root.join("assets/scenes")).unwrap();
+        fs::write(
+            bd_root.join(".dotzuki-editor.json"),
+            r#"{"name":"BackdropEntry","dataRoot":"./data","activities":[{"id":"maps","type":"map","enabled":true,"config":{"mapsDir":"maps"}}],"game":{"entryMap":"BackdropTown","scenesDir":"assets/scenes"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            bd_root.join("data/maps/BackdropTown/source.png"),
+            b"\x89PNG",
+        )
+        .unwrap();
+        fs::write(
+            bd_root.join("assets/scenes/main.scene"),
+            "game_scene Main { @storylines {} }\n",
+        )
+        .unwrap();
+        let bd_diags = diagnose(&bd_root).unwrap();
+        assert!(
+            bd_diags
+                .map_diags
+                .iter()
+                .any(|d| d.contains("game.entryMap 'BackdropTown'")),
+            "expected game.entryMap diagnostic when only backdrop source.png exists: {:?}",
+            bd_diags.map_diags
         );
     }
 }
