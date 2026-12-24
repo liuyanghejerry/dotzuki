@@ -11,6 +11,7 @@ import { registerMapArt } from './mapArt'
 import { registerSprites } from './sprites'
 import { scaffoldProject } from '../../scaffold'
 import { encodePNG, decodePNG, newImg } from '../../spriteSheet/image'
+import { convertToRunnerWalkSheet, WALK_CELL_H, WALK_CELL_W } from '../../walkSheet'
 import { makeServer, mockReq, call, useTempProject } from '../testUtils'
 
 const root = useTempProject('jrpg-rules-')
@@ -325,5 +326,72 @@ Ruleset(
       mockReq('PUT', { content: bcOut }, '/api/rules'),
     )
     expect(bcPut.status).toBe(200)
+  })
+
+  it('convertToRunnerWalkSheet prefers cardinal directions over diagonals and preserves all 3 frames of 3-frame cycles', () => {
+    // Build a 6-row × 3-col 24×32 source atlas where diagonals precede cardinals:
+    // row 0: walk-north-east (magenta), row 1: walk-south-west (yellow),
+    // row 2: walk-south (3 distinct frames: red, green, blue),
+    // row 3: walk-north (cyan), row 4: walk-west (orange), row 5: walk-east (purple).
+    const src = newImg(WALK_CELL_W * 3, WALK_CELL_H * 6)
+    const fillCell = (col: number, row: number, rgb: [number, number, number]) => {
+      for (let y = 0; y < WALK_CELL_H; y++) {
+        for (let x = 0; x < WALK_CELL_W; x++) {
+          const idx = ((row * WALK_CELL_H + y) * src.width + (col * WALK_CELL_W + x)) * 4
+          src.data[idx] = rgb[0]
+          src.data[idx + 1] = rgb[1]
+          src.data[idx + 2] = rgb[2]
+          src.data[idx + 3] = 255
+        }
+      }
+    }
+    for (let c = 0; c < 3; c++) {
+      fillCell(c, 0, [250, 0, 250]) // walk-north-east (must NOT match east!)
+      fillCell(c, 1, [250, 250, 0]) // walk-south-west (must NOT match west!)
+      fillCell(c, 3, [0, 220, 220]) // walk-north
+      fillCell(c, 4, [240, 128, 10]) // walk-west
+      fillCell(c, 5, [130, 40, 240]) // walk-east
+    }
+    // 3 distinct frames in walk-south: frame 0 red, frame 1 green, frame 2 blue
+    fillCell(0, 2, [220, 20, 20])
+    fillCell(1, 2, [20, 220, 20])
+    fillCell(2, 2, [20, 20, 220])
+
+    const rowRects = (row: number) =>
+      [0, 1, 2].map(c => ({
+        x: c * WALK_CELL_W,
+        y: row * WALK_CELL_H,
+        w: WALK_CELL_W,
+        h: WALK_CELL_H,
+      }))
+
+    const out = convertToRunnerWalkSheet(src, {
+      animations: {
+        'walk-north-east': { rects: rowRects(0) },
+        'walk-south-west': { rects: rowRects(1) },
+        'walk-south': { rects: rowRects(2) },
+        'walk-north': { rects: rowRects(3) },
+        'walk-west': { rects: rowRects(4) },
+        'walk-east': { rects: rowRects(5) },
+      },
+    })
+
+    const sampleCell = (col: number, row: number): [number, number, number] => {
+      const px = col * WALK_CELL_W + 12
+      const py = row * WALK_CELL_H + 16
+      const idx = (py * out.width + px) * 4
+      return [out.data[idx]!, out.data[idx + 1]!, out.data[idx + 2]!]
+    }
+
+    // Row 0 (down = walk-south) preserves all 3 distinct frames [0, 1, 2]!
+    expect(sampleCell(0, 0)).toEqual([220, 20, 20])
+    expect(sampleCell(1, 0)).toEqual([20, 220, 20])
+    expect(sampleCell(2, 0)).toEqual([20, 20, 220])
+    // Row 1 (up = walk-north)
+    expect(sampleCell(0, 1)).toEqual([0, 220, 220])
+    // Row 2 (left = walk-west, NOT walk-south-west!)
+    expect(sampleCell(0, 2)).toEqual([240, 128, 10])
+    // Row 3 (right = walk-east, NOT walk-north-east!)
+    expect(sampleCell(0, 3)).toEqual([130, 40, 240])
   })
 })

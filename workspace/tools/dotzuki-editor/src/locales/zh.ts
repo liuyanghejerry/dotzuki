@@ -831,6 +831,7 @@ export default {
     walkSheet: {
       applyTitle: '大地图行走图导出 (dotzuki-runner)',
       targetPlaceholder: 'player 或 NPC id',
+      applyTarget: '导出为 {id} 行走图',
       applyPlayer: '设为主角行走图',
       applyChar: '设为 {id} 行走图',
       applying: '导出中…',

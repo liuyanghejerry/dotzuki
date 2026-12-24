@@ -2347,3 +2347,216 @@ fn round8_incompatible_save_overwrite_protection_and_clear_weather_battle_separa
         "cleared battle weather must NOT run `acid_rain` 50%-MaxHp residual hook; got hero HP {hero_hp_after_turn1}/100"
     );
 }
+
+#[test]
+fn round9_title_continue_32px_tile_size_and_portrait_inline_precedence() {
+    // 1. Project with `titleScreen: true` and a 32×32 tile map (`tilewidth: 32, tileheight: 32`):
+    //    Continuing a save from the Title Screen must initialize `OverworldActor` with the
+    //    loaded map's 32px tile size (not the 16px placeholder), so a 1-tile walk takes the
+    //    full 16 frames (32px @ 2px/frame) and renders at true 32px world coordinates!
+    let tmp = TestDir::new("continue-32px-tiles");
+    let save_path = tmp.path().join(".dotzuki-save.json");
+    let mut files32 = HashMap::new();
+    files32.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "32px Title Continue",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } }
+            ],
+            "game": { "entryMap": "Plaza32", "titleScreen": true }
+        }))
+        .unwrap(),
+    );
+    files32.insert(
+        "data/maps/Plaza32/map.tmx.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "width": 8,
+            "height": 8,
+            "tilewidth": 32,
+            "tileheight": 32,
+            "layers": [
+                { "name": "ground", "type": "tilelayer", "width": 8, "height": 8, "visible": true, "opacity": 1.0, "data": vec![1u32; 64] }
+            ],
+            "tilesets": [
+                { "firstgid": 1, "name": "t32", "tilewidth": 32, "tileheight": 32, "tilecount": 1, "columns": 1, "image": "tileset.png", "imagewidth": 32, "imageheight": 32 }
+            ]
+        }))
+        .unwrap(),
+    );
+    files32.insert(
+        "data/maps/Plaza32/tileset.png".into(),
+        png_bytes(32, 32, |_, _| [0x30, 0x70, 0x50, 0xFF]),
+    );
+    // Distinct 16×16 portraits for Aria (red), Bryn (blue), and Guide (green)
+    files32.insert(
+        "gfx/portraits/aria.png".into(),
+        png_bytes(16, 16, |_, _| [0xF0, 0x10, 0x10, 0xFF]),
+    );
+    files32.insert(
+        "gfx/portraits/bryn.png".into(),
+        png_bytes(16, 16, |_, _| [0x10, 0x20, 0xF0, 0xFF]),
+    );
+    files32.insert(
+        "gfx/portraits/guide.png".into(),
+        png_bytes(16, 16, |_, _| [0x10, 0xE0, 0x20, 0xFF]),
+    );
+    // Both Native (`native_check` @ (3, 2)) and Boa fallback (`boa_check` @ (4, 2),
+    // forced onto Boa via `delay("0")` string-coercion call) run the exact same
+    // `setPortrait("aria")` -> `@speaker("Bryn", portrait = "bryn")` -> `@speaker("Guide")` sequence!
+    files32.insert(
+        "data/maps/Plaza32/script.scene".into(),
+        br#"game_scene Plaza32 {
+  @storyline("native_check") {
+    @trigger(map = "Plaza32", coords = [4, 2])
+    setPortrait("aria")
+    @speaker("Bryn", portrait = "bryn") { "Inline wins in Native!" }
+    @speaker("Guide") { "Next line uses Guide!" }
+  }
+  @storyline("boa_check") {
+    @trigger(map = "Plaza32", coords = [5, 2])
+    delay("0")
+    setPortrait("aria")
+    @speaker("Bryn", portrait = "bryn") { "Inline wins in Boa!" }
+    @speaker("Guide") { "Next line uses Guide!" }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let saved = dotzuki_runner::GameSave {
+        version: dotzuki_runner::save::SAVE_VERSION,
+        map: Some("Plaza32".into()),
+        player: dotzuki_runner::save::PlayerSave {
+            x: 3,
+            y: 2,
+            facing: "right".into(),
+            level: 0,
+        },
+        heal_point: None,
+        flags: HashMap::new(),
+        lang: Some("en".into()),
+        party: None,
+        inventory: None,
+        money: Some(100),
+        party_roster: None,
+        object_states: HashMap::new(),
+        vars: HashMap::new(),
+        play_time_secs: 10,
+    };
+    saved.write_slot(&save_path, 0).unwrap();
+
+    let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files32))).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            save_file: Some(save_path),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(game.in_title_screen());
+    // Default cursor is `Continue` (row 1); press A -> ContinueSlots -> press A on Slot 1!
+    press_btn(&mut game, GbButton::A);
+    press_btn(&mut game, GbButton::A);
+    assert!(!game.in_title_screen());
+    assert_eq!(game.player_tile(), (3, 2));
+    assert_eq!(
+        game.current_tile_walk_frames(),
+        16,
+        "32px map walk step should require 16 frames"
+    );
+
+    // Tap Right for 1 frame to initiate 1-tile walk from (3, 2) -> (4, 2):
+    // after 7 idle frames (total 8 frames — enough to finish a 16px step!),
+    // the 32px actor MUST still be mid-step (`is_player_moving() == true`)!
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    for _ in 0..7 {
+        step_frame(&mut game, 0);
+    }
+    assert!(
+        game.is_player_moving(),
+        "32px actor restored from Title Continue must still be mid-step after 8 frames (not moving at 16px tile size)"
+    );
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.player_tile(), (4, 2));
+
+    // Helper counting pure red (Aria), pure blue (Bryn), and pure green (Guide) portrait pixels
+    let count_portrait_colors = |g: &mut RunnerGame| -> (usize, usize, usize) {
+        let (sw, sh) = g.screen_size();
+        let mut fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
+        g.draw(&mut fb);
+        let (mut red, mut blue, mut green) = (0usize, 0usize, 0usize);
+        for px in fb.data.chunks_exact(4) {
+            if px[0] > 200 && px[1] < 40 && px[2] < 40 {
+                red += 1;
+            } else if px[2] > 200 && px[0] < 40 && px[1] < 50 {
+                blue += 1;
+            } else if px[1] > 190 && px[0] < 40 && px[2] < 50 {
+                green += 1;
+            }
+        }
+        (red, blue, green)
+    };
+
+    // Native storyline triggered at (4, 2): Line 1 MUST show Bryn (blue, 0 red Aria!),
+    // and Line 2 MUST show Guide (green, 0 red Aria & 0 blue Bryn)!
+    assert!(
+        game.dialogue_text()
+            .is_some_and(|t| t.contains("Inline wins in Native!")),
+        "got: {:?}",
+        game.dialogue_text()
+    );
+    let (n_red1, n_blue1, _) = count_portrait_colors(&mut game);
+    assert!(
+        n_blue1 >= 64 && n_red1 == 0,
+        "Native: inline portrait='bryn' must override armed setPortrait('aria'), got red={n_red1}, blue={n_blue1}"
+    );
+    press_btn(&mut game, GbButton::A);
+    assert!(
+        game.dialogue_text()
+            .is_some_and(|t| t.contains("Next line uses Guide!")),
+        "got: {:?}",
+        game.dialogue_text()
+    );
+    let (n_red2, n_blue2, n_green2) = count_portrait_colors(&mut game);
+    assert!(
+        n_green2 >= 64 && n_red2 == 0 && n_blue2 == 0,
+        "Native: consumed portraits must not leak to next line, got red={n_red2}, blue={n_blue2}, green={n_green2}"
+    );
+    press_btn(&mut game, GbButton::A);
+    assert!(game.dialogue_text().is_none());
+
+    // Step Right onto (5, 2) -> triggers `boa_check` (Boa engine): identical behavior!
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    // Pump past `delay(0)` frame if suspended on Delay
+    if game.dialogue_text().is_none() {
+        step_frame(&mut game, 0);
+    }
+    assert!(
+        game.dialogue_text()
+            .is_some_and(|t| t.contains("Inline wins in Boa!")),
+        "got: {:?}",
+        game.dialogue_text()
+    );
+    let (b_red1, b_blue1, _) = count_portrait_colors(&mut game);
+    assert!(
+        b_blue1 >= 64 && b_red1 == 0,
+        "Boa: inline portrait='bryn' must override armed setPortrait('aria'), got red={b_red1}, blue={b_blue1}"
+    );
+    press_btn(&mut game, GbButton::A);
+    let (b_red2, b_blue2, b_green2) = count_portrait_colors(&mut game);
+    assert!(
+        b_green2 >= 64 && b_red2 == 0 && b_blue2 == 0,
+        "Boa: consumed portraits must not leak to next line, got red={b_red2}, blue={b_blue2}, green={b_green2}"
+    );
+}

@@ -236,16 +236,17 @@ fn effective_sim_roster<'a>(
     })
 }
 
-/// Build an optional initial `PartyMemberState` vector when level overrides
-/// are supplied. Passing `hp: u32::MAX, mp: u32::MAX` lets `start_with_roster`
-/// recompute grown stats and clamp HP/MP to full max pools.
+/// Build optional initial `PartyMemberState`s and an explicit per-member level
+/// override map when level overrides are supplied. Passing `hp: u32::MAX, mp: u32::MAX`
+/// lets `start_with_roster_and_levels` compute grown stats and unlock `learnset`
+/// skills at the requested level before clamping HP/MP to full max pools.
 fn build_level_overrides(
     setup: &BattleSetup,
     opts: &BattleSimOptions,
     roster: Option<&[String]>,
-) -> Result<Option<Vec<PartyMemberState>>> {
+) -> Result<(Option<Vec<PartyMemberState>>, Option<HashMap<String, u8>>)> {
     if opts.party_level.is_none() && opts.member_levels.is_empty() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let probe = setup.start_with_roster(
         &opts.encounter_id,
@@ -254,6 +255,7 @@ fn build_level_overrides(
         None,
         roster,
     )?;
+    let mut level_map = HashMap::new();
     let states = probe
         .party()
         .iter()
@@ -265,6 +267,7 @@ fn build_level_overrides(
                 .or(opts.party_level)
                 .unwrap_or(c.level)
                 .max(1);
+            level_map.insert(c.id.clone(), level);
             PartyMemberState {
                 id: c.id.clone(),
                 hp: u32::MAX,
@@ -276,7 +279,7 @@ fn build_level_overrides(
             }
         })
         .collect();
-    Ok(Some(states))
+    Ok((Some(states), Some(level_map)))
 }
 
 fn find_affordable_rotation_skill(
@@ -395,7 +398,7 @@ pub fn simulate_battle(
     let runs = opts.runs.max(1);
     let max_turns = opts.max_turns.max(1);
     let roster = effective_sim_roster(project, opts);
-    let party_template = build_level_overrides(&setup, opts, roster)?;
+    let (party_template, level_overrides) = build_level_overrides(&setup, opts, roster)?;
 
     let mut wins = 0u32;
     let mut wipes = 0u32;
@@ -414,12 +417,14 @@ pub fn simulate_battle(
         }
 
         let rng = Box::new(XorshiftRng::seed(run_seed(opts.seed, run_idx)));
-        let mut battle = setup.start_with_roster(
+        let mut battle = setup.start_with_roster_and_levels(
             &opts.encounter_id,
             rng,
             party_template.as_deref(),
             None,
             roster,
+            level_overrides.as_ref(),
+            None,
         )?;
         battle.begin();
         drain_narration(&mut battle);
@@ -2133,6 +2138,124 @@ game_scene Arena {
             0,
             "explicit skill_rotation must not be preempted by <35% HP healing items: {:?}",
             rep.skill_usage_counts
+        );
+    }
+
+    #[test]
+    fn simulate_battle_applies_lower_level_override_before_learnset_unlock() {
+        let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "Learnset Level Override",
+                "dataRoot": "./data",
+                "activities": [
+                    {
+                        "id": "data",
+                        "type": "data",
+                        "enabled": true,
+                        "config": {
+                            "tables": [
+                                { "id": "heroes", "dir": "heroes", "fields": [] },
+                                { "id": "monsters", "dir": "monsters", "fields": [] },
+                                { "id": "spells", "dir": "spells", "fields": [] }
+                            ]
+                        }
+                    }
+                ],
+                "battle": {
+                    "party": { "table": "heroes" },
+                    "enemies": { "table": "monsters" },
+                    "skills": { "table": "spells" },
+                    "resource": "mp",
+                    "levels": { "growth": 0.10 }
+                }
+            }))
+            .unwrap(),
+        );
+        // Aria is authored at record level 3 with a level-3 learnset skill `fire-bolt`.
+        // Simulating at `--level 1` MUST resolve effective level 1 BEFORE unlocking
+        // `learnset`, so `fire-bolt` is NOT available at level 1!
+        files.insert(
+            "data/heroes/aria.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "aria",
+                "name": "Aria",
+                "level": 3,
+                "hp": 100,
+                "mp": 40,
+                "attack": 20,
+                "defense": 10,
+                "speed": 15,
+                "skills": ["poke"],
+                "learnset": [
+                    { "level": 3, "skill": "fire-bolt" }
+                ]
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/monsters/dummy.json".into(),
+            br#"{"id":"dummy","name":"Dummy","hp":50,"mp":0,"attack":5,"defense":10,"speed":5,"skills":["poke"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/spells/poke.json".into(),
+            br#"{"id":"poke","name":"Poke","type":"attack","power":20,"mpCost":0,"accuracy":100}"#
+                .to_vec(),
+        );
+        files.insert(
+            "data/spells/fire-bolt.json".into(),
+            br#"{"id":"fire-bolt","name":"Fire Bolt","type":"attack","power":80,"mpCost":5,"accuracy":100}"#.to_vec(),
+        );
+
+        let proj = LoadedProject::load_with_files(std::sync::Arc::new(
+            crate::vfs::MemoryFiles::new(files),
+        ))
+        .unwrap();
+
+        let lv1_rep = simulate_battle(
+            &proj,
+            &BattleSimOptions {
+                encounter_id: "dummy".into(),
+                runs: 5,
+                party_level: Some(1),
+                skill_rotation: vec!["fire-bolt".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            lv1_rep
+                .skill_usage_counts
+                .get("fire-bolt")
+                .copied()
+                .unwrap_or(0),
+            0,
+            "level-3 learnset skill must not be unlocked when simulating at --level 1: {:?}",
+            lv1_rep.skill_usage_counts
+        );
+        assert!(lv1_rep.skill_usage_counts.get("poke").copied().unwrap_or(0) > 0);
+
+        let lv3_rep = simulate_battle(
+            &proj,
+            &BattleSimOptions {
+                encounter_id: "dummy".into(),
+                runs: 5,
+                party_level: Some(3),
+                skill_rotation: vec!["fire-bolt".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            lv3_rep
+                .skill_usage_counts
+                .get("fire-bolt")
+                .copied()
+                .unwrap_or(0)
+                > 0,
+            "level-3 learnset skill must unlock at --level 3: {:?}",
+            lv3_rep.skill_usage_counts
         );
     }
 }

@@ -48,6 +48,64 @@ interface AnimManifestLike {
   animations?: Record<string, { rects?: AnimRect[] }>
 }
 
+type CanonicalDir =
+  | 'north-west'
+  | 'north-east'
+  | 'south-west'
+  | 'south-east'
+  | 'north'
+  | 'south'
+  | 'west'
+  | 'east'
+
+const DIRECTION_SUFFIX_TOKENS: ReadonlyArray<readonly [string, CanonicalDir]> = [
+  // Compound diagonals MUST be matched before single-word cardinals so
+  // `walk-north-east` / `walk_south_west` never match `east` / `west`.
+  ['north-west', 'north-west'],
+  ['northwest', 'north-west'],
+  ['up-left', 'north-west'],
+  ['upleft', 'north-west'],
+  ['nw', 'north-west'],
+  ['north-east', 'north-east'],
+  ['northeast', 'north-east'],
+  ['up-right', 'north-east'],
+  ['upright', 'north-east'],
+  ['ne', 'north-east'],
+  ['south-west', 'south-west'],
+  ['southwest', 'south-west'],
+  ['down-left', 'south-west'],
+  ['downleft', 'south-west'],
+  ['sw', 'south-west'],
+  ['south-east', 'south-east'],
+  ['southeast', 'south-east'],
+  ['down-right', 'south-east'],
+  ['downright', 'south-east'],
+  ['se', 'south-east'],
+  // Cardinals
+  ['south', 'south'],
+  ['down', 'south'],
+  ['front', 'south'],
+  ['s', 'south'],
+  ['north', 'north'],
+  ['up', 'north'],
+  ['back', 'north'],
+  ['n', 'north'],
+  ['west', 'west'],
+  ['left', 'west'],
+  ['w', 'west'],
+  ['east', 'east'],
+  ['right', 'east'],
+  ['e', 'east'],
+]
+
+function parseAnimationDirection(rawKey: string): CanonicalDir | null {
+  const norm = rawKey.trim().toLowerCase().replace(/_/g, '-')
+  for (const [token, dir] of DIRECTION_SUFFIX_TOKENS) {
+    if (norm === token || norm.endsWith(`-${token}`)) return dir
+  }
+  return null
+}
+
 /**
  * Convert an animated sprite sheet (plus optional `manifest.json` from
  * `AnimatedSpriteGen`) or a `SpriteStudio` sheet into a `dotzuki-runner`-ready
@@ -69,34 +127,36 @@ export function convertToRunnerWalkSheet(src: Img, manifest?: AnimManifestLike |
   if (manifest?.animations && Object.keys(manifest.animations).length > 0) {
     const anims = manifest.animations
     const entries = Object.entries(anims)
+    const parsedEntries = entries.map(([k, v]) => ({
+      dir: parseAnimationDirection(k),
+      rects: v?.rects ?? [],
+    }))
 
-    const findDirRects = (aliases: string[]): AnimRect[] | null => {
-      for (const alias of aliases) {
-        const hit = entries.find(([k]) => {
-          const low = k.toLowerCase()
-          return low === alias || low.endsWith(`-${alias}`) || low.endsWith(`_${alias}`)
-        })
-        if (hit && hit[1]?.rects?.length) return hit[1].rects!
-      }
-      return null
+    const findDirRects = (dir: CanonicalDir): AnimRect[] | null => {
+      const hit = parsedEntries.find(e => e.dir === dir && e.rects.length > 0)
+      return hit ? hit.rects : null
     }
 
-    const fallbackRects = entries.find(([, v]) => v?.rects?.length)?.[1]?.rects ?? []
-    const downRects = findDirRects(['s', 'south', 'down', 'front']) ?? fallbackRects
-    const upRects = findDirRects(['n', 'north', 'up', 'back']) ?? downRects
-    const leftRaw = findDirRects(['w', 'west', 'left'])
-    const rightRaw = findDirRects(['e', 'east', 'right'])
+    const fallbackRects = parsedEntries.find(e => e.rects.length > 0)?.rects ?? []
+    const downRects = findDirRects('south') ?? fallbackRects
+    const upRects = findDirRects('north') ?? downRects
+    const leftRaw = findDirRects('west')
+    const rightRaw = findDirRects('east')
 
     const pick3 = (rects: AnimRect[], mirror = false): [Img, Img, Img] => {
       if (!rects.length) {
         const blank = newImg(WALK_CELL_W, WALK_CELL_H)
         return [blank, blank, blank]
       }
-      const idxs = [
-        0,
-        rects.length > 1 ? 1 : 0,
-        rects.length > 2 ? Math.floor(rects.length / 2) + (rects.length > 3 ? 1 : 0) : 0,
-      ].map(i => Math.min(rects.length - 1, i))
+      const len = rects.length
+      const idxs: [number, number, number] =
+        len === 1
+          ? [0, 0, 0]
+          : len === 2
+            ? [0, 1, 0]
+            : len === 3
+              ? [0, 1, 2]
+              : [0, 1, Math.min(len - 1, Math.floor(len / 2) + 1)]
       return idxs.map(i => {
         const r = rects[i]!
         const raw = crop(src, r.x, r.y, r.w, r.h)

@@ -15,7 +15,7 @@
   #touch-bar{display:none}
   body.touch{height:100dvh;gap:12px}
   .touch h1{max-width:94vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .touch canvas{max-width:min(100vw,calc((100dvh - 112px) * 4 / 3));-webkit-touch-callout:none}
+  .touch canvas{max-width:min(100vw,calc((100dvh - 112px) * var(--game-aspect, 4 / 3)));-webkit-touch-callout:none}
   .touch #hint{display:none}
   .touch #touch-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;
                    width:min(94vw,480px);color:#c4cdd7;font-size:14px}
@@ -27,7 +27,7 @@
   @media (orientation:landscape) {
     body.touch{flex-direction:row;gap:8px}
     .touch h1,.touch #touch-bar span{display:none}
-    .touch canvas{max-width:min(calc(100vw - 104px),calc(100dvh * 4 / 3))}
+    .touch canvas{max-width:min(calc(100vw - 104px),calc(100dvh * var(--game-aspect, 4 / 3)))}
     .touch #touch-bar{width:auto}
   }
 __DOTZUKI_PANEL_CSS__
@@ -178,7 +178,9 @@ try {
   const runner = mod.WasmRunner.fromPack(new Uint8Array(pack), localStorage.getItem(SAVE_KEY))
   canvas.width = runner.width()
   canvas.height = runner.height()
-  canvas.style.aspectRatio = `${canvas.width} / ${canvas.height}`
+  const aspect = `${canvas.width} / ${Math.max(1, canvas.height)}`
+  canvas.style.aspectRatio = aspect
+  canvas.style.setProperty('--game-aspect', aspect)
   const touch = matchMedia('(pointer: coarse)').matches && typeof runner.set_touch_ui === 'function'
   const menu = document.getElementById('menu')
   let tap = null, menuPressed = false, panel = null

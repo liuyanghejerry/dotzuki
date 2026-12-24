@@ -598,8 +598,7 @@ impl<H: ScriptHost> Interpreter<H> {
                                 ))
                             }
                         };
-                        let interp = self.interpolate(&raw);
-                        (!interp.is_empty()).then_some(interp)
+                        Some(self.interpolate(&raw))
                     }
                     None => None,
                 };

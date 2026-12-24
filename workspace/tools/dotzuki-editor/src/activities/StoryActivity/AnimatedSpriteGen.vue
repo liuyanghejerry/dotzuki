@@ -186,6 +186,7 @@ function stateResult(name: string) {
 const walkTargetId = ref('')
 const applyingWalk = ref(false)
 const walkAppliedMsg = ref('')
+const resolvedWalkTargetId = computed(() => walkTargetId.value.trim() || charId.value || 'player')
 
 watch(charId, (id) => {
   if (!walkTargetId.value) walkTargetId.value = id || 'player'
@@ -193,7 +194,7 @@ watch(charId, (id) => {
 
 async function applyWalkSheet(target?: string) {
   if (!result.value?.dir || applyingWalk.value) return
-  const tid = (target ?? walkTargetId.value).trim() || 'player'
+  const tid = (target ?? resolvedWalkTargetId.value).trim() || 'player'
   walkTargetId.value = tid
   applyingWalk.value = true
   walkAppliedMsg.value = ''
@@ -356,14 +357,21 @@ async function applyWalkSheet(target?: string) {
                 v-model="walkTargetId"
                 :placeholder="t('story.walkSheet.targetPlaceholder')"
                 class="w-32 bg-inset border border-border rounded-control px-2 py-1 text-xs text-ink-secondary"
+                @keydown.enter.prevent="applyWalkSheet()"
               />
               <button
-                @click="applyWalkSheet('player')"
+                @click="applyWalkSheet()"
                 :disabled="applyingWalk"
                 class="px-2.5 py-1 text-xs rounded-control bg-accent text-white hover:bg-accent-strong disabled:opacity-40"
-              >{{ applyingWalk ? t('story.walkSheet.applying') : t('story.walkSheet.applyPlayer') }}</button>
+              >{{ applyingWalk ? t('story.walkSheet.applying') : t('story.walkSheet.applyTarget', { id: resolvedWalkTargetId }) }}</button>
               <button
-                v-if="charId && charId !== 'player'"
+                v-if="resolvedWalkTargetId !== 'player'"
+                @click="applyWalkSheet('player')"
+                :disabled="applyingWalk"
+                class="px-2.5 py-1 text-xs rounded-control bg-raised text-ink hover:bg-overlay disabled:opacity-40"
+              >{{ t('story.walkSheet.applyPlayer') }}</button>
+              <button
+                v-if="charId && charId !== 'player' && resolvedWalkTargetId !== charId"
                 @click="applyWalkSheet(charId)"
                 :disabled="applyingWalk"
                 class="px-2.5 py-1 text-xs rounded-control bg-raised text-ink hover:bg-overlay disabled:opacity-40"

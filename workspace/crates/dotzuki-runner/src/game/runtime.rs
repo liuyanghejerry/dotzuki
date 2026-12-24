@@ -295,6 +295,7 @@ impl RunnerGame {
         } else {
             (spawn, level)
         };
+        let tile = map.tile_size().0 as i32;
         self.camera.clamp_to_bounds(Rect::new(
             0.0,
             0.0,
@@ -304,8 +305,10 @@ impl RunnerGame {
         log::info!("loaded map {} @ {spawn:?} on level {level}", map.id());
         self.retained.invalidate();
         self.install_map(map);
-        self.actor.place(spawn.0, spawn.1, facing);
-        self.actor.set_elevation(level);
+        let mut actor = OverworldActor::new(spawn.0, spawn.1, tile);
+        actor.place(spawn.0, spawn.1, facing);
+        actor.set_elevation(level);
+        self.actor = actor;
         self.center_camera();
         self.camera.update(0.0);
     }
@@ -337,6 +340,7 @@ impl RunnerGame {
             }
         };
         self.cancel_pointer_input();
+        self.pending_portrait = None;
         self.flags = Rc::new(save.flags);
         self.vars = save.vars;
         self.play_time_base_secs = save.play_time_secs;
@@ -584,6 +588,7 @@ impl RunnerGame {
             self.pending_scenes.clear();
             self.opening_dispatch_pending = false;
             self.pending_whiteout = false;
+            self.pending_portrait = None;
             self.pending_weather = None;
             self.scripted_weather = None;
             self.scripted_ambient_tint = None;
@@ -824,6 +829,7 @@ impl RunnerGame {
     /// Activate a fresh scene with the current flags, language, player tile,
     /// and live inventory/money/party query state.
     fn activate(&mut self, scene: &str, storyline: &str) -> bool {
+        self.pending_portrait = None;
         let (x, y) = self.actor.tile();
         let position = (x.clamp(0, 255) as u8, y.clamp(0, 255) as u8);
         let query = SceneQueryState {
@@ -888,10 +894,12 @@ impl RunnerGame {
         loop {
             match cmd {
                 Some(ScriptCommand::ShowText { text }) => {
-                    let explicit = self
-                        .pending_portrait
-                        .take()
-                        .or_else(|| engine.take_portrait());
+                    let armed = self.pending_portrait.take();
+                    let inline = engine.take_portrait();
+                    let explicit = match inline {
+                        Some(p) => (!p.trim().is_empty()).then_some(p),
+                        None => armed,
+                    };
                     let portrait = self.resolve_dialogue_portrait(explicit, &text);
                     self.last_text = text.clone();
                     let pages = paginate_for(&text, self.screen_w, portrait.is_some());
@@ -1590,11 +1598,7 @@ impl RunnerGame {
     /// records, unparseable rules) logs a clear error and also yields `None`,
     /// so a misconfigured battle can never deadlock the scene VM.
     fn build_wild_battle(&mut self, species: &str, level: u8) -> Option<Battle> {
-        let mut battle = self.build_battle(species)?;
-        if level > 0 {
-            battle.override_enemy_level(level);
-        }
-        Some(battle)
+        self.build_battle_with_enemy_level(species, (level > 0).then_some(level))
     }
 
     fn enter_battle_bgm(&mut self, battle: &Battle) -> bool {
@@ -1621,6 +1625,14 @@ impl RunnerGame {
     }
 
     fn build_battle(&mut self, enemy_id: &str) -> Option<Battle> {
+        self.build_battle_with_enemy_level(enemy_id, None)
+    }
+
+    fn build_battle_with_enemy_level(
+        &mut self,
+        enemy_id: &str,
+        enemy_level: Option<u8>,
+    ) -> Option<Battle> {
         if self.project.manifest().battle.is_none() {
             log::warn!(
                 "startBattle({enemy_id}): project has no battle section — \
@@ -1649,12 +1661,14 @@ impl RunnerGame {
         };
         let roster = self.active_party_roster().map(|r| r.to_vec());
         match BattleSetup::from_project(&self.project).and_then(|setup| {
-            setup.start_with_roster(
+            setup.start_with_roster_and_levels(
                 enemy_id,
                 rng,
                 self.party_state.as_deref(),
                 self.inventory.as_ref(),
                 roster.as_deref(),
+                None,
+                enemy_level,
             )
         }) {
             Ok(mut battle) => {

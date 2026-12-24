@@ -1478,6 +1478,24 @@ impl BattleSetup {
         inventory: Option<&HashMap<String, u32>>,
         roster: Option<&[String]>,
     ) -> Result<Battle> {
+        self.start_with_roster_and_levels(enemy_id, rng, party_state, inventory, roster, None, None)
+    }
+
+    /// Build a battle using optional `roster`, explicit per-member level
+    /// overrides (`party_level_overrides`, resolved before `learnset` skill
+    /// unlocking even when lowering below a record's authored level), and an
+    /// optional wild-enemy level override (`enemy_level_override`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_roster_and_levels(
+        &self,
+        enemy_id: &str,
+        rng: Box<dyn BattleRng>,
+        party_state: Option<&[PartyMemberState]>,
+        inventory: Option<&HashMap<String, u32>>,
+        roster: Option<&[String]>,
+        party_level_overrides: Option<&HashMap<String, u8>>,
+        enemy_level_override: Option<u8>,
+    ) -> Result<Battle> {
         let table_ids;
         let ids: &[String] = match roster {
             Some(custom) => custom,
@@ -1491,17 +1509,26 @@ impl BattleSetup {
         }
         let mut party = Vec::with_capacity(ids.len());
         for id in ids.iter() {
-            let mut c = self.load_combatant_with_side(&self.party_dir, id, true)?;
-            if let Some(state) = party_state.and_then(|states| states.iter().find(|s| &s.id == id))
-            {
-                // v2-c: the persistent level/exp overrides the record's —
-                // the stats are re-grown first, then the pools clamp in.
-                if let Some(levels) = &self.levels {
-                    c.level = state.level.max(1);
+            let state = party_state.and_then(|states| states.iter().find(|s| &s.id == id));
+            let effective_level = party_level_overrides
+                .and_then(|m| m.get(id).copied())
+                .or_else(|| {
+                    self.levels
+                        .as_ref()
+                        .and_then(|_| state.map(|s| s.level.max(1)))
+                });
+            let mut c = self.load_combatant_with_side_and_level(
+                &self.party_dir,
+                id,
+                true,
+                effective_level,
+            )?;
+            if let Some(state) = state {
+                // v2-c: effective level + grown stats + learnset skills were
+                // already resolved above before unlocking; sync persistent EXP.
+                if self.levels.is_some() {
                     c.exp = state.exp;
-                    c.recompute_stats(levels);
                 }
-                let _ = c.unlock_skills_up_to_level();
                 if !state.equipment.is_empty() {
                     c.equipment = state.equipment.clone();
                     let bonuses = self.equipment_bonuses(&c.equipment);
@@ -1531,8 +1558,14 @@ impl BattleSetup {
         let (enemy, rest, trainer, money, encounter_music) = match self.load_encounter(enemy_id)? {
             Some(encounter) => {
                 let mut enemies = Vec::with_capacity(encounter.enemy_ids.len());
-                for id in &encounter.enemy_ids {
-                    enemies.push(self.load_combatant_with_side(&self.enemies_dir, id, false)?);
+                for (idx, id) in encounter.enemy_ids.iter().enumerate() {
+                    let lv_ovr = if idx == 0 { enemy_level_override } else { None };
+                    enemies.push(self.load_combatant_with_side_and_level(
+                        &self.enemies_dir,
+                        id,
+                        false,
+                        lv_ovr,
+                    )?);
                 }
                 let mut enemies = enemies.into_iter();
                 let first = enemies.next().expect("encounter enemies non-empty");
@@ -1574,7 +1607,12 @@ impl BattleSetup {
                     fallback
                 };
                 (
-                    self.load_combatant_with_side(&self.enemies_dir, &enemy_id, false)?,
+                    self.load_combatant_with_side_and_level(
+                        &self.enemies_dir,
+                        &enemy_id,
+                        false,
+                        enemy_level_override,
+                    )?,
                     Vec::new(),
                     false,
                     0,
@@ -1721,13 +1759,27 @@ impl BattleSetup {
     }
 
     fn load_combatant_with_side(&self, dir: &str, id: &str, is_party: bool) -> Result<Combatant> {
+        self.load_combatant_with_side_and_level(dir, id, is_party, None)
+    }
+
+    fn load_combatant_with_side_and_level(
+        &self,
+        dir: &str,
+        id: &str,
+        is_party: bool,
+        level_override: Option<u8>,
+    ) -> Result<Combatant> {
         let record = self.records.read(dir, id)?;
         let level_field = self
             .levels
             .as_ref()
             .map(|l| l.level_field.as_str())
             .unwrap_or("level");
-        let level = get_num(&record, level_field).unwrap_or(1).min(255) as u8;
+        let record_level = get_num(&record, level_field).unwrap_or(1).min(255) as u8;
+        let level = level_override
+            .filter(|&lv| lv > 0)
+            .unwrap_or(record_level)
+            .max(1);
         let stat = |field: &str| get_num(&record, field).unwrap_or(1);
         let base = BaseStats {
             max_hp: stat(&self.stats.hp),

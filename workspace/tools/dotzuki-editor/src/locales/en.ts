@@ -831,6 +831,7 @@ export default {
     walkSheet: {
       applyTitle: 'Overworld Walk Sheet (dotzuki-runner)',
       targetPlaceholder: 'player or NPC id',
+      applyTarget: 'Apply → {id}',
       applyPlayer: 'Apply as Player',
       applyChar: 'Apply as {id}',
       applying: 'Applying…',
