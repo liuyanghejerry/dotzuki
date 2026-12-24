@@ -68,8 +68,12 @@ impl SaveVar {
 pub struct SaveSlotMeta {
     /// 0-based slot index (`0..SAVE_SLOTS`).
     pub slot: usize,
-    /// Whether this slot currently holds a valid save.
+    /// Whether this slot currently holds a valid, loadable save.
     pub occupied: bool,
+    /// Whether a file already exists on disk for this slot (including
+    /// newer-version, unreadable, or corrupt saves that must not be silently
+    /// overwritten without user confirmation).
+    pub file_exists: bool,
     /// Map id recorded in the save, if any.
     pub map: Option<String>,
     /// Total play time in seconds.
@@ -415,6 +419,7 @@ impl GameSave {
                 SaveSlotMeta {
                     slot,
                     occupied: true,
+                    file_exists: true,
                     map: s.map.clone(),
                     play_time_secs: s.play_time_secs,
                     lead_level,
@@ -424,6 +429,7 @@ impl GameSave {
             None => SaveSlotMeta {
                 slot,
                 occupied: false,
+                file_exists: false,
                 map: None,
                 play_time_secs: 0,
                 lead_level: None,

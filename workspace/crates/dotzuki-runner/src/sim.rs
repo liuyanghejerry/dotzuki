@@ -279,6 +279,20 @@ fn build_level_overrides(
     Ok(Some(states))
 }
 
+fn find_affordable_rotation_skill(
+    player: &crate::battle::Combatant,
+    rotation: &[String],
+    turn: u32,
+) -> Option<usize> {
+    if rotation.is_empty() {
+        return None;
+    }
+    let wanted = &rotation[(turn as usize) % rotation.len()];
+    player.skills.iter().position(|s| {
+        (s.id == *wanted || s.name.eq_ignore_ascii_case(wanted)) && s.cost <= player.mp
+    })
+}
+
 /// Choose the best skill index (`0..player.skills.len()`) for the active
 /// combatant, returning `None` if no skill is currently affordable.
 fn choose_skill_index(
@@ -290,6 +304,12 @@ fn choose_skill_index(
     let player = battle.player();
     let enemy = battle.enemy();
 
+    // Explicit skill rotation override takes precedence over heuristic AI
+    // (including defensive < 35% HP healing) whenever the requested skill is affordable.
+    if let Some(idx) = find_affordable_rotation_skill(player, rotation, turn) {
+        return Some(idx);
+    }
+
     // Low HP (< 35%): prioritize an affordable healing skill.
     let low_hp = player.max_hp > 0 && player.hp * 100 < player.max_hp * 35;
     if low_hp {
@@ -300,16 +320,6 @@ fn choose_skill_index(
             .filter(|(_, s)| s.cost <= player.mp && s.category == SkillCategory::Heal)
             .max_by_key(|(_, s)| s.power)
         {
-            return Some(idx);
-        }
-    }
-
-    // Explicit skill rotation override when provided and affordable.
-    if !rotation.is_empty() {
-        let wanted = &rotation[(turn as usize) % rotation.len()];
-        if let Some(idx) = player.skills.iter().position(|s| {
-            (s.id == *wanted || s.name.eq_ignore_ascii_case(wanted)) && s.cost <= player.mp
-        }) {
             return Some(idx);
         }
     }
@@ -443,6 +453,8 @@ pub fn simulate_battle(
             }
 
             let player = battle.player();
+            let has_explicit_rotation_move =
+                find_affordable_rotation_skill(player, &opts.skill_rotation, turns).is_some();
             let low_hp = player.max_hp > 0 && player.hp * 100 < player.max_hp * 35;
             let has_heal_skill = player
                 .skills
@@ -450,9 +462,10 @@ pub fn simulate_battle(
                 .any(|s| s.cost <= player.mp && s.category == SkillCategory::Heal);
             let item_menu_pos = root_items.iter().position(|s| s == "Item");
 
-            // Try using a battle HP-healing item when HP < 35% and no heal skill is available.
+            // Try using a battle HP-healing item when HP < 35%, no heal skill is available,
+            // and no explicit affordable rotation move overrides the turn's action.
             let mut acted = false;
-            if low_hp && !has_heal_skill {
+            if !has_explicit_rotation_move && low_hp && !has_heal_skill {
                 if let Some(item_pos) = item_menu_pos {
                     // Pick the highest-HP-restoring non-revive item in the stocked item list.
                     let best_heal_item = battle
@@ -2018,6 +2031,108 @@ game_scene Arena {
             rep_three.save_snapshot.flags.get("SUSPENDED_FLAG_VISIBLE"),
             Some(&true),
             "suspended scene VM setFlag must be visible in playtest snapshot"
+        );
+    }
+
+    #[test]
+    fn simulate_battle_honors_explicit_skill_rotation_over_defensive_heals_and_items() {
+        let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "Explicit Rotation Precedence",
+                "dataRoot": "./data",
+                "activities": [
+                    {
+                        "id": "data",
+                        "type": "data",
+                        "enabled": true,
+                        "config": {
+                            "tables": [
+                                { "id": "heroes", "dir": "heroes", "fields": [] },
+                                { "id": "monsters", "dir": "monsters", "fields": [] },
+                                { "id": "spells", "dir": "spells", "fields": [] },
+                                { "id": "items", "dir": "items", "fields": [] }
+                            ]
+                        }
+                    }
+                ],
+                "battle": {
+                    "party": { "table": "heroes" },
+                    "enemies": { "table": "monsters" },
+                    "skills": { "table": "spells" },
+                    "resource": "mp",
+                    "items": { "table": "items", "healField": "healHp", "starting": { "potion": 3 } }
+                }
+            }))
+            .unwrap(),
+        );
+        // Aria has 100 HP / 50 MP, knows both `slash` (0 MP) and `mend` (heal 50 HP),
+        // AND carries 3 Potions. The Boss brings Aria below 35% HP on turn 1 (75 dmg)
+        // before Aria finishes it on turn 2/3. With `skill_rotation: ["slash"]`,
+        // the simulator MUST stick strictly to `slash` rather than detouring into
+        // `mend` or `item:Potion` below 35% HP!
+        files.insert(
+            "data/heroes/aria.json".into(),
+            br#"{"id":"aria","name":"Aria","hp":100,"mp":50,"attack":25,"defense":10,"speed":20,"skills":["slash","mend"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/monsters/ogre.json".into(),
+            br#"{"id":"ogre","name":"Ogre","hp":65,"mp":0,"attack":85,"defense":10,"speed":10,"skills":["club"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/spells/slash.json".into(),
+            br#"{"id":"slash","name":"Slash","type":"attack","power":30,"mpCost":0,"accuracy":100}"#.to_vec(),
+        );
+        files.insert(
+            "data/spells/mend.json".into(),
+            br#"{"id":"mend","name":"Mend","type":"heal","heal":50,"mpCost":4,"accuracy":100}"#
+                .to_vec(),
+        );
+        files.insert(
+            "data/spells/club.json".into(),
+            br#"{"id":"club","name":"Club","type":"attack","power":75,"mpCost":0,"accuracy":100}"#
+                .to_vec(),
+        );
+        files.insert(
+            "data/items/potion.json".into(),
+            br#"{"id":"potion","name":"Potion","healHp":60}"#.to_vec(),
+        );
+
+        let proj = LoadedProject::load_with_files(std::sync::Arc::new(
+            crate::vfs::MemoryFiles::new(files),
+        ))
+        .unwrap();
+        let rep = simulate_battle(
+            &proj,
+            &BattleSimOptions {
+                encounter_id: "ogre".into(),
+                runs: 10,
+                max_turns: 15,
+                skill_rotation: vec!["slash".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            rep.skill_usage_counts.get("slash").copied().unwrap_or(0) > 0,
+            "expected `slash` usage: {:?}",
+            rep.skill_usage_counts
+        );
+        assert_eq!(
+            rep.skill_usage_counts.get("mend").copied().unwrap_or(0),
+            0,
+            "explicit skill_rotation must not be preempted by <35% HP heal skills: {:?}",
+            rep.skill_usage_counts
+        );
+        assert_eq!(
+            rep.skill_usage_counts
+                .get("item:Potion")
+                .copied()
+                .unwrap_or(0),
+            0,
+            "explicit skill_rotation must not be preempted by <35% HP healing items: {:?}",
+            rep.skill_usage_counts
         );
     }
 }

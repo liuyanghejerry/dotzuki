@@ -277,5 +277,53 @@ describe('Battle Rules & Closed-Loop Studio routes (/api/rules, /api/studio/*)',
       mockReq('PUT', { content: unnamedUpd.json().content }, '/api/rules'),
     )
     expect(unnamedPut.status).toBe(200)
+
+    // 5. Block comments (`/* ... */`, including nested block comments) containing
+    //    commented-out `types` / `type_chart` examples BEFORE the live fields must
+    //    be ignored by both `parseRulesRon` and `POST /api/rules/update-chart`!
+    const blockCommentRon = `/* Example template:
+   /* nested note */
+   types: ["Ghost"],
+   type_chart: [
+       (atk: "Ghost", def: "Ghost", mult: [2, 1]),
+   ],
+*/
+Ruleset(
+    /* inline commented example: type_chart: [(atk: "Fire", def: "Ice", mult: [1, 2])] */
+    stats: ["hp", "attack", "defense", "speed"],
+    types: ["Fire", "Ice"],
+    resources: ["mp"],
+    type_chart: [],
+    effects: [],
+)`
+    const bcUpd = await call(
+      server.routes,
+      '/api/rules/update-chart',
+      mockReq(
+        'POST',
+        {
+          content: blockCommentRon,
+          types: ['Fire', 'Ice', 'Bolt'],
+          type_chart: [{ atk: 'Bolt', def: 'Ice', mult: [2, 1] }],
+        },
+        '/api/rules/update-chart',
+      ),
+    )
+    expect(bcUpd.status).toBe(200)
+    const bcOut: string = bcUpd.json().content
+    // Both leading and inline block comments must remain untouched
+    expect(bcOut).toContain('types: ["Ghost"]')
+    expect(bcOut).toContain('inline commented example: type_chart: [(atk: "Fire", def: "Ice", mult: [1, 2])]')
+    // And the live top-level fields must reflect the updated types & chart!
+    expect(bcUpd.json().parsed.types).toEqual(['Fire', 'Ice', 'Bolt'])
+    expect(bcUpd.json().parsed.type_chart).toEqual([
+      { atk: 'Bolt', def: 'Ice', mult: [2, 1] },
+    ])
+    const bcPut = await call(
+      server.routes,
+      '/api/rules',
+      mockReq('PUT', { content: bcOut }, '/api/rules'),
+    )
+    expect(bcPut.status).toBe(200)
   })
 })

@@ -70,12 +70,28 @@ const VALID_OPS = new Set([
   'RepeatHits', 'RemoveStatus', 'SetCounter', 'AddCounter', 'QueueTryBoost',
 ])
 
-/** Strip `//` line comments while preserving string literals and newlines. */
+// Strip `//` line comments and nested RON block comments (`/* ... */`) while
+// preserving exact character offsets, string literals, and newlines (`out.length === src.length`).
 export function stripRonComments(src: string): string {
   let out = ''
   let inStr = false
+  let blockDepth = 0
   for (let i = 0; i < src.length; i++) {
     const c = src[i]!
+    if (blockDepth > 0) {
+      if (c === '/' && src[i + 1] === '*') {
+        blockDepth++
+        out += '  '
+        i++
+      } else if (c === '*' && src[i + 1] === '/') {
+        blockDepth--
+        out += '  '
+        i++
+      } else {
+        out += c === '\n' ? '\n' : ' '
+      }
+      continue
+    }
     if (inStr) {
       out += c
       if (c === '\\' && i + 1 < src.length) {
@@ -90,6 +106,12 @@ export function stripRonComments(src: string): string {
       out += c
       continue
     }
+    if (c === '/' && src[i + 1] === '*') {
+      blockDepth = 1
+      out += '  '
+      i++
+      continue
+    }
     if (c === '/' && src[i + 1] === '/') {
       while (i < src.length && src[i] !== '\n') {
         out += ' '
@@ -101,6 +123,62 @@ export function stripRonComments(src: string): string {
     out += c
   }
   return out
+}
+
+interface TopLevelFieldSpan {
+  keyStart: number
+  valStart: number
+  valEnd: number
+}
+
+/**
+ * Locate the top-level `Ruleset(...)` / `(...)` struct and index its direct
+ * `field: value` spans in exact character offsets (skipping strings and nested delimiters).
+ */
+function locateTopLevelStructSpans(
+  clean: string,
+): { openParen: number; closeParen: number; fields: Map<string, TopLevelFieldSpan> } | null {
+  const head = /^\s*(?:#!\[[^\]]*\]\s*)*(?:Ruleset\s*)?\(/.exec(clean)
+  if (!head) return null
+  const openParen = head[0].length - 1
+  const closeParen = findBalancedEnd(clean, openParen)
+  if (closeParen < 0) return null
+
+  const fields = new Map<string, TopLevelFieldSpan>()
+  let depth = 0
+  let inStr = false
+  let entryStart = openParen + 1
+
+  const recordEntry = (start: number, end: number) => {
+    let ks = start
+    while (ks < end && /\s/.test(clean[ks]!)) ks++
+    if (ks >= end) return
+    const slice = clean.slice(ks, end)
+    const m = /^([A-Za-z_]\w*)\s*:\s*/.exec(slice)
+    if (!m) return
+    const vs = ks + m[0].length
+    let ve = end
+    while (ve > vs && /\s/.test(clean[ve - 1]!)) ve--
+    fields.set(m[1]!, { keyStart: ks, valStart: vs, valEnd: ve })
+  }
+
+  for (let i = openParen + 1; i < closeParen; i++) {
+    const c = clean[i]!
+    if (inStr) {
+      if (c === '\\') i++
+      else if (c === '"') inStr = false
+      continue
+    }
+    if (c === '"') { inStr = true; continue }
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (c === ',' && depth === 0) {
+      recordEntry(entryStart, i)
+      entryStart = i + 1
+    }
+  }
+  recordEntry(entryStart, closeParen)
+  return { openParen, closeParen, fields }
 }
 
 /** Extract a balanced `[...]` or `(...)` span starting at `openIdx`. */
@@ -264,57 +342,73 @@ function extractStringListField(clean: string, field: string): string[] {
 /** Parse a `rules.ron` document into structured TypeScript metadata (field-order independent). */
 export function parseRulesRon(src: string): ParsedRuleset {
   const clean = stripRonComments(src)
-  const stats = extractStringListField(clean, 'stats')
-  const types = extractStringListField(clean, 'types')
-  const resources = extractStringListField(clean, 'resources')
+  const topSpans = locateTopLevelStructSpans(clean)
+  const readTopArraySlice = (field: string): string | null => {
+    const sp = topSpans?.fields.get(field)
+    if (sp) {
+      const raw = clean.slice(sp.valStart, sp.valEnd)
+      if (raw.startsWith('[') && findBalancedEnd(raw, 0) === raw.length - 1) {
+        return raw.slice(1, -1)
+      }
+      return null
+    }
+    return null
+  }
+
+  const readStringList = (field: string): string[] => {
+    if (!topSpans) return extractStringListField(clean, field)
+    const sp = topSpans.fields.get(field)
+    if (!sp) return []
+    const raw = clean.slice(sp.valStart, sp.valEnd)
+    const parsed = parseRonStringArray(raw)
+    if (parsed) return parsed
+    if (raw.startsWith('[') && raw.endsWith(']')) {
+      return [...raw.slice(1, -1).matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(x => unescapeRonString(x[1]!))
+    }
+    return []
+  }
+
+  const stats = readStringList('stats')
+  const types = readStringList('types')
+  const resources = readStringList('resources')
 
   let type_chart: TypeChartEdge[] = []
   let unparsedChart = 0
-  const chartRe = /\btype_chart\s*:\s*\[/
-  const cm = chartRe.exec(clean)
-  if (cm) {
-    const openIdx = cm.index + cm[0].length - 1
-    const closeIdx = findBalancedEnd(clean, openIdx)
-    if (closeIdx > openIdx) {
-      const parsedChart = parseTypeChartBlock(clean.slice(openIdx + 1, closeIdx))
-      type_chart = parsedChart.edges
-      unparsedChart = parsedChart.unparsed
-    }
+  const chartInner = readTopArraySlice('type_chart')
+  if (chartInner !== null) {
+    const parsedChart = parseTypeChartBlock(chartInner)
+    type_chart = parsedChart.edges
+    unparsedChart = parsedChart.unparsed
   }
 
   const effects: ParsedRuleEffect[] = []
-  const effSectionRe = /\beffects\s*:\s*\[/
-  const efm = effSectionRe.exec(clean)
-  if (efm) {
-    const openIdx = efm.index + efm[0].length - 1
-    const closeIdx = findBalancedEnd(clean, openIdx)
-    if (closeIdx > openIdx) {
-      const inner = clean.slice(openIdx + 1, closeIdx)
-      const headRe = /\bEffect\s*\(/g
-      let hm: RegExpExecArray | null
-      while ((hm = headRe.exec(inner)) !== null) {
-        const eOpen = hm.index + hm[0].length - 1
-        const eClose = findBalancedEnd(inner, eOpen)
-        if (eClose < 0) break
-        const body = inner.slice(eOpen + 1, eClose)
-        const id = /\bid\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? ''
-        const kind = /\bkind\s*:\s*([A-Za-z_]\w*)/.exec(body)?.[1] ?? ''
-        const catM = /\bcategory\s*:\s*(?:Some\s*\(\s*)?"([^"]+)"/.exec(body)
-        const powerM = /\bpower\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
-        const accM = /\baccuracy\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
-        const typeM = /\btype\s*:\s*(?:Some\s*\(\s*)?"([^"]+)"/.exec(body)
-        const hookEvents = [...body.matchAll(/\bHook\s*\([^(]*?\bon\s*:\s*"([^"]+)"/g)].map(x => x[1]!)
-        effects.push({
-          id,
-          kind,
-          ...(catM ? { category: catM[1] } : {}),
-          ...(powerM ? { power: Number(powerM[1]) } : {}),
-          ...(accM ? { accuracy: Number(accM[1]) } : {}),
-          ...(typeM ? { type: typeM[1] } : {}),
-          hookEvents,
-        })
-        headRe.lastIndex = eClose + 1
-      }
+  const effInner = readTopArraySlice('effects')
+  if (effInner !== null) {
+    const inner = effInner
+    const headRe = /\bEffect\s*\(/g
+    let hm: RegExpExecArray | null
+    while ((hm = headRe.exec(inner)) !== null) {
+      const eOpen = hm.index + hm[0].length - 1
+      const eClose = findBalancedEnd(inner, eOpen)
+      if (eClose < 0) break
+      const body = inner.slice(eOpen + 1, eClose)
+      const id = /\bid\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? ''
+      const kind = /\bkind\s*:\s*([A-Za-z_]\w*)/.exec(body)?.[1] ?? ''
+      const catM = /\bcategory\s*:\s*(?:Some\s*\(\s*)?"([^"]+)"/.exec(body)
+      const powerM = /\bpower\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
+      const accM = /\baccuracy\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
+      const typeM = /\btype\s*:\s*(?:Some\s*\(\s*)?"([^"]+)"/.exec(body)
+      const hookEvents = [...body.matchAll(/\bHook\s*\([^(]*?\bon\s*:\s*"([^"]+)"/g)].map(x => x[1]!)
+      effects.push({
+        id,
+        kind,
+        ...(catM ? { category: catM[1] } : {}),
+        ...(powerM ? { power: Number(powerM[1]) } : {}),
+        ...(accM ? { accuracy: Number(accM[1]) } : {}),
+        ...(typeM ? { type: typeM[1] } : {}),
+        hookEvents,
+      })
+      headRe.lastIndex = eClose + 1
     }
   }
 
@@ -619,22 +713,19 @@ export function updateTypeChartInRon(
   let out = base
   const replaceSpan = (src: string, field: string, replacement: string): string => {
     const clean = stripRonComments(src)
-    const re = new RegExp(`\\b${field}\\s*:\\s*\\[`)
-    const m = re.exec(clean)
-    if (!m) return ''
-    const openIdx = m.index + m[0].length - 1
-    const closeIdx = findBalancedEnd(clean, openIdx)
-    if (closeIdx < 0) return ''
-    return src.slice(0, m.index) + replacement + src.slice(closeIdx + 1)
+    const spans = locateTopLevelStructSpans(clean)
+    const hit = spans?.fields.get(field)
+    if (!hit) return ''
+    return src.slice(0, hit.keyStart) + replacement + src.slice(hit.valEnd)
   }
 
   const insertFieldAtStructTop = (src: string, formattedField: string): string => {
     const clean = stripRonComments(src)
-    const head = /^\s*(?:#!\[[^\]]*\]\s*)*(?:Ruleset\s*)?\(/.exec(clean)
-    if (!head) {
+    const spans = locateTopLevelStructSpans(clean)
+    if (!spans) {
       throw new Error('Cannot update type_chart: rules.ron must start with a top-level `Ruleset(...)` or `(...)` struct.')
     }
-    const openParenIdx = head[0].length - 1
+    const openParenIdx = spans.openParen
     return `${src.slice(0, openParenIdx + 1)}\n    ${formattedField},${src.slice(openParenIdx + 1)}`
   }
 

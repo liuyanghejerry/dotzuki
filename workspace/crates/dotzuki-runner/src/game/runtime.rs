@@ -478,14 +478,20 @@ impl RunnerGame {
         (0..SAVE_SLOTS)
             .map(|slot| {
                 #[cfg(not(target_arch = "wasm32"))]
-                let loaded = if self.external_saves {
-                    None
+                let (file_exists, loaded) = if self.external_saves {
+                    (false, None)
                 } else {
-                    GameSave::load_slot(&self.save_path, slot)
+                    let path = crate::save::slot_path(&self.save_path, slot);
+                    let exists = std::fs::symlink_metadata(&path).is_ok();
+                    (exists, GameSave::load(&path))
                 };
                 #[cfg(target_arch = "wasm32")]
-                let loaded: Option<GameSave> = None;
-                GameSave::slot_meta(slot, loaded.as_ref())
+                let (file_exists, loaded): (bool, Option<GameSave>) = (false, None);
+                let mut meta = GameSave::slot_meta(slot, loaded.as_ref());
+                if file_exists {
+                    meta.file_exists = true;
+                }
+                meta
             })
             .collect()
     }
@@ -1012,7 +1018,15 @@ impl RunnerGame {
                             normalize_overworld_weather(m.objects().weather.as_deref())
                         })
                     });
-                    self.pending_weather = self.overworld_weather.clone();
+                    // Keep battle-armed weather tied strictly to the explicit
+                    // script command (`clearWeather()` -> `weather == None` ->
+                    // cancels `pending_weather` even if the map still displays
+                    // declarative visual overworld weather).
+                    self.pending_weather = weather
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
                     self.retained.invalidate();
                     cmd = self.signal(&mut engine, CommandResult::Void);
                 }

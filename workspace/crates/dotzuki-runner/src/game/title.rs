@@ -182,12 +182,21 @@ impl RunnerGame {
     pub(crate) fn title_slot_labels(&self, slots: &[crate::save::SaveSlotMeta]) -> Vec<String> {
         let zh = self.lang == "zh";
         let empty = if zh { "（空）" } else { "(empty)" };
+        let unusable = if zh {
+            "（不兼容存档）"
+        } else {
+            "(incompatible save)"
+        };
         slots
             .iter()
             .map(|meta| {
                 let n = meta.slot + 1;
                 if !meta.occupied {
-                    return format!("{n}: {empty}");
+                    return if meta.file_exists {
+                        format!("{n}: {unusable}")
+                    } else {
+                        format!("{n}: {empty}")
+                    };
                 }
                 let map = meta.map.as_deref().unwrap_or("-");
                 let time = crate::save::format_play_time(meta.play_time_secs);
@@ -292,7 +301,14 @@ impl RunnerGame {
                             return;
                         }
                         state.slots = self.save_slots();
-                        if let Some(empty_slot) = state.slots.iter().position(|s| !s.occupied) {
+                        // Only auto-select a slot when NO file exists on disk for it;
+                        // incompatible/corrupt save files still require explicit
+                        // overwrite confirmation rather than being silently destroyed.
+                        if let Some(empty_slot) = state
+                            .slots
+                            .iter()
+                            .position(|s| !s.occupied && !s.file_exists)
+                        {
                             self.boot_new_game_from_title(empty_slot);
                             return;
                         }

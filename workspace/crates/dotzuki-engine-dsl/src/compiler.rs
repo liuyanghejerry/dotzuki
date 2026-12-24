@@ -1239,28 +1239,39 @@ pub fn compile_scene_to_js(source: &str, file_path: &str) -> Result<String, Stri
                 }
             }
 
+            let module_vars: Vec<String> = scene
+                .variables
+                .as_ref()
+                .map(|v| v.decls.iter().map(|d| d.name.clone()).collect())
+                .unwrap_or_default();
+            let storyline_names: crate::hash::HashSet<String> =
+                scene.storylines.iter().map(|s| s.name.clone()).collect();
+            validate_scene_storyline_calls(&scene, &storyline_names)?;
+
             for storyline in &scene.storylines {
                 let sb = ast::StorylineBlock {
                     statements: storyline.statements.clone(),
                     span: storyline.span.clone(),
                 };
-                let module_vars: Vec<String> = scene
-                    .variables
-                    .as_ref()
-                    .map(|v| v.decls.iter().map(|d| d.name.clone()).collect())
-                    .unwrap_or_default();
-                let story_js = js_storyline::compile_storyline_with_vars(
+                let story_js = js_storyline::compile_storyline_with_context(
                     &storyline.name,
                     &sb,
                     &mut sm,
                     &module_vars,
+                    &storyline_names,
                 );
                 js.push_str(&story_js);
                 js.push('\n');
             }
 
             if let Some(ref onload) = scene.on_load {
-                let onload_js = js_storyline::compile_onload(&scene.name, onload, &mut sm);
+                let onload_js = js_storyline::compile_onload_with_context(
+                    &scene.name,
+                    onload,
+                    &mut sm,
+                    &module_vars,
+                    &storyline_names,
+                );
                 js.push_str(&onload_js);
                 js.push('\n');
             }
@@ -2091,6 +2102,50 @@ game_scene Bad {
                 && bad_report.diagnostics[0].contains("storyline 'helper' is async"),
             "expected async storyline in @if diagnostic, got: {:?}",
             bad_report.diagnostics
+        );
+    }
+
+    #[test]
+    fn test_compile_scene_to_js_resolves_sibling_storylines_and_validates_sync_calls() {
+        let valid = "\
+game_scene Subroutines {
+  @load {
+    helper()
+  }
+  @storyline(\"helper\") {
+    @speaker(\"Guide\") { \"Helper ran!\" }
+  }
+  @storyline(\"main\") {
+    helper()
+  }
+}";
+        let js = compile_scene_to_js(valid, "Subroutines.scene")
+            .expect("valid single-scene sibling storyline call should compile");
+        assert!(
+            js.contains("await storyline_helper();"),
+            "compile_scene_to_js must emit `await storyline_helper();`, got:\n{js}"
+        );
+        assert!(
+            !js.contains("game[\"helper\"]") && !js.contains("game.helper"),
+            "compile_scene_to_js must not emit host method call for sibling storyline:\n{js}"
+        );
+
+        let invalid_sync = "\
+game_scene BadSingle {
+  @storyline(\"helper\") {
+    @speaker(\"Guide\") { \"Hi\" }
+  }
+  @storyline(\"main\") {
+    @if (helper()) {
+      @speaker(\"Guide\") { \"Nope\" }
+    }
+  }
+}";
+        let err = compile_scene_to_js(invalid_sync, "BadSingle.scene")
+            .expect_err("compile_scene_to_js must reject async storyline call inside @if");
+        assert!(
+            err.contains("storyline 'helper' is async"),
+            "unexpected diagnostic: {err}"
         );
     }
 }

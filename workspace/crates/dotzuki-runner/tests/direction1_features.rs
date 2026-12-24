@@ -2151,3 +2151,199 @@ fn round7_split_apu_gains_victory_only_bgm_storyline_prefix_and_custom_audio_dir
     }
     assert_eq!(game.audio().current_music_id(), Some("town_bgm"));
 }
+
+#[test]
+fn round8_incompatible_save_overwrite_protection_and_clear_weather_battle_separation() {
+    // 1. Incompatible / newer-version save file in Slot 0 (`version: 99`, or corrupt bytes):
+    //    `GameSave::load` returns `None`, so `occupied == false`, YET `file_exists == true`.
+    //    Starting `New Game` MUST skip Slot 0 and pick genuinely absent Slot 1 without
+    //    touching Slot 0's bytes; and when all 3 slots exist on disk (even if unloadable),
+    //    `New Game` MUST enter `NewGameOverwriteSlots` confirmation!
+    let tmp = TestDir::new("incompat-save-protect");
+    let save_base = tmp.path().join(".dotzuki-save.json");
+    let slot0_path = dotzuki_runner::save::slot_path(&save_base, 0);
+    let slot1_path = dotzuki_runner::save::slot_path(&save_base, 1);
+    let slot2_path = dotzuki_runner::save::slot_path(&save_base, 2);
+
+    let future_save_bytes = br#"{"version":99,"futurePayload":"DO_NOT_DESTROY"}"#;
+    std::fs::write(&slot0_path, future_save_bytes).unwrap();
+
+    let mut title_files = HashMap::new();
+    title_files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Save Guard Test",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } }
+            ],
+            "game": { "entryMap": "Town", "titleScreen": true }
+        }))
+        .unwrap(),
+    );
+    title_files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    title_files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(title_files));
+    let mut game1 = RunnerGame::new(
+        LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_base.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(game1.in_title_screen());
+    let slots = game1.save_slots();
+    assert!(!slots[0].occupied && slots[0].file_exists);
+    assert!(!slots[1].occupied && !slots[1].file_exists);
+    // No compatible saves -> Root rows = ["New Game", "Options"], cursor = 0
+    press_btn(&mut game1, GbButton::A); // New Game -> must select empty Slot 1, NOT Slot 0!
+    assert!(!game1.in_title_screen());
+    assert_eq!(
+        game1.active_save_slot(),
+        1,
+        "New Game must not silently clobber an incompatible/corrupt save file in Slot 0"
+    );
+    game1.save_to_slot(1);
+    assert_eq!(
+        std::fs::read(&slot0_path).unwrap(),
+        future_save_bytes,
+        "Slot 0's incompatible save file must remain byte-identical on disk"
+    );
+
+    // Now write a corrupt file into Slot 2 so all 3 slots have files on disk (0=v99, 1=v1, 2=corrupt):
+    // `New Game` MUST open `NewGameOverwriteSlots` (showing `(incompatible save)` for Slots 1 & 3)
+    // instead of auto-overwriting Slot 0 or Slot 2!
+    std::fs::write(&slot2_path, b"{corrupt-json").unwrap();
+    assert!(slot1_path.exists());
+    let mut game2 = RunnerGame::new(
+        LoadedProject::load_with_files(mem).unwrap(),
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_base),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(game2.in_title_screen());
+    // Slot 1 is compatible -> default cursor is `Continue` (row 1); move Up to `New Game` (row 0)
+    press_btn(&mut game2, GbButton::Up);
+    press_btn(&mut game2, GbButton::A);
+    assert!(
+        game2.in_title_screen(),
+        "when all 3 slots have files on disk, New Game must stay on Title Screen for slot overwrite confirmation"
+    );
+    let slot_lines = game2.title_lines().unwrap();
+    assert!(
+        slot_lines[0].contains("incompatible save"),
+        "expected incompatible save label for Slot 1, got: {slot_lines:?}"
+    );
+    assert!(
+        slot_lines[2].contains("incompatible save"),
+        "expected incompatible save label for Slot 3, got: {slot_lines:?}"
+    );
+
+    // 2. `clearWeather()` on a map with declarative `"weather": "acid_rain"` in `objects.json`
+    //    where `"acid_rain"` ALSO names a RON `Weather` effect:
+    //    `overworld_weather()` restores `"acid_rain"` visually, while `pending_weather` is
+    //    cleared so the next battle does NOT execute `"acid_rain"` residual damage!
+    let mut wfiles = build_wild_test_files();
+    wfiles.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "weather": "acid_rain",
+            "npcs": []
+        }))
+        .unwrap(),
+    );
+    wfiles.insert(
+        "data/rules.ron".into(),
+        br#"Ruleset(
+            stats: ["hp", "attack", "defense", "speed"],
+            types: ["None"],
+            resources: ["mp"],
+            type_chart: [],
+            effects: [
+                Effect(id: "acid_rain", kind: Weather, hooks: [
+                    Hook(on: "Residual", do: [
+                        DamageFraction(num: 1, den: 2, of: MaxHp, target: Target),
+                    ]),
+                ]),
+            ],
+        )"#
+        .to_vec(),
+    );
+    let mut wmanifest: serde_json::Value =
+        serde_json::from_slice(&wfiles[".dotzuki-editor.json"]).unwrap();
+    wmanifest["battle"]["rules"] = serde_json::json!("data/rules.ron");
+    wmanifest["activities"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "scripts",
+            "type": "script",
+            "enabled": true,
+            "config": { "scriptsDir": "maps", "extension": ".scene" }
+        }));
+    wfiles.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&wmanifest).unwrap(),
+    );
+    // Give Slime weak attack (1 ATK) and 200 HP so turn 1 ends without KO, allowing
+    // `Weather` `Residual` hooks to run if armed (1/2 MaxHp = 50 damage!).
+    wfiles.insert(
+        "data/monsters/slime.json".into(),
+        br#"{"id":"slime","name":"Slime","hp":200,"atk":1,"def":10,"spd":5,"skills":["tackle"]}"#
+            .to_vec(),
+    );
+    wfiles.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("clear_and_fight") {
+    @trigger(map = "Town", on_enter = true)
+    setWeather("acid_rain")
+    clearWeather()
+    startBattle("slime")
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let wproj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(wfiles))).unwrap();
+    let mut wgame = RunnerGame::new(
+        wproj,
+        RunnerOptions {
+            headless: true,
+            rng_script: Some(vec![10; 32]),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        wgame.overworld_weather(),
+        Some("acid_rain"),
+        "clearWeather() must restore the map's declarative visual weather"
+    );
+    assert!(wgame.battle().is_some());
+    while !wgame.battle().unwrap().in_menu() {
+        press_btn(&mut wgame, GbButton::A);
+    }
+    press_btn(&mut wgame, GbButton::A); // Fight
+    press_btn(&mut wgame, GbButton::A); // Use first skill -> runs full turn + Residual phase!
+    while wgame.battle().is_some() && !wgame.battle().unwrap().in_menu() {
+        press_btn(&mut wgame, GbButton::A);
+    }
+    let hero_hp_after_turn1 = wgame.battle().unwrap().party()[0].hp;
+    assert!(
+        hero_hp_after_turn1 > 80,
+        "cleared battle weather must NOT run `acid_rain` 50%-MaxHp residual hook; got hero HP {hero_hp_after_turn1}/100"
+    );
+}
