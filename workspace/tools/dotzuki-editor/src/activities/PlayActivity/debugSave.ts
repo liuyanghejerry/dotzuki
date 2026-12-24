@@ -467,6 +467,29 @@ export function extractBundleStartingInventory(
   return out
 }
 
+function readSignedBonus(
+  rec: Record<string, any>,
+  topKeys: readonly string[],
+  subKeys: readonly string[],
+): number {
+  for (const k of topKeys) {
+    if (rec[k] !== undefined && rec[k] !== null) {
+      const n = Number(rec[k])
+      if (Number.isFinite(n) && Math.round(n) !== 0) return Math.round(n)
+    }
+  }
+  const nested = rec.bonuses
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    for (const k of subKeys) {
+      if ((nested as Record<string, any>)[k] !== undefined && (nested as Record<string, any>)[k] !== null) {
+        const n = Number((nested as Record<string, any>)[k])
+        if (Number.isFinite(n) && Math.round(n) !== 0) return Math.round(n)
+      }
+    }
+  }
+  return 0
+}
+
 /**
  * Compute exact level-grown and equipment-adjusted `(maxHp, maxMp)` for each
  * party member directly from the base64 project bundle (`bundleFiles`),
@@ -502,18 +525,21 @@ export function computeBundlePartyMaxima(
   const itemsDir = tableDir(manifest.battle.items?.table)
 
   const hpField = String(manifest.battle.stats?.hp ?? 'hp')
-  const resField: string | null = typeof manifest.battle.resource === 'string' && manifest.battle.resource
-    ? manifest.battle.resource
-    : 'mp'
+  // Match `party_info_with_roster`: absent `battle.resource` => 0 base MP (no default "mp" lookup).
+  const resField: string | null =
+    typeof manifest.battle.resource === 'string' && manifest.battle.resource.trim()
+      ? manifest.battle.resource.trim()
+      : null
   const hasLevels = Boolean(manifest.battle.levels)
+  // Match `manifest::DEFAULT_GROWTH` (0.05 = +5% per level above 1) and `growth_stat` (+1e-9 epsilon).
   const growth = typeof manifest.battle.levels?.growth === 'number'
     ? manifest.battle.levels.growth
-    : 0.1
+    : 0.05
 
   const growStat = (raw: number, level: number): number => {
     if (!hasLevels) return raw
     const lv = Math.max(1, level)
-    return Math.max(0, Math.floor(raw * (1 + growth * (lv - 1))))
+    return Math.max(0, Math.floor(raw * (1 + growth * (lv - 1)) + 1e-9))
   }
 
   for (const member of party) {
@@ -529,8 +555,8 @@ export function computeBundlePartyMaxima(
         if (typeof itemId !== 'string' || !itemId) continue
         const itemRec = decodeBase64Json(bundleFiles[`${itemsDir}/${itemId}.json`])
         if (!itemRec) continue
-        eqHp += Math.trunc(Number(itemRec.hpBonus ?? itemRec.hp_bonus ?? 0) || 0)
-        eqMp += Math.trunc(Number(itemRec.mpBonus ?? itemRec.mp_bonus ?? 0) || 0)
+        eqHp += readSignedBonus(itemRec, ['hpBonus', 'bonusHp', 'hp_bonus'], ['hp', 'maxHp'])
+        eqMp += readSignedBonus(itemRec, ['mpBonus', 'bonusMp', 'mp_bonus'], ['mp', 'maxMp'])
       }
     }
 
@@ -615,11 +641,14 @@ export function canRestoreSaveAgainstBundle(
   }
   if (bundleFiles) {
     const maps = discoverBundleMaps(bundleFiles)
-    if (maps.length > 0) {
+    const manifest = decodeBase64Json(bundleFiles['.dotzuki-editor.json'])
+    const hasConfiguredEntryMap =
+      typeof manifest?.game?.entryMap === 'string' && manifest.game.entryMap.trim().length > 0
+    if (parsed.map !== null && parsed.map !== undefined) {
       if (typeof parsed.map !== 'string' || !parsed.map.trim()) {
         return {
           ok: false,
-          reason: 'Saved playtest progress has no map name for this map-based project.',
+          reason: 'Saved playtest progress has an invalid map name.',
         }
       }
       if (!maps.includes(parsed.map)) {
@@ -627,6 +656,11 @@ export function canRestoreSaveAgainstBundle(
           ok: false,
           reason: `Saved map "${parsed.map}" no longer exists in the project.`,
         }
+      }
+    } else if (maps.length > 0 || hasConfiguredEntryMap) {
+      return {
+        ok: false,
+        reason: 'Saved playtest progress has no map name for this map-based project.',
       }
     }
   }

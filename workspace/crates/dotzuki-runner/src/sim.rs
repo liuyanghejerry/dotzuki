@@ -950,7 +950,7 @@ pub struct PlaytestOptions {
 
 /// Enriched party member state in [`PlaytestSnapshot`].
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartyMemberSnapshot {
     pub id: String,
     pub name: String,
@@ -1034,8 +1034,6 @@ pub fn run_playtest_with_frame(
     project: LoadedProject,
     opts: &PlaytestOptions,
 ) -> Result<(PlaytestReport, Vec<u8>)> {
-    use crate::battle::BattleRng as _;
-
     let tmp_save = TempSaveGuard::new();
     let has_seed_state = !opts.initial_flags.is_empty()
         || !opts.initial_vars.is_empty()
@@ -1045,11 +1043,6 @@ pub fn run_playtest_with_frame(
         vars: opts.initial_vars.clone(),
         player_pos: opts.player_pos,
         completed_storylines: Default::default(),
-    });
-
-    let rng_script = opts.seed.map(|s| {
-        let mut gen = XorshiftRng::seed(s);
-        (0..512).map(|_| gen.byte()).collect::<Vec<u8>>()
     });
 
     let default_bag: BTreeMap<String, u32> = project
@@ -1074,7 +1067,8 @@ pub fn run_playtest_with_frame(
             pcm_audio: false,
             fresh: true,
             save_file: Some(tmp_save.0.clone()),
-            rng_script,
+            rng_script: None,
+            rng_seed: opts.seed,
             write_saves: false,
             external_saves: false,
         },
@@ -2652,6 +2646,119 @@ game_scene Arena {
         assert_eq!(
             (warped.save_snapshot.player.x, warped.save_snapshot.player.y),
             (1, 1)
+        );
+    }
+
+    #[test]
+    fn seeded_playtests_are_reproducible_and_derive_distinct_per_battle_prng_streams() {
+        // Two identical consecutive battles in one seeded playtest (`startBattle("goblin")`
+        // twice, healing to full between them so starting stats/HP are 100% identical):
+        // with `rng_seed`, repeated battles MUST NOT replay identical byte-0 damage/hit rolls,
+        // while re-running the playtest with the same `seed` MUST reproduce the exact outcome!
+        let mut files = std::collections::HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "SeededBattles",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "scenes", "extension": ".scene" } },
+                    {
+                        "id": "data",
+                        "type": "data",
+                        "enabled": true,
+                        "config": {
+                            "tables": [
+                                { "id": "party", "dir": "party" },
+                                { "id": "enemies", "dir": "enemies" },
+                                { "id": "skills", "dir": "skills" }
+                            ]
+                        }
+                    }
+                ],
+                "battle": {
+                    "party": { "table": "party", "starting": ["hero"] },
+                    "enemies": { "table": "enemies" },
+                    "skills": { "table": "skills", "field": "skills" },
+                    "stats": { "hp": "hp", "attack": "atk", "defense": "def", "speed": "spd" }
+                }
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/party/hero.json".into(),
+            br#"{"id":"hero","name":"Hero","hp":500,"atk":45,"def":10,"spd":30,"skills":["strike"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/skills/strike.json".into(),
+            br#"{"id":"strike","name":"Strike","power":40,"accuracy":70}"#.to_vec(),
+        );
+        files.insert(
+            "data/enemies/goblin.json".into(),
+            br#"{"id":"goblin","name":"Goblin","hp":120,"atk":35,"def":5,"spd":10,"skills":["strike"]}"#.to_vec(),
+        );
+        files.insert(
+            "data/scenes/Main.scene".into(),
+            br#"game_scene Main {
+  @storyline("main") {
+    startBattle("goblin")
+    setFlag("B1_DONE")
+    @if (getFlag("RUN_SECOND")) {
+      startBattle("goblin")
+      setFlag("B2_DONE")
+    }
+  }
+}
+"#
+            .to_vec(),
+        );
+
+        let mem: std::sync::Arc<dyn crate::vfs::ProjectFiles> =
+            std::sync::Arc::new(crate::vfs::MemoryFiles::new(files));
+
+        // 1. Two runs with the same `seed: Some(77)` must produce byte-identical reports
+        let opts_b1 = PlaytestOptions {
+            seed: Some(77),
+            steps: vec![PlaytestStep::AutoAdvance {
+                frames: 600,
+                cadence: 2,
+            }],
+            ..Default::default()
+        };
+        let opts_b2 = PlaytestOptions {
+            seed: Some(77),
+            initial_flags: HashMap::from([("RUN_SECOND".into(), true)]),
+            steps: vec![PlaytestStep::AutoAdvance {
+                frames: 1200,
+                cadence: 2,
+            }],
+            ..Default::default()
+        };
+        let r2_first = run_playtest(
+            LoadedProject::load_with_files(std::sync::Arc::clone(&mem)).unwrap(),
+            &opts_b2,
+        )
+        .unwrap();
+        let r2_second = run_playtest(
+            LoadedProject::load_with_files(std::sync::Arc::clone(&mem)).unwrap(),
+            &opts_b2,
+        )
+        .unwrap();
+        assert_eq!(r2_first.save_snapshot.flags.get("B2_DONE"), Some(&true));
+        assert_eq!(r2_first.save_snapshot.party, r2_second.save_snapshot.party);
+        assert_eq!(r2_first.frames_executed, r2_second.frames_executed);
+
+        // 2. Compare damage dealt in Battle #1 (`500 - hp1`) vs Battle #2 (`hp1 - hp2`):
+        //    identical actions against identical Goblins must NOT replay identical byte-0 rolls!
+        let r1_only = run_playtest(LoadedProject::load_with_files(mem).unwrap(), &opts_b1).unwrap();
+        assert_eq!(r1_only.save_snapshot.flags.get("B1_DONE"), Some(&true));
+        let hp_after_battle1 = r1_only.save_snapshot.party[0].hp;
+        let hp_after_battle2 = r2_first.save_snapshot.party[0].hp;
+        let dmg_battle1 = 500u32.saturating_sub(hp_after_battle1);
+        let dmg_battle2 = hp_after_battle1.saturating_sub(hp_after_battle2);
+        assert_ne!(
+            dmg_battle1, dmg_battle2,
+            "consecutive identical battles must draw distinct PRNG streams instead of replaying byte 0"
         );
     }
 }

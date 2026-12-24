@@ -174,6 +174,11 @@ pub struct RunnerOptions {
     /// Deterministic battle rng: when set, every battle draws from this byte
     /// script (cycling) instead of a seeded PRNG. Test/CI hook.
     pub rng_script: Option<Vec<u8>>,
+    /// Optional deterministic 64-bit PRNG seed for reproducible runs/playtests:
+    /// seeds a persistent `XorshiftRng` for overworld encounter rolls and
+    /// derives distinct uncorrelated per-battle `XorshiftRng` seeds (ignored
+    /// when `rng_script` is `Some`).
+    pub rng_seed: Option<u64>,
     /// Write saves at stable points (warp/scene completion). The CLI sets
     /// this for windowed runs; headless runs only with an explicit opt-in
     /// (`--save`), keeping CI side-effect-free. Loading is independent — a
@@ -523,6 +528,11 @@ pub struct RunnerGame {
     external_save_present: bool,
     /// Deterministic battle rng byte script (see [`RunnerOptions::rng_script`]).
     rng_script: Option<Vec<u8>>,
+    /// Optional base 64-bit PRNG seed (see [`RunnerOptions::rng_seed`]).
+    rng_seed: Option<u64>,
+    /// Monotonic counter of battles constructed in this session, used with
+    /// `rng_seed` to derive distinct deterministic per-battle PRNG streams.
+    battle_count: u64,
     /// The persistent party state (v2-b): every party member's current
     /// HP/MP/status, harvested at the end of each battle (win AND lose) and
     /// restored from a save. `None` until the first battle (or a save

@@ -305,6 +305,57 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
         maplessBundle,
       ),
     ).toEqual({ ok: true })
+
+    // If the project's LAST map ("Town") was deleted so `discoverBundleMaps` is now empty,
+    // a save that still references `map: "Town"` MUST be rejected so `persistSave()` is suspended!
+    const lastMapDeleted = canRestoreSaveAgainstBundle(
+      JSON.stringify({ version: 3, map: 'Town', player: { x: 2, y: 2 }, flags: { KEEP_ME: true } }),
+      maplessBundle,
+    )
+    expect(lastMapDeleted.ok).toBe(false)
+    if (!lastMapDeleted.ok) expect(lastMapDeleted.reason).toContain('Town')
+  })
+
+  it('computeBundlePartyMaxima matches Rust DEFAULT_GROWTH (0.05) and 0 base MP when battle.resource is omitted', () => {
+    // Omitted `battle.levels.growth` (defaults to 0.05, NOT 0.10!) and omitted `battle.resource` (0 base MP, even if record has `mp: 40`)
+    const bundleFiles: Record<string, string> = {
+      '.dotzuki-editor.json': b64({
+        name: 'MaximaDefaults',
+        dataRoot: './data',
+        activities: [
+          {
+            id: 'data',
+            type: 'data',
+            enabled: true,
+            config: {
+              tables: [
+                { id: 'party', dir: 'heroes' },
+                { id: 'items', dir: 'items' },
+              ],
+            },
+          },
+        ],
+        battle: {
+          party: { table: 'party' },
+          items: { table: 'items' },
+          levels: {},
+        },
+      }),
+      'data/heroes/aria.json': b64({ id: 'aria', name: 'Aria', hp: 100, mp: 40 }),
+      'data/items/ring.json': b64({ id: 'ring', equipSlot: 'accessory', bonuses: { hp: 10, mp: 5 } }),
+    }
+    const maxima = computeBundlePartyMaxima(bundleFiles, [
+      {
+        id: 'aria',
+        hp: 10,
+        mp: 0,
+        level: 3,
+        _raw: { equipment: { accessory: 'ring' } },
+      },
+    ])
+    // Lv 3 with DEFAULT_GROWTH 0.05: floor(100 * (1 + 0.05 * 2)) + 10 = 110 + 10 = 120 HP;
+    // Omitted `battle.resource` => 0 grown base MP + 5 equipment bonus = 5 MP!
+    expect(maxima.get('aria')).toEqual({ maxHp: 120, maxMp: 5 })
   })
 
   it('preserves explicit level-one recruitment overrides across unrelated edits and emits level 1 when lowered in the drawer', () => {

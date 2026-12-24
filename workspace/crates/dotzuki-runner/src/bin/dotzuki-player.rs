@@ -170,6 +170,7 @@ OPTIONS:
                 fresh: args.fresh,
                 save_file: Some(save_file),
                 rng_script: None,
+                rng_seed: None,
                 write_saves: !args.headless,
                 external_saves: false,
             },

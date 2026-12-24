@@ -1,3 +1,15 @@
+pub(crate) fn splitmix64_seed(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    let out = z ^ (z >> 31);
+    if out == 0 {
+        1
+    } else {
+        out
+    }
+}
+
 impl RunnerGame {
     /// Boot the project: load the entry map (`opts.map` override or
     /// `game.entryMap`), spawn the player, and run the map's opening
@@ -151,6 +163,8 @@ impl RunnerGame {
             external_save: None,
             external_save_present: false,
             rng_script: opts.rng_script.clone(),
+            rng_seed: opts.rng_seed,
+            battle_count: 0,
             party_state: None,
             party_roster: None,
             inventory: None,
@@ -1040,7 +1054,7 @@ impl RunnerGame {
             vars: Rc::clone(&self.empty_vars),
             link_connected: self.link_room.is_some(),
         };
-        SceneVm::start_with_state(
+        let (vm, _cmd) = SceneVm::start_with_state(
             &self.project,
             scene,
             "main",
@@ -1049,11 +1063,16 @@ impl RunnerGame {
             (0, 0),
             query,
         )
-        .map(|_| ())
         .map_err(|e| {
             log::error!("title New Game failed to start {scene}::main: {e}");
             e
-        })
+        })?;
+        if vm.had_error() {
+            let msg = format!("{scene}::main rejected during startup");
+            log::error!("title New Game failed to start {scene}::main: {msg}");
+            return Err(msg);
+        }
+        Ok(())
     }
 
     /// Activate a fresh scene with the current flags, language, player tile,
@@ -1088,13 +1107,19 @@ impl RunnerGame {
             position,
             query,
         ) {
-            Ok((engine, cmd)) => {
+            Ok((engine, cmd)) if !engine.had_error() => {
                 log::info!("activate {scene}::{storyline}");
                 self.active_scene = Some(scene.to_owned());
                 self.active_storyline = Some(storyline.to_owned());
                 self.active_storyline_failed = false;
                 self.pump(engine, cmd, true);
                 true
+            }
+            Ok(_) => {
+                log::warn!("run {scene}::{storyline}: rejected during startup");
+                self.active_storyline = None;
+                self.active_storyline_failed = false;
+                false
             }
             Err(err) => {
                 log::warn!("run {scene}::{storyline}: {err}");
@@ -1913,9 +1938,15 @@ impl RunnerGame {
             );
             return None;
         }
-        let rng: Box<dyn BattleRng> = match &self.rng_script {
-            Some(bytes) => Box::new(ScriptedRng::new(bytes.clone())),
-            None => {
+        let rng: Box<dyn BattleRng> = match (&self.rng_script, self.rng_seed) {
+            (Some(bytes), _) => Box::new(ScriptedRng::new(bytes.clone())),
+            (None, Some(base_seed)) => {
+                let idx = self.battle_count;
+                self.battle_count = self.battle_count.wrapping_add(1);
+                let derived = splitmix64_seed(base_seed ^ idx.wrapping_mul(0xD1B5_4A32_D192_ED03));
+                Box::new(XorshiftRng::seed(derived))
+            }
+            (None, None) => {
                 // SystemTime::now() panics on wasm32-unknown-unknown; there
                 // the seed is pure-Rust entropy from the frame counter.
                 #[cfg(not(target_arch = "wasm32"))]
@@ -2638,9 +2669,13 @@ impl RunnerGame {
     /// counter alone is 0 at boot there, and SystemTime panics).
     fn overworld_rng_byte(&mut self) -> u8 {
         if self.overworld_rng.is_none() {
-            let rng: Box<dyn BattleRng> = match &self.rng_script {
-                Some(bytes) => Box::new(ScriptedRng::new(bytes.clone())),
-                None => {
+            let rng: Box<dyn BattleRng> = match (&self.rng_script, self.rng_seed) {
+                (Some(bytes), _) => Box::new(ScriptedRng::new(bytes.clone())),
+                (None, Some(base_seed)) => {
+                    let ow_seed = splitmix64_seed(base_seed ^ 0xA076_1D64_78BD_642F);
+                    Box::new(XorshiftRng::seed(ow_seed))
+                }
+                (None, None) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     let seed = {
                         let nanos = std::time::SystemTime::now()

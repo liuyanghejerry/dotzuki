@@ -58,6 +58,7 @@ pub fn run(args: RunArgs) -> Result<()> {
             write_saves: !args.headless || args.save,
             external_saves: false,
             rng_script: None,
+            rng_seed: None,
             pcm_audio: false,
         },
     )?;

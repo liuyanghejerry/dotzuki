@@ -250,7 +250,7 @@ fn is_ground_level(v: &u8) -> bool {
 /// With a `battle.levels` block, `level`/`exp` ride along as OPTIONAL fields
 /// (the version stays 3: a save without them simply defaults to level 1 /
 /// 0 EXP, and older tooling ignores unknown keys).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "PartyMemberSaveWire", into = "PartyMemberSaveWire")]
 pub struct PartyMemberSave {
     /// Party record id.

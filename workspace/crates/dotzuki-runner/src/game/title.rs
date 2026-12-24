@@ -587,6 +587,8 @@ impl RunnerGame {
         self.ambient_tint = None;
         self.scripted_ambient_tint = None;
         self.heal_point = None;
+        self.overworld_rng = None;
+        self.battle_count = 0;
         self.play_time_base_secs = 0;
         self.frame_count = 0;
         self.active_save_slot = slot % crate::save::SAVE_SLOTS;

@@ -4570,3 +4570,80 @@ fn native_save_slots_hide_continue_for_deleted_maps_while_retaining_overwrite_pr
         "expected incompatible save label, got: {p1}"
     );
 }
+
+#[test]
+fn dialogue_only_boa_throwing_entry_scene_fails_new_game_preflight_and_preserves_continue_save() {
+    // Map-less dialogue-only project with `titleScreen: true` whose `Main.scene`
+    // uses `@run` (`SceneVm::Boa`) and throws synchronously in `main`!
+    let mut vn_files = HashMap::new();
+    vn_files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "BoaPreflightGuard",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "scenes", "extension": ".scene" } }
+            ],
+            "game": {
+                "titleScreen": true
+            }
+        }))
+        .unwrap(),
+    );
+    vn_files.insert(
+        "data/scenes/Main.scene".into(),
+        br#"game_scene Main {
+  @storyline("main") {
+    @run {
+      throw new Error("boom on startup");
+    }
+    @say("") { "Unreachable" }
+  }
+}
+"#
+        .to_vec(),
+    );
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(vn_files));
+    let proj = LoadedProject::load_with_files(mem).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    game.enable_touch_panel();
+    assert!(game.in_title_screen());
+
+    // Stage a valid map-less save (`map: null`) behind `Continue`!
+    let valid_vn_save = serde_json::json!({
+        "version": 3,
+        "map": null,
+        "player": { "x": 0, "y": 0, "facing": "down" },
+        "flags": { "CHAPTER_2": true }
+    })
+    .to_string();
+    assert!(game.boot_external_save(&valid_vn_save));
+    assert!(game.in_title_screen());
+
+    // Select `New Game` (Up -> A -> Down to Overwrite -> A):
+    // Boa's throwing `main` MUST fail `preflight_dialogue_new_game`, keep the Title Screen
+    // active (`export_save() == None`), and leave the staged `CHAPTER_2` save intact!
+    press_btn(&mut game, GbButton::Up);
+    press_btn(&mut game, GbButton::A);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A);
+
+    assert!(
+        game.in_title_screen(),
+        "throwing Boa entry scene must fail New Game preflight and stay on Title Screen"
+    );
+    assert_eq!(game.export_save(), None);
+    let slots = game.save_slots();
+    assert!(
+        slots[0].occupied && slots[0].file_exists,
+        "staged Continue save must remain intact after failed Boa New Game preflight: {slots:?}"
+    );
+}
