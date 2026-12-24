@@ -157,6 +157,12 @@ describe('checkScene — scene.checkCmd (project compiler, priority over WASM)',
         'game_scene Common {\n  @storyline("shared_inn") { setFlag("EVENT_TOWN_DONE") }\n}\n',
         'utf-8',
       )
+      fs.mkdirSync(path.join(ROOT, 'scratch'), { recursive: true })
+      fs.writeFileSync(
+        path.join(ROOT, 'scratch/untracked.scene'),
+        'game_scene Untracked {\n  @storyline("bad") { setFlag("EVENT_TOWN_DONE") }\n}\n',
+        'utf-8',
+      )
       process.env.DOTZUKI_WASM_NODE_ROOT = mockWasmDir
       _resetWasmCompilerForTests()
       writeConfig({ ext: '.scene' })
@@ -166,6 +172,52 @@ describe('checkScene — scene.checkCmd (project compiler, priority over WASM)',
       expect(res.source).toBe('compile')
       expect(res.ok).toBe(true)
       expect(res.output).toContain('compile PASS')
+    } finally {
+      fs.rmSync(mockWasmDir, { recursive: true, force: true })
+    }
+  })
+
+  it('excludes .scene files outside configured project DSL directories from WASM import sources', async () => {
+    const mockWasmDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jrpg-mock-wasm-roots-'))
+    try {
+      fs.writeFileSync(
+        path.join(mockWasmDir, 'dotzuki_web.js'),
+        `module.exports = {
+          compile_scene() {
+            return JSON.stringify({ ok: false, error: 'unexpected compile_scene', raw: '1:0: err', line: 1, col: 0 });
+          },
+          compile_scene_in_project(_source, _filePath, sourcesJson) {
+            const map = JSON.parse(sourcesJson);
+            if (map['scratch/untracked.scene']) {
+              return JSON.stringify({ ok: false, error: 'leaked unconfigured scratch/untracked.scene', raw: '1:0: leak', line: 1, col: 0 });
+            }
+            if (map['data/maps/Town/common.scene']) {
+              return JSON.stringify({ ok: true, js: '// ok' });
+            }
+            return JSON.stringify({ ok: false, error: 'missing configured data/maps/Town/common.scene', raw: '1:0: miss', line: 1, col: 0 });
+          }
+        };\n`,
+        'utf-8',
+      )
+      fs.mkdirSync(path.join(ROOT, 'data/maps/Town'), { recursive: true })
+      fs.writeFileSync(
+        path.join(ROOT, 'data/maps/Town/common.scene'),
+        'game_scene Common {\n  @storyline("shared_inn") { setFlag("EVENT_TOWN_DONE") }\n}\n',
+        'utf-8',
+      )
+      fs.mkdirSync(path.join(ROOT, 'scratch'), { recursive: true })
+      fs.writeFileSync(
+        path.join(ROOT, 'scratch/untracked.scene'),
+        'game_scene Untracked {}\n',
+        'utf-8',
+      )
+      process.env.DOTZUKI_WASM_NODE_ROOT = mockWasmDir
+      _resetWasmCompilerForTests()
+      writeConfig({ ext: '.scene' })
+      const p = createProjectContext(ROOT)
+      const res = await checkScene(p, 'Town', 'game_scene Town {\n  @storyline("s") { setFlag("EVENT_TOWN_DONE") }\n}\n')
+      expect(res.source).toBe('compile')
+      expect(res.ok).toBe(true)
     } finally {
       fs.rmSync(mockWasmDir, { recursive: true, force: true })
     }

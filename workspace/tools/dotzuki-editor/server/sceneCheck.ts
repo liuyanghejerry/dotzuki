@@ -89,6 +89,51 @@ export function _resetWasmCompilerForTests(): void {
   wasmCompiler = undefined
 }
 
+function inside(dir: string, file: string): boolean {
+  const rel = path.relative(dir, file)
+  return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
+}
+
+function configuredProjectDslDirs(project: ProjectContext, physRoot: string): string[] {
+  let cfg: Record<string, any> | null = null
+  try {
+    cfg = project.config() as Record<string, any>
+  } catch {
+    cfg = null
+  }
+  if (!cfg) return [physRoot]
+
+  const dataRoot = typeof cfg.dataRoot === 'string' ? cfg.dataRoot : 'data'
+  const gameScenesDir = typeof cfg.game?.scenesDir === 'string' ? cfg.game.scenesDir : 'assets/scenes'
+  const rawDirs: string[] = [path.resolve(project.root, gameScenesDir)]
+  for (const act of Array.isArray(cfg.activities) ? cfg.activities : []) {
+    const ac = act?.config ?? {}
+    if (act?.type === 'script' && typeof ac.scriptsDir === 'string') {
+      rawDirs.push(path.resolve(project.root, dataRoot, ac.scriptsDir))
+    } else if (act?.type === 'story') {
+      const scenesDir = typeof ac.scenesDir === 'string' ? ac.scenesDir : 'maps'
+      rawDirs.push(path.resolve(project.root, dataRoot, scenesDir))
+    } else if (act?.type === 'ui' && typeof ac.guiRoot === 'string') {
+      rawDirs.push(path.resolve(project.root, ac.guiRoot))
+    }
+  }
+
+  const out: string[] = []
+  for (const dir of rawDirs) {
+    if (!fs.existsSync(dir)) continue
+    let realDir: string
+    try {
+      realDir = fs.realpathSync(dir)
+    } catch {
+      continue
+    }
+    if ((realDir === physRoot || inside(physRoot, realDir)) && !out.includes(realDir)) {
+      out.push(realDir)
+    }
+  }
+  return out
+}
+
 function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
   filePath: string
   absPath: string
@@ -97,7 +142,7 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
   const physRoot = fs.existsSync(project.root) ? fs.realpathSync(project.root) : path.resolve(project.root)
   const sources: Record<string, string> = {}
 
-  const walk = (dir: string) => {
+  const walk = (dir: string, rootBound: string) => {
     if (!fs.existsSync(dir)) return
     let entries: fs.Dirent[]
     try {
@@ -114,6 +159,9 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
       } catch {
         continue
       }
+      if (!inside(rootBound, real) || !inside(physRoot, real)) {
+        continue
+      }
       const relToRoot = path.relative(physRoot, real)
       if (!relToRoot || relToRoot === '..' || relToRoot.startsWith('..' + path.sep) || path.isAbsolute(relToRoot)) {
         continue
@@ -125,18 +173,22 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
         continue
       }
       if (st.isDirectory()) {
-        walk(real)
+        walk(real, rootBound)
       } else if (st.isFile() && entry.name.endsWith('.scene')) {
         try {
           const posixRel = relToRoot.split(path.sep).join('/')
-          sources[posixRel] = fs.readFileSync(real, 'utf-8')
+          if (!(posixRel in sources)) {
+            sources[posixRel] = fs.readFileSync(real, 'utf-8')
+          }
         } catch {
           /* ignore unreadable scene */
         }
       }
     }
   }
-  walk(physRoot)
+  for (const dslRoot of configuredProjectDslDirs(project, physRoot)) {
+    walk(dslRoot, dslRoot)
+  }
 
   // Resolve `sceneHint` (e.g. "0:Hometown/script.scene", "data/maps/Hometown/script.scene",
   // "Hometown/script.scene", or "Hometown") to a project-root-relative POSIX `.scene` path.

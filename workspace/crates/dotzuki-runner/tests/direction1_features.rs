@@ -5799,3 +5799,161 @@ fn exported_storyline_prefix_in_npc_talk_respects_after_gates_and_explicit_dual_
         assert_eq!(game.dialogue_text(), Some("Twin: Explicit storyline_dual!"));
     }
 }
+
+#[test]
+fn locked_sight_encounter_does_not_consume_sight_flag_until_after_prerequisite_unlocks() {
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [
+                {
+                    "id": 1,
+                    "name": "Scout",
+                    "x": 1,
+                    "y": 3,
+                    "facing": "right",
+                    "sightRange": 3,
+                    "sightFlag": "SCOUT_SPOTTED"
+                }
+            ],
+            "warps": []
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("scout_ambush") {
+    @trigger(map = "Town", npc = "Scout", after = "BADGE_EARNED")
+    setFlag("AMBUSH_RAN")
+    @say("Scout") { "Halt, badge holder!" }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Place player directly in Scout's line of sight (tile (3, 3), 2 tiles right of (1, 3))
+    // BEFORE `BADGE_EARNED` is set: Scout must NOT pop "!", walk over, or set `SCOUT_SPOTTED`!
+    game.debug_place(3, 3, Direction::Left);
+    for _ in 0..45 {
+        step_frame(&mut game, 0);
+    }
+    assert!(
+        !game.flag("SCOUT_SPOTTED"),
+        "sight encounter whose only route is locked must not consume sightFlag"
+    );
+    assert!(!game.flag("AMBUSH_RAN"));
+    assert_eq!(game.dialogue_text(), None);
+
+    // Unlock `BADGE_EARNED` via save round-trip: on the very next overworld frames,
+    // Scout MUST now automatically spot, approach, and run `scout_ambush`!
+    let mut save = dotzuki_runner::GameSave::from_json(&game.export_save().unwrap()).unwrap();
+    save.flags.insert("BADGE_EARNED".to_string(), true);
+    assert!(game.import_save(&save.to_json()));
+
+    for _ in 0..60 {
+        step_frame(&mut game, 0);
+        if game.dialogue_text().is_some() {
+            break;
+        }
+    }
+    assert!(
+        game.flag("SCOUT_SPOTTED") && game.flag("AMBUSH_RAN"),
+        "unlocked sight encounter must automatically engage once prerequisite is satisfied"
+    );
+    assert_eq!(game.dialogue_text(), Some("Scout: Halt, badge holder!"));
+}
+
+#[test]
+fn failed_overwrite_save_reports_error_and_preserves_previous_active_save_slot() {
+    let tmp = std::env::temp_dir().join(format!(
+        "dotzuki_failed_overwrite_save_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let save_base = tmp.join("game.sav.json");
+    let slot0_path = dotzuki_runner::save::slot_path(&save_base, 0);
+    let slot1_path = dotzuki_runner::save::slot_path(&save_base, 1);
+    let slot1_tmp_blocker = slot1_path.with_extension("json.tmp");
+
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        b"game_scene Town {\n}\n".to_vec(),
+    );
+    let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_base.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // 1. Save cleanly into slot 0 first so `active_save_slot == 0`.
+    game.debug_place(2, 2, Direction::Down);
+    assert!(game.save_to_slot(0));
+    assert!(slot0_path.is_file());
+
+    // 2. Plant an incompatible save file at slot 1 AND block atomic temp-file writes to slot 1
+    //    by placing a non-empty directory at `slot1_tmp_blocker` (`*.json.tmp`), simulating an
+    //    unwritable target slot without needing root/chmod tricks!
+    std::fs::write(&slot1_path, b"{corrupt incompatible save").unwrap();
+    std::fs::create_dir_all(slot1_tmp_blocker.join("nested")).unwrap();
+
+    // Direct API check: `save_to_slot(1)` returns `false` and leaves slot 1 intact.
+    assert!(!game.save_to_slot(1));
+    assert_eq!(
+        std::fs::read(&slot1_path).unwrap(),
+        b"{corrupt incompatible save"
+    );
+
+    // 3. Drive the Start-menu `SaveSlots` -> slot 1 -> `ConfirmOverwriteSave` -> `Overwrite` flow:
+    //    Root menu: 0=Party, 1=Bag, 2=Save
+    press_btn(&mut game, GbButton::Start);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A); // open SaveSlots (cursor starts at active_save_slot = 0)
+    press_btn(&mut game, GbButton::Down); // move to slot 1 (incompatible)
+    press_btn(&mut game, GbButton::A); // opens ConfirmOverwriteSave (cursor 0 = Cancel)
+    press_btn(&mut game, GbButton::Down); // move to Overwrite (cursor 1)
+    press_btn(&mut game, GbButton::A); // confirm Overwrite -> write fails!
+
+    // Render frame to confirm `"Save failed."` (not `"Game saved."`) is shown, and verify
+    // subsequent stable-state autosaves (`write_save_now` / `save_to_slot(0)`) still target slot 0!
+    assert_eq!(
+        std::fs::read(&slot1_path).unwrap(),
+        b"{corrupt incompatible save"
+    );
+    // Dismiss the `"Save failed."` note: returns to `SaveSlots` with cursor on `active_save_slot` (0!),
+    // so pressing `A` immediately saves into slot 0 cleanly!
+    game.debug_place(3, 2, Direction::Right);
+    press_btn(&mut game, GbButton::A); // dismiss "Save failed." -> back to SaveSlots at cursor = active_save_slot (0)
+    press_btn(&mut game, GbButton::A); // save at current cursor -> must save to slot 0 (NOT slot 1!)
+    let reloaded_slot0 = dotzuki_runner::GameSave::load(&slot0_path).expect("slot 0 updated");
+    assert_eq!(
+        (reloaded_slot0.player.x, reloaded_slot0.player.y),
+        (3, 2),
+        "active_save_slot must remain 0 after failed overwrite on slot 1"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}

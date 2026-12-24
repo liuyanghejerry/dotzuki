@@ -50,7 +50,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use dotzuki_audio::apu::Apu;
+use dotzuki_audio::apu::{Apu, ApuPlaybackState};
 use dotzuki_audio::format::TrackDef;
 use dotzuki_audio::library::AudioLibrary;
 use dotzuki_audio::output::render_apu_stereo_split;
@@ -155,14 +155,19 @@ struct Engine {
     mix_buf: Vec<f32>,
 }
 
+/// Stop chiptune music channels on `e.seq` and immediately silence all non-SFX
+/// hardware voices on `e.apu`.
+fn stop_chip_music(e: &mut Engine) {
+    e.seq.stop_music();
+    e.seq.silence_non_sfx_channels(&mut e.apu);
+}
+
 /// Generate stereo samples from the engine into `data` (interleaved L/R,
 /// `SAMPLE_RATE` Hz, normalised to `[-1.0, 1.0]`). Shared by the cpal output
 /// callback and [`RunnerAudio::render_samples`] so both paths produce
 /// byte-identical audio.
 fn render_into(e: &mut Engine, data: &mut [f32]) {
-    let sfx_mask = (0..4).fold(0u8, |mask, ch| {
-        mask | (u8::from(e.seq.is_sfx_channel_active(ch)) << ch)
-    });
+    let sfx_mask = e.seq.active_sfx_mask();
     render_apu_stereo_split(
         &mut e.apu,
         sfx_mask,
@@ -268,6 +273,8 @@ struct SavedBgm {
     requested_music: Option<String>,
     chip_music: Option<String>,
     seq_snapshot: Option<Sequencer>,
+    apu_snapshot: Option<ApuPlaybackState>,
+    push_sfx_mask: u8,
     #[cfg(feature = "modern-audio")]
     modern_music: Option<String>,
     #[cfg(feature = "modern-audio")]
@@ -451,11 +458,15 @@ impl RunnerAudio {
             let mut e = engine.lock().unwrap();
             let chip_music = e.current_music.take();
             let seq_snapshot = chip_music.as_ref().map(|_| e.seq.clone());
+            let apu_snapshot = chip_music.as_ref().map(|_| e.apu.playback_state());
+            let push_sfx_mask = e.seq.active_sfx_mask();
             if chip_music.is_some() {
-                e.seq.stop_music();
+                stop_chip_music(&mut e);
             }
             e.fade = Fade::None;
             e.master_volume = FULL_VOLUME;
+            let v = FULL_VOLUME & 0x07;
+            e.apu.write_register(0xFF24, (v << 4) | v);
             #[cfg(feature = "modern-audio")]
             let (modern_music, modern_handle) = {
                 let handle = e.modern.as_mut().and_then(ModernAudio::pause_music);
@@ -465,6 +476,8 @@ impl RunnerAudio {
                 requested_music,
                 chip_music,
                 seq_snapshot,
+                apu_snapshot,
+                push_sfx_mask,
                 #[cfg(feature = "modern-audio")]
                 modern_music,
                 #[cfg(feature = "modern-audio")]
@@ -475,6 +488,8 @@ impl RunnerAudio {
                 requested_music,
                 chip_music: None,
                 seq_snapshot: None,
+                apu_snapshot: None,
+                push_sfx_mask: 0,
                 #[cfg(feature = "modern-audio")]
                 modern_music: None,
                 #[cfg(feature = "modern-audio")]
@@ -494,10 +509,13 @@ impl RunnerAudio {
             let mut fallback_play: Option<String> = None;
             {
                 let mut e = engine.lock().unwrap();
-                e.seq.stop_music();
+                let live_sfx_mask = e.seq.active_sfx_mask();
+                stop_chip_music(&mut e);
                 e.current_music = None;
                 e.fade = Fade::None;
                 e.master_volume = FULL_VOLUME;
+                let v = FULL_VOLUME & 0x07;
+                e.apu.write_register(0xFF24, (v << 4) | v);
                 #[cfg(feature = "modern-audio")]
                 {
                     if let Some(modern) = &mut e.modern {
@@ -508,6 +526,19 @@ impl RunnerAudio {
 
                 if let (Some(id), Some(snap)) = (saved.chip_music, saved.seq_snapshot) {
                     e.seq.restore_music_from(&snap);
+                    let non_live_sfx = (!live_sfx_mask) & 0x0F;
+                    if let Some(apu_snap) = saved.apu_snapshot {
+                        let direct_mask = non_live_sfx & !saved.push_sfx_mask;
+                        let rebuild_mask = non_live_sfx & saved.push_sfx_mask;
+                        e.apu.restore_channels_masked(&apu_snap, direct_mask);
+                        if rebuild_mask != 0 {
+                            let Engine { seq, apu, .. } = &mut *e;
+                            seq.rebuild_music_channels_on_apu(apu, rebuild_mask);
+                        }
+                    } else {
+                        let Engine { seq, apu, .. } = &mut *e;
+                        seq.rebuild_music_channels_on_apu(apu, non_live_sfx);
+                    }
                     e.current_music = Some(id.clone());
                     self.requested_music = Some(id);
                     return;
@@ -797,7 +828,7 @@ impl RunnerAudio {
             };
             // Replacing a JSON BGM? Stop the chiptune side too, so a single
             // music command owns the music slot.
-            e.seq.stop_music();
+            stop_chip_music(&mut e);
             e.current_music = None;
             let modern = e.modern.get_or_insert_with(|| {
                 let mut m = ModernAudio::new(SAMPLE_RATE);
@@ -882,7 +913,7 @@ impl RunnerAudio {
             return;
         };
         let mut e = engine.lock().unwrap();
-        e.seq.stop_music();
+        stop_chip_music(&mut e);
         e.fade = Fade::None;
         e.master_volume = FULL_VOLUME;
         e.current_music = None;
@@ -1470,5 +1501,174 @@ mod tests {
             "uppercase .JSON chiptune track must load into RunnerAudio"
         );
         assert_eq!(audio.loop_points.get("music/town"), Some(&1.5));
+    }
+
+    #[test]
+    fn pop_bgm_state_restores_sustained_chiptune_notes_while_preserving_active_sfx() {
+        let overworld: TrackDef = serde_json::from_str(
+            r#"{
+              "id": "overworld",
+              "kind": "music",
+              "tempo": 256,
+              "channels": [
+                {
+                  "hw": "pulse1",
+                  "commands": [
+                    { "type": "note_type", "speed": 12, "param": 240 },
+                    { "type": "octave", "value": 5 },
+                    { "type": "note", "pitch": 7, "length": 10 },
+                    { "type": "sound_ret" }
+                  ]
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+        // Temporary battle track rests on pulse1 so APU ch1 is silenced while suspended.
+        let battle_silent: TrackDef = serde_json::from_str(
+            r#"{
+              "id": "battle_silent",
+              "kind": "music",
+              "tempo": 256,
+              "channels": [
+                {
+                  "hw": "pulse1",
+                  "commands": [
+                    { "type": "note_type", "speed": 12, "param": 240 },
+                    { "type": "rest", "length": 10 },
+                    { "type": "sound_ret" }
+                  ]
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let sfx_pulse2: TrackDef = serde_json::from_str(
+            r#"{
+              "id": "sfx_pulse2",
+              "kind": "sfx",
+              "tempo": 256,
+              "channels": [
+                {
+                  "hw": "pulse2",
+                  "commands": [
+                    { "type": "sfx_square_note", "length": 15, "volume_envelope": 240, "frequency": 1500 },
+                    { "type": "sound_ret" }
+                  ]
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let sfx_pulse1_short: TrackDef = serde_json::from_str(
+            r#"{
+              "id": "sfx_pulse1_short",
+              "kind": "sfx",
+              "tempo": 256,
+              "channels": [
+                {
+                  "hw": "pulse1",
+                  "commands": [
+                    { "type": "sfx_square_note", "length": 1, "volume_envelope": 240, "frequency": 1024 },
+                    { "type": "sound_ret" }
+                  ]
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let mut library = AudioLibrary::new();
+        library.insert(overworld);
+        library.insert(battle_silent);
+        library.insert(sfx_pulse2);
+        library.insert(sfx_pulse1_short);
+        let mut audio = RunnerAudio {
+            library,
+            #[cfg(feature = "modern-audio")]
+            file_tracks: BTreeMap::new(),
+            loop_points: HashMap::new(),
+            bgm_volume: 1.0,
+            sfx_volume: 1.0,
+            requested_music: None,
+            last_sfx: None,
+            bgm_stack: Vec::new(),
+            allow_device: false,
+            pcm_render: true,
+            engine: None,
+            #[cfg(feature = "device-audio")]
+            stream: None,
+            init_failed: false,
+            warned_ids: HashSet::new(),
+        };
+
+        // 1. Start sustained overworld note on pulse1 and verify audible PCM output.
+        audio.play_music("overworld");
+        audio.update_frame();
+        let _ = audio.render_samples(256);
+        audio.update_frame();
+        let buf = audio.render_samples(256);
+        let overworld_energy: f32 = buf.iter().map(|s| s.abs()).sum();
+        assert!(
+            overworld_energy > 1.0,
+            "sustained overworld note must produce audible PCM samples (got {overworld_energy})"
+        );
+
+        // 2. Suspend overworld BGM and play `battle_silent` (which rests on pulse1, muting APU ch1).
+        audio.push_bgm_state();
+        audio.play_music("battle_silent");
+        audio.update_frame();
+        let buf = audio.render_samples(256);
+        let silent_battle_energy: f32 = buf.iter().map(|s| s.abs()).sum();
+        assert!(
+            silent_battle_energy < 0.01,
+            "resting battle track must silence pulse1 while overworld is suspended (got {silent_battle_energy})"
+        );
+
+        // 3. Trigger an active SFX on pulse2 right before popping BGM, mute SFX bus vs BGM bus
+        //    separately to prove BOTH the resumed sustained pulse1 note AND the live pulse2 SFX survive!
+        audio.play_sound("sfx_pulse2");
+        audio.update_frame();
+        audio.pop_bgm_state();
+
+        // Mute SFX bus first to measure pure resumed BGM (`pulse1`) during a sustain frame (`ChannelOutput::None`):
+        audio.set_sfx_volume(0.0);
+        audio.set_bgm_volume(1.0);
+        audio.update_frame();
+        let buf = audio.render_samples(256);
+        let resumed_bgm_energy: f32 = buf.iter().map(|s| s.abs()).sum();
+        assert!(
+            resumed_bgm_energy > 1.0,
+            "resumed sustained chiptune note must immediately sound without waiting for next note trigger (got {resumed_bgm_energy})"
+        );
+
+        // Mute BGM bus and restore SFX bus to prove the live `pulse2` SFX was preserved across `pop_bgm_state`:
+        audio.set_bgm_volume(0.0);
+        audio.set_sfx_volume(1.0);
+        let buf = audio.render_samples(256);
+        let preserved_sfx_energy: f32 = buf.iter().map(|s| s.abs()).sum();
+        assert!(
+            preserved_sfx_energy > 1.0,
+            "active chiptune SFX on pulse2 must remain audible across pop_bgm_state (got {preserved_sfx_energy})"
+        );
+
+        // 4. Sub-case: SFX temporarily covers `pulse1` at `push_bgm_state` and finishes before `pop_bgm_state`.
+        audio.set_bgm_volume(1.0);
+        audio.play_sound("sfx_pulse1_short");
+        audio.update_frame();
+        audio.push_bgm_state();
+        audio.play_music("battle_silent");
+        for _ in 0..4 {
+            audio.update_frame();
+        }
+        audio.pop_bgm_state();
+        audio.set_sfx_volume(0.0);
+        audio.update_frame();
+        let buf = audio.render_samples(256);
+        let rebuilt_bgm_energy: f32 = buf.iter().map(|s| s.abs()).sum();
+        assert!(
+            rebuilt_bgm_energy > 1.0,
+            "music channel covered by SFX at push_bgm_state must rebuild cleanly on pop_bgm_state (got {rebuilt_bgm_energy})"
+        );
     }
 }

@@ -1147,6 +1147,72 @@ impl Sequencer {
         idx < NUM_CHANNELS && self.channels[idx].active
     }
 
+    /// 4-bit hardware channel mask (`0..4`) of currently active SFX streams.
+    pub fn active_sfx_mask(&self) -> u8 {
+        let mut mask = 0u8;
+        for hw in 0..NUM_MUSIC_CHANNELS {
+            if self.is_sfx_channel_active(hw) {
+                mask |= 1u8 << hw;
+            }
+        }
+        mask
+    }
+
+    /// Silence every hardware channel (`0..4`) on `apu` not currently owned by
+    /// an active SFX channel, clearing its `NR51` panning bits.
+    pub fn silence_non_sfx_channels(&self, apu: &mut Apu) {
+        let mut panning = apu.nr51;
+        for hw in 0..NUM_MUSIC_CHANNELS {
+            if self.is_sfx_channel_active(hw) {
+                continue;
+            }
+            self.silence_hw_channel(apu, hw);
+            if let Some(h) = HwChannel::from_u8(hw as u8) {
+                panning &= !h.enable_mask();
+            }
+        }
+        apu.nr51 = panning;
+        apu.write_register(0xFF25, panning);
+    }
+
+    /// Rebuild hardware registers on `apu` from logical music channels (`0..4`)
+    /// selected by `hw_mask`, skipping any channel currently owned by an active
+    /// SFX stream.
+    pub fn rebuild_music_channels_on_apu(&mut self, apu: &mut Apu, hw_mask: u8) {
+        let mut panning = apu.nr51;
+        for hw in 0..NUM_MUSIC_CHANNELS {
+            if (hw_mask >> hw) & 1 == 0 || self.is_sfx_channel_active(hw) {
+                continue;
+            }
+            let enable_mask = HwChannel::from_u8(hw as u8)
+                .map(|h| h.enable_mask())
+                .unwrap_or(0);
+            let is_drum_clock = hw == CHAN4
+                && self.channels[hw]
+                    .flags1
+                    .contains(ChannelFlags1::NOISE_OR_SFX);
+            if !self.channels[hw].active || self.channels[hw].resting || is_drum_clock {
+                self.silence_hw_channel(apu, hw);
+                panning &= !enable_mask;
+                continue;
+            }
+            let prev_trigger = self.channels[hw].trigger;
+            self.channels[hw].trigger = true;
+            let ch = &self.channels[hw];
+            panning = (panning & !enable_mask) | (ch.stereo_panning & enable_mask);
+            match hw {
+                0 => Self::apply_pulse_channel(apu, ch, true),
+                1 => Self::apply_pulse_channel(apu, ch, false),
+                2 => Self::apply_wave_channel(apu, ch),
+                3 => Self::apply_noise_channel(apu, ch),
+                _ => {}
+            }
+            self.channels[hw].trigger = prev_trigger;
+        }
+        apu.nr51 = panning;
+        apu.write_register(0xFF25, panning);
+    }
+
     /// Get the current frequency of a logical channel.
     pub fn channel_frequency(&self, ch: usize) -> u16 {
         if ch < NUM_CHANNELS {

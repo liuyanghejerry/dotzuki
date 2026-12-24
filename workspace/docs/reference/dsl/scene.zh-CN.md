@@ -39,9 +39,54 @@ game_scene StartTown {
 - `ui { ... }`——内联 UI 布局
 - `@theme` / `@style` / `@atlas` 块
 
-没有 import 或 include 语句；每个 `.scene` 文件独立编译。编译器按扩展名发现文件
-（compiler.rs:74）。顶层的 `screen` 与 `component` 形式属于 `.gui` 文件而非场景
-（parser.rs:568-596）；见 [GUI DSL 参考](./gui.md)。
+`game_scene` 外部的顶层可以出现零条或多条 `@import "<relative-path>.scene"` 指令
+（compiler.rs:782-897）；见下文 [`@import`](#import)。编译器在项目配置的 DSL 目录中
+按扩展名发现文件（compiler.rs:74、1498-1595）。顶层的 `screen` 与 `component` 形式属于
+`.gui` 文件而非场景（parser.rs:568-596）；见 [GUI DSL 参考](./gui.zh-CN.md)。
+
+### `@import`
+
+`@import "<relative-path>.scene"` 将另一场景的 `@variables` 与可调用 `@storyline`
+定义引入当前场景（compiler.rs:985-1102）：
+
+```dsl
+// assets/scenes/TownHelpers.scene
+game_scene TownHelpers {
+    @variables {
+        welcome_bonus = 50
+    }
+    @storyline("greetVisitor") {
+        @speaker("Guide") { "Welcome to StartTown!" }
+    }
+}
+```
+
+```dsl
+// data/maps/StartTown/script.scene
+@import "../../../assets/scenes/TownHelpers.scene"
+
+game_scene StartTown {
+    @storylines {
+        greetVisitor()
+        giveMoney(welcome_bonus)
+    }
+}
+```
+
+路径解析与合并规则：
+
+- **相对路径**——编译器在项目配置的 DSL 目录范围内，相对于发起导入的 `.scene` 文件解析
+  路径（compiler.rs:899-957、1498-1595）。目标缺失、绝对路径、逃出根目录的 `..` 路径段
+  以及循环导入都会使编译失败（compiler.rs:990-997）。
+- **菱形去重与命名冲突**——对同一规范路径的重复导入按后序遍历去重
+  （compiler.rs:985-1017）。两个不同的被导入文件若声明同名的 `@variables` 或
+  `@storyline`，编译会报错（compiler.rs:1032-1056）。
+- **本地优先**——导入方场景本地声明的 `@variables` 与 `@storyline` 会覆盖同名导入项
+  （compiler.rs:1040-1042、1053-1064）。
+- **触发器归属**——`@trigger` 绑定保留在声明该剧情线的原场景上。编译器会剥离导入副本上的
+  `@trigger` 块以避免路由重复，并在 `CompileReport.imported_storylines` 中记录
+  `(importing_scene, storyline, declaring_scene)` 来源三元组
+  （compiler.rs:514-518、1054-1064）。
 
 ## 词法规则
 
@@ -55,11 +100,12 @@ game_scene StartTown {
   （lexer.rs:402-436）。
 - **标识符**——字母、数字、`_`、`.`、`-`（lexer.rs:438-447）。`true` / `false` 是布尔
   字面量，`game_scene` / `screen` / `ui` 是保留字（lexer.rs:449-458）。
-- **指令**——`@name` token（lexer.rs:460-489）。可识别的名字：`variables`、`theme`、
-  `style`、`atlas`、`storylines`、`storyline`、`load`、`speaker`、`say`、`choice`、
-  `option`、`run`、`if`、`else`、`each`、`command`、`trigger`、`t`。任何其他 `@name`
-  会词法化为文本为 `@name` 的标识符 token，从而解析为以该字面量为名字的裸命令
-  （lexer.rs:487；parser.rs:1218-1245）——见[裸命令](#裸命令)。
+- **指令**——`@name` token（lexer.rs:460-489）。顶层 `@import` 指令在词法分析前先行解析
+  （compiler.rs:782-897）。词法器识别的指令名：`variables`、`theme`、`style`、`atlas`、
+  `storylines`、`storyline`、`load`、`speaker`、`say`、`choice`、`option`、`run`、`if`、
+  `else`、`each`、`command`、`trigger` 与 `t`。任何其他 `@name` 会词法化为文本为 `@name`
+  的标识符 token，从而解析为以该字面量为名字的裸命令
+  （lexer.rs:487；parser.rs:1218-1245）——见[裸命令与剧情线调用](#裸命令与剧情线调用)。
 
 ## 表达式
 
@@ -71,9 +117,12 @@ game_scene StartTown {
 - **对象**——`{ key: value, ... }` 解析为对象字面量（parser.rs:424-451）。JS codegen
   原样输出它们（js_storyline.rs:132-138）；原生解释器会报错拒绝它们，所以在解释器
   路径上不要使用（interpreter.rs:670-674）。
-- **变量与调用**——`name` 与 `name(arg, ...)`（parser.rs:385-393、464-488）。调用编译
-  时带 `game.` 前缀。DSL 没有成员访问，所以要写 `getFlag("X")` 而不是
-  `game.getFlag("X")`（js_storyline.rs:99-109）。
+- **变量与调用**——`name` 与 `name(arg, ...)`（parser.rs:385-393、464-488）。表达式中的
+  调用面向同步查询编译并冠以 `game.` 前缀；DSL 没有成员访问，所以要写 `getFlag("X")`
+  而不是 `game.getFlag("X")`（codegen/js_storyline.rs:99-109）。由于剧情线以异步方式
+  执行，在表达式内部调用同场景或经 `@import` 引入的 `@storyline`（如
+  `@if (greetVisitor())`、`@variables` 初始化器或另一调用的实参）会使编译失败
+  （compiler.rs:580-700）。
 - **圆括号**用于分组子表达式（parser.rs:394-398）。
 
 运算符优先级，从最高到最低：
@@ -324,11 +373,42 @@ game_scene StartTown {
 分支内的赋值在分支结束后仍然可见（js_storyline.rs:557-571）。给 `@variables` 名字
 赋值会修改模块作用域的变量（js_storyline.rs:543-548）。
 
-### 裸命令
+### 裸命令与剧情线调用
 
-`name(args)`——或带空实参的 `name`——调用 `game` API 函数。任何不是 `name = ...` 的
-标识符语句都解析为命令（parser.rs:1011-1034、1218-1245），并编译为
-`await game["name"](args...)`（js_storyline.rs:461-481）：
+`name(args)`——或无实参的 `name`——在当前场景定义了同名 `@storyline("name")` 时调用该
+同场景或导入的剧情线，否则调用 `game` API 函数。任何不是 `name = ...` 的标识符语句都
+解析为命令语句（parser.rs:1011-1034、1218-1245）。
+
+当 `name` 匹配当前场景中的 `@storyline("name")`（本地声明或经 [`@import`](#import)
+继承）时，该调用会以异步子程序方式执行目标剧情线（JS 侧生成 `await storyline_name(...)`，
+见 codegen/js_storyline.rs:675-745；原生解释器推入嵌套调用帧，见
+interpreter.rs:754-821）：
+
+```dsl
+game_scene StartTown {
+    @storyline("grantStarterPack") {
+        giveItem("POTION", 3)
+        heal()
+    }
+    @storylines {
+        grantStarterPack()
+        @speaker("Guide") { "Your party is ready." }
+    }
+}
+```
+
+剧情线子程序规则：
+
+- **仅限语句或直接赋值右侧**——剧情线调用可以作为独立语句（`grantStarterPack()`），或作为
+  赋值的直接右侧（`outcome = grantStarterPack()`，子程序结束时绑定 `undefined`）。在
+  `@if` 条件、`@each` 数据源、`@variables` 初始化器、`@speaker` 头部或实参表达式内部调用
+  剧情线都会使编译失败（compiler.rs:580-700）。
+- **提前返回与递归深度上限**——子程序内的 `return` 退出当前子程序并回到调用方剧情线继续
+  执行（interpreter.rs:738-751）。原生解释器将嵌套剧情线调用深度限制为 `32` 层
+  （interpreter.rs:763-768）。
+
+当 `name` 不匹配场景内的剧情线时，语句编译为 `await game["name"](args...)`
+（codegen/js_storyline.rs:718-745）：
 
 ```dsl
 game_scene StartTown {
@@ -347,8 +427,8 @@ game_scene StartTown {
 
 ### `@command`
 
-`@command("name", args...)` 是指令形式的逃生通道：第一个实参必须是给出 `game` API
-函数名的字符串字面量，其余实参原样传递（parser.rs:1252-1304）：
+`@command("name", args...)` 是指令形式的逃生通道：第一个实参必须是给出命令名或剧情线名的
+字符串字面量，其余实参原样传递（parser.rs:1252-1304）：
 
 ```dsl
 game_scene StartTown {
@@ -358,7 +438,7 @@ game_scene StartTown {
 }
 ```
 
-它编译为与裸命令相同的 `await game["name"](args...)`（js_storyline.rs:461-481）。
+它按与裸命令一致的派发规则编译（codegen/js_storyline.rs:718-745）。
 
 ### 设备请求
 

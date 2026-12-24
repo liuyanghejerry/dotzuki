@@ -483,32 +483,38 @@ impl RunnerGame {
     ///
     /// [`export_save`]: Self::export_save
     pub(crate) fn write_save_now(&self) {
-        self.write_save_slot(self.active_save_slot);
+        let _ = self.write_save_slot(self.active_save_slot);
     }
 
     /// Write the current state to save slot `slot` (`0..SAVE_SLOTS`).
-    pub(crate) fn write_save_slot(&self, slot: usize) {
+    /// Returns `true` when the slot persisted cleanly.
+    pub(crate) fn write_save_slot(&self, slot: usize) -> bool {
         if self.external_saves {
-            return;
+            return slot == 0;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let save = self.current_save();
             let path = crate::save::slot_path(&self.save_path, slot);
             match save.write_slot(&self.save_path, slot) {
-                Ok(()) => log::info!("save: wrote slot {} ({})", slot + 1, path.display()),
+                Ok(()) => {
+                    log::info!("save: wrote slot {} ({})", slot + 1, path.display());
+                    true
+                }
                 Err(e) => {
                     log::warn!(
                         "save: write slot {} ({}) failed: {e:#}",
                         slot + 1,
                         path.display()
-                    )
+                    );
+                    false
                 }
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (&self.save_path, slot); // disk saves are native-only
+            true
         }
     }
 
@@ -576,16 +582,26 @@ impl RunnerGame {
             .collect()
     }
 
-    /// Save the current game state into `slot` (`0..SAVE_SLOTS`) and remember
-    /// `slot` as the active save slot.
-    pub fn save_to_slot(&mut self, slot: usize) {
+    /// Save the current game state into `slot` (`0..SAVE_SLOTS`) and, on
+    /// success, remember `slot` as the active save slot. Returns `false` and
+    /// leaves `active_save_slot` untouched if writing fails.
+    pub fn save_to_slot(&mut self, slot: usize) -> bool {
         let slot = slot % SAVE_SLOTS;
-        self.active_save_slot = slot;
-        if self.external_saves && slot == 0 {
+        if self.external_saves {
+            if slot != 0 {
+                return false;
+            }
             self.external_save = Some(self.current_save());
             self.external_save_present = true;
+            self.active_save_slot = 0;
+            return true;
         }
-        self.write_save_slot(slot);
+        if self.write_save_slot(slot) {
+            self.active_save_slot = slot;
+            true
+        } else {
+            false
+        }
     }
 
     /// Load save slot `slot` (`0..SAVE_SLOTS`) into the running game. Returns
@@ -2916,6 +2932,69 @@ impl RunnerGame {
             pages: paginate_for(&text, self.screen_w, false),
             portrait: None,
         });
+    }
+
+    /// Pure query mirroring [`Self::talk_to`]: returns `true` iff talking to
+    /// NPC `index` on the currently loaded map has at least one eligible
+    /// `@trigger(npc = ...)` route, unrouted `talk` storyline, unrouted map
+    /// `main` storyline, or plain dialogue line.
+    pub(crate) fn npc_has_eligible_interaction(&self, index: usize) -> bool {
+        let Some(map) = self.map.as_ref() else {
+            return false;
+        };
+        let Some(npc) = map.objects().npcs.get(index) else {
+            return false;
+        };
+        let map_id = map.id();
+        let npc_name = npc.name.as_str();
+        let npc_id_str = npc.id.to_string();
+        let talk = npc.talk.as_str();
+
+        let npc_has_any_route = self.project.routes().iter().any(|r| {
+            r.map == map_id
+                && !r.on_enter
+                && r.npc
+                    .as_deref()
+                    .is_some_and(|n| (!npc_name.is_empty() && n == npc_name) || n == npc_id_str)
+        });
+
+        let has_eligible_route = self.project.routes().iter().any(|r| {
+            r.map == map_id
+                && !r.on_enter
+                && self.is_after_satisfied(r.after.as_deref())
+                && r.npc
+                    .as_deref()
+                    .is_some_and(|n| (!npc_name.is_empty() && n == npc_name) || n == npc_id_str)
+                && self.resolve_route_scene(map_id, r).is_some_and(|scene| {
+                    scene_has_authored_storyline(&self.project, &scene, &r.storyline)
+                        || scene_has_fn(&self.project, &scene, &r.storyline)
+                })
+        });
+        if has_eligible_route {
+            return true;
+        }
+
+        let talk_target = (!talk.is_empty())
+            .then(|| self.resolve_storyline_target(map_id, talk))
+            .flatten();
+        let talk_names_storyline = talk_target.is_some();
+        if let Some((scene, authored_storyline)) = talk_target {
+            if !self.storyline_has_explicit_route(map_id, &scene, &authored_storyline) {
+                return true;
+            }
+        }
+
+        if !npc_has_any_route && !talk_names_storyline {
+            if let Some(scene) = self.scene_for_map(map_id) {
+                if !self.storyline_has_explicit_route(map_id, &scene, "main")
+                    && scene_has_fn(&self.project, &scene, "main")
+                {
+                    return true;
+                }
+            }
+        }
+
+        !talk.is_empty() && !talk_names_storyline
     }
 
     /// Talk dispatch for NPC `index`: matching `@trigger(npc = ...)` route →

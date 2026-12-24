@@ -377,12 +377,8 @@ export function applyChange(project: ProjectContext, req: ApplyChangeRequest): A
     return { ok: false, conflict: true, backup, path: relPath }
   }
 
-  const finalAfter = req.target.kind === 'gui' && /\.(theme|style)$/i.test(req.target.name ?? '')
-    ? req.after.trimEnd()
-    : req.after
-
   fs.mkdirSync(path.dirname(abs), { recursive: true })
-  fs.writeFileSync(abs, finalAfter, 'utf-8')
+  fs.writeFileSync(abs, req.after, 'utf-8')
   if (req.target.kind === 'project-config') { resetConfigCache(); project.resetConfigCache() }
   return { ok: true, backup, path: relPath }
 }

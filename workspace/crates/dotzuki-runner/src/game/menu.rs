@@ -198,6 +198,7 @@ struct Labels {
     load: &'static str,
     close: &'static str,
     saved: &'static str,
+    save_failed: &'static str,
     empty_slot: &'static str,
     incompatible_save: &'static str,
     incompatible_slot: &'static str,
@@ -229,6 +230,7 @@ const LABELS_EN: Labels = Labels {
     load: "Load",
     close: "Close",
     saved: "Game saved.",
+    save_failed: "Save failed.",
     empty_slot: "That slot is empty.",
     incompatible_save: "(incompatible save)",
     incompatible_slot: "That save is incompatible.",
@@ -260,6 +262,7 @@ const LABELS_ZH: Labels = Labels {
     load: "读档",
     close: "关闭",
     saved: "已保存。",
+    save_failed: "保存失败。",
     empty_slot: "该槽位为空。",
     incompatible_save: "（不兼容存档）",
     incompatible_slot: "该存档不兼容。",
@@ -1228,11 +1231,16 @@ impl RunnerGame {
                                     state.cursor = 0;
                                     self.retained.invalidate();
                                     MenuView::ConfirmOverwriteSave { slot }
-                                } else {
-                                    self.save_to_slot(slot);
+                                } else if self.save_to_slot(slot) {
                                     MenuView::Note {
                                         text: l.saved.to_string(),
                                         back: NoteBack::Root,
+                                    }
+                                } else {
+                                    self.play_sfx_cue("cancel");
+                                    MenuView::Note {
+                                        text: l.save_failed.to_string(),
+                                        back: NoteBack::SaveSlots(SaveSlotMode::Save),
                                     }
                                 }
                             }
@@ -1267,12 +1275,19 @@ impl RunnerGame {
                     }
                 } else if confirmed {
                     if state.cursor % 2 == 1 {
-                        self.save_to_slot(slot);
                         state.cursor = 0;
                         self.retained.invalidate();
-                        MenuView::Note {
-                            text: l.saved.to_string(),
-                            back: NoteBack::Root,
+                        if self.save_to_slot(slot) {
+                            MenuView::Note {
+                                text: l.saved.to_string(),
+                                back: NoteBack::Root,
+                            }
+                        } else {
+                            self.play_sfx_cue("cancel");
+                            MenuView::Note {
+                                text: l.save_failed.to_string(),
+                                back: NoteBack::SaveSlots(SaveSlotMode::Save),
+                            }
                         }
                     } else {
                         state.cursor = slot % crate::save::SAVE_SLOTS;

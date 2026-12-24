@@ -65,6 +65,7 @@ pub(crate) struct ApproachState {
     pub npc_index: usize,
     pub alert_frames: u16,
     pub approach_steps: VecDeque<Direction>,
+    pub sight_flag_rollback: Option<(String, Option<bool>)>,
 }
 
 /// What a blocking cutscene step is waiting on before resuming the scene VM.
@@ -535,23 +536,38 @@ impl RunnerGame {
             if !self.is_npc_visible(i) {
                 continue;
             }
-            let npc = &map.objects().npcs[i];
-            let Some(flag_name) = Self::npc_sight_flag_name(&map_id, npc) else {
-                continue;
+            let (flag_name, sight_range, npc_tile, facing) = {
+                let Some(map) = &self.map else {
+                    return false;
+                };
+                let npc = &map.objects().npcs[i];
+                let Some(flag_name) = Self::npc_sight_flag_name(&map_id, npc) else {
+                    continue;
+                };
+                if self.flag(&flag_name) {
+                    continue;
+                }
+                let Some(state) = self.npc_states.get(i) else {
+                    continue;
+                };
+                if state.is_busy() {
+                    continue;
+                }
+                (
+                    flag_name,
+                    npc.sight_range,
+                    state.actor.tile(),
+                    state.actor.facing(),
+                )
             };
-            if self.flag(&flag_name) {
+            if !self.npc_has_eligible_interaction(i) {
                 continue;
             }
-            let Some(state) = self.npc_states.get(i) else {
-                continue;
+            let Some(map) = &self.map else {
+                return false;
             };
-            if state.is_busy() {
-                continue;
-            }
-            let npc_tile = state.actor.tile();
-            let facing = state.actor.facing();
             let (dx, dy) = direction_delta(facing);
-            for dist in 1..=npc.sight_range {
+            for dist in 1..=sight_range {
                 let probe = (npc_tile.0 + dx * dist, npc_tile.1 + dy * dist);
                 if probe == player_tile {
                     spotted = Some((i, flag_name, facing, (dist - 1) as usize));
@@ -571,7 +587,8 @@ impl RunnerGame {
         let Some((npc_index, flag_name, facing, step_count)) = spotted else {
             return false;
         };
-        std::rc::Rc::make_mut(&mut self.flags).insert(flag_name, true);
+        let prev_flag = self.flags.get(&flag_name).copied();
+        std::rc::Rc::make_mut(&mut self.flags).insert(flag_name.clone(), true);
         self.cancel_navigation();
         if let Some(state) = self.npc_states.get_mut(npc_index) {
             state.emotion = Some(("!".to_string(), EMOTION_FRAMES));
@@ -587,6 +604,7 @@ impl RunnerGame {
             npc_index,
             alert_frames: EMOTION_FRAMES,
             approach_steps,
+            sight_flag_rollback: Some((flag_name, prev_flag)),
         });
         true
     }
@@ -616,7 +634,18 @@ impl RunnerGame {
             self.retained.invalidate();
         }
         self.mode = Mode::Overworld;
-        let _ = self.talk_to(state.npc_index);
+        if !self.talk_to(state.npc_index) {
+            if let Some((flag_name, prev_flag)) = state.sight_flag_rollback {
+                match prev_flag {
+                    Some(v) => {
+                        std::rc::Rc::make_mut(&mut self.flags).insert(flag_name, v);
+                    }
+                    None => {
+                        std::rc::Rc::make_mut(&mut self.flags).remove(&flag_name);
+                    }
+                }
+            }
+        }
     }
 
     /// Shortest grid path from `start` to `goal` on the current map (ignoring

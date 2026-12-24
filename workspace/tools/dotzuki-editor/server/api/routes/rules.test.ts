@@ -597,4 +597,70 @@ Ruleset(
     expect(sampleSide(fromStrip, 3, true)).toEqual([10, 220, 30])
     expect(sampleSide(fromStrip, 2, false)).toEqual([10, 220, 30])
   })
+
+  it('POST /api/sprites/apply-walk-sheet updates existing flat NPC PNGs and wires unassigned NPC sprites', async () => {
+    scaffoldProject(root(), { name: 'NpcWalkSheetApply', templateId: 'dotzuki' })
+    const server = makeServer()
+    registerSprites(server)
+
+    // Seed a vertical-slice-style flat NPC sprite (`gfx/overworld/guide.png`) and
+    // an unassigned NPC (`"sprite": ""`) in `data/maps/StartTown/objects.json`.
+    fs.mkdirSync(path.join(root(), 'gfx/overworld'), { recursive: true })
+    fs.writeFileSync(path.join(root(), 'gfx/overworld/guide.png'), encodePNG(newImg(16, 16)))
+    const objectsPath = path.join(root(), 'data/maps/StartTown/objects.json')
+    const objects = fs.existsSync(objectsPath)
+      ? JSON.parse(fs.readFileSync(objectsPath, 'utf-8'))
+      : { npcs: [], warps: [], signs: [] }
+    objects.npcs = [
+      { id: 1, name: 'Guide', x: 6, y: 5, facing: 'down', sprite: 'overworld/guide.png' },
+      { id: 99, name: 'Elder', x: 5, y: 5, facing: 'down', sprite: '' },
+    ]
+    fs.mkdirSync(path.dirname(objectsPath), { recursive: true })
+    fs.writeFileSync(objectsPath, JSON.stringify(objects, null, 2) + '\n', 'utf-8')
+
+    // Build a 3-frame strip (72×32) with recognizable blue pixels to apply onto `guide`.
+    const strip = newImg(WALK_CELL_W * 3, WALK_CELL_H)
+    for (let i = 0; i < strip.data.length; i += 4) {
+      strip.data[i] = 25; strip.data[i + 1] = 95; strip.data[i + 2] = 245; strip.data[i + 3] = 255
+    }
+    const b64 = encodePNG(strip).toString('base64')
+
+    // 1. Guide uses `"sprite": "overworld/guide.png"` (flat PNG): applying a walk sheet
+    //    to `guide` must overwrite `gfx/overworld/guide.png` so runtime loads it!
+    const guideRes = await call(
+      server.routes,
+      '/api/sprites/apply-walk-sheet',
+      mockReq('POST', { targetId: 'guide', sheetBase64: b64 }, '/api/sprites/apply-walk-sheet'),
+    )
+    expect(guideRes.status).toBe(200)
+    expect(guideRes.json()).toMatchObject({
+      ok: true,
+      targetId: 'guide',
+      spritePath: 'overworld/guide.png',
+      width: 72,
+      height: 128,
+    })
+    const updatedGuide = decodePNG(fs.readFileSync(path.join(root(), 'gfx/overworld/guide.png')))
+    expect(updatedGuide.width).toBe(72)
+    expect(updatedGuide.height).toBe(128)
+    expect([updatedGuide.data[0], updatedGuide.data[1], updatedGuide.data[2]]).toEqual([25, 95, 245])
+
+    // 2. Elder has no sprite assigned yet (`"sprite": ""`): applying a walk sheet
+    //    to `elder` writes `overworld/elder/sheet.png` AND sets `npc.sprite`!
+    const elderRes = await call(
+      server.routes,
+      '/api/sprites/apply-walk-sheet',
+      mockReq('POST', { targetId: 'elder', sheetBase64: b64 }, '/api/sprites/apply-walk-sheet'),
+    )
+    expect(elderRes.status).toBe(200)
+    expect(elderRes.json()).toMatchObject({
+      ok: true,
+      targetId: 'elder',
+      spritePath: 'overworld/elder/sheet.png',
+    })
+    expect(fs.existsSync(path.join(root(), 'gfx/overworld/elder/sheet.png'))).toBe(true)
+    const updatedObjects = JSON.parse(fs.readFileSync(objectsPath, 'utf-8'))
+    const elderNpc = updatedObjects.npcs.find((n: any) => n.id === 99)
+    expect(elderNpc?.sprite).toBe('overworld/elder/sheet.png')
+  })
 })

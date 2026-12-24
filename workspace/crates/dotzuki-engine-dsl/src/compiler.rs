@@ -208,7 +208,7 @@ fn compile_dsl_file_opt_with_components(
 ) -> Result<CompileOutput, String> {
     let (src, effective_ext) = match ext {
         "theme" | "style" => {
-            let wrapped = format!("game_scene _auto {{ {} }}", content);
+            let wrapped = format!("game_scene _auto {{ {}\n}}", content);
             (wrapped, ext.to_string())
         }
         _ => (content.to_string(), ext.to_string()),
@@ -1459,11 +1459,64 @@ pub fn generate_embedded_module(
 /// Used at runtime for hot-reload: when a `.scene` file changes,
 /// the engine can re-compile it on the fly and feed the resulting
 /// JS to the Boa script engine without needing a build step.
+/// Extract configured DSL directories from a parsed `.dotzuki-editor.json`
+/// manifest object, mirroring `dotzuki_runner::manifest::Manifest::dsl_dirs`
+/// (`game.scenesDir ?? "assets/scenes"`, `script` `scriptsDir`, `story`
+/// `scenesDir ?? "maps"`, and `ui` `guiRoot`).
+#[cfg(not(target_arch = "wasm32"))]
+fn manifest_dsl_dirs(project_root: &Path, manifest: &serde_json::Value) -> Vec<PathBuf> {
+    let data_root = manifest
+        .get("dataRoot")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("data");
+    let scenes_dir = manifest
+        .get("game")
+        .and_then(|g| g.get("scenesDir"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("assets/scenes");
+    let mut dirs = vec![project_root.join(scenes_dir)];
+    if let Some(activities) = manifest
+        .get("activities")
+        .and_then(serde_json::Value::as_array)
+    {
+        for activity in activities {
+            let kind = activity
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let cfg = activity.get("config");
+            let cfg_str = |key: &str| {
+                cfg.and_then(|c| c.get(key))
+                    .and_then(serde_json::Value::as_str)
+            };
+            match kind {
+                "script" => {
+                    if let Some(dir) = cfg_str("scriptsDir") {
+                        dirs.push(project_root.join(data_root).join(dir));
+                    }
+                }
+                "story" => {
+                    let dir = cfg_str("scenesDir").unwrap_or("maps");
+                    dirs.push(project_root.join(data_root).join(dir));
+                }
+                "ui" => {
+                    if let Some(dir) = cfg_str("guiRoot") {
+                        dirs.push(project_root.join(dir));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    dirs
+}
+
 /// Discover sibling/project `.scene` files on disk for single-file draft
 /// compilation (`compile_scene_to_ast` / `compile_scene_to_js` / `scene_check`).
 /// Walks ancestors from `file_path` to find the enclosing `.dotzuki-editor.json`
-/// project root (falling back to `file_path`'s parent directory) and only loads
-/// physically contained `.scene` files so relative `@import`s cannot escape.
+/// project root — indexing only the manifest's configured DSL directories so
+/// standalone draft checks match `LoadedProject` and `dotzuki check` — or falls
+/// back to `file_path`'s parent directory when no manifest is present.
 #[cfg(not(target_arch = "wasm32"))]
 fn discover_disk_import_sources(file_path: &str) -> (String, Vec<(String, String)>) {
     let raw_path = Path::new(file_path);
@@ -1485,26 +1538,54 @@ fn discover_disk_import_sources(file_path: &str) -> (String, Vec<(String, String
             .file_name()
             .unwrap_or_else(|| std::ffi::OsStr::new("script.scene")),
     );
-    let mut search_root = canon_parent.clone();
+    let mut project_root: Option<PathBuf> = None;
     for anc in canon_parent.ancestors() {
         if anc.join(".dotzuki-editor.json").is_file() {
-            search_root = anc.to_path_buf();
+            project_root = Some(anc.to_path_buf());
             break;
         }
     }
-    let mut out = Vec::new();
-    for (ext, discovered) in discover_dsl_files(&search_root) {
-        if ext != "scene" {
-            continue;
-        }
-        let Ok(canon_disc) = fs::canonicalize(&discovered) else {
-            continue;
+    let (containment_root, search_dirs): (PathBuf, Vec<PathBuf>) =
+        if let Some(proj_root) = project_root {
+            let manifest_path = proj_root.join(".dotzuki-editor.json");
+            let raw_dirs = fs::read_to_string(&manifest_path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .map(|val| manifest_dsl_dirs(&proj_root, &val))
+                .unwrap_or_else(|| vec![proj_root.clone()]);
+            let mut canon_dirs = Vec::new();
+            for dir in raw_dirs {
+                let Ok(canon_dir) = fs::canonicalize(&dir) else {
+                    continue;
+                };
+                if canon_dir.starts_with(&proj_root) && !canon_dirs.contains(&canon_dir) {
+                    canon_dirs.push(canon_dir);
+                }
+            }
+            (proj_root, canon_dirs)
+        } else {
+            (canon_parent.clone(), vec![canon_parent])
         };
-        if !canon_disc.starts_with(&search_root) {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&canon_disc) {
-            out.push((canon_disc.to_string_lossy().to_string(), text));
+
+    let mut seen_files = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for search_dir in &search_dirs {
+        for (ext, discovered) in discover_dsl_files(search_dir) {
+            if ext != "scene" {
+                continue;
+            }
+            let Ok(canon_disc) = fs::canonicalize(&discovered) else {
+                continue;
+            };
+            if !canon_disc.starts_with(search_dir) || !canon_disc.starts_with(&containment_root) {
+                continue;
+            }
+            if !seen_files.insert(canon_disc.clone()) {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(&canon_disc) {
+                out.push((canon_disc.to_string_lossy().to_string(), text));
+            }
         }
     }
     (canon_target.to_string_lossy().to_string(), out)
@@ -3038,5 +3119,99 @@ game_scene CommentedImports {
             "compile_scene_to_js must compile vertical-slice Hometown/script.scene with @import",
         );
         assert!(vs_js.contains("storyline_shared_inn"));
+    }
+
+    #[test]
+    fn theme_and_style_files_compile_with_trailing_comments_and_trailing_newlines() {
+        for (ext, body) in [
+            (
+                "theme",
+                "@theme default {\n  bg_color = \"#10141c\"\n}\n// trailing theme comment without final newline",
+            ),
+            (
+                "theme",
+                "@theme default {\n  bg_color = \"#10141c\"\n}\n// trailing theme comment with final newline\n",
+            ),
+            (
+                "style",
+                "@style card {\n  padding = 6\n}\n// trailing style comment without final newline",
+            ),
+            (
+                "style",
+                "@style card {\n  padding = 6\n}\n\n",
+            ),
+        ] {
+            let report = compile_files(
+                &[(
+                    ext.to_string(),
+                    format!("assets/ui/test.{ext}"),
+                    body.to_string(),
+                )],
+                None,
+            );
+            assert!(
+                report.diagnostics.is_empty(),
+                ".{ext} with trailing comment/newline must compile cleanly, got: {:?}",
+                report.diagnostics
+            );
+        }
+    }
+
+    #[test]
+    fn disk_draft_compile_restricts_imports_to_manifest_configured_dsl_roots() {
+        let dir = std::env::temp_dir().join(format!(
+            "dotzuki_dsl_roots_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(dir.join("assets/scenes")).unwrap();
+        fs::create_dir_all(dir.join("data/maps/Town")).unwrap();
+        fs::create_dir_all(dir.join("scratch")).unwrap();
+
+        fs::write(
+            dir.join(".dotzuki-editor.json"),
+            r#"{
+              "name": "ImportRootsTest",
+              "dataRoot": "data",
+              "activities": [
+                { "id": "story", "type": "story", "enabled": true, "config": { "scenesDir": "maps" } }
+              ],
+              "game": { "scenesDir": "assets/scenes" }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("assets/scenes/shared.scene"),
+            "game_scene Shared {\n  @storyline(\"from_shared\") { heal() }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("scratch/untracked.scene"),
+            "game_scene Untracked {\n  @storyline(\"from_scratch\") { heal() }\n}\n",
+        )
+        .unwrap();
+
+        let target = dir.join("data/maps/Town/script.scene");
+        let valid_draft = "@import \"../../../assets/scenes/shared.scene\"\ngame_scene Town {\n  @storyline(\"s\") { from_shared() }\n}\n";
+        let invalid_draft = "@import \"../../../scratch/untracked.scene\"\ngame_scene Town {\n  @storyline(\"s\") { from_scratch() }\n}\n";
+
+        let ok_js = compile_scene_to_js(valid_draft, &target.to_string_lossy());
+        assert!(
+            ok_js.is_ok(),
+            "import from configured game.scenesDir must succeed: {:?}",
+            ok_js.err()
+        );
+
+        let err = compile_scene_to_js(invalid_draft, &target.to_string_lossy())
+            .expect_err("import from unconfigured scratch/ directory must be rejected");
+        assert!(
+            err.contains("not found"),
+            "expected not-found error for unconfigured scratch import, got: {err}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

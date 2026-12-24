@@ -3,7 +3,7 @@ import path from 'path'
 import fs from 'fs'
 import type { IncomingMessage, ServerResponse } from 'http'
 import { sendJson, sendError, readBody, parseUrl } from '../http'
-import { resolveGfxPath, getProjectRoot } from '../projectConfig'
+import { loadConfig, resolveGfxPath, getProjectRoot } from '../projectConfig'
 import { spriteCategories, spriteCategory, resolveGfxSafe, storyActivityConfig, readStoryRecord } from '../storyPaths'
 import { pngSize } from '../util'
 import { generateSprite } from '../../sprite'
@@ -11,7 +11,7 @@ import { resolveApiKey } from '../../ai'
 import { generateAnimatedSprite, testImageProvider, makeGenImage } from '../../spriteSheet/generate'
 import { buildAsepriteJSON } from '../../spriteSheet/aseprite'
 import { encodePNG, decodePNG } from '../../spriteSheet/image'
-import { convertToRunnerWalkSheet } from '../../walkSheet'
+import { applyRunnerWalkSheetToProject, convertToRunnerWalkSheet } from '../../walkSheet'
 import { listPresets, presetByNameLookup } from '../../spriteSheet/presets'
 import { listDirections, directionByKey } from '../../spriteSheet/direction'
 
@@ -367,25 +367,19 @@ export function registerSprites(server: any) {
         }
 
         const walkSheet = convertToRunnerWalkSheet(srcImg, manifest)
-        const spriteRel = path.posix.join('overworld', targetId, 'sheet.png')
-        const absOut = resolveGfxSafe(spriteRel)
-        fs.mkdirSync(path.dirname(absOut), { recursive: true })
-        fs.writeFileSync(absOut, encodePNG(walkSheet))
-        const cols = Math.max(1, Math.round(walkSheet.width / 24))
-        const rows = Math.max(1, Math.round(walkSheet.height / 32))
-        const metaAbs = path.join(path.dirname(absOut), 'sheet.json')
-        if (cols !== 3 || rows !== 4 || fs.existsSync(metaAbs)) {
-          fs.writeFileSync(
-            metaAbs,
-            JSON.stringify({ frameWidth: 24, frameHeight: 32, cols, rows }, null, 2) + '\n',
-          )
-        }
+        const applied = applyRunnerWalkSheetToProject(
+          getProjectRoot(),
+          loadConfig(),
+          targetId,
+          walkSheet,
+        )
         sendJson(res, {
           ok: true,
           targetId,
-          spritePath: spriteRel,
-          width: walkSheet.width,
-          height: walkSheet.height,
+          spritePath: applied.spritePath,
+          updatedPaths: applied.updatedPaths,
+          width: applied.width,
+          height: applied.height,
         })
       } catch (e) {
         sendError(res, (e as Error).message, 500)

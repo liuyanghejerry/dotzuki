@@ -24,7 +24,7 @@ import { checkScene } from '../sceneCheck'
 import { PROJECT_TEMPLATES, activitiesFor, slugify } from '../scaffold'
 import { generateAnimatedSprite, makeGenImage } from '../spriteSheet/generate'
 import { encodePNG } from '../spriteSheet/image'
-import { convertToRunnerWalkSheet } from '../walkSheet'
+import { applyRunnerWalkSheetToProject, convertToRunnerWalkSheet } from '../walkSheet'
 import {
   parseRulesRon, validateRulesRonText, runProjectIntegrityCheck, runBattleSimulation, runHeadlessPlaytestBridge,
 } from '../rulesEngine'
@@ -602,15 +602,21 @@ export function actToolImpls(ctx: ActionContext) {
         genImage(),
       )
       const walkSheet = convertToRunnerWalkSheet(anim.sheet, anim.manifest)
-      const cfg = p.config() as { gfxRoot?: string }
-      const gfxRoot = path.resolve(p.root, cfg.gfxRoot ?? './gfx')
-      const spriteRel = path.posix.join('overworld', safeId, 'sheet.png')
-      const absOut = path.resolve(gfxRoot, spriteRel)
-      if (absOut !== gfxRoot && !absOut.startsWith(gfxRoot + path.sep)) throw new Error('access denied')
-      fs.mkdirSync(path.dirname(absOut), { recursive: true })
-      fs.writeFileSync(absOut, encodePNG(walkSheet))
-      ctx.emit('backdrop', { rel: spriteRel, kind: 'walk-sprite', targetId: safeId })
-      return { ok: true, targetId: safeId, spritePath: spriteRel, width: walkSheet.width, height: walkSheet.height }
+      const applied = applyRunnerWalkSheetToProject(
+        p.root,
+        p.config() as any,
+        safeId,
+        walkSheet,
+      )
+      ctx.emit('backdrop', { rel: applied.spritePath, kind: 'walk-sprite', targetId: safeId })
+      return {
+        ok: true,
+        targetId: safeId,
+        spritePath: applied.spritePath,
+        updatedPaths: applied.updatedPaths,
+        width: applied.width,
+        height: applied.height,
+      }
     }),
   }
 }

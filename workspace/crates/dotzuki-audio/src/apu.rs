@@ -134,6 +134,35 @@ impl Apu {
         };
     }
 
+    /// Restore software channel state (`ch1..ch4`) and corresponding `NR51`
+    /// panning bits from `state` for every hardware channel (`0..4`) set in
+    /// `channel_mask`, leaving unmasked channels (such as active SFX voices)
+    /// and master volume (`NR50`) untouched.
+    pub fn restore_channels_masked(&mut self, state: &ApuPlaybackState, channel_mask: u8) {
+        if state.power && !self.power {
+            self.power = true;
+        }
+        if channel_mask & 0x01 != 0 {
+            self.ch1 = state.ch1.clone();
+        }
+        if channel_mask & 0x02 != 0 {
+            self.ch2 = state.ch2.clone();
+        }
+        if channel_mask & 0x04 != 0 {
+            self.ch3 = state.ch3.clone();
+        }
+        if channel_mask & 0x08 != 0 {
+            self.ch4 = state.ch4.clone();
+        }
+        let mut pan_mask = 0u8;
+        for hw in 0..4u8 {
+            if (channel_mask >> hw) & 1 != 0 {
+                pan_mask |= (1u8 << hw) | (1u8 << (hw + 4));
+            }
+        }
+        self.nr51 = (self.nr51 & !pan_mask) | (state.nr51 & pan_mask);
+    }
+
     /// Advance the APU by one CPU cycle.
     pub fn tick(&mut self) {
         if !self.power {

@@ -74,12 +74,11 @@ export const useGuiActivity = defineStore('guiActivity', () => {
   async function saveFile(name: string, body: string): Promise<void> {
     saving.value = true
     error.value = null
-    const normalizedBody = /\.(theme|style)$/i.test(name) ? body.trimEnd() : body
     try {
       const resp = await fetch(`api/gui/${encodeURIComponent(name)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'text/plain' },
-        body: normalizedBody,
+        body,
       })
       if (!resp.ok) {
         const msg = await resp.json().then(j => j.error).catch(() => 'Unknown error')
@@ -88,10 +87,7 @@ export const useGuiActivity = defineStore('guiActivity', () => {
       // Only update the saved baseline when `name` is still the active document,
       // and never overwrite newer edits typed while the PUT was in flight.
       if (activeFile.value === name) {
-        originalContent.value = normalizedBody
-        if (content.value === body) {
-          content.value = normalizedBody
-        }
+        originalContent.value = body
       }
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to save layout'
@@ -106,9 +102,9 @@ export const useGuiActivity = defineStore('guiActivity', () => {
     if (!/\.(gui|theme|style)$/i.test(name)) name += '.gui'
     const screenId = deriveGuiScreenIdentifier(name)
     const starter = name.endsWith('.theme')
-      ? '@theme default {\n  bg_color = "#10141c"\n  ink = "#f8fafc"\n  cursor_color = "#38bdf8"\n}'
+      ? '@theme default {\n  bg_color = "#10141c"\n  ink = "#f8fafc"\n  cursor_color = "#38bdf8"\n}\n'
       : name.endsWith('.style')
-        ? '@style card {\n  padding = 6\n}'
+        ? '@style card {\n  padding = 6\n}\n'
         : `screen ${screenId} {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n`
     saving.value = true
     error.value = null
