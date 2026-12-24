@@ -386,11 +386,13 @@ fn stair_level(map: &RuntimeMap, level: u8, x: i32, y: i32) -> u8 {
     }
 }
 
-/// An `on_enter` route queued during map entry, sorted by `(priority DESC, order ASC)`
-/// and evaluated dynamically against live flags as earlier queued scenes complete.
+/// An `on_enter` route queued during map entry, sorted by
+/// `(priority DESC, depth DESC, order ASC)` and evaluated dynamically against
+/// live storyline/flag prerequisites as earlier queued scenes complete.
 pub(crate) struct PendingOnEnter {
     pub order: usize,
     pub priority: i32,
+    pub depth: usize,
     pub after: Option<String>,
     pub scene: String,
     pub storyline: String,
@@ -479,8 +481,11 @@ pub struct RunnerGame {
     /// Name of the scene currently being pumped (for diagnostics).
     active_scene: Option<String>,
     /// Name of the storyline currently being pumped (recorded into
-    /// `completed_storylines` when the storyline finishes).
+    /// `completed_storylines` when the storyline finishes without error).
     active_storyline: Option<String>,
+    /// Set when the currently pumped storyline aborted due to a script/VM
+    /// execution error, preventing `finish_scene` from marking it completed.
+    active_storyline_failed: bool,
     /// Storylines that have completed execution in this playthrough (persisted
     /// in [`GameSave::completed_storylines`] to unlock `@trigger(after = ...)`).
     completed_storylines: std::collections::BTreeSet<String>,

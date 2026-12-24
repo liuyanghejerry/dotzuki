@@ -133,6 +133,7 @@ impl RunnerGame {
             opening_dispatch_pending: false,
             active_scene: None,
             active_storyline: None,
+            active_storyline_failed: false,
             completed_storylines: std::collections::BTreeSet::new(),
             last_text: String::new(),
             flash: 0,
@@ -375,6 +376,7 @@ impl RunnerGame {
         self.completed_storylines = save.completed_storylines;
         self.active_scene = None;
         self.active_storyline = None;
+        self.active_storyline_failed = false;
         self.play_time_base_secs = save.play_time_secs;
         self.frame_count = 0;
         self.heal_point = save.heal_point;
@@ -617,6 +619,7 @@ impl RunnerGame {
             self.completed_storylines = save.completed_storylines;
             self.active_scene = None;
             self.active_storyline = None;
+            self.active_storyline_failed = false;
             self.play_time_base_secs = save.play_time_secs;
             self.frame_count = 0;
             self.heal_point = save.heal_point;
@@ -698,11 +701,19 @@ impl RunnerGame {
         self.actor.is_moving() || self.transition.is_some()
     }
 
-    /// Default walk frames for 1 unobstructed tile on the current map (`tile_w / 2`).
+    /// Default walk frames for 1 unobstructed tile on the current map (`ceil(tile_w / 2)`).
     pub fn current_tile_walk_frames(&self) -> u32 {
         self.map
             .as_ref()
-            .map_or(8, |m| (m.tile_size().0 / 2).max(1))
+            .map_or(8, |m| m.tile_size().0.div_ceil(2).max(1))
+    }
+
+    /// Maximum frame budget required to finish settling one initiated tile step
+    /// plus a full two-phase map warp transition (`FADE_FRAMES * 2`) with slack.
+    pub fn move_settle_budget_frames(&self) -> u32 {
+        self.current_tile_walk_frames()
+            .saturating_add(FADE_FRAMES * 2)
+            .saturating_add(16)
     }
 
     /// Roster-aware party details with level-grown and equipment-adjusted maxima.
@@ -900,6 +911,7 @@ impl RunnerGame {
                     .map(|scene| PendingOnEnter {
                         order: idx,
                         priority: r.priority.unwrap_or(0),
+                        depth: self.after_chain_depth(r.after.as_deref()),
                         after: r.after.clone(),
                         scene,
                         storyline: r.storyline.clone(),
@@ -907,7 +919,12 @@ impl RunnerGame {
             })
             .collect();
         if !on_enters.is_empty() {
-            on_enters.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.order.cmp(&b.order)));
+            on_enters.sort_by(|a, b| {
+                b.priority
+                    .cmp(&a.priority)
+                    .then_with(|| b.depth.cmp(&a.depth))
+                    .then_with(|| a.order.cmp(&b.order))
+            });
             self.pending_scenes.extend(on_enters);
             if self.pop_pending_scene() {
                 return;
@@ -1022,12 +1039,14 @@ impl RunnerGame {
                 log::info!("activate {scene}::{storyline}");
                 self.active_scene = Some(scene.to_owned());
                 self.active_storyline = Some(storyline.to_owned());
+                self.active_storyline_failed = false;
                 self.pump(engine, cmd, true);
                 true
             }
             Err(err) => {
                 log::warn!("run {scene}::{storyline}: {err}");
                 self.active_storyline = None;
+                self.active_storyline_failed = false;
                 false
             }
         }
@@ -1787,6 +1806,7 @@ impl RunnerGame {
             Err(e) => {
                 let scene = self.active_scene.clone().unwrap_or_default();
                 log::warn!("scene '{scene}' signal failed: {e}");
+                self.active_storyline_failed = true;
                 None
             }
         }
@@ -1895,12 +1915,16 @@ impl RunnerGame {
     /// battle's whiteout takes precedence over both — the queued scenes
     /// belong to a map the player is about to leave.
     fn finish_scene(&mut self, engine: SceneVm) {
+        let failed =
+            std::mem::replace(&mut self.active_storyline_failed, false) || engine.had_error();
         let changes = engine.into_flag_changes();
         if !changes.is_empty() {
             Rc::make_mut(&mut self.flags).extend(changes);
         }
         if let Some(done) = self.active_storyline.take() {
-            self.completed_storylines.insert(done);
+            if !failed {
+                self.completed_storylines.insert(done);
+            }
         }
         self.active_scene = None;
         self.mode = if self.map.is_some() {

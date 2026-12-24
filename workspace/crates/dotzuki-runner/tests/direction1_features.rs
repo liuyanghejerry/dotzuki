@@ -3836,3 +3836,332 @@ fn round19_storyline_after_chains_and_above_player_single_layer_additive_blend()
     }
     assert_eq!(game.dialogue_text(), Some("Prof: Coord unlocked!"));
 }
+
+#[test]
+fn round20_failed_storyline_blocks_after_on_enter_depth_oversized_party_scroll_and_touch_title_note(
+) {
+    let tmp = TestDir::new("round20-regressions");
+    let save_path = tmp.path().join(".dotzuki-save.json");
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Round20Parity",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } },
+                { "id": "data", "type": "data", "enabled": true, "config": {
+                    "tables": [
+                        { "id": "heroes", "dir": "heroes", "fields": [] },
+                        { "id": "monsters", "dir": "monsters", "fields": [] },
+                        { "id": "items", "dir": "items", "fields": [] },
+                        { "id": "spells", "dir": "spells", "fields": [] }
+                    ]
+                } }
+            ],
+            "game": { "entryMap": "Town", "titleScreen": true, "screenWidth": 128, "screenHeight": 96 },
+            "battle": {
+                "party": { "table": "heroes", "starting": ["aria", "bryn"] },
+                "enemies": { "table": "monsters" },
+                "items": { "table": "items", "starting": { "iron_sword": 1 } },
+                "skills": { "table": "spells" },
+                "levels": { "growth": 0.1 }
+            }
+        }))
+        .unwrap(),
+    );
+    for m in ["Town", "Annex"] {
+        files.insert(
+            format!("data/maps/{m}/map.tmx.json"),
+            simple_tmx(6, 6, None, false),
+        );
+        files.insert(format!("data/maps/{m}/tileset.png"), flat_tileset_png());
+    }
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [
+                { "id": 2, "name": "JsBroken", "x": 2, "y": 3, "facing": "right" }
+            ],
+            "warps": [{ "x": 4, "y": 3, "dest_map": "Annex", "dest_x": 3, "dest_y": 3 }]
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Annex/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [
+                { "id": 1, "name": "NativeBroken", "x": 3, "y": 4, "facing": "up" }
+            ],
+            "warps": [{ "x": 4, "y": 3, "dest_map": "Town", "dest_x": 3, "dest_y": 3 }]
+        }))
+        .unwrap(),
+    );
+    // `Annex/script.scene` has NO `@run`, so it executes on `SceneVm::Native`!
+    // `badDelay` is a string variable, so `delay(badDelay)` after `@speaker`
+    // triggers a genuine runtime `Interpreter::signal_done` `Err(...)`!
+    files.insert(
+        "data/maps/Annex/script.scene".into(),
+        br#"game_scene Annex {
+  @variables {
+    badDelay = "not_an_integer"
+  }
+  @storyline("broken_native") {
+    @trigger(map = "Annex", npc = "NativeBroken")
+    @speaker("NPC") { "Native pre" }
+    delay(badDelay)
+  }
+  @storyline("unlocked_after_native") {
+    @trigger(map = "Annex", npc = "NativeBroken", after = "broken_native")
+    @speaker("NPC") { "BUG: native error unlocked after!" }
+  }
+}
+"#
+        .to_vec(),
+    );
+    // `Town/script.scene` has `@run`, so it executes on `SceneVm::Boa`!
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("visit_base") {
+    @trigger(map = "Town", on_enter = true)
+    setVar("visitOrder", getStrVar("visitOrder") + "|base")
+  }
+  @storyline("visit_successor") {
+    @trigger(map = "Town", on_enter = true, after = "visit_base")
+    setVar("visitOrder", getStrVar("visitOrder") + "|succ")
+  }
+  @storyline("broken_js") {
+    @trigger(map = "Town", npc = "JsBroken")
+    @speaker("NPC") { "JS pre" }
+    @run {
+      throw new Error("boom after await");
+    }
+  }
+  @storyline("unlocked_after_js") {
+    @trigger(map = "Town", npc = "JsBroken", after = "broken_js")
+    @speaker("NPC") { "BUG: JS error unlocked after!" }
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/heroes/aria.json".into(),
+        br#"{"id":"aria","name":"Aria","hp":60,"mp":20,"attack":12,"defense":10,"speed":14,"skills":["slash"]}"#.to_vec(),
+    );
+    files.insert(
+        "data/heroes/bryn.json".into(),
+        br#"{"id":"bryn","name":"Bryn","hp":80,"mp":10,"attack":15,"defense":12,"speed":11,"skills":["flame"]}"#.to_vec(),
+    );
+    files.insert(
+        "data/monsters/slime.json".into(),
+        br#"{"id":"slime","name":"Slime","hp":20,"attack":5,"defense":5,"speed":5}"#.to_vec(),
+    );
+    files.insert(
+        "data/items/iron_sword.json".into(),
+        br#"{"id":"iron_sword","name":"Iron Sword","equipSlot":"weapon","atkBonus":5}"#.to_vec(),
+    );
+    files.insert(
+        "data/spells/slash.json".into(),
+        br#"{"id":"slash","name":"Slash","power":15}"#.to_vec(),
+    );
+    files.insert(
+        "data/spells/flame.json".into(),
+        br#"{"id":"flame","name":"Flame","power":25}"#.to_vec(),
+    );
+
+    // 1. Write a valid save to Slot 1 so `Continue` appears on Title Screen, boot with
+    //    `enable_touch_panel()`, then corrupt Slot 1 on disk BEFORE tapping `Continue -> Slot 1`
+    //    so `load_from_slot(0)` fails and sets `state.note`!
+    let valid_slot0 = dotzuki_runner::GameSave {
+        version: dotzuki_runner::save::SAVE_VERSION,
+        map: Some("Town".into()),
+        player: dotzuki_runner::save::PlayerSave {
+            x: 3,
+            y: 3,
+            facing: "down".into(),
+            level: 0,
+        },
+        heal_point: None,
+        flags: HashMap::new(),
+        lang: Some("en".into()),
+        party: None,
+        inventory: None,
+        money: Some(100),
+        party_roster: None,
+        object_states: HashMap::new(),
+        vars: HashMap::new(),
+        mounted_ui: Vec::new(),
+        completed_storylines: Default::default(),
+        play_time_secs: 5,
+    };
+    valid_slot0.write_slot(&save_path, 0).unwrap();
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let mut touch_game = RunnerGame::new(
+        LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+        RunnerOptions {
+            lang: "en".into(),
+            headless: true,
+            save_file: Some(save_path.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    touch_game.enable_touch_panel();
+    let p0: serde_json::Value =
+        serde_json::from_str(touch_game.touch_panel(0).expect("initial title panel")).unwrap();
+    let rev0 = p0["revision"].as_u64().unwrap() as u32;
+    assert_eq!(p0["panel"]["kind"], "title");
+    assert_eq!(p0["panel"]["rows"][1], "Continue");
+
+    // Tap `Continue` (row 1) -> enters `ContinueSlots`
+    assert!(touch_game.panel_action(rev0, 1));
+    step_frame(&mut touch_game, 0);
+    let p1: serde_json::Value =
+        serde_json::from_str(touch_game.touch_panel(rev0).expect("continue slots panel")).unwrap();
+    let rev1 = p1["revision"].as_u64().unwrap() as u32;
+
+    // Remove slot 0 on disk right before tapping Slot 1 so `load_from_slot(0)` fails and sets `state.note`!
+    let _ = fs::remove_file(&save_path);
+    assert!(touch_game.panel_action(rev1, 0));
+    step_frame(&mut touch_game, 0);
+    let p_note: serde_json::Value = serde_json::from_str(
+        touch_game
+            .touch_panel(rev1)
+            .expect("title error note panel"),
+    )
+    .unwrap();
+    let rev_note = p_note["revision"].as_u64().unwrap() as u32;
+    assert_eq!(p_note["panel"]["kind"], "title");
+    assert_eq!(p_note["panel"]["advance"], true);
+    assert_eq!(p_note["panel"]["rows"], serde_json::json!([]));
+    assert!(
+        p_note["panel"]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("empty or unavailable"),
+        "expected advanceable error note in touch panel, got: {p_note}"
+    );
+    // Advancing (`action = -1`) dismisses the note and restores the slot list!
+    assert!(touch_game.panel_action(rev_note, -1));
+    step_frame(&mut touch_game, 0);
+    let p_after_note: serde_json::Value = serde_json::from_str(
+        touch_game
+            .touch_panel(rev_note)
+            .expect("restored slots panel"),
+    )
+    .unwrap();
+    assert_eq!(p_after_note["panel"]["advance"], false);
+    assert_eq!(p_after_note["panel"]["rows"].as_array().unwrap().len(), 3);
+
+    // 2. Boot a clean overworld game (`128x96`, `fresh: true`) to test:
+    //    - `on_enter` `after`-chain depth ordering on re-entry
+    //    - failed storylines (native & Boa) NOT unlocking `after`
+    //    - oversized 5-row Party member scrolling at 96px height (`max_rows = 4`)
+    let mut game = RunnerGame::new(
+        LoadedProject::load_with_files(mem).unwrap(),
+        RunnerOptions {
+            lang: "en".into(),
+            headless: true,
+            fresh: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    // Title Screen -> New Game
+    press_btn(&mut game, GbButton::A);
+    step_frame(&mut game, 0);
+    // First entry onto Town: `visit_base` ran first, then unlocked `visit_successor`!
+    assert_eq!(
+        game.var("visitOrder").and_then(|v| v.as_text()),
+        Some("|base|succ")
+    );
+
+    // Step right onto warp (4, 3) -> Annex, then step right onto warp (4, 3) -> back to Town!
+    // On re-entry, `visit_base` is ALREADY completed, so `visit_successor` (depth 1 > depth 0)
+    // MUST run BEFORE `visit_base` at equal priority (`|base|succ|succ|base`)!
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    for _ in 0..32 {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.current_map_id(), Some("Annex"));
+
+    // 3a. On `Annex` (pure `SceneVm::Native`), talk twice to `NativeBroken` at (3, 4):
+    //     `delay(badDelay)` fails after the first `@speaker`, so `unlocked_after_native` stays locked!
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.dialogue_text(), Some("NPC: Native pre"));
+    dismiss_all_text(&mut game);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(
+        game.dialogue_text(),
+        Some("NPC: Native pre"),
+        "failed native storyline must NOT unlock dependent `after` storyline"
+    );
+    dismiss_all_text(&mut game);
+
+    // Step right onto warp (4, 3) -> back to Town!
+    // On re-entry, `visit_base` is ALREADY completed, so `visit_successor` (depth 1 > depth 0)
+    // MUST run BEFORE `visit_base` at equal priority (`|base|succ|succ|base`)!
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    for _ in 0..32 {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.current_map_id(), Some("Town"));
+    assert_eq!(
+        game.var("visitOrder").and_then(|v| v.as_text()),
+        Some("|base|succ|succ|base"),
+        "re-entry on_enter sort must order deeper after-chain successors first at equal priority"
+    );
+
+    // 3b. On `Town` (`SceneVm::Boa`), face Left toward `JsBroken` at (2, 3) and test post-await throw!
+    press_btn(&mut game, GbButton::Left);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.dialogue_text(), Some("NPC: JS pre"));
+    dismiss_all_text(&mut game);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(
+        game.dialogue_text(),
+        Some("NPC: JS pre"),
+        "failed Boa async storyline must NOT unlock dependent `after` storyline"
+    );
+    dismiss_all_text(&mut game);
+
+    // 4. Equip `iron_sword` on Aria so Aria has 5 detail rows (Header, Stats, EXP, EQ, Skills `Slash`)
+    //    on a `128x96` screen (`party_panel_max_rows == 4`), while Bryn has 4 rows.
+    assert!(game.equip_item("aria", "iron_sword"));
+    press_btn(&mut game, GbButton::Start);
+    press_btn(&mut game, GbButton::A); // Open `MenuView::Party`
+
+    let vis0 = game.visible_menu_lines().unwrap();
+    assert_eq!(vis0.len(), 4);
+    assert!(
+        vis0[0].starts_with("Aria Lv 1") && !vis0.iter().any(|l| l.contains("Slash")),
+        "initial 4-row window shows Aria rows 0..4 without Skills row yet: {vis0:?}"
+    );
+    // First `Down` scrolls WITHIN Aria (`1..5`) so Aria's 5th `Slash` row is visible!
+    press_btn(&mut game, GbButton::Down);
+    let vis1 = game.visible_menu_lines().unwrap();
+    assert!(
+        vis1.iter().any(|l| l.contains("Slash")) && !vis1.iter().any(|l| l.starts_with("Bryn")),
+        "first Down on oversized 5-row member must reveal Aria's 5th Skills row: {vis1:?}"
+    );
+    // Second `Down` advances selection to Bryn!
+    press_btn(&mut game, GbButton::Down);
+    let vis2 = game.visible_menu_lines().unwrap();
+    assert!(
+        vis2[0].starts_with("Bryn Lv 1"),
+        "second Down must advance selection to Bryn's header: {vis2:?}"
+    );
+    // `Up` from Bryn returns to Aria's bottom window (`1..5`), and one more `Up` returns to Aria's header (`0..4`)!
+    press_btn(&mut game, GbButton::Up);
+    let vis_up1 = game.visible_menu_lines().unwrap();
+    assert!(vis_up1.iter().any(|l| l.contains("Slash")));
+    press_btn(&mut game, GbButton::Up);
+    let vis_up2 = game.visible_menu_lines().unwrap();
+    assert!(vis_up2[0].starts_with("Aria Lv 1"));
+}

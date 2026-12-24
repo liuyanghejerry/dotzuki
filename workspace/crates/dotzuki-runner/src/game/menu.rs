@@ -981,15 +981,34 @@ impl RunnerGame {
                     let max_rows = self.party_panel_max_rows();
                     let max_scroll = layout.lines.len().saturating_sub(max_rows);
                     if down {
-                        if count > 0 && state.party_member + 1 < count {
+                        let cur_end = if count > 0 {
+                            layout.member_spans[state.party_member.min(count - 1)].1
+                        } else {
+                            0
+                        };
+                        if count > 0
+                            && state.scroll + max_rows < cur_end
+                            && state.scroll < max_scroll
+                        {
+                            // Oversized member detail span: scroll within the currently
+                            // selected member first so every detail row can be viewed
+                            // before advancing selection to the next member.
+                            state.scroll = (state.scroll + 1).min(max_scroll);
+                            self.play_sfx_cue("cursor");
+                            self.retained.invalidate();
+                        } else if count > 0 && state.party_member + 1 < count {
                             state.party_member += 1;
                             let (start, end) = layout.member_spans[state.party_member];
-                            if end > state.scroll + max_rows {
-                                state.scroll =
-                                    end.saturating_sub(max_rows).min(start).min(max_scroll);
-                            }
-                            if start < state.scroll {
+                            if end.saturating_sub(start) > max_rows {
                                 state.scroll = start.min(max_scroll);
+                            } else {
+                                if end > state.scroll + max_rows {
+                                    state.scroll =
+                                        end.saturating_sub(max_rows).min(start).min(max_scroll);
+                                }
+                                if start < state.scroll {
+                                    state.scroll = start.min(max_scroll);
+                                }
                             }
                             state.cursor = start;
                             self.play_sfx_cue("cursor");
@@ -1001,10 +1020,21 @@ impl RunnerGame {
                         }
                         MenuView::Party
                     } else if up {
-                        if count > 0 && state.party_member > 0 {
+                        let cur_start = if count > 0 {
+                            layout.member_spans[state.party_member.min(count - 1)].0
+                        } else {
+                            0
+                        };
+                        if count > 0 && state.scroll > cur_start {
+                            state.scroll -= 1;
+                            self.play_sfx_cue("cursor");
+                            self.retained.invalidate();
+                        } else if count > 0 && state.party_member > 0 {
                             state.party_member -= 1;
                             let (start, end) = layout.member_spans[state.party_member];
-                            if start < state.scroll {
+                            if end.saturating_sub(start) > max_rows {
+                                state.scroll = end.saturating_sub(max_rows).min(max_scroll);
+                            } else if start < state.scroll {
                                 state.scroll = start.min(max_scroll);
                             } else if end > state.scroll + max_rows {
                                 state.scroll =
@@ -1607,7 +1637,9 @@ impl RunnerGame {
                     let y = 20 + i as u32 * 14;
                     let is_header = layout.member_spans.iter().any(|&(s, _)| s == line_idx);
                     let in_selected = sel_span.is_some_and(|(s, e)| line_idx >= s && line_idx < e);
-                    if in_selected && is_header {
+                    let scrolled_selected_top =
+                        i == 0 && in_selected && sel_span.is_some_and(|(s, _)| s < scroll);
+                    if (in_selected && is_header) || scrolled_selected_top {
                         dotzuki_renderer::embedded_font::draw_char(
                             '▶',
                             11,
@@ -1655,6 +1687,22 @@ impl RunnerGame {
     pub(crate) fn party_panel_max_rows(&self) -> usize {
         let panel_h = self.screen_h.saturating_sub(16).max(48);
         ((panel_h.saturating_sub(24)) / 14).max(1) as usize
+    }
+
+    /// Currently visible slice of lines in `MenuView::Party` (accounting for
+    /// `scroll` and viewport height `party_panel_max_rows`), or all menu lines
+    /// in other `MenuView` states.
+    pub fn visible_menu_lines(&self) -> Option<Vec<String>> {
+        let Mode::Menu(state) = &self.mode else {
+            return None;
+        };
+        if matches!(state.view, MenuView::Party) {
+            let all = self.menu_lines_for(state);
+            let max_rows = self.party_panel_max_rows();
+            let scroll = state.scroll.min(all.len().saturating_sub(max_rows));
+            return Some(all.into_iter().skip(scroll).take(max_rows).collect());
+        }
+        Some(self.menu_lines_for(state))
     }
 
     pub(crate) fn party_detail_lines(&self) -> Vec<String> {

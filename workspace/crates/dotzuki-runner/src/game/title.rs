@@ -516,6 +516,7 @@ impl RunnerGame {
         self.external_save_present = false;
         self.active_scene = None;
         self.active_storyline = None;
+        self.active_storyline_failed = false;
         self.completed_storylines.clear();
         self.flags = std::rc::Rc::default();
         self.vars.clear();
@@ -656,6 +657,9 @@ impl RunnerGame {
             return;
         }
         if self.touch_ui {
+            if let Some(note) = &state.note {
+                draw_textbox(fb, note);
+            }
             return;
         }
 

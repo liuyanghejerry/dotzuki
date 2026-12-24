@@ -638,6 +638,14 @@ impl SceneVm {
         }
     }
 
+    pub(crate) fn had_error(&self) -> bool {
+        match self {
+            Self::Native(_) => false,
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => vm.last_call_rejected(),
+        }
+    }
+
     pub(crate) fn get_flag(&self, flag: &str) -> bool {
         match self {
             Self::Native(vm) => vm.host().flags.get(flag),

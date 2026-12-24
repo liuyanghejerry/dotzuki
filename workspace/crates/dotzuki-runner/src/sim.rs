@@ -1135,17 +1135,34 @@ pub fn run_playtest_with_frame(
                 input.begin_frame();
             }
             PlaytestStep::Move { mask, tiles } => {
+                let settle_movement = |game: &mut RunnerGame,
+                                       input: &mut InputState,
+                                       frames_executed: &mut u32|
+                 -> Result<()> {
+                    let mut budget = game.move_settle_budget_frames();
+                    let mut guard = 0u32;
+                    while game.is_player_moving() {
+                        // A warp transition may load a destination map with larger
+                        // tile dimensions mid-fade; expand the budget dynamically.
+                        budget = budget.max(game.move_settle_budget_frames());
+                        if guard >= budget {
+                            anyhow::bail!(
+                                "playtest Move step did not finish settling movement/warp within {budget} frames"
+                            );
+                        }
+                        input.set_from_bitmask(0);
+                        game.update(input);
+                        input.begin_frame();
+                        *frames_executed += 1;
+                        guard += 1;
+                    }
+                    Ok(())
+                };
+
                 for _ in 0..tiles {
                     // Settle any already-interpolating step (e.g. from a preceding
                     // `hold:Right:1`) before counting or initiating a new `Move` tile.
-                    let mut settle_guard = 0u32;
-                    while game.is_player_moving() && settle_guard < 64 {
-                        input.set_from_bitmask(0);
-                        game.update(&input);
-                        input.begin_frame();
-                        frames_executed += 1;
-                        settle_guard += 1;
-                    }
+                    settle_movement(&mut game, &mut input, &mut frames_executed)?;
                     let prev_tile = game.player_tile();
                     let prev_map = game.current_map_id().map(str::to_string);
                     let attempt_frames = game.current_tile_walk_frames();
@@ -1160,16 +1177,9 @@ pub fn run_playtest_with_frame(
                         || game.current_map_id().map(str::to_string) != prev_map
                     {
                         // Release directional input immediately once the 1-tile step
-                        // initiates so interpolation finishes on the exact target tile
-                        // without starting an extra step.
-                        let mut guard = 0u32;
-                        while game.is_player_moving() && guard < 64 {
-                            input.set_from_bitmask(0);
-                            game.update(&input);
-                            input.begin_frame();
-                            frames_executed += 1;
-                            guard += 1;
-                        }
+                        // initiates so interpolation (and any triggered warp transition)
+                        // finishes cleanly without starting an extra step.
+                        settle_movement(&mut game, &mut input, &mut frames_executed)?;
                     } else {
                         for _ in 1..attempt_frames {
                             input.set_from_bitmask(mask);
@@ -1177,14 +1187,7 @@ pub fn run_playtest_with_frame(
                             input.begin_frame();
                             frames_executed += 1;
                             if game.is_player_moving() || game.player_tile() != prev_tile {
-                                let mut guard = 0u32;
-                                while game.is_player_moving() && guard < 64 {
-                                    input.set_from_bitmask(0);
-                                    game.update(&input);
-                                    input.begin_frame();
-                                    frames_executed += 1;
-                                    guard += 1;
-                                }
+                                settle_movement(&mut game, &mut input, &mut frames_executed)?;
                                 break;
                             }
                         }
@@ -2596,6 +2599,58 @@ game_scene Arena {
             (sx + 1, sy + 1),
             "expected player to settle rightward step then move 1 tile down, got {:?}",
             moved.save_snapshot.player
+        );
+
+        // Large 128×128-pixel tiles require 64 walk frames PLUS 20 warp fade
+        // frames (84+ frames total > old 64-frame cap): `move:Right:1` onto a
+        // warp must finish the entire walk + warp transition and report the
+        // destination map!
+        let mut big_tile_png = Vec::new();
+        {
+            let mut img = image::RgbaImage::new(128, 128);
+            for px in img.pixels_mut() {
+                *px = image::Rgba([0x30, 0x70, 0x90, 0xFF]);
+            }
+            let mut cur = std::io::Cursor::new(&mut big_tile_png);
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(&mut cur, image::ImageFormat::Png)
+                .unwrap();
+        }
+        let mut big_files = std::collections::HashMap::new();
+        big_files.insert(
+            ".dotzuki-editor.json".into(),
+            br#"{"name":"BigTileWarp","dataRoot":"./data","activities":[{"id":"maps","type":"map","enabled":true,"config":{"mapsDir":"maps"}}],"game":{"entryMap":"Hall"}}"#
+                .to_vec(),
+        );
+        for m in ["Hall", "Annex"] {
+            big_files.insert(
+                format!("data/maps/{m}/map.tmx.json"),
+                br#"{"width":4,"height":4,"tilewidth":128,"tileheight":128,"layers":[{"name":"Ground","type":"tilelayer","width":4,"height":4,"data":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]}],"tilesets":[{"firstgid":1,"name":"ts","tilewidth":128,"tileheight":128,"tilecount":1}]}"#
+                    .to_vec(),
+            );
+            big_files.insert(format!("data/maps/{m}/tileset.png"), big_tile_png.clone());
+        }
+        big_files.insert(
+            "data/maps/Hall/objects.json".into(),
+            br#"{"warps":[{"x":3,"y":2,"dest_map":"Annex","dest_x":1,"dest_y":1}]}"#.to_vec(),
+        );
+        let big_proj = LoadedProject::load_with_files(std::sync::Arc::new(
+            crate::vfs::MemoryFiles::new(big_files),
+        ))
+        .unwrap();
+        let warped = run_playtest(
+            big_proj,
+            &PlaytestOptions {
+                player_pos: Some((2, 2)),
+                steps: parse_playtest_steps("move:Right:1").unwrap(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(warped.save_snapshot.map.as_deref(), Some("Annex"));
+        assert_eq!(
+            (warped.save_snapshot.player.x, warped.save_snapshot.player.y),
+            (1, 1)
         );
     }
 }

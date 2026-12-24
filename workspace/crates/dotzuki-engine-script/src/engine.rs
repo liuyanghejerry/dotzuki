@@ -149,6 +149,12 @@ pub struct ScriptEngine {
     state: EngineState,
     /// The currently loaded ES6 module (holds exported function bindings).
     current_module: Option<Module>,
+    /// Outer promise returned by the active `async` script function, inspected
+    /// after microtask drains so post-`await` JS rejections record failure.
+    active_promise: Option<JsPromise>,
+    /// True when the most recent `call_function` / `signal_done` execution
+    /// terminated with an unhandled JS promise rejection.
+    last_rejected: bool,
 }
 
 impl ScriptEngine {
@@ -175,7 +181,14 @@ impl ScriptEngine {
             bridge,
             state: EngineState::Idle,
             current_module: None,
+            active_promise: None,
+            last_rejected: false,
         }
+    }
+
+    /// True if the active script call terminated with an unhandled promise rejection.
+    pub fn last_call_rejected(&self) -> bool {
+        self.last_rejected
     }
 
     pub fn state(&self) -> &EngineState {
@@ -402,10 +415,15 @@ impl ScriptEngine {
             })?;
 
         log::info!(target: "dotzuki::overworld", "[ScriptEngine] Calling function '{}'...", fn_name);
+        self.active_promise = None;
+        self.last_rejected = false;
         let result = func_obj.call(&JsValue::undefined(), args, &mut self.context);
 
         match result {
-            Ok(_) => {
+            Ok(val) => {
+                self.active_promise = val
+                    .as_object()
+                    .and_then(|obj| JsPromise::from_object(obj.clone()).ok());
                 log::info!(target: "dotzuki::overworld", "[ScriptEngine] Function '{}' call succeeded", fn_name);
             }
             Err(e) => {
@@ -466,6 +484,27 @@ impl ScriptEngine {
     }
 
     fn check_pending_command(&mut self) -> Result<Option<ScriptCommand>, ScriptEngineError> {
+        if let Some(promise) = &self.active_promise {
+            match promise.state() {
+                PromiseState::Rejected(err) => {
+                    log::warn!(
+                        target: "dotzuki::overworld",
+                        "[ScriptEngine] Async script function rejected: {:?}",
+                        err
+                    );
+                    self.active_promise = None;
+                    self.last_rejected = true;
+                    self.bridge.borrow_mut().pending_command = None;
+                    self.bridge.borrow_mut().pending_resolve = None;
+                    self.state = EngineState::Idle;
+                    return Ok(None);
+                }
+                PromiseState::Fulfilled(_) => {
+                    self.active_promise = None;
+                }
+                PromiseState::Pending => {}
+            }
+        }
         let cmd = self.bridge.borrow().pending_command.clone();
         if cmd.is_some() {
             self.state = EngineState::WaitingForCommand;

@@ -58,8 +58,13 @@ impl RunnerGame {
     pub(super) fn refresh_panel(&mut self, consumed: bool) {
         let mut next = self.touch_menu().unwrap_or_default();
         next.kind = match &self.mode {
-            Mode::Title(_) => {
-                next.text = self.project.manifest().name.clone();
+            Mode::Title(s) => {
+                if let Some(note) = &s.note {
+                    next.text.clone_from(note);
+                    next.advance = true;
+                } else {
+                    next.text = self.project.manifest().name.clone();
+                }
                 "title"
             }
             Mode::Choice(s) => {
@@ -189,6 +194,7 @@ impl RunnerGame {
             Mode::Whiteout(s) if s.blackout == 0 => advance,
             Mode::Menu(s) if matches!(s.view, MenuView::Note { .. }) => advance,
             Mode::Shop(s) if s.note.is_some() => advance,
+            Mode::Title(s) if s.note.is_some() => advance,
             Mode::Battle(s) if !s.battle.in_menu() => advance,
             _ => self.touch_list().and_then(|list| list.hit(px, py)),
         };
@@ -303,7 +309,7 @@ impl RunnerGame {
                 .is_some_and(|inv| inv.values().any(|&n| n > 0))
         };
         match &self.mode {
-            Mode::Title(s) => make(
+            Mode::Title(s) if s.note.is_none() => make(
                 self.title_lines_for(s),
                 s.cursor,
                 s.view != super::title::TitleSubView::Root,
