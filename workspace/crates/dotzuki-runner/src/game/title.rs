@@ -54,14 +54,18 @@ impl RunnerGame {
     /// Switch the active UI/story language (e.g. `"en"`, `"zh"`).
     pub fn set_lang(&mut self, lang: &str) {
         let trimmed = lang.trim();
-        self.lang = if trimmed.is_empty() {
+        let next_lang = if trimmed.is_empty() {
             "en".to_string()
         } else {
             trimmed.to_string()
         };
+        self.lang = next_lang.clone();
+        if let Some(vm) = self.active_scene_vm_mut() {
+            vm.set_lang(&next_lang);
+        }
         match &mut self.mode {
             Mode::Menu(s) => s.party_cache = None,
-            Mode::Battle(s) => s.battle.set_lang(&self.lang),
+            Mode::Battle(s) => s.battle.set_lang(&next_lang),
             _ => {}
         }
         self.retained.invalidate();

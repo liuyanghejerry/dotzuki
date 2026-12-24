@@ -1518,6 +1518,8 @@ game_scene RainTown {
         play_time_secs: 42,
         scripted_weather: None,
         scripted_ambient_tint: None,
+        active_weather: None,
+        active_ambient_tint: None,
     };
     existing_slot0.write_slot(&save_file, 0).unwrap();
 
@@ -1884,6 +1886,8 @@ fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
         play_time_secs: 99,
         scripted_weather: None,
         scripted_ambient_tint: None,
+        active_weather: None,
+        active_ambient_tint: None,
     };
     slot0.write_slot(&fresh_save_path, 0).unwrap();
 
@@ -2465,6 +2469,8 @@ fn round9_title_continue_32px_tile_size_and_portrait_inline_precedence() {
         play_time_secs: 10,
         scripted_weather: None,
         scripted_ambient_tint: None,
+        active_weather: None,
+        active_ambient_tint: None,
     };
     saved.write_slot(&save_path, 0).unwrap();
 
@@ -4004,6 +4010,8 @@ fn round20_failed_storyline_blocks_after_on_enter_depth_oversized_party_scroll_a
         play_time_secs: 5,
         scripted_weather: None,
         scripted_ambient_tint: None,
+        active_weather: None,
+        active_ambient_tint: None,
     };
     valid_slot0.write_slot(&save_path, 0).unwrap();
 
@@ -4530,6 +4538,8 @@ fn native_save_slots_hide_continue_for_deleted_maps_while_retaining_overwrite_pr
             play_time_secs: 10,
             scripted_weather: None,
             scripted_ambient_tint: None,
+            active_weather: None,
+            active_ambient_tint: None,
         };
         stale.write_slot(&save_file, slot).unwrap();
     }
@@ -4699,6 +4709,8 @@ fn ingame_save_menu_flags_incompatible_saves_and_requires_explicit_overwrite_con
         play_time_secs: 42,
         scripted_weather: None,
         scripted_ambient_tint: None,
+        active_weather: None,
+        active_ambient_tint: None,
     };
     stale.write_slot(&save_file, 1).unwrap();
 
@@ -5389,4 +5401,308 @@ fn unscored_map_warp_stops_previous_bgm_and_scripted_weather_tint_survive_save_r
     );
     assert_eq!(fresh1.overworld_weather(), Some("snow"));
     assert_eq!(fresh1.ambient_tint(), expected_tint);
+}
+
+#[test]
+fn manual_talk_consumes_npc_sight_flag_without_retriggering_los_approach() {
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [
+                {
+                    "id": 1,
+                    "name": "Scout",
+                    "x": 3,
+                    "y": 3,
+                    "facing": "down",
+                    "sightRange": 4,
+                    "talk": "scout_talk"
+                }
+            ],
+            "warps": []
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("scout_talk") {
+    @trigger(map = "Town", npc = "Scout")
+    addVar("talkCount", 1)
+    @speaker("Scout") {
+      "Stay alert!"
+    }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Place player BEHIND Scout at (3, 2) facing Down (Scout at (3, 3) faces Down).
+    game.debug_place(3, 2, Direction::Down);
+    step_frame(&mut game, 0);
+    assert_eq!(game.dialogue_text(), None);
+
+    // Manually press A from behind: Scout turns Up toward player and runs `scout_talk` ONCE.
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.dialogue_text(), Some("Scout: Stay alert!"));
+    dismiss_all_text(&mut game);
+    assert_eq!(
+        game.var("talkCount"),
+        Some(&dotzuki_runner::save::SaveVar::Number(1.0))
+    );
+
+    // Advance 60 idle overworld frames: Scout is now facing Up toward the adjacent player,
+    // and MUST NOT trigger a duplicate sight approach / conversation!
+    for _ in 0..60 {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.dialogue_text(), None);
+    assert_eq!(
+        game.var("talkCount"),
+        Some(&dotzuki_runner::save::SaveVar::Number(1.0)),
+        "manual talk with sight-enabled NPC must not retrigger sight encounter"
+    );
+}
+
+#[test]
+fn set_lang_updates_suspended_native_and_boa_scene_vms_mid_storyline() {
+    for force_boa in [false, true] {
+        let mut files = build_wild_test_files();
+        let boa_block = if force_boa {
+            "  @storyline(\"_force_boa\") {\n    @run {}\n  }\n"
+        } else {
+            ""
+        };
+        let script = format!(
+            r#"game_scene Town {{
+{boa_block}  @storyline("bilingual") {{
+    @trigger(map = "Town", on_enter = true)
+    @say("Guide") {{
+      @t("First line", "第一句")
+    }}
+    @say("Guide") {{
+      @t("Second line", "第二句")
+    }}
+    @choice {{
+      @option(@t("Yes", "是")) {{
+        @say("Guide") {{ @t("Picked yes", "选择了是") }}
+      }}
+      @option(@t("No", "否")) {{
+        @say("Guide") {{ @t("Picked no", "选择了否") }}
+      }}
+    }}
+  }}
+}}
+"#
+        );
+        files.insert("data/maps/Town/script.scene".into(), script.into_bytes());
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                lang: "en".into(),
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            game.dialogue_text(),
+            Some("Guide: First line"),
+            "initial English line (force_boa={force_boa})"
+        );
+        // Switch language to Chinese WHILE the scene VM is suspended on line 1!
+        game.set_lang("zh");
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(
+            game.dialogue_text(),
+            Some("Guide: 第二句"),
+            "suspended VM must switch subsequent @t lines to zh (force_boa={force_boa})"
+        );
+
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(
+            game.choice_options(),
+            Some(["是".to_string(), "否".to_string()].as_slice()),
+            "suspended VM must switch subsequent @choice options to zh (force_boa={force_boa})"
+        );
+
+        // Switch back to English before confirming option 0!
+        game.set_lang("en");
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(
+            game.dialogue_text(),
+            Some("Guide: Picked yes"),
+            "suspended VM must switch back to en mid-choice (force_boa={force_boa})"
+        );
+    }
+}
+
+#[test]
+fn scripted_weather_and_tint_override_saved_map_defaults_across_restore_while_keeping_warp_precedence(
+) {
+    let tmp = TestDir::new("override-map-default-weather-save");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "weather": "rain",
+            "ambientTint": "#10203040",
+            "npcs": [],
+            "warps": [
+                { "x": 4, "y": 3, "dest_map": "Desert", "dest_x": 2, "dest_y": 2 }
+            ]
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Desert/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    files.insert("data/maps/Desert/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/Desert/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "weather": "sandstorm",
+            "ambientTint": "#60401050",
+            "npcs": [],
+            "warps": []
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br##"game_scene Town {
+  @storyline("freeze") {
+    @trigger(map = "Town", coords = [2, 3])
+    setWeather("snow")
+    setAmbientTint("#20408090")
+  }
+}
+"##
+        .to_vec(),
+    );
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let mut game = RunnerGame::new(
+        LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Initially displays Town's declared `"rain"` and `#10203040` tint.
+    assert_eq!(game.overworld_weather(), Some("rain"));
+    assert_eq!(game.ambient_tint(), Some(Rgba::new(0x10, 0x20, 0x30, 0x40)));
+
+    // Step onto (2, 3) to override Town's rain/tint with `"snow"` and `#20408090`.
+    game.debug_place(1, 3, Direction::Right);
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    let snow_tint = Some(Rgba::new(0x20, 0x40, 0x80, 0x90));
+    assert_eq!(game.overworld_weather(), Some("snow"));
+    assert_eq!(game.ambient_tint(), snow_tint);
+
+    let exported = game.export_save().expect("stable overworld save");
+    game.save_to_slot(0);
+
+    // Restoring via `import_save` AND `load_from_slot(0)` on Town MUST keep `"snow"` + `snow_tint`!
+    let mut resumed_web = RunnerGame::new(
+        LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+        RunnerOptions {
+            headless: true,
+            fresh: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(resumed_web.import_save(&exported));
+    assert_eq!(resumed_web.overworld_weather(), Some("snow"));
+    assert_eq!(resumed_web.ambient_tint(), snow_tint);
+
+    let mut resumed_disk = RunnerGame::new(
+        LoadedProject::load_with_files(mem).unwrap(),
+        RunnerOptions {
+            headless: true,
+            fresh: true,
+            save_file: Some(save_file),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(resumed_disk.load_from_slot(0));
+    assert_eq!(resumed_disk.overworld_weather(), Some("snow"));
+    assert_eq!(resumed_disk.ambient_tint(), snow_tint);
+
+    // Subsequently warping from Town to Desert MUST still give Desert's declared `"sandstorm"` precedence!
+    resumed_web.debug_place(3, 3, Direction::Right);
+    for _ in 0..45 {
+        step_frame(&mut resumed_web, GbButton::Right.bit_mask());
+    }
+    assert_eq!(resumed_web.current_map_id(), Some("Desert"));
+    assert_eq!(resumed_web.overworld_weather(), Some("sandstorm"));
+    assert_eq!(
+        resumed_web.ambient_tint(),
+        Some(Rgba::new(0x60, 0x40, 0x10, 0x50))
+    );
+}
+
+#[test]
+fn routed_storyline_named_scene_onload_respects_after_gate_in_native_and_boa() {
+    for force_boa in [false, true] {
+        let mut files = build_wild_test_files();
+        let boa_block = if force_boa {
+            "  @storyline(\"_force_boa\") {\n    @run {}\n  }\n"
+        } else {
+            ""
+        };
+        let script = format!(
+            r#"game_scene Town {{
+{boa_block}  @storyline("TownOnLoad") {{
+    @trigger(map = "Town", on_enter = true, after = "UNLOCK_TOWN_ONLOAD")
+    setFlag("GATED_ONLOAD_STORY_RAN")
+    @say("Narrator") {{ "Should be gated!" }}
+  }}
+}}
+"#
+        );
+        files.insert("data/maps/Town/script.scene".into(), script.into_bytes());
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert!(
+            !game.flag("GATED_ONLOAD_STORY_RAN"),
+            "storyline named TownOnLoad with unmet after gate must not fire via @on_load fallback (force_boa={force_boa})"
+        );
+        assert_eq!(game.dialogue_text(), None);
+    }
 }

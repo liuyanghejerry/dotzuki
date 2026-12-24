@@ -428,6 +428,24 @@ pub struct GameSave {
         skip_serializing_if = "Option::is_none"
     )]
     pub scripted_ambient_tint: Option<[u8; 4]>,
+    /// Effective weather currently displayed on `map` when a script overrode the
+    /// saved map's own declared weather (`objects.json` `weather`), so resuming on
+    /// `map` keeps the active override while subsequent warps retain destination
+    /// map precedence.
+    #[serde(
+        default,
+        rename = "activeWeather",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub active_weather: Option<String>,
+    /// Effective ambient tint currently displayed on `map` when a script overrode
+    /// the saved map's own declared `ambientTint`.
+    #[serde(
+        default,
+        rename = "activeAmbientTint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub active_ambient_tint: Option<[u8; 4]>,
 }
 
 impl GameSave {
@@ -595,6 +613,8 @@ mod tests {
             play_time_secs: 0,
             scripted_weather: None,
             scripted_ambient_tint: None,
+            active_weather: None,
+            active_ambient_tint: None,
             heal_point: None,
         }
     }

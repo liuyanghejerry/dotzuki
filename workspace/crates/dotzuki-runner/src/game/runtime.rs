@@ -449,6 +449,16 @@ impl RunnerGame {
         let facing = parse_facing(&save.player.facing);
         let level = save.player.level.min((map.level_count() - 1) as u8);
         self.place_on_map(map, (x, y), facing, level);
+        if let Some(active_w) = normalize_overworld_weather(save.active_weather.as_deref()) {
+            self.overworld_weather = Some(active_w);
+        }
+        if let Some(active_t) = save
+            .active_ambient_tint
+            .map(|[r, g, b, a]| Rgba::new(r, g, b, a))
+            .filter(|c| c.a > 0)
+        {
+            self.ambient_tint = Some(active_t);
+        }
         self.mode = Mode::Overworld;
         true
     }
@@ -694,6 +704,17 @@ impl RunnerGame {
                 let facing = parse_facing(&save.player.facing);
                 let level = save.player.level.min((map.level_count() - 1) as u8);
                 self.place_on_map(map, (x, y), facing, level);
+                if let Some(active_w) = normalize_overworld_weather(save.active_weather.as_deref())
+                {
+                    self.overworld_weather = Some(active_w);
+                }
+                if let Some(active_t) = save
+                    .active_ambient_tint
+                    .map(|[r, g, b, a]| Rgba::new(r, g, b, a))
+                    .filter(|c| c.a > 0)
+                {
+                    self.ambient_tint = Some(active_t);
+                }
                 self.mode = Mode::Overworld;
             } else if let Ok(scene) = self.project.entry_scene_name().map(str::to_string) {
                 if !self.activate(&scene, "main") {
@@ -810,6 +831,25 @@ impl RunnerGame {
             play_time_secs: self.play_time_secs(),
             scripted_weather: self.scripted_weather.clone(),
             scripted_ambient_tint: self.scripted_ambient_tint.map(|c| [c.r, c.g, c.b, c.a]),
+            active_weather: {
+                let map_default = self
+                    .map
+                    .as_ref()
+                    .and_then(|m| normalize_overworld_weather(m.objects().weather.as_deref()));
+                (self.overworld_weather != map_default)
+                    .then(|| self.overworld_weather.clone())
+                    .flatten()
+            },
+            active_ambient_tint: {
+                let map_default = self
+                    .map
+                    .as_ref()
+                    .and_then(|m| m.objects().ambient_tint.as_deref())
+                    .and_then(parse_ambient_tint_str);
+                (self.ambient_tint != map_default)
+                    .then(|| self.ambient_tint.map(|c| [c.r, c.g, c.b, c.a]))
+                    .flatten()
+            },
         }
     }
 
@@ -990,7 +1030,9 @@ impl RunnerGame {
             return;
         };
         let onload = format!("{scene}OnLoad");
-        if scene_has_fn(&self.project, &scene, &onload) {
+        if scene_has_onload(&self.project, &scene)
+            && !self.storyline_has_explicit_route(&map_id, &scene, &onload)
+        {
             self.activate(&scene, &onload);
             return;
         }
@@ -2565,6 +2607,7 @@ impl RunnerGame {
         }
         if input.is_just_pressed(GbButton::A) {
             if let Some(npc_index) = self.faced_npc_index() {
+                let prev_facing = self.npc_states.get(npc_index).map(|s| s.actor.facing());
                 if let Some(state) = self.npc_states.get_mut(npc_index) {
                     let npc_tile = state.actor.tile();
                     let new_facing = direction_toward(npc_tile, self.actor.tile());
@@ -2573,7 +2616,16 @@ impl RunnerGame {
                         self.retained.invalidate();
                     }
                 }
-                self.talk_to(npc_index);
+                if !self.talk_to(npc_index) {
+                    if let (Some(old), Some(state)) =
+                        (prev_facing, self.npc_states.get_mut(npc_index))
+                    {
+                        if state.actor.facing() != old {
+                            state.actor.set_facing(old);
+                            self.retained.invalidate();
+                        }
+                    }
+                }
                 return;
             }
             if let Some(sign_index) = self.faced_sign_index() {
@@ -2816,18 +2868,44 @@ impl RunnerGame {
         });
     }
 
-    /// Talk dispatch for NPC `index`: `talk` as storyline name → matching
-    /// route → map scene `main` → raw `talk` text as a one-off line.
-    fn talk_to(&mut self, index: usize) {
-        let (map_id, npc_name, npc_id, talk) = {
+    /// Talk dispatch for NPC `index`: matching `@trigger(npc = ...)` route →
+    /// unrouted `talk` storyline → map scene `main` → raw `talk` text. Returns
+    /// `true` when an interaction actually fired, consuming any pending sight
+    /// encounter flag on that NPC so turning toward the player does not
+    /// retrigger an automatic line-of-sight approach on the next frame.
+    fn talk_to(&mut self, index: usize) -> bool {
+        let (map_id, npc_name, npc_id, talk, sight_flag) = {
             let map = self.map.as_ref().expect("talk requires a map");
             let npc = &map.objects().npcs[index];
+            let m_id = map.id().to_string();
+            let s_flag = Self::npc_sight_flag_name(&m_id, npc);
             (
-                map.id().to_string(),
+                m_id,
                 npc.name.clone(),
                 npc.id,
                 npc.talk.clone(),
+                s_flag,
             )
+        };
+        let prev_sight = sight_flag
+            .as_deref()
+            .and_then(|k| self.flags.get(k).copied());
+        let arm_sight = |this: &mut Self| {
+            if let Some(ref k) = sight_flag {
+                Rc::make_mut(&mut this.flags).insert(k.clone(), true);
+            }
+        };
+        let rollback_sight = |this: &mut Self| {
+            if let Some(ref k) = sight_flag {
+                match prev_sight {
+                    Some(v) => {
+                        Rc::make_mut(&mut this.flags).insert(k.clone(), v);
+                    }
+                    None => {
+                        Rc::make_mut(&mut this.flags).remove(k);
+                    }
+                }
+            }
         };
 
         let npc_id_str = npc_id.to_string();
@@ -2876,9 +2954,11 @@ impl RunnerGame {
                 .then_with(|| a.0.cmp(&b.0))
         });
         for (_, _, _, scene, storyline) in npc_routes {
+            arm_sight(self);
             if self.activate(&scene, &storyline) {
-                return;
+                return true;
             }
+            rollback_sight(self);
         }
 
         // 2. The talk field names an unrouted storyline handler. If that
@@ -2889,10 +2969,12 @@ impl RunnerGame {
             .flatten();
         let talk_names_storyline = talk_scene.is_some();
         if let Some(scene) = talk_scene {
-            if !self.storyline_has_explicit_route(&map_id, &scene, &talk)
-                && self.activate(&scene, &talk)
-            {
-                return;
+            if !self.storyline_has_explicit_route(&map_id, &scene, &talk) {
+                arm_sight(self);
+                if self.activate(&scene, &talk) {
+                    return true;
+                }
+                rollback_sight(self);
             }
         }
 
@@ -2903,9 +2985,12 @@ impl RunnerGame {
             if let Some(scene) = self.scene_for_map(&map_id) {
                 if !self.storyline_has_explicit_route(&map_id, &scene, "main")
                     && scene_has_fn(&self.project, &scene, "main")
-                    && self.activate(&scene, "main")
                 {
-                    return;
+                    arm_sight(self);
+                    if self.activate(&scene, "main") {
+                        return true;
+                    }
+                    rollback_sight(self);
                 }
             }
         }
@@ -2913,13 +2998,16 @@ impl RunnerGame {
         // 4. The talk field is plain dialogue prose (not a storyline symbol) —
         //    show it as a one-off line.
         if !talk.is_empty() && !talk_names_storyline {
+            arm_sight(self);
             self.last_text = talk.clone();
             self.mode = Mode::Text(TextState {
                 engine: None,
                 pages: paginate_for(&talk, self.screen_w, false),
                 portrait: None,
             });
+            return true;
         }
+        false
     }
 
     // ── rendering ───────────────────────────────────────────────────────────
@@ -3119,6 +3207,18 @@ impl RunnerGame {
             Mode::Cutscene(s) => Some(&s.engine),
             Mode::Battle(s) => s.engine.as_ref(),
             Mode::Shop(s) => Some(&s.engine),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn active_scene_vm_mut(&mut self) -> Option<&mut SceneVm> {
+        match &mut self.mode {
+            Mode::Text(s) => s.engine.as_mut(),
+            Mode::Choice(s) => Some(&mut s.engine),
+            Mode::Delay(s) => Some(&mut s.engine),
+            Mode::Cutscene(s) => Some(&mut s.engine),
+            Mode::Battle(s) => s.engine.as_mut(),
+            Mode::Shop(s) => Some(&mut s.engine),
             _ => None,
         }
     }

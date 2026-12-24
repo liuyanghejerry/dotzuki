@@ -75,6 +75,10 @@ impl<F> NativeScene<F> {
             .get(name)
             .or_else(|| self.functions.get(&format!("storyline_{name}")))
     }
+
+    pub(crate) fn has_exact_function(&self, name: &str) -> bool {
+        self.functions.contains_key(name)
+    }
 }
 
 const RUNNER_SYNC_FUNCTIONS: &[&str] = &[
@@ -726,6 +730,14 @@ impl SceneVm {
             Self::Boa(vm) => {
                 vm.seed_text(&format!("__var_k:{key}"), "");
             }
+        }
+    }
+
+    pub(crate) fn set_lang(&mut self, lang: &str) {
+        match self {
+            Self::Native(vm) => vm.host_mut().lang = lang.to_owned(),
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => vm.set_lang(lang),
         }
     }
 

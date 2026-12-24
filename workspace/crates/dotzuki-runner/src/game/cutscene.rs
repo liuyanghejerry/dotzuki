@@ -503,6 +503,19 @@ impl RunnerGame {
         !(0..map.objects().npcs.len()).any(|j| j != npc_index && self.npc_tile(j) == Some(tile))
     }
 
+    /// Flag key tracking whether a sight-enabled NPC (`sightRange > 0`) on
+    /// `map_id` has already engaged the player.
+    pub(crate) fn npc_sight_flag_name(map_id: &str, npc: &crate::map::NpcDef) -> Option<String> {
+        if npc.sight_range <= 0 {
+            return None;
+        }
+        if !npc.sight_flag.trim().is_empty() {
+            Some(npc.sight_flag.trim().to_string())
+        } else {
+            Some(format!("__los_{map_id}_{}", npc.id))
+        }
+    }
+
     /// Check if any visible NPC with `sightRange > 0` currently has unobstructed
     /// line-of-sight to the stationary player; if so, mark its sight flag, show
     /// an `"!"` bubble, and start [`Mode::Approach`].
@@ -523,13 +536,8 @@ impl RunnerGame {
                 continue;
             }
             let npc = &map.objects().npcs[i];
-            if npc.sight_range <= 0 {
+            let Some(flag_name) = Self::npc_sight_flag_name(&map_id, npc) else {
                 continue;
-            }
-            let flag_name = if !npc.sight_flag.trim().is_empty() {
-                npc.sight_flag.trim().to_string()
-            } else {
-                format!("__los_{map_id}_{}", npc.id)
             };
             if self.flag(&flag_name) {
                 continue;
@@ -608,7 +616,7 @@ impl RunnerGame {
             self.retained.invalidate();
         }
         self.mode = Mode::Overworld;
-        self.talk_to(state.npc_index);
+        let _ = self.talk_to(state.npc_index);
     }
 
     /// Shortest grid path from `start` to `goal` on the current map (ignoring

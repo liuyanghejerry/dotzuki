@@ -784,6 +784,21 @@ fn scene_has_fn(project: &LoadedProject, scene: &str, fn_name: &str) -> bool {
     false
 }
 
+/// True only when `scene` genuinely defines an `@on_load` handler (`<Scene>OnLoad`),
+/// never aliasing a `@storyline("<Scene>OnLoad")` export (`storyline_<Scene>OnLoad`).
+fn scene_has_onload(project: &LoadedProject, scene: &str) -> bool {
+    let onload = format!("{scene}OnLoad");
+    if let Some(native) = project.native_scenes.get(scene) {
+        return native.has_exact_function(&onload);
+    }
+    #[cfg(feature = "script-boa")]
+    if let Some(js) = project.scene_js(scene) {
+        return js.contains(&format!("function {onload}("))
+            || js.contains(&format!("as {onload} }}"));
+    }
+    false
+}
+
 /// Directories `--watch` monitors: every DSL dir, the data root and the
 /// gfx root (deduplicated; missing dirs are skipped by the watcher).
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
