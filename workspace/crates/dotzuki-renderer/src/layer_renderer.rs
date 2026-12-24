@@ -331,7 +331,7 @@ fn render_visible<'a>(
                 tile_size,
                 &tile_color,
                 &mut cache,
-                false,
+                true,
             );
         } else {
             let temp = scratch_buffer(scratch, width, height);
@@ -477,17 +477,36 @@ fn render_single_layer<F>(
     }
 }
 
-/// Alpha-compose one source pixel using the same arithmetic as
-/// [`composite_onto`]'s `BlendMode::Normal` branch.
+/// Straight-alpha Porter-Duff `source-over` composition of one source pixel,
+/// using the exact same arithmetic as [`composite_onto`]'s `BlendMode::Normal`
+/// branch.
 #[inline]
 fn blend_normal_pixel(dst: Rgba, src: Rgba) -> Rgba {
-    let alpha = src.a as f32 / 255.0;
-    let inv_alpha = 1.0 - alpha;
+    if src.a == 0 {
+        return dst;
+    }
+    if src.a == 255 || dst.a == 0 {
+        return src;
+    }
+    let src_alpha = src.a as f32 / 255.0;
+    let dst_alpha = dst.a as f32 / 255.0;
+    let inv_sa = 1.0 - src_alpha;
+    let out_a_unit = src_alpha + dst_alpha * inv_sa;
+    if out_a_unit <= 0.0 {
+        return Rgba::TRANSPARENT;
+    }
+    let dst_w = dst_alpha * inv_sa;
     Rgba::new(
-        (src.r as f32 * alpha + dst.r as f32 * inv_alpha).clamp(0.0, 255.0) as u8,
-        (src.g as f32 * alpha + dst.g as f32 * inv_alpha).clamp(0.0, 255.0) as u8,
-        (src.b as f32 * alpha + dst.b as f32 * inv_alpha).clamp(0.0, 255.0) as u8,
-        (src.a as f32 + dst.a as f32 * inv_alpha).clamp(0.0, 255.0) as u8,
+        ((src.r as f32 * src_alpha + dst.r as f32 * dst_w) / out_a_unit)
+            .round()
+            .clamp(0.0, 255.0) as u8,
+        ((src.g as f32 * src_alpha + dst.g as f32 * dst_w) / out_a_unit)
+            .round()
+            .clamp(0.0, 255.0) as u8,
+        ((src.b as f32 * src_alpha + dst.b as f32 * dst_w) / out_a_unit)
+            .round()
+            .clamp(0.0, 255.0) as u8,
+        (out_a_unit * 255.0).round().clamp(0.0, 255.0) as u8,
     )
 }
 
@@ -544,34 +563,53 @@ fn composite_onto(
             let db = d.b as f32;
             let da = d.a as f32;
 
-            // Effective source alpha = pixel alpha * layer opacity.
+            // Effective straight-alpha source & destination weights.
             let src_alpha = (sa / 255.0) * opacity;
-            let inv_a = 1.0 - src_alpha;
-            let a_out = sa * opacity + da * inv_a;
+            if src_alpha <= 0.0 {
+                continue;
+            }
+            let dst_alpha = da / 255.0;
+            let inv_sa = 1.0 - src_alpha;
+            let inv_da = 1.0 - dst_alpha;
+            let out_a_unit = src_alpha + dst_alpha * inv_sa;
+            if out_a_unit <= 0.0 {
+                continue;
+            }
+            let a_out = out_a_unit * 255.0;
 
             let (out_r, out_g, out_b, out_a) = match blend_mode {
                 BlendMode::Normal => {
-                    let r = sr * src_alpha + dr * inv_a;
-                    let g = sg * src_alpha + dg * inv_a;
-                    let b = sb * src_alpha + db * inv_a;
+                    let dst_w = dst_alpha * inv_sa;
+                    let r = (sr * src_alpha + dr * dst_w) / out_a_unit;
+                    let g = (sg * src_alpha + dg * dst_w) / out_a_unit;
+                    let b = (sb * src_alpha + db * dst_w) / out_a_unit;
                     (r, g, b, a_out)
                 }
                 BlendMode::Additive => {
-                    let r = (dr + sr * src_alpha).min(255.0);
-                    let g = (dg + sg * src_alpha).min(255.0);
-                    let b = (db + sb * src_alpha).min(255.0);
+                    let r = ((dr * dst_alpha + sr * src_alpha) / out_a_unit).min(255.0);
+                    let g = ((dg * dst_alpha + sg * src_alpha) / out_a_unit).min(255.0);
+                    let b = ((db * dst_alpha + sb * src_alpha) / out_a_unit).min(255.0);
                     (r, g, b, a_out)
                 }
                 BlendMode::Multiply => {
-                    // Lerp between original dst and multiplied result using
-                    // effective source alpha (pixel alpha * layer opacity), so
-                    // transparent holes and feathered edges never darken dst.
+                    // Separable Porter-Duff Multiply normalized back to straight
+                    // alpha so transparent holes/backdrops preserve source RGB
+                    // and feathered edges never double-darken.
                     let r_mul = sr * dr / 255.0;
                     let g_mul = sg * dg / 255.0;
                     let b_mul = sb * db / 255.0;
-                    let r = dr * inv_a + r_mul * src_alpha;
-                    let g = dg * inv_a + g_mul * src_alpha;
-                    let b = db * inv_a + b_mul * src_alpha;
+                    let r = (sr * src_alpha * inv_da
+                        + dr * dst_alpha * inv_sa
+                        + r_mul * src_alpha * dst_alpha)
+                        / out_a_unit;
+                    let g = (sg * src_alpha * inv_da
+                        + dg * dst_alpha * inv_sa
+                        + g_mul * src_alpha * dst_alpha)
+                        / out_a_unit;
+                    let b = (sb * src_alpha * inv_da
+                        + db * dst_alpha * inv_sa
+                        + b_mul * src_alpha * dst_alpha)
+                        / out_a_unit;
                     (r, g, b, a_out)
                 }
             };
@@ -580,10 +618,10 @@ fn composite_onto(
                 x,
                 y,
                 Rgba::new(
-                    out_r.clamp(0.0, 255.0) as u8,
-                    out_g.clamp(0.0, 255.0) as u8,
-                    out_b.clamp(0.0, 255.0) as u8,
-                    out_a.clamp(0.0, 255.0) as u8,
+                    out_r.round().clamp(0.0, 255.0) as u8,
+                    out_g.round().clamp(0.0, 255.0) as u8,
+                    out_b.round().clamp(0.0, 255.0) as u8,
+                    out_a.round().clamp(0.0, 255.0) as u8,
                 ),
             );
         }
@@ -817,6 +855,56 @@ mod tests {
         assert!((p.r as i32 - 100).abs() <= 1);
         assert_eq!(p.g, 0);
         assert_eq!(p.b, 0);
+    }
+
+    #[test]
+    fn composite_onto_and_single_layer_opacity_preserve_straight_alpha_over_transparency() {
+        // 1. Direct `composite_onto` onto transparent framebuffer: an opaque red
+        //    tile at 50% layer opacity MUST remain straight-alpha `(255, 0, 0, 128)`
+        //    rather than pre-multiplying RGB into `(127, 0, 0, 127)`.
+        let mut dst = make_fb(1, 1, Rgba::TRANSPARENT);
+        let src = make_fb(1, 1, Rgba::rgb(255, 0, 0));
+        composite_onto(&mut dst, &src, 0.5, BlendMode::Normal);
+        assert_eq!(dst.get_pixel(0, 0), Some(Rgba::new(255, 0, 0, 128)));
+
+        // Subsequent straight-alpha compositing over an opaque white backdrop
+        // produces ~50% red `(255, 127, 127, 255)` instead of double-darkened `(191, 127, 127)`!
+        let mut backdrop = make_fb(1, 1, Rgba::rgb(255, 255, 255));
+        composite_onto(&mut backdrop, &dst, 1.0, BlendMode::Normal);
+        let final_px = backdrop.get_pixel(0, 0).unwrap();
+        assert_eq!(final_px.r, 255);
+        assert!((final_px.g as i32 - 127).abs() <= 1, "g={}", final_px.g);
+        assert!((final_px.b as i32 - 127).abs() <= 1, "b={}", final_px.b);
+        assert_eq!(final_px.a, 255);
+
+        // 2. Single-layer `render_layers` with `opacity = 0.5` onto transparent fb.
+        let mut layer = MapLayer::new(uniform_tilemap(1, 1, 1), 0);
+        layer.opacity = 0.5;
+        let mut single_fb = make_fb(8, 8, Rgba::TRANSPARENT);
+        render_layers(&mut single_fb, &[layer], 0, 0, 8, 8, test_tile_color);
+        assert_eq!(single_fb.get_pixel(0, 0), Some(Rgba::new(255, 0, 0, 128)));
+
+        // 3. Multi-layer `opacity = 1.0` fast path (`blend_normal_pixel`) with
+        //    partial pixel alpha over transparent hole also preserves straight-alpha RGB.
+        let empty_bottom = MapLayer::new(uniform_tilemap(1, 1, 0), 0);
+        let semi_top = MapLayer::new(uniform_tilemap(1, 1, 1), 1);
+        let mut multi_fb = make_fb(1, 1, Rgba::TRANSPARENT);
+        render_layers(
+            &mut multi_fb,
+            &[empty_bottom, semi_top],
+            0,
+            0,
+            1,
+            1,
+            |id, _, _, _| {
+                if id == 1 {
+                    Rgba::new(200, 100, 50, 128)
+                } else {
+                    Rgba::TRANSPARENT
+                }
+            },
+        );
+        assert_eq!(multi_fb.get_pixel(0, 0), Some(Rgba::new(200, 100, 50, 128)));
     }
 
     #[test]

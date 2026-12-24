@@ -997,13 +997,16 @@ impl RunnerGame {
             let Some(save) = self.external_save.clone() else {
                 return false;
             };
+            let prev_slot = self.active_save_slot;
+            self.active_save_slot = 0;
             let resumed = self.resume_from(save);
             if resumed {
-                self.active_save_slot = 0;
                 if self.panel.is_some() {
                     self.cancel_pointer_input();
                     self.refresh_panel(true);
                 }
+            } else {
+                self.active_save_slot = prev_slot;
             }
             return resumed;
         }
@@ -1020,13 +1023,16 @@ impl RunnerGame {
                 );
                 return false;
             }
+            let prev_slot = self.active_save_slot;
+            self.active_save_slot = slot;
             let resumed = self.resume_from(save);
             if resumed {
-                self.active_save_slot = slot;
                 if self.panel.is_some() {
                     self.cancel_pointer_input();
                     self.refresh_panel(true);
                 }
+            } else {
+                self.active_save_slot = prev_slot;
             }
             resumed
         }
@@ -1163,11 +1169,13 @@ impl RunnerGame {
     /// Serialize the current state as save JSON — the persistence bridge for
     /// the WASM shell (localStorage). Returns `None` while the game is in a
     /// transient state that cannot round-trip (a scene engine suspended on
-    /// text/choice/delay/battle/shop/cutscene, or a warp transition mid-flight);
-    /// stable states (overworld, menu, whiteout, idle) always export.
+    /// text/choice/delay/battle/shop/cutscene, ordinary mid-step walking, or
+    /// a warp transition mid-flight); stable states (overworld, pause menu —
+    /// including mid-step pause menus using the step's origin tile — whiteout,
+    /// idle) always export.
     pub fn export_save(&self) -> Option<String> {
         if self.transition.is_some()
-            || self.actor.is_moving()
+            || (self.actor.is_moving() && !matches!(self.mode, Mode::Menu(_)))
             || matches!(
                 self.mode,
                 Mode::Title(_)
@@ -2553,13 +2561,15 @@ impl RunnerGame {
                 map_changed = true;
             }
         }
-        // Clear cached UI images & portraits so edited PNGs reload cleanly.
+        // Clear cached UI images, portraits, and walk sheets so edited PNGs
+        // (or walk-sheet JSON metadata under gfx_root) reload cleanly.
         let mut gfx_changed = false;
+        let gfx_root = self.project.gfx_root();
         for path in &paths {
-            if path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext.eq_ignore_ascii_case("png")
+                || (ext.eq_ignore_ascii_case("json")
+                    && gfx_root.is_some_and(|gfx| path.starts_with(gfx)))
             {
                 gfx_changed = true;
             }
@@ -2575,10 +2585,11 @@ impl RunnerGame {
         }
     }
 
-    /// Clear cached UI images, portraits, and player walk sheet so edited PNGs
-    /// reload cleanly, immediately re-resolving any portrait currently displayed
-    /// by `Mode::Text` (falling back to the previously decoded sprite if a
-    /// concurrent file write is temporarily unreadable).
+    /// Clear cached UI images, portraits, title background, player walk sheet,
+    /// and current-map NPC walk sheets so edited PNGs reload cleanly without
+    /// resetting live NPC positions, immediately re-resolving any portrait
+    /// currently displayed by `Mode::Text` (falling back to the previously
+    /// decoded sprite if a concurrent file write is temporarily unreadable).
     pub fn reload_cached_gfx(&mut self) {
         self.ui_images = OnceCell::new();
         let prev_portraits = std::mem::take(&mut self.portraits);
@@ -2591,8 +2602,39 @@ impl RunnerGame {
                 }
             }
         }
+        if matches!(self.mode, Mode::Title(_)) {
+            let gfx_root = self.project.gfx_root_rel();
+            let reloaded_bg = [
+                join_path(&gfx_root, "title.png"),
+                join_path(&gfx_root, "ui/title.png"),
+            ]
+            .into_iter()
+            .find_map(|p| {
+                self.project
+                    .files()
+                    .read_bytes(&p)
+                    .ok()
+                    .and_then(|b| BattleSprite::from_png_bytes(&b, Some(1)).ok())
+            });
+            if let Mode::Title(state) = &mut self.mode {
+                state.bg = reloaded_bg;
+            }
+        }
         self.player_sprite = load_walk_sheet(&self.project, "overworld/player/sheet.png");
+        self.npc_sprites.clear();
+        if let Some(map) = &self.map {
+            for npc in &map.objects().npcs {
+                if !npc.sprite.is_empty() && !self.npc_sprites.contains_key(&npc.sprite) {
+                    if let Some(sheet) = load_walk_sheet(&self.project, &npc.sprite) {
+                        self.npc_sprites.insert(npc.sprite.clone(), sheet);
+                    }
+                }
+            }
+        }
         self.retained.invalidate();
+        if self.panel.is_some() {
+            self.refresh_panel(false);
+        }
     }
 
     /// Recompile the project's DSL and swap the compiled scenes in place.

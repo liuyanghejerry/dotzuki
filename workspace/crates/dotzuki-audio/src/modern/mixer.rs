@@ -244,7 +244,7 @@ impl Voice {
     fn fold_loop_if_at_end(&mut self) -> bool {
         if self.eof && self.loop_audio && self.loop_len > 0.0 && self.frac >= self.loop_len {
             let raw_ls = self.loop_start_frame as f64;
-            let ls = if raw_ls >= 0.0 && raw_ls + 1.0 < self.loop_len {
+            let ls = if raw_ls >= 0.0 && raw_ls < self.loop_len {
                 raw_ls
             } else {
                 0.0
@@ -1048,5 +1048,40 @@ mod tests {
         let mut out = vec![0.0f32; 16 * 2];
         mx.render_into(&mut out);
         assert_eq!(mx.active_voices(), 0);
+    }
+
+    #[test]
+    fn loop_start_on_final_source_frame_repeats_tail_frame_instead_of_restarting_intro() {
+        // 4-frame stream (`total = 4`) with `LOOPSTART = 3` (the final source frame):
+        // frames 0..3 emit `0.2` (intro), frame 3 emits `0.8` (tail loop frame).
+        let mut mx = Mixer::new(1000);
+        mx.play(
+            Box::new(IntroLoopSource {
+                pos: 0,
+                intro: 3,
+                total: 4,
+            }),
+            Bus::Bgm,
+            &PlayOptions {
+                loop_audio: true,
+                ..PlayOptions::default()
+            },
+        );
+        let mut out = vec![0.0f32; 12 * 2];
+        mx.render_into(&mut out);
+        for f in 0..3 {
+            assert!(
+                (out[f * 2] - 0.2).abs() < 1e-4,
+                "intro frame {f} must play 0.2, got {}",
+                out[f * 2]
+            );
+        }
+        for f in 3..12 {
+            assert!(
+                (out[f * 2] - 0.8).abs() < 1e-4,
+                "frame {f} must hold looped tail frame 3 (0.8), got {}",
+                out[f * 2]
+            );
+        }
     }
 }

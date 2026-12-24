@@ -7241,3 +7241,296 @@ fn round38_root_relative_map_discovery_ignores_non_map_dirs_and_deduplicates_ove
         Some("Narrator: Hello mapless root!")
     );
 }
+
+#[test]
+fn round39_dialogue_only_slot_load_autosave_mid_step_menu_export_and_npc_sprite_hot_reload() {
+    // 1. Dialogue-only project with `write_saves: true`: loading Slot 1 whose
+    //    `main` completes synchronously MUST autosave into Slot 1 (and report
+    //    `active_save_slot() == 1`) instead of overwriting Slot 0!
+    for force_boa in [false, true] {
+        let tmp = TestDir::new("round39-dialogue-slot-autosave");
+        let save_base = tmp.path().join(".dotzuki-save.json");
+        let mut mapless = HashMap::new();
+        mapless.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "DialogueSlotAutosave",
+                "dataRoot": "data",
+                "game": {
+                    "scenesDir": "assets/scenes",
+                    "entryScene": "main"
+                }
+            }))
+            .unwrap(),
+        );
+        let boa_block = if force_boa {
+            "    @run { /* force Boa backend */ }\n"
+        } else {
+            ""
+        };
+        let scene_src = format!(
+            "game_scene Main {{\n  @storyline(\"main\") {{\n{boa_block}    @if (getFlag(\"FAST_COMPLETE\")) {{\n      setFlag(\"COMPLETED_IN_LOADED_SLOT\")\n    }} @else {{\n      @say(\"Narrator\") {{ \"Slot 0 intro.\" }}\n    }}\n  }}\n}}\n"
+        );
+        mapless.insert("assets/scenes/main.scene".into(), scene_src.into_bytes());
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(mapless))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                fresh: true,
+                write_saves: true,
+                save_file: Some(save_base.clone()),
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(game.active_save_slot(), 0);
+        assert_eq!(game.dialogue_text(), Some("Narrator: Slot 0 intro."));
+
+        // Seed Slot 0 (`SLOT0_SENTINEL = true`, `FAST_COMPLETE` absent) and
+        // Slot 1 (`FAST_COMPLETE = true`) on disk from a clean snapshot.
+        let mut slot0_save = game.snapshot_save();
+        slot0_save.flags.insert("SLOT0_SENTINEL".into(), true);
+        slot0_save.write_slot(&save_base, 0).unwrap();
+
+        let mut slot1_save = game.snapshot_save();
+        slot1_save.flags.insert("FAST_COMPLETE".into(), true);
+        slot1_save.write_slot(&save_base, 1).unwrap();
+
+        // Load Slot 1: `main` runs synchronously inside `resume_from` and sets
+        // `COMPLETED_IN_LOADED_SLOT`, triggering `finish_scene` -> `write_save()`.
+        assert!(game.load_from_slot(1));
+        assert_eq!(game.active_save_slot(), 1);
+        assert_eq!(game.dialogue_text(), None);
+        assert!(game.flag("COMPLETED_IN_LOADED_SLOT"));
+
+        let disk_slot0 = dotzuki_runner::GameSave::load_slot(&save_base, 0).expect("slot 0 intact");
+        assert_eq!(disk_slot0.flags.get("SLOT0_SENTINEL"), Some(&true));
+        assert_eq!(
+            disk_slot0.flags.get("COMPLETED_IN_LOADED_SLOT"),
+            None,
+            "loading slot 1 must NEVER overwrite slot 0 on synchronous completion (force_boa={force_boa})"
+        );
+
+        let disk_slot1 =
+            dotzuki_runner::GameSave::load_slot(&save_base, 1).expect("slot 1 updated");
+        assert_eq!(disk_slot1.flags.get("FAST_COMPLETE"), Some(&true));
+        assert_eq!(
+            disk_slot1.flags.get("COMPLETED_IN_LOADED_SLOT"),
+            Some(&true),
+            "synchronous completion during load_from_slot(1) must autosave to slot 1 (force_boa={force_boa})"
+        );
+    }
+
+    // 2. Mid-step pause menu (`Mode::Menu` while `actor.is_moving()`):
+    //    `export_save()` is `None` during ordinary overworld movement, becomes
+    //    `Some(json)` as soon as Start opens the pause menu mid-step (recording
+    //    the step's origin tile and any menu mutations!), and returns to `None`
+    //    when the menu closes while the step is still finishing.
+    {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            b"game_scene Town {\n}\n".to_vec(),
+        );
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                external_saves: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        game.debug_place(2, 3, Direction::Right);
+        assert!(game.export_save().is_some());
+
+        // Begin walking Right from (2, 3) toward (3, 3), advancing 1 frame so we remain mid-step.
+        step_frame(&mut game, GbButton::Right.bit_mask());
+        assert!(game.is_player_moving());
+        assert_eq!(
+            game.export_save(),
+            None,
+            "ordinary mid-step overworld walk must not export transient state"
+        );
+
+        // Open Start menu mid-step, and mutate persistent state while paused (e.g. via Bag or set_var).
+        press_btn(&mut game, GbButton::Start);
+        assert!(
+            game.is_player_moving(),
+            "actor remains frozen mid-step under pause menu"
+        );
+        game.set_var("menu_edit", dotzuki_runner::save::SaveVar::Number(77.0));
+
+        let mid_menu_json = game
+            .export_save()
+            .expect("pause menu opened mid-step MUST allow external save export");
+        let parsed = dotzuki_runner::GameSave::from_json(&mid_menu_json).unwrap();
+        assert_eq!(
+            (parsed.player.x, parsed.player.y),
+            (2, 3),
+            "mid-step menu save must record step origin tile (2, 3)"
+        );
+        assert_eq!(
+            parsed.vars.get("menu_edit"),
+            Some(&dotzuki_runner::save::SaveVar::Number(77.0))
+        );
+
+        // Closing the menu with B resumes the frozen mid-step walk (`export_save() == None` until arrival).
+        press_btn(&mut game, GbButton::B);
+        if game.is_player_moving() {
+            assert_eq!(game.export_save(), None);
+            while game.is_player_moving() {
+                step_frame(&mut game, 0);
+            }
+        }
+        let settled = dotzuki_runner::GameSave::from_json(&game.export_save().unwrap()).unwrap();
+        assert_eq!((settled.player.x, settled.player.y), (3, 3));
+    }
+
+    // 3. `reload_cached_gfx()` refreshes `npc_sprites` for the current map
+    //    immediately without resetting live autonomous NPC positions!
+    {
+        struct MutableFiles(std::sync::RwLock<HashMap<String, Vec<u8>>>);
+        impl dotzuki_runner::ProjectFiles for MutableFiles {
+            fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+                let norm = path.trim_start_matches("./").trim_start_matches('/');
+                self.0
+                    .read()
+                    .unwrap()
+                    .get(norm)
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("missing {norm}"))
+            }
+            fn list(&self, prefix: &str) -> Vec<String> {
+                let norm = prefix
+                    .trim_start_matches("./")
+                    .trim_start_matches('/')
+                    .trim_end_matches('/');
+                let map = self.0.read().unwrap();
+                let mut out: Vec<String> = map
+                    .keys()
+                    .filter(|k| {
+                        norm.is_empty()
+                            || *k == norm
+                            || k.strip_prefix(norm)
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })
+                    .cloned()
+                    .collect();
+                out.sort();
+                out
+            }
+        }
+
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            b"game_scene Town {\n}\n".to_vec(),
+        );
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 1,
+                        "name": "Patroller",
+                        "x": 2,
+                        "y": 2,
+                        "facing": "right",
+                        "sprite": "patroller",
+                        "movement": "patrol",
+                        "patrol": [[2, 2], [4, 2]],
+                        "moveInterval": 10
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        // Initial patroller sheet (48×64 3×4 frames of solid bright magenta [250, 10, 220, 255]).
+        files.insert(
+            "gfx/overworld/patroller.png".into(),
+            png_bytes(48, 64, |_, _| [250, 10, 220, 255]),
+        );
+
+        let shared = Arc::new(MutableFiles(std::sync::RwLock::new(files)));
+        let proj = LoadedProject::load_with_files(shared.clone()).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        game.debug_place(1, 4, Direction::Down);
+
+        // Step frames until Patroller walks off its spawn tile (2, 2) to a new tile!
+        for _ in 0..40 {
+            step_frame(&mut game, 0);
+        }
+        let moved_npcs = game.snapshot_save().npc_states;
+        assert_eq!(moved_npcs.len(), 1);
+        let live_pos = (moved_npcs[0].x, moved_npcs[0].y);
+        assert_ne!(
+            live_pos,
+            (2, 2),
+            "patroller must have walked off spawn (2, 2)"
+        );
+
+        let count_color = |fb: &FrameBuffer, target: Rgba| -> usize {
+            fb.data
+                .chunks_exact(4)
+                .filter(|px| px[0] == target.r && px[1] == target.g && px[2] == target.b)
+                .count()
+        };
+        let magenta = Rgba::rgb(250, 10, 220);
+        let cyan = Rgba::rgb(10, 240, 250);
+
+        let mut fb1 = FrameBuffer::new(
+            dotzuki_engine::render_config::RenderConfig::new(320, 240),
+            Rgba::BLACK,
+        );
+        game.draw(&mut fb1);
+        assert!(
+            count_color(&fb1, magenta) >= 64,
+            "initial NPC sprite must render magenta pixels"
+        );
+        assert_eq!(count_color(&fb1, cyan), 0);
+
+        // Hot-edit `gfx/overworld/patroller.png` to solid bright cyan [10, 240, 250, 255]
+        // and call `reload_cached_gfx()`: rendered frame MUST immediately switch to cyan
+        // AND keep Patroller at `live_pos`!
+        shared.0.write().unwrap().insert(
+            "gfx/overworld/patroller.png".into(),
+            png_bytes(48, 64, |_, _| [10, 240, 250, 255]),
+        );
+        game.reload_cached_gfx();
+
+        let after_npcs = game.snapshot_save().npc_states;
+        assert_eq!(after_npcs.len(), 1);
+        assert_eq!(
+            (after_npcs[0].x, after_npcs[0].y),
+            live_pos,
+            "reload_cached_gfx must preserve live NPC position without resetting to spawn"
+        );
+
+        let mut fb2 = FrameBuffer::new(
+            dotzuki_engine::render_config::RenderConfig::new(320, 240),
+            Rgba::BLACK,
+        );
+        game.draw(&mut fb2);
+        assert_eq!(
+            count_color(&fb2, magenta),
+            0,
+            "stale magenta NPC sprite must be evicted on reload_cached_gfx"
+        );
+        assert!(
+            count_color(&fb2, cyan) >= 64,
+            "updated cyan NPC sprite must render immediately on current map"
+        );
+    }
+}
