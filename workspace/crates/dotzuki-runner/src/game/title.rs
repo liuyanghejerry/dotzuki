@@ -818,7 +818,7 @@ impl RunnerGame {
         (!slug.is_empty()).then_some(slug)
     }
 
-    fn load_portrait_png(&self, raw: &str) -> Option<BattleSprite> {
+    pub(crate) fn load_portrait_png(&self, raw: &str) -> Option<BattleSprite> {
         let gfx_root = self.project.gfx_root_rel();
         let clean = raw.trim().trim_start_matches("./").trim_start_matches('/');
         let has_png = clean.to_ascii_lowercase().ends_with(".png");
@@ -843,23 +843,8 @@ impl RunnerGame {
         None
     }
 
-    pub(crate) fn draw_textbox_with_portrait(
-        &self,
-        fb: &mut FrameBuffer,
-        page: &str,
-        portrait_key: Option<&str>,
-    ) {
-        let Some(key) = portrait_key else {
-            draw_textbox(fb, page);
-            return;
-        };
-        let Some(portrait) = self.portraits.get(key) else {
-            draw_textbox(fb, page);
-            return;
-        };
-
-        // Draw empty dialogue frame first, then portrait thumbnail on left + text on right.
-        draw_textbox(fb, "");
+    pub(crate) fn draw_portrait_badge(&self, fb: &mut FrameBuffer, key: &str) -> Option<u32> {
+        let portrait = self.portraits.get(key)?;
         let area = dialog_area_for(fb.width, fb.height);
         let box_y = area.ty * 8;
         let thumb_x = 10u32;
@@ -880,8 +865,29 @@ impl RunnerGame {
             Rgba::rgb(0xE8, 0xE6, 0xDC),
         );
         blit_scaled_image(fb, portrait, thumb_x, thumb_y, thumb_sz, thumb_sz);
+        Some(thumb_x + thumb_sz + 8)
+    }
 
-        let text_x = thumb_x + thumb_sz + 8;
+    pub(crate) fn draw_textbox_with_portrait(
+        &self,
+        fb: &mut FrameBuffer,
+        page: &str,
+        portrait_key: Option<&str>,
+    ) {
+        let Some(key) = portrait_key else {
+            draw_textbox(fb, page);
+            return;
+        };
+        if !self.portraits.contains_key(key) {
+            draw_textbox(fb, page);
+            return;
+        };
+
+        // Draw empty dialogue frame first, then portrait thumbnail on left + text on right.
+        draw_textbox(fb, "");
+        let area = dialog_area_for(fb.width, fb.height);
+        let box_y = area.ty * 8;
+        let text_x = self.draw_portrait_badge(fb, key).unwrap_or(16);
         let mut text_y = box_y + 10;
         for line in page.lines() {
             embedded_font::draw_text(line, text_x, text_y, Rgba::INK_BLACK, fb);

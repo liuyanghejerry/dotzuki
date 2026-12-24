@@ -793,11 +793,31 @@ impl RunnerGame {
         let _ = self.write_save_slot(self.active_save_slot);
     }
 
+    /// Whether the live runtime is in a round-trippable gameplay state where
+    /// persisting a save slot will not overwrite progress with an unbooted
+    /// title screen or an unresumable mid-scene/mid-battle/mid-warp snapshot.
+    /// Intentionally permits `Mode::Overworld` while `self.actor.is_moving()`,
+    /// where `player_location()` records the step's origin tile.
+    fn can_persist_slot_save(&self) -> bool {
+        if self.transition.is_some() {
+            return false;
+        }
+        if self.map.is_none() && !self.project.map_ids().is_empty() {
+            return false;
+        }
+        matches!(self.mode, Mode::Overworld | Mode::Menu(_) | Mode::Idle)
+    }
+
     /// Write the current state to save slot `slot` (`0..SAVE_SLOTS`).
-    /// Returns `true` when `slot` is in bounds and persisted cleanly.
+    /// Returns `true` when `slot` is in bounds, the game is in a persistable
+    /// state, and the save wrote cleanly.
     pub(crate) fn write_save_slot(&self, slot: usize) -> bool {
         if slot >= SAVE_SLOTS {
             log::warn!("save: slot index {slot} out of range (0..{SAVE_SLOTS})");
+            return false;
+        }
+        if !self.can_persist_slot_save() {
+            log::warn!("save: rejecting slot {} write from non-persistable mode", slot + 1);
             return false;
         }
         if self.external_saves {
@@ -900,6 +920,10 @@ impl RunnerGame {
     pub fn save_to_slot(&mut self, slot: usize) -> bool {
         if slot >= SAVE_SLOTS {
             log::warn!("save: slot index {slot} out of range (0..{SAVE_SLOTS})");
+            return false;
+        }
+        if !self.can_persist_slot_save() {
+            log::warn!("save: rejecting save_to_slot({}) from non-persistable mode", slot + 1);
             return false;
         }
         if self.external_saves {
@@ -2506,10 +2530,7 @@ impl RunnerGame {
             }
         }
         if gfx_changed {
-            self.ui_images = OnceCell::new();
-            self.portraits.clear();
-            self.player_sprite = load_walk_sheet(&self.project, "overworld/player/sheet.png");
-            self.retained.invalidate();
+            self.reload_cached_gfx();
         }
         if scenes_changed {
             self.reload_scenes();
@@ -2517,6 +2538,26 @@ impl RunnerGame {
         if map_changed {
             self.reload_current_map();
         }
+    }
+
+    /// Clear cached UI images, portraits, and player walk sheet so edited PNGs
+    /// reload cleanly, immediately re-resolving any portrait currently displayed
+    /// by `Mode::Text` (falling back to the previously decoded sprite if a
+    /// concurrent file write is temporarily unreadable).
+    pub fn reload_cached_gfx(&mut self) {
+        self.ui_images = OnceCell::new();
+        let prev_portraits = std::mem::take(&mut self.portraits);
+        if let Mode::Text(state) = &self.mode {
+            if let Some(key) = state.portrait.as_deref() {
+                if let Some(reloaded) = self.load_portrait_png(key) {
+                    self.portraits.insert(key.to_string(), reloaded);
+                } else if let Some(existing) = prev_portraits.get(key) {
+                    self.portraits.insert(key.to_string(), existing.clone());
+                }
+            }
+        }
+        self.player_sprite = load_walk_sheet(&self.project, "overworld/player/sheet.png");
+        self.retained.invalidate();
     }
 
     /// Recompile the project's DSL and swap the compiled scenes in place.
@@ -3434,7 +3475,14 @@ impl RunnerGame {
         self.draw_mounted_ui(fb);
         let mut cursor = None;
         match &self.mode {
-            Mode::Text(_) | Mode::Choice(_) | Mode::Whiteout(_) | Mode::Menu(_) | Mode::Shop(_)
+            Mode::Text(state) if self.panel.is_some() => {
+                if state.pages.front().is_some() {
+                    if let Some(key) = state.portrait.as_deref() {
+                        self.draw_portrait_badge(fb, key);
+                    }
+                }
+            }
+            Mode::Choice(_) | Mode::Whiteout(_) | Mode::Menu(_) | Mode::Shop(_)
                 if self.panel.is_some() => {}
             Mode::Text(state) => {
                 if let Some(page) = state.pages.front() {

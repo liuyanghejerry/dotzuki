@@ -186,8 +186,12 @@ impl ProjectFiles for MemoryFiles {
 /// from `rel` (the editor's `"./data"` style). An empty `base` returns the
 /// normalized `rel`.
 pub fn join_path(base: &str, rel: &str) -> String {
+    let base = base.strip_prefix("./").unwrap_or(base);
+    let base = base.strip_suffix('/').unwrap_or(base);
+    let base = if base == "." { "" } else { base };
     let rel = rel.strip_prefix("./").unwrap_or(rel);
     let rel = rel.strip_suffix('/').unwrap_or(rel);
+    let rel = if rel == "." { "" } else { rel };
     if base.is_empty() {
         rel.to_string()
     } else if rel.is_empty() {

@@ -719,15 +719,15 @@ fn compile_assign(
                 let l1 = indent(depth + 1);
                 let l2 = indent(depth + 2);
                 let js = format!(
-                    "{pad}for (const __a of [[{}]]) {{\n\
+                    "{pad}{name} = await (async ($__dotzuki_a) => {{\n\
                      {l1}game.__enterStoryline?.({callee_lit});\n\
                      {l1}try {{\n\
-                     {l2}{name} = await {target}(...__a);\n\
-                     {l2}game.__completeStoryline?.({callee_lit});\n\
+                     {l2}return await {target}(...$__dotzuki_a);\n\
                      {l1}}} finally {{\n\
                      {l2}game.__leaveStoryline?.();\n\
                      {l1}}}\n\
-                     {pad}}}\n",
+                     {pad}}})([{}]);\n\
+                     {pad}game.__completeStoryline?.({callee_lit});\n",
                     args_js.join(", ")
                 );
                 *line += 9;
@@ -798,15 +798,15 @@ fn compile_command(
             let l1 = indent(depth + 1);
             let l2 = indent(depth + 2);
             let js = format!(
-                "{pad}for (const __a of [[{}]]) {{\n\
+                "{pad}await (async ($__dotzuki_a) => {{\n\
                  {l1}game.__enterStoryline?.({name_lit});\n\
                  {l1}try {{\n\
-                 {l2}await {target}(...__a);\n\
-                 {l2}game.__completeStoryline?.({name_lit});\n\
+                 {l2}return await {target}(...$__dotzuki_a);\n\
                  {l1}}} finally {{\n\
                  {l2}game.__leaveStoryline?.();\n\
                  {l1}}}\n\
-                 {pad}}}\n",
+                 {pad}}})([{}]);\n\
+                 {pad}game.__completeStoryline?.({name_lit});\n",
                 args_js.join(", ")
             );
             *line += 9;

@@ -290,15 +290,24 @@ impl LoadedProject {
 
     /// Sorted ids of all map directories under [`maps_dir`](Self::maps_dir).
     pub fn map_ids(&self) -> Vec<String> {
-        let prefix = format!("{}/", self.maps_dir_rel());
+        let maps_rel = self.maps_dir_rel();
+        let prefix = if maps_rel.is_empty() {
+            String::new()
+        } else {
+            format!("{maps_rel}/")
+        };
         let mut ids: Vec<String> = self
             .files
-            .list(&self.maps_dir_rel())
+            .list(&maps_rel)
             .iter()
             .filter_map(|p| {
                 // Only files INSIDE a subdirectory name a map (a direct file
                 // under the maps dir is not a map).
-                let rest = p.strip_prefix(&prefix)?;
+                let rest = if prefix.is_empty() {
+                    p.as_str()
+                } else {
+                    p.strip_prefix(&prefix)?
+                };
                 rest.contains('/')
                     .then(|| rest.split('/').next().unwrap().to_string())
             })

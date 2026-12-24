@@ -1039,6 +1039,16 @@ fn audio_rel_path<'a>(path: &'a str, prefix: &str) -> &'a str {
     }
 }
 
+/// Parse and validate a chiptune [`TrackDef`] JSON payload, returning its
+/// non-empty track `id` when valid at runtime.
+pub fn parse_chiptune_track_id(bytes: &[u8]) -> Result<String, String> {
+    let track: TrackDef = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if track.id.trim().is_empty() {
+        return Err("track 'id' must not be empty".to_string());
+    }
+    Ok(track.id)
+}
+
 /// Load every `*.json` track under `prefix` (recursively) through the VFS
 /// into an [`AudioLibrary`] — the [`ProjectFiles`] counterpart of
 /// `AudioLibrary::load_dir`. A missing prefix yields an empty library; a
@@ -1054,6 +1064,9 @@ fn load_library(files: &dyn ProjectFiles, prefix: &str) -> anyhow::Result<AudioL
         let bytes = files.read_bytes(&path)?;
         let track: TrackDef =
             serde_json::from_slice(&bytes).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+        if track.id.trim().is_empty() {
+            anyhow::bail!("{path}: track 'id' must not be empty");
+        }
         lib.insert(track);
     }
     Ok(lib)

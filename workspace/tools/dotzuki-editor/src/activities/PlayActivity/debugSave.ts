@@ -443,9 +443,14 @@ function decodeBase64Json(b64: string | undefined): any | null {
   }
 }
 
+function normalizePosixPart(seg: string): string {
+  const s = seg.replace(/^\.\/+/, '').replace(/^\/+|\/+$/g, '')
+  return s === '.' ? '' : s
+}
+
 function joinPosix(a: string, b: string): string {
-  const ca = a.replace(/^\.\/+/, '').replace(/^\/+|\/+$/g, '')
-  const cb = b.replace(/^\.\/+/, '').replace(/^\/+|\/+$/g, '')
+  const ca = normalizePosixPart(a)
+  const cb = normalizePosixPart(b)
   if (!ca) return cb
   if (!cb) return ca
   return `${ca}/${cb}`
@@ -582,14 +587,12 @@ export function discoverBundleMaps(
   const manifest = decodeBase64Json(bundleFiles['.dotzuki-editor.json'])
   let mapsPrefix: string | null = null
   if (manifest) {
-    const dataRoot = String(manifest.dataRoot ?? 'data')
+    const dataRoot = typeof manifest.dataRoot === 'string' ? manifest.dataRoot : 'data'
     const acts = Array.isArray(manifest.activities) ? manifest.activities : []
-    const mapAct =
-      acts.find((a: any) => a?.type === 'map' && a?.enabled !== false) ??
-      acts.find((a: any) => a?.type === 'map')
+    const mapAct = acts.find((a: any) => a?.type === 'map')
     const mapsDirCfg =
-      typeof mapAct?.config?.mapsDir === 'string' && mapAct.config.mapsDir.trim()
-        ? mapAct.config.mapsDir.trim()
+      typeof mapAct?.config?.mapsDir === 'string'
+        ? mapAct.config.mapsDir
         : 'maps'
     mapsPrefix = joinPosix(dataRoot, mapsDirCfg)
   }

@@ -1217,7 +1217,11 @@ fn validate_maps(
 ///    excluding `loops.json` and `*.meta.json` loop-point metadata sidecars);
 /// 2. Modern audio files (`.wav`, `.ogg`, `.flac`, `.mp3`) keyed solely by
 ///    their extension-stripped `audio/`-relative POSIX path (e.g. `music/town`).
-fn discover_audio_tracks(manifest: &Manifest, root: &Path) -> (bool, HashSet<String>) {
+fn discover_audio_tracks(
+    manifest: &Manifest,
+    root: &Path,
+    diags: &mut Vec<String>,
+) -> (bool, HashSet<String>) {
     let audio_rel = manifest.audio_dir_rel();
     let audio_dir = resolve_rel_path(root, &manifest.data_root, audio_rel);
     let mut ids = HashSet::new();
@@ -1225,14 +1229,26 @@ fn discover_audio_tracks(manifest: &Manifest, root: &Path) -> (bool, HashSet<Str
         return (false, ids);
     }
 
-    fn walk_audio(base: &Path, dir: &Path, ids: &mut HashSet<String>) {
+    let mut chiptune_ids = HashSet::new();
+    let mut modern_ids = HashSet::new();
+    let mut chiptune_failed = false;
+
+    fn walk_audio(
+        base: &Path,
+        dir: &Path,
+        chiptune_ids: &mut HashSet<String>,
+        modern_ids: &mut HashSet<String>,
+        chiptune_failed: &mut bool,
+        diags: &mut Vec<String>,
+    ) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
-        for entry in entries.flatten() {
-            let p = entry.path();
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for p in paths {
             if p.is_dir() {
-                walk_audio(base, &p, ids);
+                walk_audio(base, &p, chiptune_ids, modern_ids, chiptune_failed, diags);
             } else if p.is_file() {
                 let Ok(rel) = p.strip_prefix(base) else {
                     continue;
@@ -1243,21 +1259,27 @@ fn discover_audio_tracks(manifest: &Manifest, root: &Path) -> (bool, HashSet<Str
                     .collect::<Vec<_>>()
                     .join("/");
                 match dotzuki_runner::audio::classify_audio_asset_path(&posix) {
-                    dotzuki_runner::audio::AudioAssetKind::ChiptuneJson => {
-                        if let Ok(text) = fs::read_to_string(&p) {
-                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
-                                if let Some(id) = val
-                                    .get("id")
-                                    .and_then(|v| v.as_str())
-                                    .filter(|s| !s.is_empty())
-                                {
-                                    ids.insert(id.to_string());
-                                }
+                    dotzuki_runner::audio::AudioAssetKind::ChiptuneJson => match fs::read(&p) {
+                        Ok(bytes) => match dotzuki_runner::audio::parse_chiptune_track_id(&bytes) {
+                            Ok(id) => {
+                                chiptune_ids.insert(id);
                             }
+                            Err(err) => {
+                                *chiptune_failed = true;
+                                diags.push(format!(
+                                    "audio track '{posix}': invalid chiptune TrackDef JSON ({err})"
+                                ));
+                            }
+                        },
+                        Err(err) => {
+                            *chiptune_failed = true;
+                            diags.push(format!(
+                                "audio track '{posix}': failed to read chiptune JSON ({err})"
+                            ));
                         }
-                    }
+                    },
                     dotzuki_runner::audio::AudioAssetKind::ModernTrack { track_id, .. } => {
-                        ids.insert(track_id);
+                        modern_ids.insert(track_id);
                     }
                     dotzuki_runner::audio::AudioAssetKind::Reserved
                     | dotzuki_runner::audio::AudioAssetKind::Other => {}
@@ -1266,7 +1288,20 @@ fn discover_audio_tracks(manifest: &Manifest, root: &Path) -> (bool, HashSet<Str
         }
     }
 
-    walk_audio(&audio_dir, &audio_dir, &mut ids);
+    walk_audio(
+        &audio_dir,
+        &audio_dir,
+        &mut chiptune_ids,
+        &mut modern_ids,
+        &mut chiptune_failed,
+        diags,
+    );
+    // Match `RunnerAudio::load_library`: a single invalid chiptune JSON file
+    // aborts loading the entire chiptune library while modern file tracks still load.
+    if !chiptune_failed {
+        ids.extend(chiptune_ids);
+    }
+    ids.extend(modern_ids);
     (true, ids)
 }
 
@@ -1383,7 +1418,7 @@ fn validate_scene_references(
     diags: &mut Vec<String>,
     warnings: &mut Vec<String>,
 ) {
-    let (audio_dir_exists, audio_tracks) = discover_audio_tracks(manifest, root);
+    let (audio_dir_exists, audio_tracks) = discover_audio_tracks(manifest, root, diags);
     let battle = manifest.battle.as_ref();
     let enemy_table = battle
         .and_then(|b| b.enemies.as_ref())
@@ -2416,7 +2451,12 @@ mod tests {
             combined.contains("'loops'"),
             "loops.json metadata file must never register as a playable track: {combined}"
         );
-        let (_, discovered_audio) = discover_audio_tracks(&diags.manifest, &root);
+        let mut probe_diags = Vec::new();
+        let (_, discovered_audio) = discover_audio_tracks(&diags.manifest, &root, &mut probe_diags);
+        assert!(
+            probe_diags.is_empty(),
+            "valid tracks must emit no audio diags: {probe_diags:?}"
+        );
         assert!(
             discovered_audio.contains("NestedLoopsTheme"),
             "nested data/audio/music/loops.json must still be discovered as a valid track: {discovered_audio:?}"
@@ -2447,6 +2487,37 @@ mod tests {
             "extensionless sprite 'guide' at gfx/overworld/guide.png must pass: {:?}",
             diags_with_npc.map_diags
         );
+
+        // An invalid chiptune JSON file (missing required TrackDef fields or malformed JSON)
+        // must be reported by `dotzuki check` and poison the chiptune library discovery
+        // identically to `RunnerAudio::load_library` (while keeping modern file tracks).
+        fs::write(
+            root.join("data/audio/music/broken.json"),
+            r#"{"id":"FakeTrack"}"#,
+        )
+        .unwrap();
+        let poisoned = diagnose(&root).unwrap();
+        let poisoned_all: Vec<&String> = poisoned.all().collect();
+        assert!(
+            poisoned_all
+                .iter()
+                .any(|d| d.contains("music/broken.json")
+                    && d.contains("invalid chiptune TrackDef JSON")),
+            "invalid TrackDef schema must emit diagnostic naming offending file: {poisoned_all:?}"
+        );
+        let mut poisoned_probe = Vec::new();
+        let (_, poisoned_tracks) =
+            discover_audio_tracks(&poisoned.manifest, &root, &mut poisoned_probe);
+        assert!(!poisoned_probe.is_empty());
+        assert!(
+            !poisoned_tracks.contains("FakeTrack") && !poisoned_tracks.contains("TownTheme"),
+            "poisoned chiptune library must not mark chiptune IDs as playable: {poisoned_tracks:?}"
+        );
+        assert!(
+            poisoned_tracks.contains("music/overworld"),
+            "modern OGG track must remain discoverable alongside chiptune error"
+        );
+        fs::remove_file(root.join("data/audio/music/broken.json")).unwrap();
 
         // When `game.entryMap` is explicitly configured to a backdrop-only map
         // directory (`source.png` without `map.tmx.json`) and no playable maps

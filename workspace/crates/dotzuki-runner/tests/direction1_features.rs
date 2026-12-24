@@ -6653,3 +6653,243 @@ fn sight_encounter_selects_intro_route_before_arming_sight_flag_and_enforces_sub
         );
     }
 }
+
+#[test]
+fn round36_title_and_transient_save_guards_touch_panel_portraits_gfx_reload_and_dsl_dunder_a_subroutine_calls(
+) {
+    // 1. Reject `save_to_slot` on Title Screen and during suspended `Mode::Text`
+    //    (both disk and `external_saves`), while preserving mid-step Overworld
+    //    origin-tile saves!
+    {
+        let tmp = TestDir::new("title-save-slot-guard");
+        let save_file = tmp.path().join(".dotzuki-save.json");
+        let mut files = build_wild_test_files();
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "TitleSaveGuard",
+                "dataRoot": "./data",
+                "gfxRoot": "./gfx",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                    { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps" } }
+                ],
+                "game": {
+                    "entryMap": "Town",
+                    "titleScreen": true
+                }
+            }))
+            .unwrap(),
+        );
+        // Add a 4×4 bright magenta portrait PNG (`gfx/portraits/aria.png`).
+        let mut portrait_png = Vec::new();
+        {
+            use image::{ImageBuffer, RgbaImage};
+            let img: RgbaImage = ImageBuffer::from_pixel(4, 4, image::Rgba([255, 0, 200, 255]));
+            img.write_to(
+                &mut std::io::Cursor::new(&mut portrait_png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        }
+        files.insert("gfx/portraits/aria.png".into(), portrait_png);
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            br#"game_scene Town {
+  @storyline("speak_portrait") {
+    @trigger(map = "Town", coord = [3, 2])
+    @speaker("Aria", portrait = "aria") {
+      "Touch panel portrait check!"
+    }
+    setFlag("AFTER_DIALOGUE")
+  }
+}
+"#
+            .to_vec(),
+        );
+
+        let sentinel_save = dotzuki_runner::GameSave {
+            version: dotzuki_runner::save::SAVE_VERSION,
+            map: Some("Town".into()),
+            player: dotzuki_runner::save::PlayerSave {
+                x: 4,
+                y: 4,
+                facing: "up".into(),
+                level: 0,
+            },
+            heal_point: None,
+            flags: HashMap::from([("KEEP_TITLE_PROGRESS".into(), true)]),
+            lang: Some("en".into()),
+            party: None,
+            inventory: None,
+            money: Some(999),
+            party_roster: None,
+            object_states: HashMap::new(),
+            vars: HashMap::new(),
+            mounted_ui: Vec::new(),
+            completed_storylines: Default::default(),
+            play_time_secs: 88,
+            scripted_weather: None,
+            scripted_ambient_tint: None,
+            active_weather: None,
+            active_ambient_tint: None,
+            npc_states: Vec::new(),
+        };
+        sentinel_save.write_slot(&save_file, 0).unwrap();
+        let sentinel_json = sentinel_save.to_json();
+
+        let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+
+        // 1a. Disk save mode on Title Screen: `save_to_slot(0)` MUST fail and preserve Slot 0!
+        let mut disk_game = RunnerGame::new(
+            LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+            RunnerOptions {
+                headless: true,
+                write_saves: true,
+                save_file: Some(save_file.clone()),
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(disk_game.in_title_screen());
+        assert!(
+            !disk_game.save_to_slot(0),
+            "save_to_slot must be rejected while Mode::Title is active"
+        );
+        let disk_after_title =
+            dotzuki_runner::GameSave::load_slot(&save_file, 0).expect("slot 0 intact");
+        assert_eq!(
+            disk_after_title.flags.get("KEEP_TITLE_PROGRESS"),
+            Some(&true)
+        );
+        assert_eq!(disk_after_title.money, Some(999));
+
+        // 1b. External-saves mode on Title Screen: `save_to_slot(0)` MUST also fail
+        //     and leave the staged `Continue` save intact!
+        let mut ext_game = RunnerGame::new(
+            LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+            RunnerOptions {
+                headless: true,
+                external_saves: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(ext_game.boot_external_save(&sentinel_json));
+        assert!(ext_game.in_title_screen());
+        assert!(!ext_game.save_to_slot(0));
+        // Selecting `Continue` (default cursor on occupied Slot 0) still loads `(4, 4)` + `KEEP_TITLE_PROGRESS`!
+        press_btn(&mut ext_game, GbButton::A);
+        assert!(!ext_game.in_title_screen());
+        assert!(ext_game.flag("KEEP_TITLE_PROGRESS"));
+        assert_eq!(
+            (
+                ext_game.snapshot_save().player.x,
+                ext_game.snapshot_save().player.y
+            ),
+            (4, 4)
+        );
+
+        // 1c. Mid-step Overworld save records the origin tile `(4, 4)`.
+        step_frame(&mut ext_game, GbButton::Left.bit_mask());
+        assert!(ext_game.is_player_moving());
+        assert!(
+            ext_game.save_to_slot(0),
+            "mid-step Mode::Overworld save_to_slot must remain allowed (origin tile)"
+        );
+        while ext_game.is_player_moving() {
+            step_frame(&mut ext_game, 0);
+        }
+
+        // 2 & 6. Walk onto `(3, 2)` to suspend in `Mode::Text` with `portrait = "aria"`,
+        //        verify `save_to_slot(0)` is rejected mid-dialogue, enable `touch_panel`,
+        //        verify the portrait badge renders in the framebuffer AND survives `reload_cached_gfx()`!
+        ext_game.enable_touch_panel();
+        ext_game.debug_place(3, 3, Direction::Up);
+        step_frame(&mut ext_game, GbButton::Up.bit_mask());
+        while ext_game.is_player_moving() {
+            step_frame(&mut ext_game, 0);
+        }
+        assert_eq!(ext_game.active_portrait(), Some("aria"));
+        assert!(
+            !ext_game.save_to_slot(0),
+            "save_to_slot must be rejected while suspended in Mode::Text"
+        );
+        let panel_json: serde_json::Value =
+            serde_json::from_str(ext_game.touch_panel(0).expect("touch dialogue panel")).unwrap();
+        assert_eq!(panel_json["panel"]["kind"], "dialogue");
+
+        let mut fb_touch = FrameBuffer::new(
+            dotzuki_engine::render_config::RenderConfig::new(320, 240),
+            Rgba::BLACK,
+        );
+        ext_game.draw(&mut fb_touch);
+        assert_eq!(
+            fb_touch.get_pixel(20, 210),
+            Some(Rgba::new(255, 0, 200, 255)),
+            "touch-panel mode must still render speaker portrait badge onto scene framebuffer"
+        );
+
+        // Invalidate & reload PNG caches mid-dialogue (`--watch` hot-reload path):
+        // the active portrait must be re-resolved immediately instead of disappearing!
+        ext_game.reload_cached_gfx();
+        let mut fb_reloaded = FrameBuffer::new(
+            dotzuki_engine::render_config::RenderConfig::new(320, 240),
+            Rgba::BLACK,
+        );
+        ext_game.draw(&mut fb_reloaded);
+        assert_eq!(
+            fb_reloaded.get_pixel(20, 210),
+            Some(Rgba::new(255, 0, 200, 255)),
+            "active dialogue portrait must remain visible after reload_cached_gfx()"
+        );
+    }
+
+    // 3. Authored DSL variable `__a` passed to and assigned from a storyline
+    //    subroutine call must execute identically in Native and Boa without TDZ
+    //    or const-reassignment errors!
+    for force_boa in [false, true] {
+        let mut files = build_wild_test_files();
+        let boa_block = if force_boa { "    @run {}\n" } else { "" };
+        let script = format!(
+            r#"game_scene Town {{
+  @variables {{
+    calls = 0
+  }}
+  @storyline("helper") {{
+{boa_block}    calls = calls + 1
+  }}
+  @storyline("entry") {{
+    @trigger(map = "Town", coord = [2, 2])
+    __a = 41
+    helper(__a)
+    __a = helper(__a)
+    @if (calls == 2) {{
+      setFlag("DUNDER_A_OK")
+    }}
+  }}
+}}
+"#
+        );
+        files.insert("data/maps/Town/script.scene".into(), script.into_bytes());
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        game.debug_place(2, 3, Direction::Up);
+        step_frame(&mut game, GbButton::Up.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+        assert!(
+            game.flag("DUNDER_A_OK"),
+            "authored variable __a in subroutine argument and assignment target must succeed (force_boa={force_boa})"
+        );
+    }
+}

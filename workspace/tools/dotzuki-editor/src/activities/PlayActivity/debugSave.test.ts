@@ -603,4 +603,39 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
     expect(crossSerialized.scriptedWeather).toBe('rain')
     expect(crossSerialized.scriptedAmbientTint).toEqual([10, 20, 30, 40])
   })
+
+  it('discoverBundleMaps matches LoadedProject::maps_dir_rel when the first map activity is disabled or uses root-relative paths', () => {
+    const b64 = (obj: unknown) => Buffer.from(JSON.stringify(obj), 'utf-8').toString('base64')
+    const bundle: Record<string, string> = {
+      '.dotzuki-editor.json': b64({
+        name: 'DisabledFirstMapAct',
+        dataRoot: '.',
+        activities: [
+          { id: 'maps_primary', type: 'map', enabled: false, config: { mapsDir: 'world' } },
+          { id: 'maps_other', type: 'map', enabled: true, config: { mapsDir: 'unused_maps' } },
+        ],
+      }),
+      'world/Town/map.tmx.json': b64({}),
+      'unused_maps/Ghost/map.tmx.json': b64({}),
+    }
+    expect(discoverBundleMaps(bundle)).toEqual(['Town'])
+    const validSave = JSON.stringify({
+      version: 3,
+      map: 'Town',
+      player: { x: 1, y: 1, facing: 'down' },
+      flags: {},
+    })
+    expect(canRestoreSaveAgainstBundle(validSave, bundle)).toEqual({ ok: true })
+
+    // Also verify `mapsDir: ""` (maps directly under `dataRoot`) matches `LoadedProject::maps_dir_rel`:
+    const flatBundle: Record<string, string> = {
+      '.dotzuki-editor.json': b64({
+        name: 'FlatMaps',
+        dataRoot: 'data',
+        activities: [{ id: 'maps', type: 'map', enabled: true, config: { mapsDir: '' } }],
+      }),
+      'data/Harbor/map.tmx.json': b64({}),
+    }
+    expect(discoverBundleMaps(flatBundle)).toEqual(['Harbor'])
+  })
 })
