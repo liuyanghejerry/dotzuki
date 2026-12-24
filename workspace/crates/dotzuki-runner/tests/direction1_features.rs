@@ -2726,3 +2726,170 @@ fn round10_title_music_stops_on_unscored_exit_and_portrait_var_interpolation_par
         "Boa: string literal `portrait = \"aria_{{mood}}\"` must match Native (>=64 red px)"
     );
 }
+
+#[test]
+fn round11_coord_trigger_declaring_scene_and_priority_plus_import_save_weather_tint_reset() {
+    // 1. Coordinate trigger dispatch must:
+    //    (a) honor `priority` (descending) over compilation order when multiple
+    //        eligible `@trigger(coords = ...)` routes share a tile, and
+    //    (b) preserve the route's declaring scene even when the map's local
+    //        `Town/script.scene` exports a `@storyline(...)` with the SAME name
+    //        (both from source files AND from a packed `.dzpk` bundle!).
+    let mut files: std::collections::BTreeMap<String, Vec<u8>> = std::collections::BTreeMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Coord Priority & Scene Owner",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } }
+            ],
+            "game": { "entryMap": "Town", "scenesDir": "assets/scenes" }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+    // `assets/scenes/a_early.scene` sorts BEFORE `assets/scenes/z_quest.scene`:
+    // `a_early.scene` declares a low-priority fallback (`priority = 1`) at (3, 2);
+    // `Town/script.scene` exports a colliding `@storyline("ambush")` (NO trigger!);
+    // `z_quest.scene` declares `@storyline("ambush")` with `@trigger(map = "Town", coords = [3, 2], priority = 10, after = "QUEST_READY")`!
+    files.insert(
+        "assets/scenes/a_early.scene".into(),
+        br#"game_scene EarlyFallback {
+  @storyline("fallback_step") {
+    @trigger(map = "Town", coords = [3, 2], priority = 1)
+    setFlag("RAN_LOW_PRIORITY_FALLBACK")
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("ambush") {
+    setFlag("WRONG_LOCAL_TOWN_AMBUSH")
+  }
+  @storyline("arm_storm") {
+    @trigger(map = "Town", coords = [1, 4])
+    setWeather("rain")
+    setAmbientTint("night")
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "assets/scenes/z_quest.scene".into(),
+        br#"game_scene QuestChapter {
+  @storyline("ambush") {
+    @trigger(map = "Town", coords = [3, 2], priority = 10, after = "QUEST_READY")
+    setFlag("RAN_EXTERNAL_QUEST_AMBUSH")
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    // Pack into a `.dzpk` archive to verify both `compiled_scenes::VERSION` v4
+    // serialization AND runtime dispatch!
+    let dzpk = dotzuki_runner::pack::encode_project_pack(&files, serde_json::json!({})).unwrap();
+    let packed_files: Arc<dyn dotzuki_runner::ProjectFiles> =
+        Arc::new(dotzuki_runner::PackFiles::from_bytes(dzpk).unwrap());
+    let proj = LoadedProject::load_with_files(packed_files).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Capture a clean pre-storm save snapshot on clear `Town` (`weather: None`, `ambientTint: None`)
+    game.debug_place(2, 2, Direction::Right);
+    let clean_save = game.export_save().unwrap();
+
+    // Before `QUEST_READY`: stepping onto (3, 2) runs `EarlyFallback::fallback_step` (priority 1)
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    assert!(game.flag("RAN_LOW_PRIORITY_FALLBACK"));
+    assert!(!game.flag("RAN_EXTERNAL_QUEST_AMBUSH"));
+    assert!(!game.flag("WRONG_LOCAL_TOWN_AMBUSH"));
+
+    // Now set `QUEST_READY = true`, place back at (2, 2), and step onto (3, 2):
+    // `QuestChapter::ambush` (`priority = 10`) MUST beat `EarlyFallback::fallback_step` (`priority = 1`)
+    // AND execute `QuestChapter::ambush` (NOT `Town::ambush`!)!
+    let mut ready_doc: serde_json::Value = serde_json::from_str(&clean_save).unwrap();
+    ready_doc["flags"] = serde_json::json!({ "QUEST_READY": true });
+    assert!(game.import_save(&ready_doc.to_string()));
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    assert!(
+        game.flag("RAN_EXTERNAL_QUEST_AMBUSH"),
+        "high-priority external coordinate route must activate QuestChapter::ambush"
+    );
+    assert!(
+        !game.flag("WRONG_LOCAL_TOWN_AMBUSH"),
+        "coordinate route must not resolve same-named storyline on Town/script.scene"
+    );
+    assert!(
+        !game.flag("RAN_LOW_PRIORITY_FALLBACK"),
+        "priority=10 route must win over earlier-compiled priority=1 fallback"
+    );
+
+    // 2. `import_save` (`resume_from`) must reset `scripted_weather`,
+    //    `scripted_ambient_tint`, and `pending_weather` before installing the
+    //    restored map, so active scripted storm/night tint does not leak!
+    let (sw, sh) = game.screen_size();
+    let mut baseline_fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
+    game.draw(&mut baseline_fb);
+    let baseline_corner = [
+        baseline_fb.data[0],
+        baseline_fb.data[1],
+        baseline_fb.data[2],
+    ];
+
+    // Step onto (1, 4) to run `arm_storm` (`setWeather("rain")` + `setAmbientTint("night")`)
+    game.debug_place(1, 3, Direction::Down);
+    step_frame(&mut game, GbButton::Down.bit_mask());
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.overworld_weather(), Some("rain"));
+    let mut night_fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
+    game.draw(&mut night_fb);
+    let night_corner = [night_fb.data[0], night_fb.data[1], night_fb.data[2]];
+    assert_ne!(
+        night_corner, baseline_corner,
+        "night ambient tint should darken the map before import_save"
+    );
+
+    // Import `clean_save` -> both `"rain"` weather and `"night"` tint MUST clear!
+    assert!(game.import_save(&clean_save));
+    assert_eq!(
+        game.overworld_weather(),
+        None,
+        "import_save must clear previous session's scripted weather"
+    );
+    let mut restored_fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
+    game.draw(&mut restored_fb);
+    let restored_corner = [
+        restored_fb.data[0],
+        restored_fb.data[1],
+        restored_fb.data[2],
+    ];
+    assert_eq!(
+        restored_corner, baseline_corner,
+        "import_save must clear previous session's scripted ambient tint"
+    );
+}

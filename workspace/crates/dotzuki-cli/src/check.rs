@@ -807,6 +807,55 @@ fn validate_maps(
             ));
             continue;
         }
+        let tile_w = tmx_val
+            .get("tilewidth")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        let tile_h = tmx_val
+            .get("tileheight")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        if tile_w == 0 || tile_h == 0 {
+            diags.push(format!(
+                "map '{}' ({}): invalid or missing tilewidth/tileheight ({}x{})",
+                map_id,
+                tmx_path.display(),
+                tile_w,
+                tile_h
+            ));
+        }
+
+        // Validate required runtime `tileset.png` for every authored TMX map
+        // (backdrop-only directories without `map.tmx.json` were already skipped above).
+        let tileset_path = dir.join("tileset.png");
+        if !tileset_path.is_file() {
+            diags.push(format!(
+                "map '{}': missing required tileset {}",
+                map_id,
+                tileset_path.display()
+            ));
+        } else if tile_w > 0 && tile_h > 0 {
+            match fs::read(&tileset_path) {
+                Ok(png_bytes) => {
+                    if let Err(e) =
+                        dotzuki_runner::PngTileset::from_png_bytes(&png_bytes, tile_w, tile_h)
+                    {
+                        diags.push(format!(
+                            "map '{}' ({}): invalid tileset.png: {e:#}",
+                            map_id,
+                            tileset_path.display()
+                        ));
+                    }
+                }
+                Err(e) => {
+                    diags.push(format!(
+                        "map '{}' ({}): failed to read tileset.png: {e}",
+                        map_id,
+                        tileset_path.display()
+                    ));
+                }
+            }
+        }
 
         let cells = (width as usize) * (height as usize);
         let mut collision_l0 = vec![false; cells];
@@ -1085,64 +1134,73 @@ struct SceneCall<'a> {
 fn collect_expr_calls<'a>(
     expr: &'a Expression,
     span: &'a SourceSpan,
+    storylines: &HashSet<&str>,
     out: &mut Vec<SceneCall<'a>>,
 ) {
     match expr {
         Expression::Call { callee, args } => {
-            let short = callee.strip_prefix("game.").unwrap_or(callee.as_str());
-            out.push(SceneCall {
-                name: short,
-                args,
-                span,
-            });
+            if !storylines.contains(callee.as_str()) {
+                let short = callee.strip_prefix("game.").unwrap_or(callee.as_str());
+                out.push(SceneCall {
+                    name: short,
+                    args,
+                    span,
+                });
+            }
             for a in args {
-                collect_expr_calls(a, span, out);
+                collect_expr_calls(a, span, storylines, out);
             }
         }
         Expression::ArrayLit(items) => {
             for a in items {
-                collect_expr_calls(a, span, out);
+                collect_expr_calls(a, span, storylines, out);
             }
         }
         Expression::ObjectLit(entries) => {
             for (_, v) in entries {
-                collect_expr_calls(v, span, out);
+                collect_expr_calls(v, span, storylines, out);
             }
         }
-        Expression::UnaryOp { operand, .. } => collect_expr_calls(operand, span, out),
+        Expression::UnaryOp { operand, .. } => collect_expr_calls(operand, span, storylines, out),
         Expression::BinaryOp { left, right, .. } => {
-            collect_expr_calls(left, span, out);
-            collect_expr_calls(right, span, out);
+            collect_expr_calls(left, span, storylines, out);
+            collect_expr_calls(right, span, storylines, out);
         }
         Expression::TernaryOp {
             condition,
             then_expr,
             else_expr,
         } => {
-            collect_expr_calls(condition, span, out);
-            collect_expr_calls(then_expr, span, out);
-            collect_expr_calls(else_expr, span, out);
+            collect_expr_calls(condition, span, storylines, out);
+            collect_expr_calls(then_expr, span, storylines, out);
+            collect_expr_calls(else_expr, span, storylines, out);
         }
         _ => {}
     }
 }
 
-fn collect_stmt_calls<'a>(stmts: &'a [StoryStmt], out: &mut Vec<SceneCall<'a>>) {
+fn collect_stmt_calls<'a>(
+    stmts: &'a [StoryStmt],
+    storylines: &HashSet<&str>,
+    out: &mut Vec<SceneCall<'a>>,
+) {
     for stmt in stmts {
         match stmt {
             StoryStmt::Command { name, args, span } => {
-                let short = name.strip_prefix("game.").unwrap_or(name.as_str());
-                out.push(SceneCall {
-                    name: short,
-                    args,
-                    span,
-                });
+                if !storylines.contains(name.as_str()) {
+                    let short = name.strip_prefix("game.").unwrap_or(name.as_str());
+                    out.push(SceneCall {
+                        name: short,
+                        args,
+                        span,
+                    });
+                }
                 for a in args {
-                    collect_expr_calls(a, span, out);
+                    collect_expr_calls(a, span, storylines, out);
                 }
             }
             StoryStmt::Assign { value, span, .. } => {
-                collect_expr_calls(value, span, out);
+                collect_expr_calls(value, span, storylines, out);
             }
             StoryStmt::If {
                 condition,
@@ -1150,20 +1208,20 @@ fn collect_stmt_calls<'a>(stmts: &'a [StoryStmt], out: &mut Vec<SceneCall<'a>>) 
                 else_branch,
                 span,
             } => {
-                collect_expr_calls(condition, span, out);
-                collect_stmt_calls(then_branch, out);
-                collect_stmt_calls(else_branch, out);
+                collect_expr_calls(condition, span, storylines, out);
+                collect_stmt_calls(then_branch, storylines, out);
+                collect_stmt_calls(else_branch, storylines, out);
             }
             StoryStmt::Choice { options, .. } => {
                 for opt in options {
-                    collect_stmt_calls(&opt.body, out);
+                    collect_stmt_calls(&opt.body, storylines, out);
                 }
             }
             StoryStmt::Each {
                 source, body, span, ..
             } => {
-                collect_expr_calls(source, span, out);
-                collect_stmt_calls(body, out);
+                collect_expr_calls(source, span, storylines, out);
+                collect_stmt_calls(body, storylines, out);
             }
             _ => {}
         }
@@ -1211,12 +1269,13 @@ fn validate_scene_references(
             }
         }
 
+        let storylines: HashSet<&str> = scene.storylines.iter().map(|s| s.name.as_str()).collect();
         let mut calls = Vec::new();
         if let Some(on_load) = &scene.on_load {
-            collect_stmt_calls(&on_load.statements, &mut calls);
+            collect_stmt_calls(&on_load.statements, &storylines, &mut calls);
         }
         for storyline in &scene.storylines {
-            collect_stmt_calls(&storyline.statements, &mut calls);
+            collect_stmt_calls(&storyline.statements, &storylines, &mut calls);
         }
 
         for call in calls {
@@ -2010,9 +2069,31 @@ mod tests {
             serde_json::to_string(&town_tmx).unwrap(),
         )
         .unwrap();
+        // Write a valid 16×16 PNG tileset for Town, leave Cave missing `tileset.png`,
+        // and create BadTiles with a corrupt `tileset.png`!
+        let mut valid_png = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut valid_png, 16, 16);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().unwrap();
+            writer.write_image_data(&[0x40u8; 16 * 16 * 4]).unwrap();
+        }
+        fs::write(root.join("data/maps/Town/tileset.png"), &valid_png).unwrap();
         fs::write(
             root.join("data/maps/Cave/map.tmx.json"),
             serde_json::to_string(&cave_tmx).unwrap(),
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("data/maps/BadTiles")).unwrap();
+        fs::write(
+            root.join("data/maps/BadTiles/map.tmx.json"),
+            serde_json::to_string(&town_tmx).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/maps/BadTiles/tileset.png"),
+            b"corrupt-not-a-png",
         )
         .unwrap();
 
@@ -2063,6 +2144,21 @@ mod tests {
                 .any(|d| d.contains("unknown enemy/encounter id 'unicorn'")),
             "{all:?}"
         );
+        assert!(
+            !all.iter()
+                .any(|d| d.contains("map 'Town'") && d.contains("tileset")),
+            "valid 16x16 Town/tileset.png must pass: {all:?}"
+        );
+        assert!(
+            all.iter()
+                .any(|d| d.contains("map 'Cave': missing required tileset")),
+            "missing Cave/tileset.png must fail check: {all:?}"
+        );
+        assert!(
+            all.iter()
+                .any(|d| d.contains("map 'BadTiles'") && d.contains("invalid tileset.png")),
+            "corrupt BadTiles/tileset.png must fail check: {all:?}"
+        );
     }
 
     #[test]
@@ -2091,13 +2187,17 @@ mod tests {
         fs::create_dir_all(root.join("assets/scenes")).unwrap();
         fs::write(
             root.join("assets/scenes/main.scene"),
-            "game_scene Main {\n    @storylines {\n        result = startBattle(\"missing_boss\")\n        openShop([\"potion\", \"missing_sword\"])\n        @command(\"playMusic\", \"TownTheme\")\n        @command(\"playMusic\", \"music/overworld\")\n        @command(\"playMusic\", \"town\")\n        @command(\"playMusic\", \"overworld\")\n        @command(\"playMusic\", \"loops\")\n        @command(\"playSound\", \"MissingSfx\")\n    }\n}\n",
+            "game_scene Main {\n    @storyline(\"startBattle\") {\n        @speaker(\"Narrator\") { \"Custom battle wrapper\" }\n    }\n    @storylines {\n        startBattle(\"subroutine_not_an_enemy\")\n        result = game.startBattle(\"missing_boss\")\n        openShop([\"potion\", \"missing_sword\"])\n        @command(\"playMusic\", \"TownTheme\")\n        @command(\"playMusic\", \"music/overworld\")\n        @command(\"playMusic\", \"town\")\n        @command(\"playMusic\", \"overworld\")\n        @command(\"playMusic\", \"loops\")\n        @command(\"playSound\", \"MissingSfx\")\n    }\n}\n",
         )
         .unwrap();
 
         let diags = diagnose(&root).unwrap();
         let all: Vec<&String> = diags.all().collect();
         let combined = format!("{:?} {:?}", all, diags.warnings);
+        assert!(
+            !combined.contains("subroutine_not_an_enemy"),
+            "calls to sibling @storyline(\"startBattle\") must not be checked as host startBattle: {combined}"
+        );
         assert!(
             all.iter().any(|d| d.contains("missing_boss")),
             "startBattle missing enemy detected: {all:?}"

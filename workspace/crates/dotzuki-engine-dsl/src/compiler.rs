@@ -23,6 +23,8 @@ use crate::sourcemap;
 /// to activate when a player interacts with an NPC or enters a map.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RouteEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
     pub map: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub npc: Option<String>,
@@ -33,6 +35,8 @@ pub struct RouteEntry {
     pub storyline: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -276,12 +280,14 @@ fn compile_dsl_file_opt_with_components(
 
                 for trigger in &storyline.triggers {
                     routes.push(RouteEntry {
+                        scene: Some(name.clone()),
                         map: trigger.map.clone(),
                         npc: trigger.npc.clone(),
                         on_enter: trigger.on_enter,
                         coords: trigger.coords.clone(),
                         storyline: storyline.name.clone(),
                         after: trigger.after.clone(),
+                        priority: trigger.priority,
                     });
                 }
             }
@@ -872,12 +878,14 @@ fn compile_scene_with_imports(
         js.push('\n');
         for trigger in &storyline.triggers {
             routes.push(RouteEntry {
+                scene: Some(name.clone()),
                 map: trigger.map.clone(),
                 npc: trigger.npc.clone(),
                 on_enter: trigger.on_enter,
                 coords: trigger.coords.clone(),
                 storyline: storyline.name.clone(),
                 after: trigger.after.clone(),
+                priority: trigger.priority,
             });
         }
     }
@@ -1781,20 +1789,24 @@ game_scene MultiScene {
         let out_dir = tmp_dir("routing_json");
         let routes = vec![
             RouteEntry {
+                scene: None,
                 map: "ProfLab".into(),
                 npc: Some("Prof".into()),
                 on_enter: false,
                 coords: vec![],
                 storyline: "prof_ask".into(),
                 after: None,
+                priority: None,
             },
             RouteEntry {
+                scene: None,
                 map: "CityMart".into(),
                 npc: None,
                 on_enter: true,
                 coords: vec![],
                 storyline: "mart_pickup".into(),
                 after: Some("prof_ask".into()),
+                priority: None,
             },
         ];
         generate_routing_table(&out_dir, &routes);

@@ -111,23 +111,27 @@ mod tests {
 
     fn route(map: &str, npc: &str, storyline: &str, after: Option<&str>) -> RouteEntry {
         RouteEntry {
+            scene: None,
             map: map.to_string(),
             npc: Some(npc.to_string()),
             on_enter: false,
             coords: vec![],
             storyline: storyline.to_string(),
             after: after.map(String::from),
+            priority: None,
         }
     }
 
     fn route_on_enter(map: &str, storyline: &str) -> RouteEntry {
         RouteEntry {
+            scene: None,
             map: map.to_string(),
             npc: None,
             on_enter: true,
             coords: vec![],
             storyline: storyline.to_string(),
             after: None,
+            priority: None,
         }
     }
 

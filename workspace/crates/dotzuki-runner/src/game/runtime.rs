@@ -353,7 +353,16 @@ impl RunnerGame {
         };
         self.cancel_pointer_input();
         self.stop_music_if_unscored(saved_map.as_ref());
+        self.mounted_ui.clear();
+        self.pending_scenes.clear();
+        self.opening_dispatch_pending = false;
+        self.pending_whiteout = false;
         self.pending_portrait = None;
+        self.pending_weather = None;
+        self.overworld_weather = None;
+        self.scripted_weather = None;
+        self.ambient_tint = None;
+        self.scripted_ambient_tint = None;
         self.flags = Rc::new(save.flags);
         self.vars = save.vars;
         self.play_time_base_secs = save.play_time_secs;
@@ -604,7 +613,9 @@ impl RunnerGame {
             self.pending_whiteout = false;
             self.pending_portrait = None;
             self.pending_weather = None;
+            self.overworld_weather = None;
             self.scripted_weather = None;
+            self.ambient_tint = None;
             self.scripted_ambient_tint = None;
 
             if let Some(map) = preloaded_map {
@@ -775,7 +786,7 @@ impl RunnerGame {
             .iter()
             .filter(|r| r.map == map_id && r.on_enter)
             .filter_map(|r| {
-                self.scene_with_storyline(&map_id, &r.storyline)
+                self.resolve_route_scene(&map_id, r)
                     .map(|scene| (scene, r.storyline.clone()))
             })
             .collect();
@@ -821,6 +832,23 @@ impl RunnerGame {
             return Some(map_id.to_string());
         }
         None
+    }
+
+    /// Resolve the owning scene for a compiled [`RouteEntry`]: prefers the
+    /// exact scene that declared the `@trigger(...)` route, falling back to
+    /// [`scene_with_storyline`](Self::scene_with_storyline) only for synthetic
+    /// routes that carry no `scene` field.
+    fn resolve_route_scene(
+        &self,
+        map_id: &str,
+        route: &dotzuki_engine_dsl::compiler::RouteEntry,
+    ) -> Option<String> {
+        if let Some(ref declared) = route.scene {
+            if scene_has_fn(&self.project, declared, &route.storyline) {
+                return Some(declared.clone());
+            }
+        }
+        self.scene_with_storyline(map_id, &route.storyline)
     }
 
     /// The scene exporting a storyline: the current map's scene first, then
@@ -2274,7 +2302,8 @@ impl RunnerGame {
     }
 
     /// Fire the highest-priority `@trigger(coords = [x, y])` route matching `(tx, ty)`
-    /// on the current map (respecting `after` flag prerequisites).
+    /// on the current map (respecting `after` flag prerequisites and preserving
+    /// each route's declaring scene).
     fn dispatch_coord_trigger(&mut self, tx: i32, ty: i32) -> bool {
         let (Ok(cx), Ok(cy)) = (u16::try_from(tx), u16::try_from(ty)) else {
             return false;
@@ -2283,23 +2312,26 @@ impl RunnerGame {
             return false;
         };
         let map_id = map.id().to_string();
-        let matches: Vec<String> = self
+        let mut candidates: Vec<(usize, i32, String, String)> = self
             .project
             .routes()
             .iter()
-            .filter(|r| {
+            .enumerate()
+            .filter(|(_, r)| {
                 r.map == map_id
                     && !r.on_enter
                     && r.coords.contains(&(cx, cy))
                     && r.after.as_deref().is_none_or(|f| self.flag(f))
             })
-            .map(|r| r.storyline.clone())
+            .filter_map(|(idx, r)| {
+                self.resolve_route_scene(&map_id, r)
+                    .map(|scene| (idx, r.priority.unwrap_or(0), scene, r.storyline.clone()))
+            })
             .collect();
-        for storyline in matches {
-            if let Some(scene) = self.scene_with_storyline(&map_id, &storyline) {
-                if self.activate(&scene, &storyline) {
-                    return true;
-                }
+        candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        for (_, _, scene, storyline) in candidates {
+            if self.activate(&scene, &storyline) {
+                return true;
             }
         }
         false
@@ -2474,23 +2506,31 @@ impl RunnerGame {
             }
         }
 
-        // 2. A route whose npc matches this NPC (name, or id as a string).
-        let route = self
+        // 2. A route whose npc matches this NPC (name, or id as a string),
+        //    ordered by descending `priority` (ties broken by compile order)
+        //    and activating the route's declaring scene.
+        let mut npc_routes: Vec<(usize, i32, String, String)> = self
             .project
             .routes()
             .iter()
-            .filter(|r| r.map == map_id && !r.on_enter)
-            .find(|r| {
-                r.npc.as_deref().is_some_and(|n| {
-                    (!npc_name.is_empty() && n == npc_name) || n == npc_id.to_string()
-                })
+            .enumerate()
+            .filter(|(_, r)| {
+                r.map == map_id
+                    && !r.on_enter
+                    && r.after.as_deref().is_none_or(|f| self.flag(f))
+                    && r.npc.as_deref().is_some_and(|n| {
+                        (!npc_name.is_empty() && n == npc_name) || n == npc_id.to_string()
+                    })
             })
-            .map(|r| r.storyline.clone());
-        if let Some(storyline) = route {
-            if let Some(scene) = self.scene_with_storyline(&map_id, &storyline) {
-                if self.activate(&scene, &storyline) {
-                    return;
-                }
+            .filter_map(|(idx, r)| {
+                self.resolve_route_scene(&map_id, r)
+                    .map(|scene| (idx, r.priority.unwrap_or(0), scene, r.storyline.clone()))
+            })
+            .collect();
+        npc_routes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        for (_, _, scene, storyline) in npc_routes {
+            if self.activate(&scene, &storyline) {
+                return;
             }
         }
 

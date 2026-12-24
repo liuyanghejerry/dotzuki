@@ -583,11 +583,22 @@ async function loadRules(forceDisk = false) {
 }
 
 async function saveRules(): Promise<boolean> {
-  if (saving.value || diagnostics.value.length > 0) return false
+  if (saving.value) return false
   saving.value = true
   errorMsg.value = ''
-  const savingSnapshot = content.value
   try {
+    // Wait for any in-flight Type Matrix mutations and pending debounced
+    // validation to settle before snapshotting `content.value`, so Save /
+    // Ctrl+S right after clicking a multiplier cell persists the updated chart.
+    await chartSyncChain
+    if (parsedRevision !== docRevision) {
+      await validateNow()
+    }
+    if (diagnostics.value.length > 0) {
+      errorMsg.value = `Fix rules.ron errors before saving: ${diagnostics.value[0]}`
+      return false
+    }
+    const savingSnapshot = content.value
     const resp = await fetch('api/rules', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

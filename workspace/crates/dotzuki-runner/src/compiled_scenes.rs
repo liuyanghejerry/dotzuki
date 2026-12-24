@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{manifest::Manifest, project::compile_project_dsl, scene::NativeScene, ProjectFiles};
 
-// v3 adds speaker portraits and coordinate triggers to serialized ASTs/routes.
+// v4 adds declaring scene names and trigger priority to serialized routes.
 // Older packs still load through their original sources.
-pub(crate) const VERSION: u32 = 3;
+pub(crate) const VERSION: u32 = 4;
 const INDEX: &str = ".dotzuki/compiled-scenes/index";
 const BODIES: &str = ".dotzuki/compiled-scenes/functions";
 
