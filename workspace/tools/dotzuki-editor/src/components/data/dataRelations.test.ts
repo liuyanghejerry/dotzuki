@@ -46,7 +46,7 @@ describe('DataForm relational foreign-key resolution & JSON validation', () => {
     expect(resolveForeignKeyTable(explicitField, TABLES, null, 'encounters')).toBe('items')
   })
 
-  it('uses filename stems for runtime-backed foreign-key options while preserving numeric stems and custom non-runtime idFields', () => {
+  it('uses string filename stems for runtime-backed foreign-key options while preserving numeric custom non-runtime idFields', () => {
     const skillsField: FieldDef = { key: 'skills', label: 'Skills', type: 'array' }
     const target = resolveForeignKeyTable(skillsField, TABLES, BATTLE_CFG, 'heroes')
     expect(target).toBe('spells')
@@ -55,7 +55,7 @@ describe('DataForm relational foreign-key resolution & JSON validation', () => {
     const spellRows = [
       // Edited inner `id` ('flame') diverged from `fire.json` — runtime `Records::read` resolves `<dir>/fire.json`!
       { _file: 'fire.json', id: 'flame', name: 'Flame' },
-      // Numeric ID matching filename stem (`1.json` with `{ id: 1 }`) preserves number type!
+      // Even when `1.json` has numeric `{ id: 1 }`, runtime battle relations MUST emit string `"1"` (never numeric `1`)!
       { _file: '1.json', id: 1, name: 'Slash' },
     ]
     const runtimeOpts = extractForeignKeyOptions(
@@ -65,12 +65,13 @@ describe('DataForm relational foreign-key resolution & JSON validation', () => {
     )
     expect(runtimeOpts).toEqual([
       { value: 'fire', id: 'fire', label: 'Flame' },
-      { value: 1, id: '1', label: 'Slash' },
+      { value: '1', id: '1', label: 'Slash' },
     ])
 
-    // Custom non-runtime refTable in a non-runner Rust project (no `battleConfig`) honors custom `idField`
+    // Custom non-runtime refTable in a non-runner Rust project (no `battleConfig`) honors custom `idField` AND numeric values
     const customTables: TableDef[] = [
       { id: 'npcs', label: 'NPCs', dir: 'npcs', idField: 'slug', fields: [] },
+      { id: 'stages', label: 'Stages', dir: 'stages', idField: 'id', fields: [] },
     ]
     const mentorField: FieldDef = { key: 'mentor', label: 'Mentor', type: 'string', refTable: 'npcs' }
     const customTarget = resolveForeignKeyTable(mentorField, customTables, null, 'quests')
@@ -82,6 +83,16 @@ describe('DataForm relational foreign-key resolution & JSON validation', () => {
       false,
     )
     expect(customOpts).toEqual([{ value: 'elder_lin', id: 'elder_lin', label: 'Elder Lin' }])
+
+    const stageIdsField: FieldDef = { key: 'stageIds', label: 'Stages', type: 'array', refTable: 'stages' }
+    const stageTarget = resolveForeignKeyTable(stageIdsField, customTables, null, 'quests')
+    expect(isRuntimeBackedForeignKey(stageIdsField, stageTarget, null)).toBe(false)
+    const numericCustomOpts = extractForeignKeyOptions(
+      [{ _file: '1.json', id: 1, name: 'Stage One' }],
+      customTables[1],
+      false,
+    )
+    expect(numericCustomOpts).toEqual([{ value: 1, id: '1', label: 'Stage One' }])
   })
 
   it('catches malformed JSON and root-shape mismatches instead of silently swallowing errors', () => {

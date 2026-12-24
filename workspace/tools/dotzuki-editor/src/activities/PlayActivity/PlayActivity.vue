@@ -366,7 +366,7 @@
                 </div>
                 <div class="grid grid-cols-3 gap-1.5">
                   <label class="text-micro text-ink-faint">Lv
-                    <input type="number" min="1" max="100" v-model.number="m.level" @change="updateDebugMemberStats(m)" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                    <input type="number" min="1" max="100" v-model.number="m.level" @change="m.levelExplicit = true; updateDebugMemberStats(m, true)" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
                   </label>
                   <label class="text-micro text-ink-faint">HP
                     <input type="number" min="0" v-model.number="m.hp" @change="updateDebugMemberStats(m)" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
@@ -985,7 +985,7 @@ function clearDebugMemberStatus(memberId: string) {
   })
 }
 
-function updateDebugMemberStats(edited: DebugPartyMember) {
+function updateDebugMemberStats(edited: DebugPartyMember, markLevelExplicit = false) {
   const lv = Math.max(1, Math.floor(Number(edited.level) || 1))
   const hp = Math.max(0, Math.floor(Number(edited.hp) || 0))
   const mp = Math.max(0, Math.floor(Number(edited.mp) || 0))
@@ -993,6 +993,9 @@ function updateDebugMemberStats(edited: DebugPartyMember) {
     live.hasParty = true
     const hit = live.party.find(m => m.id === edited.id)
     if (hit) {
+      if (markLevelExplicit || edited.levelExplicit || lv !== hit.level) {
+        hit.levelExplicit = true
+      }
       hit.level = lv
       hit.hp = hp
       hit.mp = mp

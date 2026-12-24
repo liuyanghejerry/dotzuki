@@ -306,4 +306,49 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
       ),
     ).toEqual({ ok: true })
   })
+
+  it('preserves explicit level-one recruitment overrides across unrelated edits and emits level 1 when lowered in the drawer', () => {
+    // 1. `aria` has no `level` key (legacy/default level 1), while `veteran` has
+    //    explicit `"level": 1` from `joinParty("veteran", 1)`!
+    const rawSave = {
+      version: 3,
+      map: 'Town',
+      player: { x: 2, y: 3, facing: 'down' },
+      flags: { INTRO: true },
+      party: [
+        { id: 'aria', hp: 50, mp: 10 },
+        { id: 'veteran', hp: 60, mp: 15, level: 1 },
+      ],
+    }
+
+    const parsed = normalizeDebugSave(rawSave, ['Town'])
+    expect(parsed.party[0]?.levelExplicit).toBe(false)
+    expect(parsed.party[1]?.levelExplicit).toBe(true)
+
+    // Editing an unrelated flag must NOT strip `"level": 1` from `veteran`,
+    // while still omitting `"level"` on `aria`!
+    parsed.flags.OTHER_FLAG = true
+    const roundTripped = JSON.parse(serializeDebugSave(parsed))
+    expect(Object.prototype.hasOwnProperty.call(roundTripped.party[0], 'level')).toBe(false)
+    expect(roundTripped.party[1].level).toBe(1)
+
+    // 2. Lowering a level-5 member down to level 1 in the Debug Drawer via
+    //    `mergeDebugSaveEdits` + `serializeDebugSave` must emit explicit `"level": 1`!
+    const highSave = normalizeDebugSave(
+      {
+        version: 3,
+        map: 'Town',
+        player: { x: 0, y: 0, facing: 'down' },
+        party: [{ id: 'veteran', hp: 60, mp: 15, level: 5 }],
+      },
+      ['Town'],
+    )
+    const baseline = cloneDebugSave(highSave)
+    const draft = cloneDebugSave(highSave)
+    draft.party[0]!.level = 1
+    const live = cloneDebugSave(highSave)
+    mergeDebugSaveEdits(live, draft, baseline)
+    const lowered = JSON.parse(serializeDebugSave(live))
+    expect(lowered.party[0].level).toBe(1)
+  })
 })

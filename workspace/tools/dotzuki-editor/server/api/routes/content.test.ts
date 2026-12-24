@@ -355,6 +355,23 @@ describe('route hardening', () => {
     const del = await call(server.routes, '/api/gui-delete', mockReq('POST', { file: 'dark.theme' }, '/api/gui-delete'))
     expect(del.status).toBe(200)
     expect(fs.existsSync(path.join(guiRoot(), 'dark.theme'))).toBe(false)
+
+    // When guiRoot shares a directory with `.scene` files (such as vertical-slice's
+    // `assets/scenes`), `/api/gui-delete` and `/api/gui-rename` MUST reject `.scene`
+    // and subdirectory paths instead of deleting or moving non-GUI files!
+    writeGui('main.scene', 'game_scene Main {}\n')
+    writeGui('sub/nested.gui', 'screen Nested {}\n')
+    const delScene = await call(server.routes, '/api/gui-delete', mockReq('POST', { file: 'main.scene' }, '/api/gui-delete'))
+    expect(delScene.status).toBe(400)
+    expect(fs.existsSync(path.join(guiRoot(), 'main.scene'))).toBe(true)
+
+    const renFromScene = await call(server.routes, '/api/gui-rename', mockReq('POST', { from: 'main.scene', to: 'hijack.gui' }, '/api/gui-rename'))
+    expect(renFromScene.status).toBe(400)
+    expect(fs.existsSync(path.join(guiRoot(), 'main.scene'))).toBe(true)
+
+    const delNested = await call(server.routes, '/api/gui-delete', mockReq('POST', { file: 'sub/nested.gui' }, '/api/gui-delete'))
+    expect(delNested.status).toBe(400)
+    expect(fs.existsSync(path.join(guiRoot(), 'sub/nested.gui'))).toBe(true)
   })
 
   it('POST /api/scripts-create and /api/gui-create resolve configured roots, emit valid DSL/JS starters, and refuse overwriting existing files (409)', async () => {

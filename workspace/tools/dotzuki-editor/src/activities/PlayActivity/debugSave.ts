@@ -9,6 +9,8 @@ export interface DebugPartyMember {
   mp: number
   status?: string | null
   level: number
+  /** True when `"level"` was explicitly present on the save record or edited in the drawer. */
+  levelExplicit?: boolean
   exp?: number
   /** Original raw member fields (e.g. `equipment`) preserved across edits. */
   _raw?: Record<string, unknown>
@@ -81,12 +83,17 @@ export function normalizeDebugSave(
   const party: DebugPartyMember[] = hasParty
     ? raw.party.map((p: any) => {
         const rawMember = (p && typeof p === 'object' && !Array.isArray(p)) ? { ...p } : {}
+        const levelExplicit =
+          Boolean(p && typeof p === 'object' && Object.prototype.hasOwnProperty.call(p, 'level')) &&
+          p.level !== undefined &&
+          p.level !== null
         return {
           id: String(p?.id ?? ''),
           hp: Math.max(0, Math.floor(Number(p?.hp) || 0)),
           mp: Math.max(0, Math.floor(Number(p?.mp) || 0)),
           status: typeof p?.status === 'string' && p.status ? p.status : null,
           level: Math.max(1, Math.floor(Number(p?.level) || 1)),
+          levelExplicit,
           exp: Math.max(0, Math.floor(Number(p?.exp) || 0)),
           _raw: rawMember,
         }
@@ -189,7 +196,13 @@ export function serializeDebugSave(state: DebugSaveState): string {
         delete base.status
       }
       const lv = Math.max(1, Math.floor(Number(m.level) || 1))
-      if (lv !== 1) base.level = lv
+      const rawHadExplicitLevel = Boolean(
+        m._raw &&
+          Object.prototype.hasOwnProperty.call(m._raw, 'level') &&
+          m._raw.level !== undefined &&
+          m._raw.level !== null,
+      )
+      if (lv !== 1 || m.levelExplicit || rawHadExplicitLevel) base.level = lv
       else delete base.level
 
       const exp = Math.max(0, Math.floor(Number(m.exp) || 0))
@@ -280,6 +293,7 @@ export function hasDebugSaveEdits(
     const baseM = baseParty.get(edited.id)
     if (!baseM) return true
     if (Math.max(1, Math.floor(Number(edited.level) || 1)) !== Math.max(1, Math.floor(Number(baseM.level) || 1))) return true
+    if (Boolean(edited.levelExplicit) !== Boolean(baseM.levelExplicit)) return true
     if (Math.max(0, Math.floor(Number(edited.hp) || 0)) !== Math.max(0, Math.floor(Number(baseM.hp) || 0))) return true
     if (Math.max(0, Math.floor(Number(edited.mp) || 0)) !== Math.max(0, Math.floor(Number(baseM.mp) || 0))) return true
     if ((edited.status ?? null) !== (baseM.status ?? null)) return true
@@ -311,7 +325,11 @@ export function mergeDebugSaveEdits(
       for (const edited of draft.party) {
         const hit = live.party.find(p => p.id === edited.id)
         if (hit) {
-          hit.level = Math.max(1, Math.floor(Number(edited.level) || 1))
+          const nextLv = Math.max(1, Math.floor(Number(edited.level) || 1))
+          if (nextLv !== hit.level || edited.levelExplicit) {
+            hit.levelExplicit = true
+          }
+          hit.level = nextLv
           hit.hp = Math.max(0, Math.floor(Number(edited.hp) || 0))
           hit.mp = Math.max(0, Math.floor(Number(edited.mp) || 0))
           hit.status = edited.status ?? null
@@ -386,7 +404,10 @@ export function mergeDebugSaveEdits(
     const edHp = Math.max(0, Math.floor(Number(edited.hp) || 0))
     const edMp = Math.max(0, Math.floor(Number(edited.mp) || 0))
     const edStatus = edited.status ?? null
-    const lvDirty = !baseM || edLv !== Math.max(1, Math.floor(Number(baseM.level) || 1))
+    const lvDirty =
+      !baseM ||
+      edLv !== Math.max(1, Math.floor(Number(baseM.level) || 1)) ||
+      (Boolean(edited.levelExplicit) && !Boolean(baseM.levelExplicit))
     const hpDirty = !baseM || edHp !== Math.max(0, Math.floor(Number(baseM.hp) || 0))
     const mpDirty = !baseM || edMp !== Math.max(0, Math.floor(Number(baseM.mp) || 0))
     const statusDirty = !baseM || edStatus !== (baseM.status ?? null)
@@ -394,7 +415,10 @@ export function mergeDebugSaveEdits(
     partyTouched = true
     const hit = live.party.find(p => p.id === edited.id)
     if (hit) {
-      if (lvDirty) hit.level = edLv
+      if (lvDirty) {
+        hit.level = edLv
+        hit.levelExplicit = true
+      }
       if (hpDirty) hit.hp = edHp
       if (mpDirty) hit.mp = edMp
       if (statusDirty) hit.status = edStatus

@@ -345,23 +345,57 @@ export function registerContent(server: any) {
     }
   })
 
+  function validateExistingGuiTarget(
+    rawName: unknown,
+    base: string,
+    exts: string[],
+    label: string,
+  ): { ok: true; abs: string } | { ok: false; status: number; error: string } {
+    const str = String(rawName ?? '').trim()
+    if (!str) {
+      return { ok: false, status: 400, error: `${label} is required` }
+    }
+    if (path.isAbsolute(str)) {
+      return { ok: false, status: 403, error: 'Access denied' }
+    }
+    const resolved = path.resolve(base, str)
+    if (
+      resolved === base ||
+      !inside(base, resolved) ||
+      !inside(physicalPath(base), physicalPath(resolved))
+    ) {
+      return { ok: false, status: 403, error: 'Access denied' }
+    }
+    const clean = str.replace(/^\/+/, '')
+    if (clean.includes('/') || clean.includes('\\') || path.dirname(resolved) !== base) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'GUI layout filenames must reside directly in guiRoot without subdirectories',
+      }
+    }
+    if (!exts.some(e => clean.endsWith(e))) {
+      return {
+        ok: false,
+        status: 400,
+        error: `${label} must end with ${exts.join(', ')}`,
+      }
+    }
+    return { ok: true, abs: resolved }
+  }
+
   server.middlewares.use('/api/gui-rename', async (req, res) => {
     if (req.method !== 'POST') return nextMiddleware(req, res)
     try {
       const { base, exts } = resolveGuiBase(loadConfig())
       const { from, to } = JSON.parse(await readBody(req))
       if (!from || !to) return sendError(res, 'from and to are required', 400)
-      if (String(from).includes('/') || String(from).includes('\\') || String(to).includes('/') || String(to).includes('\\')) {
-        return sendError(res, 'GUI layout filenames must reside directly in guiRoot without subdirectories', 400)
-      }
-      if (!exts.some(e => String(to).endsWith(e))) {
-        return sendError(res, `Target filename must end with ${exts.join(', ')}`, 400)
-      }
-      const srcAbs = path.resolve(base, String(from))
-      const dstAbs = path.resolve(base, String(to))
-      if (!inside(base, srcAbs) || !inside(base, dstAbs) || !inside(physicalPath(base), physicalPath(srcAbs)) || !inside(physicalPath(base), physicalPath(dstAbs))) {
-        return sendError(res, 'Access denied', 403)
-      }
+      const srcCheck = validateExistingGuiTarget(from, base, exts, 'Source filename')
+      if (!srcCheck.ok) return sendError(res, srcCheck.error, srcCheck.status)
+      const dstCheck = validateExistingGuiTarget(to, base, exts, 'Target filename')
+      if (!dstCheck.ok) return sendError(res, dstCheck.error, dstCheck.status)
+      const srcAbs = srcCheck.abs
+      const dstAbs = dstCheck.abs
       if (!fs.existsSync(srcAbs) || !fs.statSync(srcAbs).isFile()) return sendError(res, 'File not found', 404)
       if (fs.existsSync(dstAbs)) return sendError(res, 'Target file already exists', 409)
       fs.mkdirSync(path.dirname(dstAbs), { recursive: true })
@@ -375,14 +409,13 @@ export function registerContent(server: any) {
   server.middlewares.use('/api/gui-delete', async (req, res) => {
     if (req.method !== 'POST') return nextMiddleware(req, res)
     try {
-      const { base } = resolveGuiBase(loadConfig())
+      const { base, exts } = resolveGuiBase(loadConfig())
       const body = JSON.parse(await readBody(req))
       const targetName = body.file ?? body.name
       if (!targetName) return sendError(res, 'file or name is required', 400)
-      const resolved = path.resolve(base, String(targetName))
-      if (resolved === base || !inside(base, resolved) || !inside(physicalPath(base), physicalPath(resolved))) {
-        return sendError(res, 'Access denied', 403)
-      }
+      const targetCheck = validateExistingGuiTarget(targetName, base, exts, 'GUI filename')
+      if (!targetCheck.ok) return sendError(res, targetCheck.error, targetCheck.status)
+      const resolved = targetCheck.abs
       if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return sendError(res, 'File not found', 404)
       fs.unlinkSync(resolved)
       sendJson(res, { ok: true })

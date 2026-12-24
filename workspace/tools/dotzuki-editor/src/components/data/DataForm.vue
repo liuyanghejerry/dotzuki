@@ -283,8 +283,7 @@ function fkOptionsFor(field: FieldDef): FkOption[] {
 
 function isKnownFkId(field: FieldDef, item: string | number): boolean {
   const opts = fkOptionsFor(field)
-  const id = String(item)
-  return opts.length === 0 || opts.some(o => o.id === id)
+  return opts.length === 0 || opts.some(o => o.value === item)
 }
 
 async function ensureFkOptionsLoaded() {

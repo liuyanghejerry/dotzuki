@@ -4466,3 +4466,107 @@ fn explicit_level_one_recruitment_override_survives_menu_battle_and_save_reload(
         "legacy save without `level` key must still resolve record level 5 + Mega Blast: {legacy_lines:?}"
     );
 }
+
+#[test]
+fn native_save_slots_hide_continue_for_deleted_maps_while_retaining_overwrite_protection() {
+    // Project with `titleScreen: true` and `"Town"`, where all 3 native save slots
+    // on disk hold well-formed JSON pointing to a removed map `"RemovedCave"`.
+    let tmp = TestDir::new("native-unusable-slots");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut files = build_wild_test_files();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "NativeSlotMapValidation",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "scenes", "extension": ".scene" } }
+            ],
+            "game": { "entryMap": "Town", "titleScreen": true }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/scenes/Main.scene".into(),
+        br#"game_scene Main {
+  @storyline("main") {
+    @say("") { "Started" }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    for slot in 0..dotzuki_runner::save::SAVE_SLOTS {
+        let stale = dotzuki_runner::GameSave {
+            version: 3,
+            map: Some("RemovedCave".into()),
+            player: dotzuki_runner::PlayerSave {
+                x: 1,
+                y: 1,
+                facing: "down".into(),
+                level: 0,
+            },
+            heal_point: None,
+            flags: HashMap::from([("STALE_SLOT".into(), true)]),
+            lang: Some("en".into()),
+            party: None,
+            inventory: None,
+            money: Some(50),
+            party_roster: None,
+            object_states: HashMap::new(),
+            vars: HashMap::new(),
+            mounted_ui: Vec::new(),
+            completed_storylines: Default::default(),
+            play_time_secs: 10,
+        };
+        stale.write_slot(&save_file, slot).unwrap();
+    }
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let proj = LoadedProject::load_with_files(mem).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    game.enable_touch_panel();
+    assert!(game.in_title_screen());
+
+    // 1. Every slot must report `occupied == false` (since `RemovedCave` cannot load)
+    //    AND `file_exists == true` (so on-disk files are not silently overwritten)!
+    let slots = game.save_slots();
+    assert!(slots.iter().all(|s| !s.occupied && s.file_exists));
+
+    // 2. Title Screen root menu must NOT offer `Continue` (`["New Game", "Options"]`, cursor 0)!
+    let p0: serde_json::Value =
+        serde_json::from_str(game.touch_panel(0).expect("title root panel")).unwrap();
+    assert_eq!(
+        p0["panel"]["rows"],
+        serde_json::json!(["New Game", "Options"])
+    );
+    assert_eq!(p0["panel"]["selected"], 0);
+
+    // 3. Pressing `A` on `New Game` must STILL require explicit overwrite confirmation
+    //    because all 3 slot files exist on disk!
+    press_btn(&mut game, GbButton::A);
+    assert!(
+        game.in_title_screen(),
+        "New Game must stop at overwrite slot picker when all 3 files exist on disk"
+    );
+    let p1: serde_json::Value =
+        serde_json::from_str(game.touch_panel(0).expect("overwrite slots panel")).unwrap();
+    assert!(
+        p1["panel"]["rows"][0]
+            .as_str()
+            .unwrap_or("")
+            .contains("incompatible save"),
+        "expected incompatible save label, got: {p1}"
+    );
+}

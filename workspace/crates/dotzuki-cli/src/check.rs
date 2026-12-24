@@ -1547,7 +1547,8 @@ pub fn check_scene_in_project(
     let mut target_key = target_abs.to_string_lossy().into_owned();
     let dirs = manifest.dsl_dirs(root);
     let target_norm = fs::canonicalize(target_abs).unwrap_or_else(|_| target_abs.to_path_buf());
-    let mut raw_files: Vec<(String, String, String)> = Vec::new();
+    let mut baseline_files: Vec<(String, String, String)> = Vec::new();
+    let mut proposed_files: Vec<(String, String, String)> = Vec::new();
     let mut seen_paths = HashSet::new();
     let mut replaced = false;
 
@@ -1563,26 +1564,63 @@ pub fn check_scene_in_project(
             let p_norm = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
             if p == target_abs || p_norm == target_norm {
                 target_key = file_path.clone();
-                raw_files.push(("scene".to_string(), file_path, content.to_string()));
+                if let Ok(existing) = fs::read_to_string(&file_path) {
+                    baseline_files.push((ext, file_path.clone(), existing));
+                }
+                proposed_files.push(("scene".to_string(), file_path, content.to_string()));
                 replaced = true;
             } else if let Ok(existing) = fs::read_to_string(&file_path) {
-                raw_files.push((ext, file_path, existing));
+                baseline_files.push((ext.clone(), file_path.clone(), existing.clone()));
+                proposed_files.push((ext, file_path, existing));
             }
         }
     }
     if !replaced {
-        raw_files.push(("scene".to_string(), target_key.clone(), content.to_string()));
+        proposed_files.push(("scene".to_string(), target_key.clone(), content.to_string()));
     }
 
-    let report = compile_files_with_scene_asts(&raw_files, None, |_| {});
-    if !report.diagnostics.is_empty() {
-        return report.diagnostics;
-    }
-    let has_game_scene = report
+    let baseline_report = compile_files_with_scene_asts(&baseline_files, None, |_| {});
+    let baseline_diags: HashSet<&str> = baseline_report
+        .diagnostics
+        .iter()
+        .map(String::as_str)
+        .collect();
+
+    let proposed_report = compile_files_with_scene_asts(&proposed_files, None, |_| {});
+    let target_fail_prefix = format!("Failed to compile {}: ", target_key);
+    let target_scene_names: HashSet<&str> = proposed_report
         .scenes
         .iter()
-        .any(|(_, _, source_path)| source_path == &target_key);
-    if !has_game_scene {
+        .filter(|(_, _, source_path)| source_path == &target_key)
+        .map(|(name, _, _)| name.as_str())
+        .collect();
+    let target_storylines: Vec<String> = proposed_report
+        .routes
+        .iter()
+        .filter(|r| {
+            r.scene
+                .as_deref()
+                .is_some_and(|s| target_scene_names.contains(s))
+        })
+        .map(|r| format!("@storyline(\"{}\")", r.storyline))
+        .collect();
+
+    let relevant_diags: Vec<String> = proposed_report
+        .diagnostics
+        .iter()
+        .filter(|d| {
+            d.starts_with(&target_fail_prefix)
+                || d.contains(&target_key)
+                || !baseline_diags.contains(d.as_str())
+                || (d.starts_with("CONFLICT:")
+                    && target_storylines.iter().any(|pat| d.contains(pat)))
+        })
+        .cloned()
+        .collect();
+    if !relevant_diags.is_empty() {
+        return relevant_diags;
+    }
+    if target_scene_names.is_empty() {
         return vec![format!(
             "{}: expected a `game_scene` document",
             target_abs
@@ -2580,5 +2618,43 @@ mod tests {
                 bad_diags.map_diags
             );
         }
+
+        // `check_scene_in_project` must allow repairing one broken `.scene` file even
+        // when an unrelated `.scene` or `.gui` file in the project is broken, while
+        // still rejecting syntax errors in the edited file or breaking an `@import` consumer!
+        let mcp_dir = tempfile::tempdir().unwrap();
+        let mcp_root = mcp_dir.path();
+        fs::create_dir_all(mcp_root.join("assets/scenes")).unwrap();
+        fs::create_dir_all(mcp_root.join("assets/ui")).unwrap();
+        let mcp_manifest_json = r#"{"name":"McpRepair","dataRoot":"./data","activities":[{"id":"ui","type":"ui","enabled":true,"config":{"guiRoot":"assets/ui"}}],"game":{"scenesDir":"assets/scenes"}}"#;
+        fs::write(mcp_root.join(".dotzuki-editor.json"), mcp_manifest_json).unwrap();
+        let mcp_manifest: Manifest = serde_json::from_str(mcp_manifest_json).unwrap();
+
+        let scene_a = mcp_root.join("assets/scenes/SceneA.scene");
+        let scene_b = mcp_root.join("assets/scenes/SceneB.scene");
+        let broken_gui = mcp_root.join("assets/ui/Broken.gui");
+        fs::write(&scene_a, "game_scene SceneA { UNCLOSED").unwrap();
+        fs::write(&scene_b, "game_scene SceneB { ALSO_BROKEN").unwrap();
+        fs::write(&broken_gui, "screen BrokenGui { INVALID_WIDGET(").unwrap();
+
+        // 1. Repairing SceneA with valid DSL succeeds despite SceneB and Broken.gui failing!
+        let valid_a = "game_scene SceneA {\n  @storyline(\"main\") {\n    @say(\"\") { \"Repaired A!\" }\n  }\n}\n";
+        let repair_diags = check_scene_in_project(mcp_root, &mcp_manifest, &scene_a, valid_a);
+        assert!(
+            repair_diags.is_empty(),
+            "repairing SceneA must succeed despite unrelated broken files, got: {repair_diags:?}"
+        );
+
+        // 2. Writing invalid syntax to SceneA is still rejected even though SceneA was already broken!
+        let still_bad = check_scene_in_project(
+            mcp_root,
+            &mcp_manifest,
+            &scene_a,
+            "game_scene SceneA { UNCLOSED",
+        );
+        assert!(
+            !still_bad.is_empty(),
+            "invalid target scene content must still be rejected"
+        );
     }
 }

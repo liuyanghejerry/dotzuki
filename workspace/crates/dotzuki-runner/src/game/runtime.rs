@@ -523,9 +523,10 @@ impl RunnerGame {
         (0..SAVE_SLOTS)
             .map(|slot| {
                 if self.external_saves {
-                    let staged = (slot == 0).then_some(self.external_save.as_ref()).flatten();
-                    let mut meta = GameSave::slot_meta(slot, staged);
-                    if staged.is_some() || (slot == 0 && self.external_save_present) {
+                    let raw_staged = (slot == 0).then_some(self.external_save.as_ref()).flatten();
+                    let resumable = raw_staged.filter(|s| self.is_resumable_save(s));
+                    let mut meta = GameSave::slot_meta(slot, resumable);
+                    if raw_staged.is_some() || (slot == 0 && self.external_save_present) {
                         meta.file_exists = true;
                     }
                     return meta;
@@ -534,7 +535,8 @@ impl RunnerGame {
                 let (file_exists, loaded) = {
                     let path = crate::save::slot_path(&self.save_path, slot);
                     let exists = std::fs::symlink_metadata(&path).is_ok();
-                    (exists, GameSave::load(&path))
+                    let resumable = GameSave::load(&path).filter(|s| self.is_resumable_save(s));
+                    (exists, resumable)
                 };
                 #[cfg(target_arch = "wasm32")]
                 let (file_exists, loaded): (bool, Option<GameSave>) = (false, None);
@@ -803,6 +805,17 @@ impl RunnerGame {
         Some(self.current_save().to_json())
     }
 
+    /// Whether `save` uses a supported save format version and names a destination
+    /// map (when required by the project) that loads cleanly.
+    fn is_resumable_save(&self, save: &GameSave) -> bool {
+        if save.version > SAVE_VERSION {
+            return false;
+        }
+        match &save.map {
+            Some(id) => self.project.load_map(id).is_ok(),
+            None => self.project.map_ids().is_empty(),
+        }
+    }
     /// Parse and validate an external save JSON string without mutating live
     /// gameplay state when invalid.
     fn parse_valid_save(&self, json: &str) -> Option<GameSave> {

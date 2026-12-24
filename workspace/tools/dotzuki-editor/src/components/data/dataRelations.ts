@@ -52,10 +52,11 @@ export function isRuntimeBackedForeignKey(
 
 /**
  * Build foreign-key picker options from `/api/data/list/:table` rows.
- * For runtime-backed relationships (`preferFileStem = true`), the filename stem
- * (`fire.json` → `"fire"`) takes precedence over a divergent `r[idField]`
- * (`"flame"`), while preserving numeric ID types when `r[idField]` is a number
- * matching the stem (`1.json` with `{ id: 1 }` → `1`).
+ * For runtime-backed relationships (`preferFileStem = true`), the string
+ * filename stem (`fire.json` → `"fire"`, `1.json` → `"1"`) is always emitted
+ * because `dotzuki-runner` reads foreign keys as strings via `as_str()` and
+ * `dotzuki check` rejects numeric entries. Non-runtime custom relationships
+ * (`preferFileStem = false`) preserve numeric `r[idField]` values (`1`).
  */
 export function extractForeignKeyOptions(
   rows: Array<Record<string, any>>,
@@ -74,18 +75,18 @@ export function extractForeignKeyOptions(
       const fieldVal = r[idKey]
       let rawId: unknown
       if (preferFileStem && fileStem) {
-        rawId =
-          typeof fieldVal === 'number' && String(fieldVal) === fileStem
-            ? fieldVal
-            : fileStem
+        rawId = fileStem
       } else {
         rawId =
           fieldVal !== undefined && fieldVal !== null && fieldVal !== ''
             ? fieldVal
             : fileStem
       }
-      const value: string | number =
-        typeof rawId === 'number' ? rawId : String(rawId ?? '')
+      const value: string | number = preferFileStem
+        ? String(rawId ?? '')
+        : typeof rawId === 'number'
+          ? rawId
+          : String(rawId ?? '')
       const id = String(value)
       const rawName = r.name ?? r.title ?? id
       const label =
