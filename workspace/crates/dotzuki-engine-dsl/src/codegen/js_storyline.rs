@@ -694,24 +694,48 @@ fn compile_assign(
     shadowed_fns: &crate::hash::HashSet<String>,
 ) -> String {
     let pad = indent(depth);
-    let val_js = match value {
+    match value {
+        Expression::Call { callee, args } if storylines.contains(callee) => {
+            let args_js: Vec<String> = args
+                .iter()
+                .map(|e| compile_expression_with_storylines(e, storylines))
+                .collect();
+            let target = storyline_call_ident(callee, shadowed_fns);
+            let callee_lit = serde_json::to_string(callee).unwrap();
+            let js = format!(
+                "{}{} = await {}({});\n{}game.__completeStoryline?.({});\n",
+                pad,
+                name,
+                target,
+                args_js.join(", "),
+                pad,
+                callee_lit
+            );
+            *line += 2;
+            js
+        }
         Expression::Call { callee, args } => {
             let args_js: Vec<String> = args
                 .iter()
                 .map(|e| compile_expression_with_storylines(e, storylines))
                 .collect();
-            if storylines.contains(callee) {
-                let target = storyline_call_ident(callee, shadowed_fns);
-                format!("await {}({})", target, args_js.join(", "))
-            } else {
-                format!("await game.{}({})", callee, args_js.join(", "))
-            }
+            let js = format!(
+                "{}{} = await game.{}({});\n",
+                pad,
+                name,
+                callee,
+                args_js.join(", ")
+            );
+            *line += 1;
+            js
         }
-        other => compile_expression_with_storylines(other, storylines),
-    };
-    let js = format!("{}{} = {};\n", pad, name, val_js);
-    *line += 1;
-    js
+        other => {
+            let val_js = compile_expression_with_storylines(other, storylines);
+            let js = format!("{}{} = {};\n", pad, name, val_js);
+            *line += 1;
+            js
+        }
+    }
 }
 
 /// Compile `@command("name", args...)` → `await game["name"](args...);`
@@ -734,14 +758,24 @@ fn compile_command(
         .iter()
         .map(|e| compile_expression_with_storylines(e, storylines))
         .collect();
-    let js = if storylines.contains(name) {
+    if storylines.contains(name) {
         let target = storyline_call_ident(name, shadowed_fns);
-        format!("{}await {}({});\n", pad, target, args_js.join(", "))
+        let name_lit = serde_json::to_string(name).unwrap();
+        let js = format!(
+            "{}await {}({});\n{}game.__completeStoryline?.({});\n",
+            pad,
+            target,
+            args_js.join(", "),
+            pad,
+            name_lit
+        );
+        *line += 2;
+        js
     } else {
-        format!("{}await game[\"{}\"]({});\n", pad, name, args_js.join(", "))
-    };
-    *line += 1;
-    js
+        let js = format!("{}await game[\"{}\"]({});\n", pad, name, args_js.join(", "));
+        *line += 1;
+        js
+    }
 }
 
 pub fn compile_storyline(

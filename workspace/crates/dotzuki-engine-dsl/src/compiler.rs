@@ -1512,13 +1512,22 @@ fn manifest_dsl_dirs(project_root: &Path, manifest: &serde_json::Value) -> Vec<P
 }
 
 /// Discover sibling/project `.scene` files on disk for single-file draft
-/// compilation (`compile_scene_to_ast` / `compile_scene_to_js` / `scene_check`).
-/// Walks ancestors from `file_path` to find the enclosing `.dotzuki-editor.json`
-/// project root — indexing only the manifest's configured DSL directories so
-/// standalone draft checks match `LoadedProject` and `dotzuki check` — or falls
-/// back to `file_path`'s parent directory when no manifest is present.
+/// compilation (`compile_scene_to_ast` / `compile_scene_to_js` / `scene_check`
+/// / `disk_loader`). Walks ancestors from `file_path` to find an enclosing
+/// `.dotzuki-editor.json` project root — indexing only the manifest's
+/// configured DSL directories so standalone draft checks match `LoadedProject`
+/// and `dotzuki check` — or falls back to `explicit_root` (when supplied by
+/// [`crate::disk_loader`]) or `file_path`'s parent directory.
 #[cfg(not(target_arch = "wasm32"))]
 fn discover_disk_import_sources(file_path: &str) -> (String, Vec<(String, String)>) {
+    discover_disk_import_sources_with_root(file_path, None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn discover_disk_import_sources_with_root(
+    file_path: &str,
+    explicit_root: Option<&Path>,
+) -> (String, Vec<(String, String)>) {
     let raw_path = Path::new(file_path);
     let abs_file = if raw_path.is_absolute() {
         raw_path.to_path_buf()
@@ -1563,6 +1572,11 @@ fn discover_disk_import_sources(file_path: &str) -> (String, Vec<(String, String
                 }
             }
             (proj_root, canon_dirs)
+        } else if let Some(canon_explicit) = explicit_root
+            .and_then(|r| fs::canonicalize(r).ok())
+            .filter(|r| canon_parent.starts_with(r))
+        {
+            (canon_explicit.clone(), vec![canon_explicit])
         } else {
             (canon_parent.clone(), vec![canon_parent])
         };
@@ -1589,6 +1603,58 @@ fn discover_disk_import_sources(file_path: &str) -> (String, Vec<(String, String
         }
     }
     (canon_target.to_string_lossy().to_string(), out)
+}
+
+/// Collect the canonical on-disk paths of all `.scene` files transitively
+/// imported by `source` at `file_path` (excluding `file_path` itself).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn collect_disk_import_dependencies(
+    source: &str,
+    file_path: &str,
+    explicit_root: Option<&Path>,
+) -> Vec<PathBuf> {
+    if !source.contains("@import") {
+        return Vec::new();
+    }
+    let (effective_path, disk_sources) =
+        discover_disk_import_sources_with_root(file_path, explicit_root);
+    if disk_sources.is_empty() {
+        return Vec::new();
+    }
+    let mut source_map: std::collections::BTreeMap<String, (&str, &str)> = disk_sources
+        .iter()
+        .map(|(p, c)| (canonicalize_source_path(p), (p.as_str(), c.as_str())))
+        .collect();
+    let root_key = canonicalize_source_path(&effective_path);
+    source_map.insert(root_key.clone(), (effective_path.as_str(), source));
+
+    fn walk_deps<'a>(
+        importer_path: &str,
+        importer_src: &str,
+        sources: &std::collections::BTreeMap<String, (&'a str, &'a str)>,
+        seen: &mut std::collections::HashSet<String>,
+        out: &mut Vec<PathBuf>,
+    ) {
+        let (imports, _) = strip_scene_imports(importer_src);
+        for rel in imports {
+            let Some((target_key, target_path, target_src)) =
+                resolve_import_path(importer_path, &rel, sources)
+            else {
+                continue;
+            };
+            if !seen.insert(target_key) {
+                continue;
+            }
+            out.push(PathBuf::from(target_path));
+            walk_deps(target_path, target_src, sources, seen, out);
+        }
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(root_key);
+    let mut out = Vec::new();
+    walk_deps(&effective_path, source, &source_map, &mut seen, &mut out);
+    out
 }
 
 /// Parse and validate a `.scene` source file into its AST ([`ast::GameScene`]),
@@ -1686,16 +1752,50 @@ fn emit_scene_js(scene: &ast::GameScene, file_path: &str) -> Result<String, Stri
 /// [`compile_scene_to_js`]. Automatically resolves relative `@import` directives
 /// against sibling/project `.scene` files when `file_path` points to disk.
 pub fn compile_scene_to_ast(source: &str, file_path: &str) -> Result<ast::GameScene, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        compile_scene_to_ast_in_root(source, file_path, None)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        if source.contains("@import") {
+            return compile_scene_to_ast_with_sources(source, file_path, &[]);
+        }
+        compile_scene_to_ast_no_imports(source, file_path)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn compile_scene_to_ast_in_root(
+    source: &str,
+    file_path: &str,
+    explicit_root: Option<&Path>,
+) -> Result<ast::GameScene, String> {
     if source.contains("@import") {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (effective_path, disk_sources) = discover_disk_import_sources(file_path);
-            if !disk_sources.is_empty() {
-                return compile_scene_to_ast_with_sources(source, &effective_path, &disk_sources);
-            }
+        let (effective_path, disk_sources) =
+            discover_disk_import_sources_with_root(file_path, explicit_root);
+        if !disk_sources.is_empty() {
+            return compile_scene_to_ast_with_sources(source, &effective_path, &disk_sources);
         }
         return compile_scene_to_ast_with_sources(source, file_path, &[]);
     }
+    compile_scene_to_ast_no_imports(source, file_path)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn compile_scene_to_js_in_root(
+    source: &str,
+    file_path: &str,
+    explicit_root: Option<&Path>,
+) -> Result<String, String> {
+    let scene = compile_scene_to_ast_in_root(source, file_path, explicit_root)?;
+    emit_scene_js(&scene, file_path)
+}
+
+fn compile_scene_to_ast_no_imports(
+    source: &str,
+    file_path: &str,
+) -> Result<ast::GameScene, String> {
     let doc = parse_scene_document(source, file_path)?;
     match doc {
         ast::Document::Scene(scene) => {

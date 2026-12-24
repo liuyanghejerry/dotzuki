@@ -759,6 +759,7 @@ impl RunnerGame {
         let mut save = self.current_save();
         if let Some(vm) = self.active_scene_vm() {
             vm.overlay_live_flags(&mut save.flags);
+            vm.overlay_live_completed_storylines(&mut save.completed_storylines);
         }
         save
     }
@@ -2158,9 +2159,12 @@ impl RunnerGame {
     fn finish_scene(&mut self, engine: SceneVm) {
         let failed =
             std::mem::replace(&mut self.active_storyline_failed, false) || engine.had_error();
-        let changes = engine.into_flag_changes();
+        let (changes, completed_subs) = engine.into_completion_state();
         if !changes.is_empty() {
             Rc::make_mut(&mut self.flags).extend(changes);
+        }
+        for sub in completed_subs {
+            self.completed_storylines.insert(sub);
         }
         if let Some(done) = self.active_storyline.take() {
             if !failed {

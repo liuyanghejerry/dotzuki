@@ -404,8 +404,11 @@ game_scene StartTown {
   `@if` 条件、`@each` 数据源、`@variables` 初始化器、`@speaker` 头部或实参表达式内部调用
   剧情线都会使编译失败（compiler.rs:580-700）。
 - **提前返回与递归深度上限**——子程序内的 `return` 退出当前子程序并回到调用方剧情线继续
-  执行（interpreter.rs:738-751）。原生解释器将嵌套剧情线调用深度限制为 `32` 层
-  （interpreter.rs:763-768）。
+  执行（interpreter.rs:766-783）。原生解释器将嵌套剧情线调用深度限制为 `32` 层
+  （interpreter.rs:791-796）。
+- **完成记录**——子程序无错返回时（包括提前 `return`），两种执行后端都会把它的原始剧情线名
+  记入 `GameSave::completed_storylines`，从而解锁 `@trigger(after = ...)` 路由；出错终止
+  的调用不会记录（codegen/js_storyline.rs:688-785；interpreter.rs:577-588、766-783）。
 
 当 `name` 不匹配场景内的剧情线时，语句编译为 `await game["name"](args...)`
 （codegen/js_storyline.rs:718-745）：

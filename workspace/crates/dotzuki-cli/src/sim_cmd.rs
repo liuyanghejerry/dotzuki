@@ -70,6 +70,9 @@ pub enum SimulateCommand {
         /// Seed initial variables (`KEY=VALUE`, repeatable; numeric values parse as numbers)
         #[arg(long = "var")]
         vars: Vec<String>,
+        /// Seed typed initial variables as a JSON object (`{"code":"0012","gold":50}`)
+        #[arg(long = "vars-json")]
+        vars_json: Option<String>,
         /// Optional deterministic battle/encounter RNG seed
         #[arg(long)]
         seed: Option<u64>,
@@ -201,6 +204,7 @@ pub fn run(cmd: SimulateCommand) -> Result<()> {
             lang,
             flags,
             vars,
+            vars_json,
             seed,
             screenshot,
             step_screenshots,
@@ -246,6 +250,27 @@ pub fn run(cmd: SimulateCommand) -> Result<()> {
                     Err(_) => SaveVar::Text(raw.to_string()),
                 };
                 initial_vars.insert(key.to_string(), sv);
+            }
+            if let Some(raw_json) = vars_json {
+                let obj: serde_json::Map<String, serde_json::Value> =
+                    serde_json::from_str(&raw_json)
+                        .map_err(|e| anyhow::anyhow!("invalid --vars-json object: {e}"))?;
+                for (key, val) in obj {
+                    let sv = match val {
+                        serde_json::Value::Number(n) => {
+                            let Some(f) = n.as_f64().filter(|f| f.is_finite()) else {
+                                bail!("non-finite numeric variable '{key}' in --vars-json");
+                            };
+                            SaveVar::Number(f)
+                        }
+                        serde_json::Value::String(s) => SaveVar::Text(s),
+                        serde_json::Value::Bool(b) => SaveVar::Number(if b { 1.0 } else { 0.0 }),
+                        _ => bail!(
+                            "unsupported value for variable '{key}' in --vars-json (expected string or number)"
+                        ),
+                    };
+                    initial_vars.insert(key, sv);
+                }
             }
 
             let report = run_playtest(

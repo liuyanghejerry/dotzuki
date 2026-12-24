@@ -5957,3 +5957,130 @@ fn failed_overwrite_save_reports_error_and_preserves_previous_active_save_slot()
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn subroutine_completions_unlock_after_gates_in_native_and_boa_while_excluding_failed_calls() {
+    for force_boa in [false, true] {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    { "id": 1, "name": "Guide", "x": 2, "y": 2, "facing": "down" },
+                    { "id": 2, "name": "Clerk", "x": 3, "y": 2, "facing": "down" },
+                    { "id": 3, "name": "Caller", "x": 1, "y": 2, "facing": "down", "talk": "runFailingSub" },
+                    { "id": 4, "name": "Guard", "x": 4, "y": 2, "facing": "down" }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        let fail_body = if force_boa {
+            "    @run {\n      throw new Error(\"boom\");\n    }\n"
+        } else {
+            "    bad = 42\n    @each item in bad {\n      setFlag(\"UNREACHABLE\")\n    }\n"
+        };
+        let script = format!(
+            r#"game_scene Town {{
+  @storyline("grantStarterPack") {{
+    setFlag("STARTER_GIVEN")
+  }}
+
+  @storyline("earlyExitHelper") {{
+    setFlag("EARLY_HELPER_ENTERED")
+    @if (true) {{
+      return
+    }}
+    setFlag("UNREACHABLE_AFTER_RETURN")
+  }}
+
+  @storyline("failingHelper") {{
+{fail_body}  }}
+
+  @storyline("runFailingSub") {{
+    failingHelper()
+    setFlag("AFTER_FAIL_CALL")
+  }}
+
+  @storyline("boot") {{
+    @trigger(map = "Town", on_enter = true)
+    grantStarterPack()
+    unused = earlyExitHelper()
+    @say("Narrator") {{ "Boot helpers complete." }}
+  }}
+
+  @storyline("afterGrant") {{
+    @trigger(map = "Town", npc = "Guide", after = "grantStarterPack")
+    @say("Guide") {{ "Starter pack verified!" }}
+  }}
+
+  @storyline("afterEarly") {{
+    @trigger(map = "Town", npc = "Clerk", after = "earlyExitHelper")
+    @say("Clerk") {{ "Early return verified!" }}
+  }}
+
+  @storyline("afterFailing") {{
+    @trigger(map = "Town", npc = "Guard", after = "failingHelper")
+    @say("Guard") {{ "Should stay locked!" }}
+  }}
+}}
+"#
+        );
+        files.insert("data/maps/Town/script.scene".into(), script.into_bytes());
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Even while `main` is still suspended on `"Narrator: Boot helpers complete."`,
+        // `snapshot_save()` already includes both completed subroutines!
+        assert_eq!(
+            game.dialogue_text(),
+            Some("Narrator: Boot helpers complete.")
+        );
+        let live_snap = game.snapshot_save();
+        assert!(
+            live_snap.completed_storylines.contains("grantStarterPack")
+                && live_snap.completed_storylines.contains("earlyExitHelper"),
+            "live snapshot must include completed subroutines (force_boa={force_boa}): {:?}",
+            live_snap.completed_storylines
+        );
+
+        // Dismiss boot dialogue so `finish_scene` commits subroutine completions.
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(game.dialogue_text(), None);
+        assert!(!game.flag("UNREACHABLE_AFTER_RETURN"));
+
+        // 1. Guide's `after = "grantStarterPack"` route is now unlocked!
+        game.debug_place(2, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(game.dialogue_text(), Some("Guide: Starter pack verified!"));
+        press_btn(&mut game, GbButton::A);
+
+        // 2. Clerk's `after = "earlyExitHelper"` route (early `return`) is ALSO unlocked!
+        game.debug_place(3, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(game.dialogue_text(), Some("Clerk: Early return verified!"));
+        press_btn(&mut game, GbButton::A);
+
+        // 3. Talking to Caller invokes `failingHelper()`, which errors mid-subroutine:
+        //    NEITHER `failingHelper` NOR `runFailingSub` may be recorded as completed!
+        game.debug_place(1, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert!(!game.flag("AFTER_FAIL_CALL"));
+
+        game.debug_place(4, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(
+            game.dialogue_text(),
+            None,
+            "failed subroutine must not unlock after = 'failingHelper' route (force_boa={force_boa})"
+        );
+    }
+}

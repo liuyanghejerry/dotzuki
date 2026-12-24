@@ -87,6 +87,9 @@ pub struct SharedBridge {
     numbers: std::collections::HashMap<String, f64>,
     texts: std::collections::HashMap<String, String>,
     sets: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    /// Authored storyline subroutines that completed without error during the
+    /// active top-level `call_function` invocation.
+    completed_storylines: Vec<String>,
     player_x: u8,
     player_y: u8,
     pub lang: String,
@@ -107,6 +110,7 @@ impl SharedBridge {
             numbers: std::collections::HashMap::new(),
             texts: std::collections::HashMap::new(),
             sets: std::collections::HashMap::new(),
+            completed_storylines: Vec::new(),
             player_x: 0,
             player_y: 0,
             lang: "en".to_string(),
@@ -225,6 +229,18 @@ impl ScriptEngine {
     /// Finish the transaction and release the snapshot held by JS bridge closures.
     pub fn into_flag_changes(self) -> HashMap<String, bool> {
         std::mem::take(&mut self.bridge.borrow_mut().flags).into_changes()
+    }
+
+    /// Snapshot of authored storyline subroutines completed during the active
+    /// top-level `call_function` invocation.
+    pub fn completed_storylines(&self) -> Vec<String> {
+        self.bridge.borrow().completed_storylines.clone()
+    }
+
+    /// Drain authored storyline subroutines completed during the active
+    /// top-level `call_function` invocation.
+    pub fn take_completed_storylines(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.bridge.borrow_mut().completed_storylines)
     }
 
     /// Bulk-insert flags into the bridge (additive — does not clear existing).
@@ -417,6 +433,7 @@ impl ScriptEngine {
         log::info!(target: "dotzuki::overworld", "[ScriptEngine] Calling function '{}'...", fn_name);
         self.active_promise = None;
         self.last_rejected = false;
+        self.bridge.borrow_mut().completed_storylines.clear();
         let result = func_obj.call(&JsValue::undefined(), args, &mut self.context);
 
         match result {
@@ -747,6 +764,29 @@ fn register_core_game_api(context: &mut Context, bridge: Rc<RefCell<SharedBridge
             context,
         )
         .expect("failed to register game.t");
+
+    let complete_bridge = bridge.clone();
+    let complete_fn = unsafe {
+        NativeFunction::from_closure(
+            move |_this: &JsValue, args: &[JsValue], ctx: &mut Context| -> JsResult<JsValue> {
+                if let Some(v) = args.first() {
+                    let name = v.to_string(ctx)?.to_std_string_lossy();
+                    if !name.is_empty() {
+                        complete_bridge.borrow_mut().completed_storylines.push(name);
+                    }
+                }
+                Ok(JsValue::undefined())
+            },
+        )
+    };
+    game_obj
+        .set(
+            js_string!("__completeStoryline"),
+            complete_fn.to_js_function(context.realm()),
+            true,
+            context,
+        )
+        .expect("failed to register game.__completeStoryline");
 
     // game.showRandomText(a, b, c, ...) OR game.showRandomText([a, b, c])
     //   -> Promise<void>

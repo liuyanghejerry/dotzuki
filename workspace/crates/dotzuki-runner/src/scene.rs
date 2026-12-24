@@ -792,11 +792,24 @@ impl SceneVm {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn into_flag_changes(self) -> HashMap<String, bool> {
+        self.into_completion_state().0
+    }
+
+    pub(crate) fn into_completion_state(self) -> (HashMap<String, bool>, Vec<String>) {
         match self {
-            Self::Native(mut vm) => std::mem::take(&mut vm.host_mut().flags).into_changes(),
+            Self::Native(mut vm) => {
+                let subs = vm.take_completed_subroutines();
+                let flags = std::mem::take(&mut vm.host_mut().flags).into_changes();
+                (flags, subs)
+            }
             #[cfg(feature = "script-boa")]
-            Self::Boa(vm) => vm.into_flag_changes(),
+            Self::Boa(mut vm) => {
+                let subs = vm.take_completed_storylines();
+                let flags = vm.into_flag_changes();
+                (flags, subs)
+            }
         }
     }
 
@@ -810,6 +823,25 @@ impl SceneVm {
             #[cfg(feature = "script-boa")]
             Self::Boa(vm) => {
                 out.extend(vm.get_all_flags());
+            }
+        }
+    }
+
+    pub(crate) fn overlay_live_completed_storylines(
+        &self,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
+        match self {
+            Self::Native(vm) => {
+                for name in vm.completed_subroutines() {
+                    out.insert(name.clone());
+                }
+            }
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => {
+                for name in vm.completed_storylines() {
+                    out.insert(name);
+                }
             }
         }
     }

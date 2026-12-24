@@ -21,13 +21,17 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::ast::GameScene;
-use crate::compiler::{compile_scene_to_ast, compile_scene_to_js};
+use crate::compiler::{
+    collect_disk_import_dependencies, compile_scene_to_ast_in_root, compile_scene_to_js_in_root,
+};
 
-/// Filesystem metadata tracked for one loaded scene file, used by
-/// `check_reload` to detect on-disk changes.
+/// Filesystem metadata tracked for one loaded scene file (and any transitive
+/// `@import` dependencies embedded into it), used by `check_reload` to detect
+/// on-disk changes.
 pub struct SceneFileMeta {
     pub path: PathBuf,
     pub modified: SystemTime,
+    pub dependencies: Vec<(PathBuf, SystemTime)>,
 }
 
 /// A scene file discovered on disk: its scene id, path, and mtime.
@@ -112,6 +116,38 @@ fn collect_map_files(dir: &Path) -> Result<Vec<SceneFile>, String> {
     Ok(files)
 }
 
+fn snapshot_dependencies(
+    source: &str,
+    file_path: &Path,
+    root_dir: Option<&Path>,
+) -> Vec<(PathBuf, SystemTime)> {
+    collect_disk_import_dependencies(source, &file_path.to_string_lossy(), root_dir)
+        .into_iter()
+        .map(|dep| {
+            let mtime = modified_or_epoch(&dep);
+            (dep, mtime)
+        })
+        .collect()
+}
+
+fn meta_has_changed(meta: &SceneFileMeta) -> bool {
+    let own_changed = match fs::metadata(&meta.path).and_then(|m| m.modified()) {
+        Ok(new_modified) => new_modified > meta.modified,
+        Err(_) => false,
+    };
+    if own_changed {
+        return true;
+    }
+    meta.dependencies.iter().any(|(dep_path, saved_mtime)| {
+        match fs::metadata(dep_path).and_then(|m| m.modified()) {
+            Ok(new_modified) => new_modified > *saved_mtime,
+            // An imported file disappearing invalidates its importer so
+            // `check_reload` surfaces the change while retaining the cached scene.
+            Err(_) => true,
+        }
+    })
+}
+
 /// Read, compile, and register each discovered scene file. Returns the
 /// number of scenes successfully loaded; the first read/compile error
 /// aborts the batch.
@@ -119,20 +155,23 @@ fn compile_files<T>(
     scenes: &mut HashMap<String, T>,
     file_meta: &mut HashMap<String, SceneFileMeta>,
     files: Vec<SceneFile>,
-    compile: impl Fn(&str, &str) -> Result<T, String>,
+    root_dir: Option<&Path>,
+    compile: impl Fn(&str, &str, Option<&Path>) -> Result<T, String>,
 ) -> Result<usize, String> {
     let mut count = 0;
     for file in files {
         let source = fs::read_to_string(&file.path)
             .map_err(|e| format!("read {}: {}", file.path.display(), e))?;
-        let compiled = compile(&source, &file.path.to_string_lossy())
+        let compiled = compile(&source, &file.path.to_string_lossy(), root_dir)
             .map_err(|e| format!("compile {}: {}", file.path.display(), e))?;
+        let dependencies = snapshot_dependencies(&source, &file.path, root_dir);
         scenes.insert(file.id.clone(), compiled);
         file_meta.insert(
             file.id,
             SceneFileMeta {
                 path: file.path,
                 modified: file.modified,
+                dependencies,
             },
         );
         count += 1;
@@ -140,37 +179,37 @@ fn compile_files<T>(
     Ok(count)
 }
 
-/// Recompile every tracked file whose mtime advanced since it was loaded.
-/// Files that fail to read or compile keep their previous version. Returns
-/// the ids of the scenes that changed on disk (whether or not the recompile
-/// succeeded).
+/// Recompile every tracked file whose mtime — or any transitive `@import`
+/// dependency's mtime — advanced since it was loaded.
+/// Files that fail to read or compile keep their previous version and previous
+/// tracked timestamps so fixing an imported error triggers a retry on the next
+/// `check_reload`. Returns the ids of the scenes that changed on disk (whether
+/// or not the recompile succeeded).
 fn reload_changed<T>(
     scenes: &mut HashMap<String, T>,
     file_meta: &mut HashMap<String, SceneFileMeta>,
-    compile: impl Fn(&str, &str) -> Result<T, String>,
+    root_dir: Option<&Path>,
+    compile: impl Fn(&str, &str, Option<&Path>) -> Result<T, String>,
 ) -> Vec<String> {
-    let mut changed = Vec::new();
-    for (scene_id, meta) in file_meta.iter() {
-        if let Ok(new_meta) = fs::metadata(&meta.path) {
-            if let Ok(new_modified) = new_meta.modified() {
-                if new_modified > meta.modified {
-                    changed.push(scene_id.clone());
-                }
-            }
-        }
-    }
+    let mut changed: Vec<String> = file_meta
+        .iter()
+        .filter_map(|(scene_id, meta)| meta_has_changed(meta).then(|| scene_id.clone()))
+        .collect();
+    changed.sort();
     for scene_id in &changed {
-        let meta = file_meta.get(scene_id).unwrap();
-        if let Ok(source) = fs::read_to_string(&meta.path) {
-            if let Ok(compiled) = compile(&source, &meta.path.to_string_lossy()) {
-                if let Ok(new_meta) = fs::metadata(&meta.path) {
+        let meta_path = file_meta.get(scene_id).unwrap().path.clone();
+        if let Ok(source) = fs::read_to_string(&meta_path) {
+            if let Ok(compiled) = compile(&source, &meta_path.to_string_lossy(), root_dir) {
+                if let Ok(new_meta) = fs::metadata(&meta_path) {
                     if let Ok(new_modified) = new_meta.modified() {
+                        let dependencies = snapshot_dependencies(&source, &meta_path, root_dir);
                         scenes.insert(scene_id.clone(), compiled);
                         file_meta.insert(
                             scene_id.clone(),
                             SceneFileMeta {
-                                path: meta.path.clone(),
+                                path: meta_path,
                                 modified: new_modified,
+                                dependencies,
                             },
                         );
                     }
@@ -194,6 +233,7 @@ pub struct SceneAstProvider {
     /// When false, `scenes` only holds runtime injections/overrides and
     /// misses fall back to the embedded ASTs.
     pub disk_mode: bool,
+    root_dir: Option<PathBuf>,
 }
 
 impl SceneAstProvider {
@@ -202,6 +242,7 @@ impl SceneAstProvider {
             scenes: HashMap::new(),
             file_meta: HashMap::new(),
             disk_mode: false,
+            root_dir: None,
         }
     }
 
@@ -216,25 +257,36 @@ impl SceneAstProvider {
     pub fn load_from_directory(&mut self, dir: &Path) -> Result<usize, String> {
         self.disk_mode = true;
         if !dir.is_dir() {
+            self.root_dir = None;
             return Ok(0);
         }
+        let canon_root = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        self.root_dir = Some(canon_root);
+        let root_ref = self.root_dir.as_deref();
         let mut count = compile_files(
             &mut self.scenes,
             &mut self.file_meta,
             collect_shared_files(dir)?,
-            compile_scene_to_ast,
+            root_ref,
+            compile_scene_to_ast_in_root,
         )?;
         count += compile_files(
             &mut self.scenes,
             &mut self.file_meta,
             collect_map_files(dir)?,
-            compile_scene_to_ast,
+            root_ref,
+            compile_scene_to_ast_in_root,
         )?;
         Ok(count)
     }
 
     pub fn check_reload(&mut self) -> Vec<String> {
-        reload_changed(&mut self.scenes, &mut self.file_meta, compile_scene_to_ast)
+        reload_changed(
+            &mut self.scenes,
+            &mut self.file_meta,
+            self.root_dir.as_deref(),
+            compile_scene_to_ast_in_root,
+        )
     }
 }
 
@@ -244,6 +296,7 @@ impl SceneAstProvider {
 pub struct SceneScriptProvider {
     pub scenes: HashMap<String, String>,
     pub file_meta: HashMap<String, SceneFileMeta>,
+    root_dir: Option<PathBuf>,
 }
 
 impl SceneScriptProvider {
@@ -251,6 +304,7 @@ impl SceneScriptProvider {
         Self {
             scenes: HashMap::new(),
             file_meta: HashMap::new(),
+            root_dir: None,
         }
     }
 
@@ -264,18 +318,27 @@ impl SceneScriptProvider {
 
     pub fn load_from_directory(&mut self, dir: &Path) -> Result<usize, String> {
         if !dir.is_dir() {
+            self.root_dir = None;
             return Ok(0);
         }
+        let canon_root = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        self.root_dir = Some(canon_root);
         compile_files(
             &mut self.scenes,
             &mut self.file_meta,
             collect_map_files(dir)?,
-            compile_scene_to_js,
+            self.root_dir.as_deref(),
+            compile_scene_to_js_in_root,
         )
     }
 
     pub fn check_reload(&mut self) -> Vec<String> {
-        reload_changed(&mut self.scenes, &mut self.file_meta, compile_scene_to_js)
+        reload_changed(
+            &mut self.scenes,
+            &mut self.file_meta,
+            self.root_dir.as_deref(),
+            compile_scene_to_js_in_root,
+        )
     }
 }
 
@@ -431,5 +494,111 @@ mod tests {
         assert_eq!(changed, vec!["StartTown".to_string()]);
         let js = provider.get_script("StartTown").expect("StartTown JS");
         assert!(js.contains("storyline_intro_v2"), "generated JS: {}", js);
+    }
+
+    #[test]
+    fn check_reload_invalidates_importers_on_transitive_dependency_edits_for_ast_and_js() {
+        let tmp = TempDir::new("transitive-import-reload");
+        let shared_dir = tmp.0.join("shared");
+        let town_dir = tmp.0.join("StartTown");
+        fs::create_dir_all(&shared_dir).unwrap();
+        fs::create_dir_all(&town_dir).unwrap();
+
+        let leaf_path = shared_dir.join("leaf.scene");
+        let mid_path = shared_dir.join("mid.scene");
+        let town_path = town_dir.join("script.scene");
+
+        fs::write(
+            &leaf_path,
+            "game_scene Leaf {\n  @storyline(\"leaf_v1\") {\n    setFlag(\"LEAF_V1\")\n  }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            &mid_path,
+            "@import \"leaf.scene\"\ngame_scene Mid {\n  @storyline(\"mid_helper\") {\n    leaf_v1()\n  }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            &town_path,
+            "@import \"../shared/mid.scene\"\ngame_scene StartTown {\n  @storylines {\n    mid_helper()\n  }\n}\n",
+        )
+        .unwrap();
+
+        let mut ast_provider = SceneAstProvider::new();
+        ast_provider.load_from_directory(&tmp.0).unwrap();
+        let mut js_provider = SceneScriptProvider::new();
+        js_provider.load_from_directory(&tmp.0).unwrap();
+
+        assert!(ast_provider
+            .get_scene("StartTown")
+            .unwrap()
+            .storylines
+            .iter()
+            .any(|s| s.name == "leaf_v1"));
+        assert!(js_provider
+            .get_script("StartTown")
+            .unwrap()
+            .contains("LEAF_V1"));
+
+        // Backdate tracked mtimes on `leaf.scene` (both its own entry in AST provider
+        // and transitive dependency records in importers) so the rewrite triggers
+        // regardless of filesystem timestamp resolution.
+        if let Some(leaf_meta) = ast_provider.file_meta.get_mut("shared/leaf") {
+            leaf_meta.modified = SystemTime::UNIX_EPOCH;
+        }
+        for meta in ast_provider.file_meta.values_mut() {
+            for (dep, mtime) in &mut meta.dependencies {
+                if dep.ends_with("leaf.scene") {
+                    *mtime = SystemTime::UNIX_EPOCH;
+                }
+            }
+        }
+        for meta in js_provider.file_meta.values_mut() {
+            for (dep, mtime) in &mut meta.dependencies {
+                if dep.ends_with("leaf.scene") {
+                    *mtime = SystemTime::UNIX_EPOCH;
+                }
+            }
+        }
+
+        // Update ONLY `leaf.scene` + `mid.scene` call target? No — keep `leaf_v1` signature
+        // AND add `leaf_v2` + `"LEAF_V2"` inside `leaf.scene` WITHOUT touching `mid.scene`
+        // or `StartTown/script.scene` at all!
+        fs::write(
+            &leaf_path,
+            "game_scene Leaf {\n  @storyline(\"leaf_v1\") {\n    setFlag(\"LEAF_V2\")\n  }\n  @storyline(\"leaf_v2\") {\n    heal()\n  }\n}\n",
+        )
+        .unwrap();
+
+        let ast_changed = ast_provider.check_reload();
+        assert_eq!(
+            ast_changed,
+            vec![
+                "StartTown".to_string(),
+                "shared/leaf".to_string(),
+                "shared/mid".to_string()
+            ],
+            "editing leaf.scene must invalidate transitive importers in SceneAstProvider"
+        );
+        assert!(ast_provider
+            .get_scene("StartTown")
+            .unwrap()
+            .storylines
+            .iter()
+            .any(|s| s.name == "leaf_v2"));
+        assert!(ast_provider.check_reload().is_empty());
+
+        let js_changed = js_provider.check_reload();
+        assert_eq!(
+            js_changed,
+            vec!["StartTown".to_string()],
+            "editing leaf.scene must invalidate transitive importers in SceneScriptProvider"
+        );
+        let updated_js = js_provider.get_script("StartTown").unwrap();
+        assert!(
+            updated_js.contains("LEAF_V2") && updated_js.contains("storyline_leaf_v2"),
+            "recompiled JS must embed updated transitive import, got:\n{updated_js}"
+        );
+        assert!(js_provider.check_reload().is_empty());
     }
 }

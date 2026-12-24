@@ -137,26 +137,51 @@ describe('Battle Rules & Closed-Loop Studio routes (/api/rules, /api/studio/*)',
     expect(outPng.height).toBe(128)
   })
 
-  it('POST /api/studio/playtest executes a headless playtest and returns a rendered PNG + save snapshot when CLI is built', async () => {
+  it('POST /api/studio/playtest executes a headless playtest, preserves string vs numeric vars, and isolates concurrent screenshots when CLI is built', async () => {
     const { findDotzukiCli } = await import('./export')
     if (!findDotzukiCli()) return
     scaffoldProject(root(), { name: 'HeadlessPlay', templateId: 'dotzuki' })
     const server = makeServer()
     registerRules(server)
 
-    const res = await call(
-      server.routes,
-      '/api/studio/playtest',
-      mockReq('POST', { steps: 'frames:30,press:A,frames:15' }, '/api/studio/playtest'),
-    )
-    expect(res.status).toBe(200)
-    const payload = res.json()
+    const [resA, resB] = await Promise.all([
+      call(
+        server.routes,
+        '/api/studio/playtest',
+        mockReq(
+          'POST',
+          { steps: 'frames:30,press:A,frames:15', vars: { code: '0012', count: 42 } },
+          '/api/studio/playtest',
+        ),
+      ),
+      call(
+        server.routes,
+        '/api/studio/playtest',
+        mockReq(
+          'POST',
+          { steps: 'frames:20', vars: { code: '0099', count: 7 } },
+          '/api/studio/playtest',
+        ),
+      ),
+    ])
+    expect(resA.status).toBe(200)
+    expect(resB.status).toBe(200)
+    const payload = resA.json()
+    const payloadB = resB.json()
     expect(payload.report.frames_executed).toBeGreaterThanOrEqual(45)
     expect(payload.report.save_snapshot.map).toBe('StartTown')
+    expect(payload.report.save_snapshot.vars.code).toBe('0012')
+    expect(payload.report.save_snapshot.vars.count).toBe(42)
+    expect(payloadB.report.save_snapshot.vars.code).toBe('0099')
+    expect(payloadB.report.save_snapshot.vars.count).toBe(7)
     expect(typeof payload.screenshotBase64).toBe('string')
+    expect(typeof payloadB.screenshotBase64).toBe('string')
     const shot = decodePNG(Buffer.from(payload.screenshotBase64, 'base64'))
+    const shotB = decodePNG(Buffer.from(payloadB.screenshotBase64, 'base64'))
     expect(shot.width).toBe(320)
     expect(shot.height).toBe(240)
+    expect(shotB.width).toBe(320)
+    expect(shotB.height).toBe(240)
   })
 
   it('preserves RON type_chart edges regardless of field order and blocks invalid schema types on PUT /api/rules', async () => {

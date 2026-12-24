@@ -241,6 +241,10 @@ struct Frame {
     /// this subroutine root frame exits, matching JS `target = await helper()`.
     #[serde(default)]
     return_assign: Option<String>,
+    /// Authored storyline name when this frame is a subroutine call root,
+    /// recorded into `completed_subroutines` when the subroutine returns cleanly.
+    #[serde(default)]
+    subroutine_name: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -279,6 +283,8 @@ pub struct Interpreter<H: ScriptHost> {
     pending_command: Option<ScriptCommand>,
     #[serde(default)]
     module_vars: HashMap<String, Value>,
+    #[serde(default)]
+    completed_subroutines: Vec<String>,
     #[serde(skip)]
     functions: HashMap<String, alloc::rc::Rc<[StoryStmt]>>,
     #[serde(skip)]
@@ -294,6 +300,7 @@ impl<H: ScriptHost> Interpreter<H> {
             suspended: Suspended::None,
             pending_command: None,
             module_vars: HashMap::default(),
+            completed_subroutines: Vec::new(),
             functions: HashMap::default(),
             export_aliases: HashMap::default(),
         }
@@ -320,19 +327,38 @@ impl<H: ScriptHost> Interpreter<H> {
     /// Resolve a subroutine storyline body from `self.functions`, generated
     /// `self.export_aliases`, or lazily from `self.host`.
     fn lookup_subroutine(&mut self, name: &str) -> Result<Option<Frame>, String> {
-        if let Some(stmts) = self
-            .functions
-            .get(name)
-            .or_else(|| self.export_aliases.get(name))
-            .cloned()
-        {
-            return Ok(Some(self.build_function_frame(&stmts)));
+        if let Some(stmts) = self.functions.get(name).cloned() {
+            let mut frame = self.build_function_frame(&stmts);
+            frame.subroutine_name = Some(name.to_string());
+            return Ok(Some(frame));
+        }
+        if let Some(stmts) = self.export_aliases.get(name).cloned() {
+            let mut frame = self.build_function_frame(&stmts);
+            let authored = name.strip_prefix("storyline_").unwrap_or(name);
+            frame.subroutine_name = Some(authored.to_string());
+            return Ok(Some(frame));
         }
         let resolved = self
             .host
             .resolve_function(name)?
             .map(|cow| cow.into_owned());
-        Ok(resolved.map(|stmts| self.build_function_frame(&stmts)))
+        Ok(resolved.map(|stmts| {
+            let mut frame = self.build_function_frame(&stmts);
+            frame.subroutine_name = Some(name.to_string());
+            frame
+        }))
+    }
+
+    /// Authored storyline subroutines that completed without error during the
+    /// current top-level invocation.
+    pub fn completed_subroutines(&self) -> &[String] {
+        &self.completed_subroutines
+    }
+
+    /// Drain authored storyline subroutines that completed without error during
+    /// the current top-level invocation.
+    pub fn take_completed_subroutines(&mut self) -> Vec<String> {
+        core::mem::take(&mut self.completed_subroutines)
     }
 
     /// Clear all registered subroutine storylines.
@@ -402,6 +428,7 @@ impl<H: ScriptHost> Interpreter<H> {
             each: None,
             is_function_root: true,
             return_assign: None,
+            subroutine_name: None,
         }
     }
 
@@ -415,6 +442,7 @@ impl<H: ScriptHost> Interpreter<H> {
 
     fn load_function_with_current_module(&mut self, stmts: &[StoryStmt]) {
         self.stack.clear();
+        self.completed_subroutines.clear();
         self.suspended = Suspended::None;
         self.pending_command = None;
         let frame = self.build_function_frame(stmts);
@@ -525,6 +553,7 @@ impl<H: ScriptHost> Interpreter<H> {
                     each: None,
                     is_function_root: false,
                     return_assign: None,
+                    subroutine_name: None,
                 });
                 Ok(())
             }
@@ -561,6 +590,9 @@ impl<H: ScriptHost> Interpreter<H> {
                 }
                 Some(_) => {
                     if let Some(popped) = self.stack.pop() {
+                        if let Some(sub_name) = popped.subroutine_name {
+                            self.completed_subroutines.push(sub_name);
+                        }
                         if let Some(target) = popped.return_assign {
                             self.bind_local(target, Value::Undefined);
                         }
@@ -703,6 +735,7 @@ impl<H: ScriptHost> Interpreter<H> {
                     }),
                     is_function_root: false,
                     return_assign: None,
+                    subroutine_name: None,
                 });
                 Ok(StepOutcome::Continue)
             }
@@ -713,10 +746,14 @@ impl<H: ScriptHost> Interpreter<H> {
             )),
             StoryStmt::Return { .. } => {
                 // Exit only the current storyline function (returning control
-                // to any caller storyline on the stack and applying any
-                // deferred `target = callee()` assignment on return).
+                // to any caller storyline on the stack, recording subroutine
+                // completion, and applying any deferred `target = callee()`
+                // assignment on return).
                 while let Some(popped) = self.stack.pop() {
                     if popped.is_function_root {
+                        if let Some(sub_name) = popped.subroutine_name {
+                            self.completed_subroutines.push(sub_name);
+                        }
                         if let Some(target) = popped.return_assign {
                             self.bind_local(target, Value::Undefined);
                         }
@@ -1097,6 +1134,7 @@ impl<H: ScriptHost> Interpreter<H> {
             each: None,
             is_function_root: false,
             return_assign: None,
+            subroutine_name: None,
         });
     }
 }

@@ -1556,7 +1556,8 @@ export async function runHeadlessPlaytestBridge(
   if (!cli) {
     throw new Error('dotzuki CLI binary not found — build it with `cd workspace && cargo build --bin dotzuki` to run headless playtests')
   }
-  const tmpPng = path.join(os.tmpdir(), `dotzuki-playtest-${process.pid}-${Date.now()}.png`)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dotzuki-playtest-'))
+  const tmpPng = path.join(tmpDir, 'shot.png')
   try {
     const args = ['simulate', 'playtest', project.root, '--screenshot', tmpPng, '--json']
     if (req.steps && req.steps.trim()) args.push('--steps', req.steps.trim())
@@ -1567,8 +1568,8 @@ export async function runHeadlessPlaytestBridge(
     if (req.flags) {
       for (const [k, v] of Object.entries(req.flags)) args.push('--flag', `${k}=${v}`)
     }
-    if (req.vars) {
-      for (const [k, v] of Object.entries(req.vars)) args.push('--var', `${k}=${v}`)
+    if (req.vars && Object.keys(req.vars).length > 0) {
+      args.push('--vars-json', JSON.stringify(req.vars))
     }
     const res = await runCliJson(cli, args, project.root)
     if (res.code !== 0) {
@@ -1580,6 +1581,6 @@ export async function runHeadlessPlaytestBridge(
       : null
     return { report, screenshotBase64 }
   } finally {
-    try { if (fs.existsSync(tmpPng)) fs.unlinkSync(tmpPng) } catch { /* ignore */ }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
   }
 }

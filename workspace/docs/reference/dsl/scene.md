@@ -449,9 +449,14 @@ Storyline subroutine rules:
   source, `@variables` initializer, `@speaker` header, or argument expression
   fails compilation (compiler.rs:580-700).
 - **Early exit and recursion guard** — `return` inside a subroutine exits that
-  subroutine and resumes the caller storyline (interpreter.rs:738-751). The
+  subroutine and resumes the caller storyline (interpreter.rs:766-783). The
   native interpreter caps nested storyline calls at depth `32`
-  (interpreter.rs:763-768).
+  (interpreter.rs:791-796).
+- **Completion tracking** — when a subroutine returns without error (including
+  an early `return`), both execution backends record its authored storyline
+  name in `GameSave::completed_storylines`, unlocking `@trigger(after = ...)`
+  routes; failed calls are excluded (codegen/js_storyline.rs:688-785;
+  interpreter.rs:577-588, 766-783).
 
 When `name` does not match a storyline in the scene, the statement compiles to
 `await game["name"](args...)` (codegen/js_storyline.rs:718-745):
