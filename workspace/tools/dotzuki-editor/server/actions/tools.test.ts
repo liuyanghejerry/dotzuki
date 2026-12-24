@@ -566,9 +566,14 @@ describe('closed-loop AI studio tools (rules, inspect_map, map-tiles, audio, che
       const checkRes = JSON.parse(await r.check_project_integrity({}))
       expect(checkRes).toMatchObject({ ok: true })
 
-      const simRes = JSON.parse(await r.simulate_battle_balance({ encounter: 'bug-catcher', runs: 25, seed: 7 }))
-      expect(simRes.runs).toBe(25)
-      expect(typeof simRes.win_rate).toBe('number')
+      const rawSim = await r.simulate_battle_balance({ encounter: 'bug-catcher', runs: 25, seed: 7 })
+      if (rawSim.startsWith('ERROR:')) {
+        expect(rawSim).toContain('dotzuki CLI binary not found')
+      } else {
+        const simRes = JSON.parse(rawSim)
+        expect(simRes.runs).toBe(25)
+        expect(typeof simRes.win_rate).toBe('number')
+      }
     } finally {
       try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* ignore */ }
     }

@@ -776,127 +776,28 @@ export interface BattleSimRequest {
 
 export async function runBattleSimulation(project: ProjectContext, req: BattleSimRequest): Promise<any> {
   const cli = findDotzukiCli()
-  if (cli) {
-    const args = [
-      'simulate', 'battle', project.root,
-      '--encounter', req.encounter,
-      '--runs', String(req.runs ?? 200),
-      '--max-turns', String(req.maxTurns ?? 100),
-      '--json',
-    ]
-    if (req.seed !== undefined) args.push('--seed', String(req.seed))
-    if (req.level !== undefined) args.push('--level', String(req.level))
-    if (req.party?.length) args.push('--party', req.party.join(','))
-    if (req.skills?.length) args.push('--skills', req.skills.join(','))
-
-    const res = await runCliJson(cli, args, project.root)
-    if (res.code !== 0) {
-      throw new Error(res.stderr || res.stdout || `dotzuki simulate battle exited with ${res.code}`)
-    }
-    return JSON.parse(res.stdout)
+  if (!cli) {
+    throw new Error(
+      'dotzuki CLI binary not found — build it with `cd workspace && cargo build --bin dotzuki` to run Monte Carlo battle simulations',
+    )
   }
+  const args = [
+    'simulate', 'battle', project.root,
+    '--encounter', req.encounter,
+    '--runs', String(req.runs ?? 200),
+    '--max-turns', String(req.maxTurns ?? 100),
+    '--json',
+  ]
+  if (req.seed !== undefined) args.push('--seed', String(req.seed))
+  if (req.level !== undefined) args.push('--level', String(req.level))
+  if (req.party?.length) args.push('--party', req.party.join(','))
+  if (req.skills?.length) args.push('--skills', req.skills.join(','))
 
-  // Deterministic TS fallback simulator using the standard formula when CLI binary isn't built.
-  const cfg = project.config() as any
-  if (!cfg.battle) throw new Error('Project manifest has no `battle` section')
-  const partyTable = cfg.battle.party?.table
-  const enemyTable = cfg.battle.enemies?.table
-  const encTable = cfg.battle.encounters?.table
-  const skillTable = cfg.battle.skills?.table
-  const partyRecs = partyTable ? project.listRecords(partyTable) : []
-  if (!partyRecs.length) throw new Error('Party table has no records')
-
-  let enemyIds: string[] = []
-  const encRec = encTable ? project.readRecord(encTable, req.encounter) : null
-  if (encRec && Array.isArray((encRec as any).enemies)) {
-    enemyIds = (encRec as any).enemies.map(String)
-  } else if (enemyTable && project.readRecord(enemyTable, req.encounter)) {
-    enemyIds = [req.encounter]
-  } else {
-    throw new Error(`Unknown encounter or enemy id '${req.encounter}'`)
+  const res = await runCliJson(cli, args, project.root)
+  if (res.code !== 0) {
+    throw new Error(res.stderr || res.stdout || `dotzuki simulate battle exited with ${res.code}`)
   }
-  const enemies = enemyIds.map(id => {
-    const r = project.readRecord(enemyTable, id)
-    if (!r) throw new Error(`Unknown enemy record '${id}'`)
-    return r
-  })
-
-  const runs = Math.max(1, req.runs ?? 200)
-  const maxTurns = Math.max(1, req.maxTurns ?? 100)
-  let state = (req.seed ?? 42) || 42
-  const nextByte = () => {
-    state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) >>> 0) || 1
-    return state & 0xff
-  }
-
-  let wins = 0, wipes = 0, timeouts = 0
-  const turnList: number[] = []
-  let hpPctSum = 0
-  const usage: Record<string, number> = {}
-  const lead = partyRecs[0] as any
-  const skillIds: string[] = Array.isArray(lead.skills) ? lead.skills.map(String) : []
-  const leadSkill = (skillTable && skillIds[0] ? project.readRecord(skillTable, skillIds[0]) : null) as any
-  const skillPower = Number(leadSkill?.power ?? 40)
-  const skillName = String(leadSkill?.id ?? 'basic')
-
-  for (let r = 0; r < runs; r++) {
-    let pHp = Number(lead.hp ?? 100)
-    const pMax = Math.max(1, pHp)
-    const pAtk = Math.max(1, Number(lead.atk ?? 20))
-    const pDef = Math.max(1, Number(lead.def ?? 10))
-    let turns = 0
-    let eIdx = 0
-    let eHp = Number((enemies[0] as any).hp ?? 50)
-    while (pHp > 0 && eIdx < enemies.length && turns < maxTurns) {
-      turns++
-      usage[skillName] = (usage[skillName] ?? 0) + 1
-      const eCur = enemies[eIdx] as any
-      const eDef = Math.max(1, Number(eCur.def ?? 8))
-      const eAtk = Math.max(1, Number(eCur.atk ?? 10))
-      const dmg = Math.max(1, Math.floor((skillPower * pAtk / eDef) * (85 + (nextByte() % 16)) / 100))
-      eHp -= dmg
-      if (eHp <= 0) {
-        eIdx++
-        if (eIdx < enemies.length) eHp = Number((enemies[eIdx] as any).hp ?? 50)
-        continue
-      }
-      const edmg = Math.max(1, Math.floor((30 * eAtk / pDef) * (85 + (nextByte() % 16)) / 100))
-      pHp = Math.max(0, pHp - edmg)
-    }
-    if (eIdx >= enemies.length) wins++
-    else if (pHp <= 0) wipes++
-    else timeouts++
-    hpPctSum += (Math.max(0, pHp) / pMax) * 100
-    turnList.push(turns)
-  }
-  turnList.sort((a, b) => a - b)
-  const turnsAvg = turnList.reduce((a, b) => a + b, 0) / runs
-  const warnings: string[] = []
-  if (wins === 0) warnings.push('Win rate 0% — encounter likely overtuned')
-  if (wins / runs >= 0.98 && turnsAvg <= 1.2) warnings.push(`Avg TTK ${turnsAvg.toFixed(1)} turns — trivial encounter`)
-
-  return {
-    encounter_id: req.encounter,
-    runs,
-    max_turns: maxTurns,
-    seed: req.seed ?? 42,
-    wins,
-    wipes,
-    timeouts,
-    win_rate: wins / runs,
-    wipe_rate: wipes / runs,
-    timeout_rate: timeouts / runs,
-    turns_min: turnList[0] ?? 0,
-    turns_avg: turnsAvg,
-    turns_p50: turnList[Math.floor(turnList.length * 0.5)] ?? 0,
-    turns_p95: turnList[Math.floor(turnList.length * 0.95)] ?? 0,
-    turns_max: turnList[turnList.length - 1] ?? 0,
-    avg_remaining_hp_pct: hpPctSum / runs,
-    skill_usage_counts: usage,
-    balance_warnings: warnings,
-    sample_log: [],
-    sample_trace: [],
-  }
+  return JSON.parse(res.stdout)
 }
 
 export interface HeadlessPlaytestRequest {

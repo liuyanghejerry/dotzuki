@@ -67,16 +67,22 @@ describe('Battle Rules & Closed-Loop Studio routes (/api/rules, /api/studio/*)',
     expect(checkRes.status).toBe(200)
     expect(checkRes.json().ok).toBe(true)
 
+    const { findDotzukiCli } = await import('./export')
     const simRes = await call(
       server.routes,
       '/api/studio/simulate-battle',
       mockReq('POST', { encounter: 'bug-catcher', runs: 30, seed: 42 }, '/api/studio/simulate-battle'),
     )
-    expect(simRes.status).toBe(200)
-    const sim = simRes.json()
-    expect(sim.runs).toBe(30)
-    expect(sim.win_rate).toBeGreaterThanOrEqual(0)
-    expect(sim.win_rate).toBeLessThanOrEqual(1)
+    if (findDotzukiCli()) {
+      expect(simRes.status).toBe(200)
+      const sim = simRes.json()
+      expect(sim.runs).toBe(30)
+      expect(sim.win_rate).toBeGreaterThanOrEqual(0)
+      expect(sim.win_rate).toBeLessThanOrEqual(1)
+    } else {
+      expect(simRes.status).toBe(400)
+      expect(simRes.json().error).toContain('dotzuki CLI binary not found')
+    }
 
     // Inject a broken foreign key in encounters and confirm /api/studio/check catches it!
     fs.writeFileSync(

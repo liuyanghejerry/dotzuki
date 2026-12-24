@@ -595,6 +595,15 @@ impl RunnerGame {
         self.current_save()
     }
 
+    /// Roster-aware party details with level-grown and equipment-adjusted maxima.
+    pub(crate) fn live_party_info(&self) -> Vec<menu::MemberInfo> {
+        menu::party_info_with_roster(
+            &self.project,
+            self.party_state.as_deref(),
+            self.active_party_roster(),
+        )
+    }
+
     fn player_location(&self) -> PlayerSave {
         let (x, y) = self.actor.tile();
         PlayerSave {

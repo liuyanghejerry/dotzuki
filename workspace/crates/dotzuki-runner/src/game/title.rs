@@ -31,6 +31,8 @@ pub(crate) struct TitleState {
     pub cursor: usize,
     pub bg: Option<BattleSprite>,
     pub note: Option<String>,
+    /// Cached save-slot metadata so idle title frames do not re-read disk saves.
+    pub slots: Vec<crate::save::SaveSlotMeta>,
 }
 
 impl RunnerGame {
@@ -160,7 +162,8 @@ impl RunnerGame {
             }
         }
 
-        let has_save = self.has_any_save_slot();
+        let slots = self.save_slots();
+        let has_save = slots.iter().any(|s| s.occupied);
         self.mode = Mode::Title(Box::new(TitleState {
             view: TitleSubView::Root,
             // Default to `Continue` (index 1) whenever a save exists so a blind
@@ -168,15 +171,16 @@ impl RunnerGame {
             cursor: usize::from(has_save),
             bg,
             note: None,
+            slots,
         }));
         self.retained.invalidate();
     }
 
-    pub(crate) fn title_slot_labels(&self) -> Vec<String> {
+    pub(crate) fn title_slot_labels(&self, slots: &[crate::save::SaveSlotMeta]) -> Vec<String> {
         let zh = self.lang == "zh";
         let empty = if zh { "（空）" } else { "(empty)" };
-        self.save_slots()
-            .into_iter()
+        slots
+            .iter()
             .map(|meta| {
                 let n = meta.slot + 1;
                 if !meta.occupied {
@@ -194,6 +198,7 @@ impl RunnerGame {
 
     pub(crate) fn title_lines_for(&self, state: &TitleState) -> Vec<String> {
         let zh = self.lang == "zh";
+        let has_save = state.slots.iter().any(|s| s.occupied);
         match state.view {
             TitleSubView::Root => {
                 let mut rows = vec![if zh {
@@ -201,7 +206,7 @@ impl RunnerGame {
                 } else {
                     "New Game".to_string()
                 }];
-                if self.has_any_save_slot() {
+                if has_save {
                     rows.push(if zh {
                         "继续游戏".to_string()
                     } else {
@@ -216,7 +221,7 @@ impl RunnerGame {
                 rows
             }
             TitleSubView::ContinueSlots | TitleSubView::NewGameOverwriteSlots => {
-                self.title_slot_labels()
+                self.title_slot_labels(&state.slots)
             }
             TitleSubView::ConfirmOverwrite { slot } => {
                 let n = slot + 1;
@@ -274,7 +279,7 @@ impl RunnerGame {
         match state.view {
             TitleSubView::Root => {
                 if confirmed {
-                    let has_save = self.has_any_save_slot();
+                    let has_save = state.slots.iter().any(|s| s.occupied);
                     let pick = state.cursor % n;
                     if pick == 0 {
                         self.play_sfx_cue("confirm");
@@ -282,8 +287,8 @@ impl RunnerGame {
                             self.boot_new_game_from_title(0);
                             return;
                         }
-                        let slots = self.save_slots();
-                        if let Some(empty_slot) = slots.iter().position(|s| !s.occupied) {
+                        state.slots = self.save_slots();
+                        if let Some(empty_slot) = state.slots.iter().position(|s| !s.occupied) {
                             self.boot_new_game_from_title(empty_slot);
                             return;
                         }
@@ -293,8 +298,8 @@ impl RunnerGame {
                         state.cursor = 0;
                     } else if has_save && pick == 1 {
                         self.play_sfx_cue("confirm");
-                        let slots = self.save_slots();
-                        let first_occ = slots.iter().position(|s| s.occupied).unwrap_or(0);
+                        state.slots = self.save_slots();
+                        let first_occ = state.slots.iter().position(|s| s.occupied).unwrap_or(0);
                         state.view = TitleSubView::ContinueSlots;
                         state.cursor = first_occ;
                     } else {
@@ -338,13 +343,14 @@ impl RunnerGame {
                 if cancelled {
                     self.play_sfx_cue("cancel");
                     state.view = TitleSubView::Root;
-                    state.cursor = usize::from(self.has_any_save_slot());
+                    state.cursor = usize::from(state.slots.iter().any(|s| s.occupied));
                 } else if confirmed {
                     let slot = state.cursor % crate::save::SAVE_SLOTS;
                     if self.load_from_slot(slot) {
                         self.play_sfx_cue("confirm");
                         return;
                     }
+                    state.slots = self.save_slots();
                     self.play_sfx_cue("cancel");
                     state.note = Some(if self.lang == "zh" {
                         "该槽位不可用或为空。".to_string()
@@ -357,7 +363,7 @@ impl RunnerGame {
                 if cancelled {
                     self.play_sfx_cue("cancel");
                     state.view = TitleSubView::Root;
-                    state.cursor = usize::from(self.has_any_save_slot());
+                    state.cursor = usize::from(state.slots.iter().any(|s| s.occupied));
                 } else {
                     let left = input.is_just_pressed(GbButton::Left);
                     let right = input.is_just_pressed(GbButton::Right);
@@ -382,7 +388,7 @@ impl RunnerGame {
                         3 if confirmed => {
                             self.play_sfx_cue("cancel");
                             state.view = TitleSubView::Root;
-                            state.cursor = usize::from(self.has_any_save_slot());
+                            state.cursor = usize::from(state.slots.iter().any(|s| s.occupied));
                         }
                         _ => {}
                     }

@@ -13,6 +13,7 @@ const BUILTIN_SETTINGS_ACTIVITY: ActivityDef = {
 
 export const useProjectStore = defineStore('project', () => {
   const config = ref<ProjectConfig | null>(null)
+  const projectRoot = ref('')
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -38,6 +39,13 @@ export const useProjectStore = defineStore('project', () => {
         throw new Error(msg)
       }
       config.value = await resp.json()
+      try {
+        const rootResp = await fetch('api/project/root')
+        if (rootResp.ok) {
+          const rj = await rootResp.json()
+          projectRoot.value = typeof rj?.root === 'string' ? rj.root : ''
+        }
+      } catch { /* best-effort in isolated unit tests */ }
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to load project config'
     } finally {
@@ -50,5 +58,5 @@ export const useProjectStore = defineStore('project', () => {
       ?? enabledActivities.value.find(a => a.id === id)
   }
 
-  return { config, loading, error, enabledActivities, loadConfig, getActivity }
+  return { config, projectRoot, loading, error, enabledActivities, loadConfig, getActivity }
 })

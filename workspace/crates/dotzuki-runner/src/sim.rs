@@ -25,7 +25,7 @@ use crate::game::{RunnerGame, RunnerOptions, RunnerSeed};
 use crate::manifest::DEFAULT_RULES_FILE;
 use crate::project::LoadedProject;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::save::{PartyMemberSave, PlayerSave, SaveVar};
+use crate::save::{PlayerSave, SaveVar};
 use crate::vfs::join_path;
 
 /// Default seed for reproducible Monte Carlo battle simulations.
@@ -1006,35 +1006,6 @@ pub fn run_playtest_with_frame(
         (0..512).map(|_| gen.byte()).collect::<Vec<u8>>()
     });
 
-    // Collect base combatant metadata before moving `project` into `RunnerGame`,
-    // so `save_snapshot.party` always includes names & max_hp/max_mp even when
-    // no battle has occurred yet.
-    let base_party_info: Vec<(String, String, u32, u32, u8)> =
-        if let Ok(setup) = BattleSetup::from_project(&project) {
-            let enemy_probe = project
-                .manifest()
-                .battle
-                .as_ref()
-                .and_then(|b| b.enemies.as_ref())
-                .and_then(|e| project.table_dir_rel(&e.table))
-                .and_then(|dir| project.records.ids(&dir).first().cloned())
-                .unwrap_or_default();
-            if !enemy_probe.is_empty() {
-                setup
-                    .start(&enemy_probe, Box::new(XorshiftRng::seed(1)))
-                    .map(|b| {
-                        b.party()
-                            .iter()
-                            .map(|c| (c.id.clone(), c.name.clone(), c.max_hp, c.max_mp, c.level))
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        };
     let default_bag: BTreeMap<String, u32> = project
         .manifest()
         .battle
@@ -1195,41 +1166,20 @@ pub fn run_playtest_with_frame(
                 equipment: c.equipment.clone(),
             })
             .collect()
-    } else if let Some(saved_party) = captured_save.party.as_ref() {
-        saved_party
-            .iter()
-            .map(|m: &PartyMemberSave| {
-                let info = base_party_info.iter().find(|(id, ..)| id == &m.id);
-                PartyMemberSnapshot {
-                    id: m.id.clone(),
-                    name: info
-                        .map(|(_, n, ..)| n.clone())
-                        .unwrap_or_else(|| m.id.clone()),
-                    hp: m.hp,
-                    max_hp: info.map(|(_, _, mhp, ..)| *mhp).unwrap_or(m.hp),
-                    mp: m.mp,
-                    max_mp: info.map(|(_, _, _, mmp, _)| *mmp).unwrap_or(m.mp),
-                    level: m.level,
-                    exp: m.exp,
-                    status: m.status.clone(),
-                    equipment: m.equipment.clone(),
-                }
-            })
-            .collect()
     } else {
-        base_party_info
+        game.live_party_info()
             .into_iter()
-            .map(|(id, name, max_hp, max_mp, level)| PartyMemberSnapshot {
-                id,
-                name,
-                hp: max_hp,
-                max_hp,
-                mp: max_mp,
-                max_mp,
-                level,
-                exp: 0,
-                status: None,
-                equipment: HashMap::new(),
+            .map(|m| PartyMemberSnapshot {
+                id: m.id,
+                name: m.name,
+                hp: m.hp,
+                max_hp: m.max_hp,
+                mp: m.mp,
+                max_mp: m.max_mp,
+                level: m.level,
+                exp: m.exp,
+                status: m.status,
+                equipment: m.equipment,
             })
             .collect()
     };

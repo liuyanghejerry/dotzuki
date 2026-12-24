@@ -166,7 +166,7 @@ impl Voice {
         let src_rate = info.sample_rate.max(1) as f64;
         let loop_start_frame = opts
             .loop_start
-            .filter(|&s| s > 0.0)
+            .filter(|s| s.is_finite() && *s >= 0.0)
             .map(|s| (s * src_rate).round() as u64)
             .or(info.loop_start_frame)
             .unwrap_or(0);
@@ -856,5 +856,32 @@ mod tests {
                 out[f * 2]
             );
         }
+    }
+
+    #[test]
+    fn explicit_zero_loop_start_overrides_embedded_tag() {
+        let mut mx = Mixer::new(1000);
+        mx.play(
+            Box::new(IntroLoopSource {
+                pos: 0,
+                intro: 300,
+                total: 1000,
+            }),
+            Bus::Bgm,
+            &PlayOptions {
+                loop_audio: true,
+                loop_start: Some(0.0),
+                ..PlayOptions::default()
+            },
+        );
+        // With explicit `loop_start: Some(0.0)`, rewinding at frame 1000 must
+        // return to frame 0 (the 0.2 intro), overriding `info.loop_start_frame = Some(300)`!
+        let mut out = vec![0.0f32; 1200 * 2];
+        mx.render_into(&mut out);
+        assert!(
+            (out[1050 * 2] - 0.2).abs() < 1e-3,
+            "explicit Some(0.0) override must loop back to intro (0.2), got {}",
+            out[1050 * 2]
+        );
     }
 }
