@@ -34,6 +34,8 @@ export interface ParsedRuleset {
   effects: ParsedRuleEffect[]
   /** Number of entries inside `type_chart: [...]` that could not be parsed as `(atk, def, mult)`. */
   unparsed_type_chart_entries?: number
+  /** Number of entries inside `types: [...]` that could not be decoded losslessly as RON strings. */
+  unparsed_type_entries?: number
 }
 
 export const DEFAULT_RULES_RON_TEMPLATE = `// rules.ron — declarative battle rules in the dotzuki-rules vocabulary.
@@ -204,12 +206,77 @@ function findBalancedEnd(src: string, openIdx: number): number {
   return -1
 }
 
-function unescapeRonString(raw: string): string {
-  try {
-    return JSON.parse(`"${raw}"`)
-  } catch {
-    return raw
+/**
+ * Decode a RON/Rust double-quoted string body (`\"`, `\\`, `\'`, `\n`, `\r`,
+ * `\t`, `\0`, `\x00`..`\x7F`, `\u{...}` 1..6 hex digits with optional `_`, and
+ * trailing-backslash line continuations). Returns `null` on any unrecognized or
+ * out-of-range escape so callers never silently turn escape sequences into
+ * literal backslash-containing identifiers.
+ */
+function unescapeRonString(raw: string): string | null {
+  let out = ''
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!
+    if (ch !== '\\') {
+      out += ch
+      continue
+    }
+    i++
+    if (i >= raw.length) return null
+    const esc = raw[i]!
+    switch (esc) {
+      case '"':
+        out += '"'
+        break
+      case '\\':
+        out += '\\'
+        break
+      case "'":
+        out += "'"
+        break
+      case 'n':
+        out += '\n'
+        break
+      case 'r':
+        out += '\r'
+        break
+      case 't':
+        out += '\t'
+        break
+      case '0':
+        out += '\0'
+        break
+      case 'x': {
+        const hex = raw.slice(i + 1, i + 3)
+        if (!/^[0-7][0-9a-fA-F]$/.test(hex)) return null
+        out += String.fromCharCode(parseInt(hex, 16))
+        i += 2
+        break
+      }
+      case 'u': {
+        if (raw[i + 1] !== '{') return null
+        const closeBrace = raw.indexOf('}', i + 2)
+        if (closeBrace < 0) return null
+        const rawHex = raw.slice(i + 2, closeBrace).replace(/_/g, '')
+        if (!/^[0-9a-fA-F]{1,6}$/.test(rawHex)) return null
+        const cp = parseInt(rawHex, 16)
+        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return null
+        out += String.fromCodePoint(cp)
+        i = closeBrace
+        break
+      }
+      case '\n':
+      case '\r': {
+        while (i + 1 < raw.length && /[ \t\r\n]/.test(raw[i + 1]!)) {
+          i++
+        }
+        break
+      }
+      default:
+        return null
+    }
   }
+  return out
 }
 
 /** Split top-level comma-separated items inside a balanced `(...)` or `[...]` slice. */
@@ -266,7 +333,10 @@ function unwrapRonOption(raw: string): { isNone: boolean; inner: string } {
 
 function parseRonStringLiteral(raw: string | undefined): string | null {
   if (!raw) return null
-  const m = /^"((?:[^"\\]|\\.)*)"$/.exec(raw.trim())
+  const t = raw.trim()
+  const rawMatch = /^r(#*)"([\s\S]*)"\1$/.exec(t)
+  if (rawMatch) return rawMatch[2]!
+  const m = /^"((?:[^"\\]|\\[\s\S])*)"$/.exec(t)
   return m ? unescapeRonString(m[1]!) : null
 }
 
@@ -326,17 +396,24 @@ function parseTypeChartBlock(inner: string): { edges: TypeChartEdge[]; unparsed:
   return { edges, unparsed }
 }
 
-function extractStringListField(clean: string, field: string): string[] {
+function extractStringListField(clean: string, field: string): { items: string[]; unparsed: number } {
   const re = new RegExp(`\\b${field}\\s*:\\s*\\[`)
   const m = re.exec(clean)
-  if (!m) return []
+  if (!m) return { items: [], unparsed: 0 }
   const openIdx = m.index + m[0].length - 1
   const closeIdx = findBalancedEnd(clean, openIdx)
-  if (closeIdx < 0) return []
-  const parsed = parseRonStringArray(clean.slice(openIdx, closeIdx + 1))
-  if (parsed) return parsed
-  const inner = clean.slice(openIdx + 1, closeIdx)
-  return [...inner.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(x => unescapeRonString(x[1]!))
+  if (closeIdx < 0) return { items: [], unparsed: 1 }
+  const slice = clean.slice(openIdx, closeIdx + 1)
+  const parsed = parseRonStringArray(slice)
+  if (parsed) return { items: parsed, unparsed: 0 }
+  const items: string[] = []
+  let unparsed = 0
+  for (const elem of splitTopLevelItems(slice.slice(1, -1))) {
+    const s = parseRonStringLiteral(elem)
+    if (s !== null) items.push(s)
+    else unparsed++
+  }
+  return { items, unparsed: Math.max(1, unparsed) }
 }
 
 /** Parse a `rules.ron` document into structured TypeScript metadata (field-order independent). */
@@ -355,22 +432,31 @@ export function parseRulesRon(src: string): ParsedRuleset {
     return null
   }
 
-  const readStringList = (field: string): string[] => {
+  const readStringList = (field: string): { items: string[]; unparsed: number } => {
     if (!topSpans) return extractStringListField(clean, field)
     const sp = topSpans.fields.get(field)
-    if (!sp) return []
+    if (!sp) return { items: [], unparsed: 0 }
     const raw = clean.slice(sp.valStart, sp.valEnd)
     const parsed = parseRonStringArray(raw)
-    if (parsed) return parsed
-    if (raw.startsWith('[') && raw.endsWith(']')) {
-      return [...raw.slice(1, -1).matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(x => unescapeRonString(x[1]!))
+    if (parsed) return { items: parsed, unparsed: 0 }
+    if (raw.startsWith('[') && findBalancedEnd(raw, 0) === raw.length - 1) {
+      const items: string[] = []
+      let unparsed = 0
+      for (const elem of splitTopLevelItems(raw.slice(1, -1))) {
+        const s = parseRonStringLiteral(elem)
+        if (s !== null) items.push(s)
+        else unparsed++
+      }
+      return { items, unparsed: Math.max(1, unparsed) }
     }
-    return []
+    return { items: [], unparsed: 1 }
   }
 
-  const stats = readStringList('stats')
-  const types = readStringList('types')
-  const resources = readStringList('resources')
+  const stats = readStringList('stats').items
+  const parsedTypes = readStringList('types')
+  const types = parsedTypes.items
+  const unparsedTypes = parsedTypes.unparsed
+  const resources = readStringList('resources').items
 
   let type_chart: TypeChartEdge[] = []
   let unparsedChart = 0
@@ -392,20 +478,23 @@ export function parseRulesRon(src: string): ParsedRuleset {
       const eClose = findBalancedEnd(inner, eOpen)
       if (eClose < 0) break
       const body = inner.slice(eOpen + 1, eClose)
-      const id = /\bid\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? ''
+      const idM = /\bid\s*:\s*"((?:[^"\\]|\\[\s\S])*)"/.exec(body)
+      const id = (idM ? unescapeRonString(idM[1]!) : null) ?? ''
       const kind = /\bkind\s*:\s*([A-Za-z_]\w*)/.exec(body)?.[1] ?? ''
-      const catM = /\bcategory\s*:\s*(?:Some\s*\(\s*)?"([^"]+)"/.exec(body)
+      const catM = /\bcategory\s*:\s*(?:Some\s*\(\s*)?"((?:[^"\\]|\\[\s\S])*)"/.exec(body)
+      const catVal = catM ? unescapeRonString(catM[1]!) : null
       const powerM = /\bpower\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
       const accM = /\baccuracy\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
-      const typeM = /\btype\s*:\s*(?:Some\s*\(\s*)?"([^"]+)"/.exec(body)
+      const typeM = /\btype\s*:\s*(?:Some\s*\(\s*)?"((?:[^"\\]|\\[\s\S])*)"/.exec(body)
+      const typeVal = typeM ? unescapeRonString(typeM[1]!) : null
       const hookEvents = [...body.matchAll(/\bHook\s*\([^(]*?\bon\s*:\s*"([^"]+)"/g)].map(x => x[1]!)
       effects.push({
         id,
         kind,
-        ...(catM ? { category: catM[1] } : {}),
+        ...(catVal ? { category: catVal } : {}),
         ...(powerM ? { power: Number(powerM[1]) } : {}),
         ...(accM ? { accuracy: Number(accM[1]) } : {}),
-        ...(typeM ? { type: typeM[1] } : {}),
+        ...(typeVal ? { type: typeVal } : {}),
         hookEvents,
       })
       headRe.lastIndex = eClose + 1
@@ -419,6 +508,7 @@ export function parseRulesRon(src: string): ParsedRuleset {
     type_chart,
     effects,
     ...(unparsedChart > 0 ? { unparsed_type_chart_entries: unparsedChart } : {}),
+    ...(unparsedTypes > 0 ? { unparsed_type_entries: unparsedTypes } : {}),
   }
 }
 
@@ -687,6 +777,11 @@ export function updateTypeChartInRon(
 ): string {
   if (existingRon.trim()) {
     const existingParsed = parseRulesRon(existingRon)
+    if (existingParsed.unparsed_type_entries && existingParsed.unparsed_type_entries > 0) {
+      throw new Error(
+        `Refusing to rewrite types: existing rules.ron has ${existingParsed.unparsed_type_entries} unparseable entry(ies) in types: [...]. Fix the RON syntax first.`,
+      )
+    }
     if (existingParsed.unparsed_type_chart_entries && existingParsed.unparsed_type_chart_entries > 0) {
       throw new Error(
         `Refusing to rewrite type_chart: existing rules.ron has ${existingParsed.unparsed_type_chart_entries} unparseable type_chart entry(ies). Fix the RON syntax first.`,

@@ -384,6 +384,16 @@ fn stair_level(map: &RuntimeMap, level: u8, x: i32, y: i32) -> u8 {
     }
 }
 
+/// An `on_enter` route queued during map entry, sorted by `(priority DESC, order ASC)`
+/// and evaluated dynamically against live flags as earlier queued scenes complete.
+pub(crate) struct PendingOnEnter {
+    pub order: usize,
+    pub priority: i32,
+    pub after: Option<String>,
+    pub scene: String,
+    pub storyline: String,
+}
+
 /// A booted zero-Rust game: overworld + scene VM + dialogue/choice UI.
 ///
 /// Owns the [`LoadedProject`], the current [`RuntimeMap`], the player
@@ -460,7 +470,7 @@ pub struct RunnerGame {
     /// In-progress overworld warp fade (owns input while active).
     transition: Option<WarpTransition>,
     /// `on_enter` storylines queued to fire one after another.
-    pending_scenes: VecDeque<(String, String)>,
+    pending_scenes: Vec<PendingOnEnter>,
     /// A scene-triggered `WarpTo` defers the destination's opening dispatch
     /// until the scene completes (post-warp text must play out first).
     opening_dispatch_pending: bool,
@@ -491,6 +501,9 @@ pub struct RunnerGame {
     write_saves: bool,
     /// Whether the embedding host owns save persistence.
     external_saves: bool,
+    /// Validated external host save (WASM `localStorage` / mobile host) staged
+    /// for Title Screen `Continue` and single-slot metadata queries.
+    external_save: Option<GameSave>,
     /// Deterministic battle rng byte script (see [`RunnerOptions::rng_script`]).
     rng_script: Option<Vec<u8>>,
     /// The persistent party state (v2-b): every party member's current

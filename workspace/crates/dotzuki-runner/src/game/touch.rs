@@ -225,7 +225,20 @@ impl RunnerGame {
                 match &mut self.mode {
                     Mode::Title(s) => s.cursor = row,
                     Mode::Choice(s) => s.cursor = row,
-                    Mode::Menu(s) => s.cursor = row,
+                    Mode::Menu(s) => {
+                        s.cursor = row;
+                        if matches!(s.view, super::menu::MenuView::Party) {
+                            if let Some(cache) = &s.party_cache {
+                                if let Some(idx) = cache
+                                    .member_spans
+                                    .iter()
+                                    .position(|&(start, end)| row >= start && row < end)
+                                {
+                                    s.party_member = idx;
+                                }
+                            }
+                        }
+                    }
                     Mode::Shop(s) => s.cursor = row,
                     Mode::Battle(s) => s.battle.set_menu_cursor(row),
                     _ => return None,

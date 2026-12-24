@@ -3129,3 +3129,281 @@ fn round14_persisted_mounted_ui_vertical_slice_quest_hud_and_boa_storyline_var_n
     assert!(native_game.flag("HELP_CALLED"));
     assert!(native_game.flag("MODSUB_CALLED"));
 }
+
+#[test]
+fn round16_external_save_title_staging_on_enter_priority_after_party_cursor_cache_and_npc_idle_settle(
+) {
+    // 1. External-save boot (`boot_external_save`) with `titleScreen: true`
+    //    keeps Title Screen open with `Continue`, allows `New Game` / `Options`
+    //    OR `Continue`, and reports slot 0 occupied in `save_slots()`.
+    let mut ext_files = HashMap::new();
+    ext_files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "ExtTitlePriority",
+            "dataRoot": "./data",
+            "gfxRoot": "./gfx",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } },
+                {
+                    "id": "data",
+                    "type": "data",
+                    "enabled": true,
+                    "config": {
+                        "tables": [
+                            { "id": "heroes", "dir": "heroes", "fields": [] },
+                            { "id": "monsters", "dir": "monsters", "fields": [] },
+                            { "id": "items", "dir": "items", "fields": [] }
+                        ]
+                    }
+                }
+            ],
+            "game": { "entryMap": "Town", "titleScreen": true },
+            "battle": {
+                "party": { "table": "heroes", "starting": ["aria", "bryn"] },
+                "enemies": { "table": "monsters" },
+                "items": { "table": "items", "starting": { "iron_sword": 1 } }
+            }
+        }))
+        .unwrap(),
+    );
+    ext_files.insert(
+        "data/heroes/aria.json".into(),
+        br#"{"id":"aria","name":"Aria","hp":60,"attack":12,"defense":10,"speed":14}"#.to_vec(),
+    );
+    ext_files.insert(
+        "data/heroes/bryn.json".into(),
+        br#"{"id":"bryn","name":"Bryn","hp":80,"attack":16,"defense":12,"speed":11}"#.to_vec(),
+    );
+    ext_files.insert(
+        "data/monsters/slime.json".into(),
+        br#"{"id":"slime","name":"Slime","hp":20,"attack":5,"defense":5,"speed":5}"#.to_vec(),
+    );
+    ext_files.insert(
+        "data/items/iron_sword.json".into(),
+        br#"{"id":"iron_sword","name":"Iron Sword","equipSlot":"weapon","atkBonus":5}"#.to_vec(),
+    );
+    ext_files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    ext_files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+    // Distinct 3-column (48×64) NPC walk sheet:
+    // col 0 (Idle) = bright green [0x10, 0xE0, 0x20], cols 1 & 2 (Walk) = bright red [0xF0, 0x10, 0x10]!
+    ext_files.insert(
+        "gfx/overworld/walker.png".into(),
+        png_bytes(48, 64, |x, _y| {
+            if x < 16 {
+                [0x10, 0xE0, 0x20, 0xFF]
+            } else {
+                [0xF0, 0x10, 0x10, 0xFF]
+            }
+        }),
+    );
+    ext_files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [
+                {
+                    "id": 1,
+                    "name": "Walker",
+                    "x": 1,
+                    "y": 1,
+                    "facing": "right",
+                    "sprite": "walker",
+                    "movement": "patrol",
+                    "moveInterval": 12,
+                    "patrol": [[1, 1], [2, 1]]
+                }
+            ]
+        }))
+        .unwrap(),
+    );
+    // Test `on_enter` priority AND dynamic `after` prerequisite unlocking:
+    // - `blocked_quest` (`priority = 50`, `after = "NEVER_READY"`): MUST NOT RUN!
+    // - `unlocked_second` (`priority = 30`, `after = "SEED_DONE"`): blocked initially,
+    //   then unlocked when `seed_first` (`priority = 20`) sets `SEED_DONE`!
+    // - `seed_first` (`priority = 20`): runs FIRST and sets `SEED_DONE`!
+    // - `low_last` (`priority = 5`, `after = "UNLOCKED_RAN"`): runs THIRD!
+    ext_files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("blocked_quest") {
+    @trigger(map = "Town", on_enter = true, priority = 50, after = "NEVER_READY")
+    setFlag("RAN_BLOCKED_QUEST")
+  }
+  @storyline("low_last") {
+    @trigger(map = "Town", on_enter = true, priority = 5, after = "UNLOCKED_RAN")
+    setVar("orderLog", getStrVar("orderLog") + "->low")
+  }
+  @storyline("unlocked_second") {
+    @trigger(map = "Town", on_enter = true, priority = 30, after = "SEED_DONE")
+    setFlag("UNLOCKED_RAN")
+    setVar("orderLog", getStrVar("orderLog") + "->second")
+  }
+  @storyline("seed_first") {
+    @trigger(map = "Town", on_enter = true, priority = 20)
+    setFlag("SEED_DONE")
+    setVar("orderLog", "first")
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    struct CountingJsonFiles {
+        inner: MemoryFiles,
+        json_reads: std::sync::atomic::AtomicUsize,
+    }
+    impl dotzuki_runner::ProjectFiles for CountingJsonFiles {
+        fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+            if path.ends_with(".json") {
+                self.json_reads.fetch_add(1, Ordering::SeqCst);
+            }
+            self.inner.read(path)
+        }
+        fn read_bytes(&self, path: &str) -> anyhow::Result<std::borrow::Cow<'_, [u8]>> {
+            if path.ends_with(".json") {
+                self.json_reads.fetch_add(1, Ordering::SeqCst);
+            }
+            self.inner.read_bytes(path)
+        }
+        fn list(&self, prefix: &str) -> Vec<String> {
+            self.inner.list(prefix)
+        }
+        fn exists(&self, path: &str) -> bool {
+            self.inner.exists(path)
+        }
+    }
+
+    let counter = Arc::new(CountingJsonFiles {
+        inner: MemoryFiles::new(ext_files),
+        json_reads: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let proj = LoadedProject::load_with_files(
+        Arc::clone(&counter) as Arc<dyn dotzuki_runner::ProjectFiles>
+    )
+    .unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            fresh: false,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    let ext_save = serde_json::json!({
+        "version": 3,
+        "map": "Town",
+        "player": { "x": 4, "y": 4, "facing": "down" },
+        "flags": { "FROM_EXTERNAL_SAVE": true }
+    })
+    .to_string();
+    assert!(game.boot_external_save(&ext_save));
+    assert!(game.in_title_screen());
+    assert!(game.save_slots()[0].occupied);
+    assert_eq!(
+        game.title_lines(),
+        Some(vec![
+            "New Game".to_string(),
+            "Continue".to_string(),
+            "Options".to_string()
+        ])
+    );
+
+    // Move Up to `New Game` (index 0) and press A: starts fresh on Town and fires
+    // `dispatch_opening` honoring `priority` + dynamic `after` prerequisites!
+    press_btn(&mut game, GbButton::Up);
+    press_btn(&mut game, GbButton::A);
+    assert!(!game.in_title_screen());
+    assert!(!game.flag("FROM_EXTERNAL_SAVE"));
+    assert!(
+        !game.flag("RAN_BLOCKED_QUEST"),
+        "on_enter route with unsatisfied `after` must not execute"
+    );
+    assert_eq!(
+        game.var("orderLog").and_then(|v| v.as_text()),
+        Some("first->second->low"),
+        "on_enter routes must sort by priority and unlock dependent `after` routes dynamically"
+    );
+
+    // 2. Autonomous patrol NPC must settle back to neutral Idle frame (col 0 = green,
+    //    no red walk-frame pixels `[0xF0, 0x10, 0x10, 0xFF]`) after completing a step!
+    // MoveInterval is 12, 16px step at 2px/frame takes 8 frames -> by frame 23 it has
+    // arrived on (2, 1) and ticked through `IDLE_GRACE == 2` without starting step 2 yet!
+    let mut fb_npc = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+    let mut saw_red_walk = false;
+    for _ in 0..21 {
+        step_frame(&mut game, 0);
+        let _ = game.draw_retained(&mut fb_npc);
+        if fb_npc
+            .data
+            .chunks_exact(4)
+            .any(|px| px == [0xF0, 0x10, 0x10, 0xFF])
+        {
+            saw_red_walk = true;
+        }
+    }
+    assert!(
+        saw_red_walk,
+        "patrolling NPC should display red walk columns while moving"
+    );
+    // One more idle frame completes `IDLE_GRACE` and invalidates retained framebuffer!
+    step_frame(&mut game, 0);
+    let _ = game.draw_retained(&mut fb_npc);
+    let has_red_after_settle = fb_npc
+        .data
+        .chunks_exact(4)
+        .any(|px| px == [0xF0, 0x10, 0x10, 0xFF]);
+    let has_green_idle = fb_npc
+        .data
+        .chunks_exact(4)
+        .any(|px| px == [0x10, 0xE0, 0x20, 0xFF]);
+    assert!(
+        !has_red_after_settle && has_green_idle,
+        "patrolling NPC must settle from red walk frame back to green idle frame between moves"
+    );
+
+    // 3. Equip `iron_sword` on Aria ONLY, open Start -> Party (2 members fit without scrolling!):
+    //    - Rendered frame changes visibly when pressing Down (gold `'▶'` moves Aria -> Bryn)
+    //    - Idle frames in `MenuView::Party` perform ZERO `.json` record reads
+    //    - Pressing Right opens Equipment for Bryn (no weapon), NOT Aria (`Iron Sword`)!
+    assert!(game.equip_item("aria", "iron_sword"));
+    press_btn(&mut game, GbButton::Start);
+    press_btn(&mut game, GbButton::A); // Open `MenuView::Party`
+
+    let mut fb_member0 = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+    game.draw(&mut fb_member0);
+
+    // Measure `.json` reads across 10 idle frames in `MenuView::Party`: MUST BE 0!
+    counter.json_reads.store(0, Ordering::SeqCst);
+    for _ in 0..10 {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(
+        counter.json_reads.load(Ordering::SeqCst),
+        0,
+        "idle MenuView::Party frames must not re-read or rebuild party detail records"
+    );
+
+    // Press Down to select Bryn (member 1): framebuffer MUST visibly update selection indicator!
+    press_btn(&mut game, GbButton::Down);
+    let mut fb_member1 = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+    game.draw(&mut fb_member1);
+    assert_ne!(
+        fb_member0.data, fb_member1.data,
+        "moving Party selection to Bryn must render a visible selection change even without scrolling"
+    );
+
+    // Press Right: opens Equipment for visibly selected Bryn (weapon is `(empty)`, NOT `Iron Sword`)!
+    press_btn(&mut game, GbButton::Right);
+    let equip_lines = game.menu_lines().expect("Bryn equipment open");
+    assert!(
+        equip_lines[0].contains("empty") && !equip_lines[0].contains("Iron Sword"),
+        "Right from Bryn in Party view must open Bryn's equipment, got: {equip_lines:?}"
+    );
+}

@@ -179,6 +179,24 @@ impl RunnerGame {
         self.retained.invalidate();
     }
 
+    /// Refresh cached save-slot availability on an active Title Screen after
+    /// staging an external host save at boot.
+    pub(crate) fn refresh_title_slots(&mut self) {
+        let slots = self.save_slots();
+        if let Mode::Title(state) = &mut self.mode {
+            let can_continue = state.allow_continue && slots.iter().any(|s| s.occupied);
+            state.slots = slots;
+            if state.view == TitleSubView::Root {
+                state.cursor = usize::from(can_continue);
+            }
+            self.retained.invalidate();
+            self.invalidate_overlay();
+            if self.panel.is_some() {
+                self.refresh_panel(true);
+            }
+        }
+    }
+
     pub(crate) fn title_slot_labels(&self, slots: &[crate::save::SaveSlotMeta]) -> Vec<String> {
         let zh = self.lang == "zh";
         let empty = if zh { "（空）" } else { "(empty)" };
@@ -317,11 +335,26 @@ impl RunnerGame {
                         state.view = TitleSubView::NewGameOverwriteSlots;
                         state.cursor = 0;
                     } else if can_continue && pick == 1 {
-                        self.play_sfx_cue("confirm");
-                        state.slots = self.save_slots();
-                        let first_occ = state.slots.iter().position(|s| s.occupied).unwrap_or(0);
-                        state.view = TitleSubView::ContinueSlots;
-                        state.cursor = first_occ;
+                        if self.external_saves {
+                            if self.load_from_slot(0) {
+                                self.play_sfx_cue("confirm");
+                                return;
+                            }
+                            state.slots = self.save_slots();
+                            self.play_sfx_cue("cancel");
+                            state.note = Some(if self.lang == "zh" {
+                                "该存档不可用。".to_string()
+                            } else {
+                                "Saved game is unavailable.".to_string()
+                            });
+                        } else {
+                            self.play_sfx_cue("confirm");
+                            state.slots = self.save_slots();
+                            let first_occ =
+                                state.slots.iter().position(|s| s.occupied).unwrap_or(0);
+                            state.view = TitleSubView::ContinueSlots;
+                            state.cursor = first_occ;
+                        }
                     } else {
                         self.play_sfx_cue("confirm");
                         state.view = TitleSubView::Options;
@@ -452,6 +485,7 @@ impl RunnerGame {
     }
 
     pub(crate) fn boot_new_game_from_title(&mut self, slot: usize) {
+        self.external_save = None;
         self.flags = std::rc::Rc::default();
         self.vars.clear();
         self.party_state = None;

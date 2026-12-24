@@ -101,12 +101,22 @@ pub enum NoteBack {
     SaveSlots(SaveSlotMode),
 }
 
+/// Cached formatted rows and per-member line ranges for [`MenuView::Party`]
+/// so idle frames never rebuild records or allocate strings.
+#[derive(Debug, Clone)]
+pub struct PartyDetailLayout {
+    pub lines: Vec<String>,
+    /// `(start_line_idx, end_line_idx_exclusive)` for each active party member.
+    pub member_spans: Vec<(usize, usize)>,
+}
+
 /// Live Start-menu state.
 pub struct MenuState {
     pub view: MenuView,
     pub cursor: usize,
     pub scroll: usize,
     pub party_member: usize,
+    pub party_cache: Option<PartyDetailLayout>,
 }
 
 impl MenuState {
@@ -116,6 +126,7 @@ impl MenuState {
             cursor: 0,
             scroll: 0,
             party_member: 0,
+            party_cache: None,
         }
     }
 }
@@ -944,6 +955,10 @@ impl RunnerGame {
                         Some(view) => {
                             if matches!(view, MenuView::SaveSlots { .. }) {
                                 state.cursor = self.active_save_slot % crate::save::SAVE_SLOTS;
+                            } else if matches!(view, MenuView::Party) {
+                                state.scroll = 0;
+                                state.party_member = 0;
+                                state.party_cache = Some(self.build_party_detail_layout());
                             }
                             view
                         }
@@ -955,34 +970,68 @@ impl RunnerGame {
                 }
             }
             MenuView::Party => {
-                let count = self.active_party_ids().len();
-                let total_lines = self.party_detail_lines().len();
-                let max_rows = self.party_panel_max_rows();
-                let max_scroll = total_lines.saturating_sub(max_rows);
-                if input.is_just_pressed(GbButton::Down) {
-                    if state.scroll < max_scroll {
-                        state.scroll += 1;
-                        state.cursor = state.scroll;
-                        self.play_sfx_cue("cursor");
-                        self.retained.invalidate();
-                    }
-                    if count > 0 {
-                        state.party_member = (state.party_member + 1).min(count - 1);
-                    }
+                let down = input.is_just_pressed(GbButton::Down);
+                let up = input.is_just_pressed(GbButton::Up);
+                let right = input.is_just_pressed(GbButton::Right);
+                if !down && !up && !right && !confirmed && !cancelled {
                     MenuView::Party
-                } else if input.is_just_pressed(GbButton::Up) {
-                    if state.scroll > 0 {
-                        state.scroll -= 1;
-                        state.cursor = state.scroll;
-                        self.play_sfx_cue("cursor");
-                        self.retained.invalidate();
-                    }
-                    state.party_member = state.party_member.saturating_sub(1);
-                    MenuView::Party
-                } else if input.is_just_pressed(GbButton::Right) {
-                    if count > 0 {
+                } else if confirmed || cancelled {
+                    state.cursor = 0;
+                    state.scroll = 0;
+                    state.party_member = 0;
+                    state.party_cache = None;
+                    self.play_sfx_cue("cancel");
+                    MenuView::Root
+                } else {
+                    let layout = state
+                        .party_cache
+                        .get_or_insert_with(|| self.build_party_detail_layout());
+                    let count = layout.member_spans.len();
+                    let max_rows = self.party_panel_max_rows();
+                    let max_scroll = layout.lines.len().saturating_sub(max_rows);
+                    if down {
+                        if count > 0 && state.party_member + 1 < count {
+                            state.party_member += 1;
+                            let (start, end) = layout.member_spans[state.party_member];
+                            if end > state.scroll + max_rows {
+                                state.scroll =
+                                    end.saturating_sub(max_rows).min(start).min(max_scroll);
+                            }
+                            if start < state.scroll {
+                                state.scroll = start.min(max_scroll);
+                            }
+                            state.cursor = start;
+                            self.play_sfx_cue("cursor");
+                            self.retained.invalidate();
+                        } else if state.scroll < max_scroll {
+                            state.scroll = (state.scroll + 1).min(max_scroll);
+                            self.play_sfx_cue("cursor");
+                            self.retained.invalidate();
+                        }
+                        MenuView::Party
+                    } else if up {
+                        if count > 0 && state.party_member > 0 {
+                            state.party_member -= 1;
+                            let (start, end) = layout.member_spans[state.party_member];
+                            if start < state.scroll {
+                                state.scroll = start.min(max_scroll);
+                            } else if end > state.scroll + max_rows {
+                                state.scroll =
+                                    end.saturating_sub(max_rows).min(start).min(max_scroll);
+                            }
+                            state.cursor = start;
+                            self.play_sfx_cue("cursor");
+                            self.retained.invalidate();
+                        } else if state.scroll > 0 {
+                            state.scroll -= 1;
+                            self.play_sfx_cue("cursor");
+                            self.retained.invalidate();
+                        }
+                        MenuView::Party
+                    } else if count > 0 {
                         let pick_member = state.party_member.min(count - 1);
                         state.cursor = 0;
+                        state.party_cache = None;
                         self.play_sfx_cue("confirm");
                         MenuView::Equip {
                             member_idx: pick_member,
@@ -990,14 +1039,6 @@ impl RunnerGame {
                     } else {
                         MenuView::Party
                     }
-                } else if confirmed || cancelled {
-                    state.cursor = 0;
-                    state.scroll = 0;
-                    state.party_member = 0;
-                    self.play_sfx_cue("cancel");
-                    MenuView::Root
-                } else {
-                    MenuView::Party
                 }
             }
             MenuView::Equip { mut member_idx } => {
@@ -1008,7 +1049,26 @@ impl RunnerGame {
                 );
                 let slots = self.equip_slots();
                 if cancelled || members.is_empty() || slots.is_empty() {
-                    state.cursor = 0;
+                    let layout = self.build_party_detail_layout();
+                    let count = layout.member_spans.len();
+                    if count > 0 {
+                        let sel = member_idx.min(count - 1);
+                        let (start, end) = layout.member_spans[sel];
+                        let max_rows = self.party_panel_max_rows();
+                        let max_scroll = layout.lines.len().saturating_sub(max_rows);
+                        if end > state.scroll + max_rows {
+                            state.scroll = end.saturating_sub(max_rows).min(start).min(max_scroll);
+                        }
+                        if start < state.scroll {
+                            state.scroll = start.min(max_scroll);
+                        }
+                        state.party_member = sel;
+                        state.cursor = start;
+                    } else {
+                        state.party_member = 0;
+                        state.cursor = 0;
+                    }
+                    state.party_cache = Some(layout);
                     MenuView::Party
                 } else {
                     if input.is_just_pressed(GbButton::Left) {
@@ -1281,7 +1341,10 @@ impl RunnerGame {
                 l.close.to_string(),
             ]
             .to_vec(),
-            MenuView::Party => self.party_detail_lines(),
+            MenuView::Party => state
+                .party_cache
+                .as_ref()
+                .map_or_else(|| self.party_detail_lines(), |c| c.lines.clone()),
             MenuView::Bag => {
                 let entries = self.bag_entries();
                 if entries.is_empty() {
@@ -1529,17 +1592,50 @@ impl RunnerGame {
                 let panel_w = fb.width.saturating_sub(16).max(64);
                 let panel_h = fb.height.saturating_sub(16).max(48);
                 draw_panel(fb, 8, 8, panel_w, panel_h);
-                let all_lines = self.party_detail_lines();
+                let owned;
+                let layout = match &state.party_cache {
+                    Some(cached) => cached,
+                    None => {
+                        owned = self.build_party_detail_layout();
+                        &owned
+                    }
+                };
+                let all_lines = &layout.lines;
+                let sel_span = if layout.member_spans.is_empty() {
+                    None
+                } else {
+                    layout
+                        .member_spans
+                        .get(state.party_member.min(layout.member_spans.len() - 1))
+                        .copied()
+                };
                 let max_rows = ((panel_h.saturating_sub(24)) / 14).max(1) as usize;
                 let scroll = state.scroll.min(all_lines.len().saturating_sub(max_rows));
                 for (i, line) in all_lines.iter().skip(scroll).take(max_rows).enumerate() {
-                    text(
-                        fb,
-                        line,
-                        20,
-                        20 + i as u32 * 14,
-                        Rgba::rgb(0xF0, 0xF0, 0xF0),
-                    );
+                    let line_idx = scroll + i;
+                    let y = 20 + i as u32 * 14;
+                    let is_header = layout.member_spans.iter().any(|&(s, _)| s == line_idx);
+                    let in_selected = sel_span.is_some_and(|(s, e)| line_idx >= s && line_idx < e);
+                    if in_selected && is_header {
+                        dotzuki_renderer::embedded_font::draw_char(
+                            '▶',
+                            11,
+                            y,
+                            Rgba::rgb(0xFF, 0xE6, 0x80),
+                            fb,
+                        );
+                    }
+                    let color = if in_selected && is_header {
+                        Rgba::rgb(0xFF, 0xE6, 0x80)
+                    } else if in_selected {
+                        Rgba::rgb(0xF8, 0xF8, 0xF8)
+                    } else if is_header {
+                        Rgba::rgb(0xE0, 0xE6, 0xEC)
+                    } else {
+                        Rgba::rgb(0xB8, 0xC2, 0xCC)
+                    };
+                    let x = if is_header { 22 } else { 26 };
+                    text(fb, line, x, y, color);
                 }
                 if scroll > 0 {
                     text(
@@ -1571,6 +1667,10 @@ impl RunnerGame {
     }
 
     pub(crate) fn party_detail_lines(&self) -> Vec<String> {
+        self.build_party_detail_layout().lines
+    }
+
+    pub(crate) fn build_party_detail_layout(&self) -> PartyDetailLayout {
         let l = labels(&self.lang);
         let members = party_info_with_roster(
             &self.project,
@@ -1578,10 +1678,15 @@ impl RunnerGame {
             self.active_party_roster(),
         );
         if members.is_empty() {
-            return vec![l.no_party.to_string()];
+            return PartyDetailLayout {
+                lines: vec![l.no_party.to_string()],
+                member_spans: Vec::new(),
+            };
         }
         let mut lines = Vec::new();
+        let mut member_spans = Vec::with_capacity(members.len());
         for m in members {
+            let start = lines.len();
             let mut row = match m.exp_to_next {
                 Some(_) => format!(
                     "{} Lv {} HP {}/{} MP {}/{}",
@@ -1618,8 +1723,12 @@ impl RunnerGame {
                 lines.push(format!("EQ: {}", eq_names.join(", ")));
             }
             lines.push(format!("{}: {}", l.skills, m.skills.join(", ")));
+            member_spans.push((start, lines.len()));
         }
-        lines
+        PartyDetailLayout {
+            lines,
+            member_spans,
+        }
     }
 }
 

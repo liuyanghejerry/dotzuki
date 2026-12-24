@@ -391,12 +391,13 @@ impl WasmRunner {
         let opts = RunnerOptions {
             // WASM shell: no hot-reload watching (no disk), never open an
             // audio device — PCM is rendered per tick and drained via
-            // `take_audio` instead — and ignore any disk save: saves arrive
-            // via `save_json`/`import_save`.
+            // `take_audio` instead — and ignore any disk save (`external_saves`):
+            // saves arrive via `save_json`/`import_save` and stay staged behind
+            // Title Screen `Continue` when `game.titleScreen` is enabled.
             watch: false,
             headless: true,
             pcm_audio: true,
-            fresh: true,
+            fresh: false,
             external_saves: true,
             lang: language.unwrap_or("en").to_string(),
             ..RunnerOptions::default()
@@ -404,7 +405,7 @@ impl WasmRunner {
         let mut game =
             RunnerGame::new(project, opts).map_err(|e| format!("game boot failed: {e:#}"))?;
         if let Some(json) = save_json {
-            game.import_save(json);
+            game.boot_external_save(json);
         }
         let (sw, sh) = game.screen_size();
         let fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
@@ -474,5 +475,78 @@ mod tests {
         .expect("boot should fail");
         assert!(err.contains("project load failed"), "{err}");
         assert!(err.contains(".dotzuki-editor.json"), "{err}");
+    }
+
+    #[test]
+    fn title_screen_stays_up_and_offers_continue_with_external_save() {
+        let mut files = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "WebTitleSave",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } }
+                ],
+                "game": { "entryMap": "Town", "titleScreen": true }
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/map.tmx.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "width": 4,
+                "height": 4,
+                "tilewidth": 16,
+                "tileheight": 16,
+                "layers": [
+                    { "name": "ground", "width": 4, "height": 4, "data": vec![1u32; 16], "visible": true, "opacity": 1.0 }
+                ],
+                "tilesets": [{ "firstgid": 1, "name": "ts", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }]
+            }))
+            .unwrap(),
+        );
+        let mut img = image::RgbaImage::new(16, 16);
+        for px in img.pixels_mut() {
+            *px = image::Rgba([0x40, 0x90, 0x50, 0xFF]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        files.insert("data/maps/Town/tileset.png".to_string(), png.into_inner());
+
+        let save_json = serde_json::json!({
+            "version": 3,
+            "map": "Town",
+            "player": { "x": 2, "y": 3, "facing": "up" },
+            "flags": { "WEB_SAVED": true }
+        })
+        .to_string();
+
+        let mut runner =
+            WasmRunner::boot_with_files(Arc::new(MemoryFiles::new(files)), Some(&save_json), None)
+                .expect("boot wasm runner with external save");
+
+        // Must stay on the Title Screen (export_save is None while on Title)
+        // and offer New Game / Continue / Options!
+        assert!(runner.game.in_title_screen());
+        assert_eq!(
+            runner.game.title_lines(),
+            Some(vec![
+                "New Game".to_string(),
+                "Continue".to_string(),
+                "Options".to_string()
+            ])
+        );
+        assert!(runner.export_save().is_none());
+
+        // Press A (bit 0 = 1) on the default cursor (`Continue`) -> resumes external save!
+        runner.advance(1);
+        runner.advance(0);
+        assert!(!runner.game.in_title_screen());
+        assert_eq!(runner.map_id().as_deref(), Some("Town"));
+        assert_eq!(runner.game.player_tile(), (2, 3));
+        assert!(runner.game.flag("WEB_SAVED"));
     }
 }

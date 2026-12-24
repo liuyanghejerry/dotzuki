@@ -9,6 +9,7 @@ import path from 'path'
 import { registerRules } from './rules'
 import { registerMapArt } from './mapArt'
 import { registerSprites } from './sprites'
+import { parseRulesRon, updateTypeChartInRon } from '../../rulesEngine'
 import { scaffoldProject } from '../../scaffold'
 import { encodePNG, decodePNG, newImg } from '../../spriteSheet/image'
 import { convertToRunnerWalkSheet, WALK_CELL_H, WALK_CELL_W } from '../../walkSheet'
@@ -393,5 +394,35 @@ Ruleset(
     expect(sampleCell(0, 2)).toEqual([240, 128, 10])
     // Row 3 (right = walk-east, NOT walk-north-east!)
     expect(sampleCell(0, 3)).toEqual([130, 40, 240])
+  })
+
+  it('decodes RON Unicode/hex/raw string escapes losslessly and rejects invalid escapes on chart rewrite', () => {
+    const ronWithEscapes = `Ruleset(
+    stats: ["hp", "attack", "defense", "speed"],
+    types: ["\\u{706b}", "\\x49ce", r#"Light"#, "King\\'s"],
+    resources: ["mp"],
+    type_chart: [
+        ( atk: "\\u{706b}", def: "\\x49ce", mult: [2, 1] ),
+    ],
+    effects: [],
+)`
+    const parsed = parseRulesRon(ronWithEscapes)
+    expect(parsed.unparsed_type_entries).toBeUndefined()
+    expect(parsed.unparsed_type_chart_entries).toBeUndefined()
+    expect(parsed.types).toEqual(['火', 'Ice', 'Light', "King's"])
+    expect(parsed.type_chart).toEqual([{ atk: '火', def: 'Ice', mult: [2, 1] }])
+
+    // Updating a multiplier preserves the exact decoded type identity `"火"` (never `"\\u{706b}"`)!
+    const rewritten = updateTypeChartInRon(ronWithEscapes, parsed.types, [
+      { atk: '火', def: 'Ice', mult: [1, 2] },
+    ])
+    const reparsed = parseRulesRon(rewritten)
+    expect(reparsed.types).toEqual(['火', 'Ice', 'Light', "King's"])
+    expect(reparsed.type_chart).toEqual([{ atk: '火', def: 'Ice', mult: [1, 2] }])
+    expect(rewritten).not.toContain('\\\\u{706b}')
+
+    // Invalid escape sequence in `types` or `type_chart` refuses matrix rewrite instead of mangling!
+    const brokenEscape = ronWithEscapes.replace('"\\u{706b}"', '"\\q"')
+    expect(() => updateTypeChartInRon(brokenEscape, ['Fire'], [])).toThrow(/unparseable/)
   })
 })

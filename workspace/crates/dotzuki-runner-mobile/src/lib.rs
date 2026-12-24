@@ -21,7 +21,7 @@ impl MobileRunner {
                 watch: false,
                 headless: true,
                 pcm_audio: true,
-                fresh: true,
+                fresh: false,
                 write_saves: false,
                 external_saves: true,
                 ..RunnerOptions::default()
@@ -30,7 +30,7 @@ impl MobileRunner {
         .map_err(|e| format!("game boot failed: {e:#}"))?;
         game.set_touch_ui(true);
         if let Some(save) = save_json {
-            if !game.import_save(save) {
+            if !game.boot_external_save(save) {
                 return Err("invalid game save".into());
             }
         }
@@ -148,5 +148,71 @@ mod tests {
     #[test]
     fn abi_is_versioned() {
         assert_eq!(dotzuki_mobile_abi_version(), 1);
+    }
+
+    #[test]
+    fn mobile_from_pack_stages_external_save_on_title_screen() {
+        let mut files = std::collections::BTreeMap::new();
+        files.insert(
+            ".dotzuki-editor.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "MobileTitleSave",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } }
+                ],
+                "game": { "entryMap": "Clearing", "titleScreen": true }
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Clearing/map.tmx.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "width": 6,
+                "height": 6,
+                "tilewidth": 16,
+                "tileheight": 16,
+                "layers": [
+                    { "name": "ground", "width": 6, "height": 6, "data": vec![1u32; 36], "visible": true, "opacity": 1.0 }
+                ],
+                "tilesets": [{ "firstgid": 1, "name": "ts", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }]
+            }))
+            .unwrap(),
+        );
+        let png_bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples/vertical-slice/data/maps/Clearing/tileset.png"),
+        )
+        .expect("read Clearing tileset.png");
+        files.insert("data/maps/Clearing/tileset.png".to_string(), png_bytes);
+
+        let pack = dotzuki_runner::pack::encode_pack(&files, serde_json::json!({}));
+        let save_json = serde_json::json!({
+            "version": 3,
+            "map": "Clearing",
+            "player": { "x": 4, "y": 5, "facing": "right" },
+            "flags": { "HOMETOWN_INTRO_DONE": true, "MOBILE_SAVE": true }
+        })
+        .to_string();
+
+        let runtime = MobileRunner::from_pack(pack.clone(), Some(&save_json))
+            .expect("mobile boot with external save");
+        // While still on the Title Screen, export_save() is None so the mobile
+        // shell does not overwrite the user's save before Continue / New Game!
+        assert!(
+            runtime.export_save().is_none(),
+            "MobileRunner must stay on Title Screen when titleScreen is enabled"
+        );
+
+        // Selecting the default Title cursor (`Continue`) resumes the external save!
+        runtime.tick(1);
+        runtime.tick(0);
+        let resumed_json = runtime
+            .export_save()
+            .expect("overworld save after Continue");
+        assert!(resumed_json.contains("\"MOBILE_SAVE\": true"));
+
+        // Invalid save JSON must still be rejected at boot.
+        assert!(MobileRunner::from_pack(pack, Some("{corrupt")).is_err());
     }
 }

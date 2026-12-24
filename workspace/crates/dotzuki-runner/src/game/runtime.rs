@@ -129,7 +129,7 @@ impl RunnerGame {
             lang,
             mode: Mode::Idle,
             transition: None,
-            pending_scenes: VecDeque::new(),
+            pending_scenes: Vec::new(),
             opening_dispatch_pending: false,
             active_scene: None,
             last_text: String::new(),
@@ -145,6 +145,7 @@ impl RunnerGame {
             save_path,
             write_saves: opts.write_saves,
             external_saves: opts.external_saves,
+            external_save: None,
             rng_script: opts.rng_script.clone(),
             party_state: None,
             party_roster: None,
@@ -503,10 +504,16 @@ impl RunnerGame {
     pub fn save_slots(&self) -> Vec<SaveSlotMeta> {
         (0..SAVE_SLOTS)
             .map(|slot| {
+                if self.external_saves {
+                    let staged = (slot == 0).then_some(self.external_save.as_ref()).flatten();
+                    let mut meta = GameSave::slot_meta(slot, staged);
+                    if staged.is_some() {
+                        meta.file_exists = true;
+                    }
+                    return meta;
+                }
                 #[cfg(not(target_arch = "wasm32"))]
-                let (file_exists, loaded) = if self.external_saves {
-                    (false, None)
-                } else {
+                let (file_exists, loaded) = {
                     let path = crate::save::slot_path(&self.save_path, slot);
                     let exists = std::fs::symlink_metadata(&path).is_ok();
                     (exists, GameSave::load(&path))
@@ -527,6 +534,9 @@ impl RunnerGame {
     pub fn save_to_slot(&mut self, slot: usize) {
         let slot = slot % SAVE_SLOTS;
         self.active_save_slot = slot;
+        if self.external_saves && slot == 0 {
+            self.external_save = Some(self.current_save());
+        }
         self.write_save_slot(slot);
     }
 
@@ -536,11 +546,25 @@ impl RunnerGame {
     /// game's state and active save slot remain completely untouched.
     pub fn load_from_slot(&mut self, slot: usize) -> bool {
         let slot = slot % SAVE_SLOTS;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if self.external_saves {
+        if self.external_saves {
+            if slot != 0 {
                 return false;
             }
+            let Some(save) = self.external_save.clone() else {
+                return false;
+            };
+            let resumed = self.resume_from(save);
+            if resumed {
+                self.active_save_slot = 0;
+                if self.panel.is_some() {
+                    self.cancel_pointer_input();
+                    self.refresh_panel(true);
+                }
+            }
+            return resumed;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
             let Some(save) = GameSave::load_slot(&self.save_path, slot) else {
                 return false;
             };
@@ -744,16 +768,14 @@ impl RunnerGame {
         Some(self.current_save().to_json())
     }
 
-    /// Restore a save produced by [`export_save`](Self::export_save) (the
-    /// WASM shell's localStorage bridge). Returns `false` — the game keeps
-    /// its current state — on unparseable JSON, a NEWER save version, or a
-    /// saved map that no longer loads.
-    pub fn import_save(&mut self, json: &str) -> bool {
+    /// Parse and validate an external save JSON string without mutating live
+    /// gameplay state when invalid.
+    fn parse_valid_save(&self, json: &str) -> Option<GameSave> {
         let save = match GameSave::from_json(json) {
             Ok(save) => save,
             Err(e) => {
                 log::warn!("save: import failed ({e:#}) — keeping current state");
-                return false;
+                return None;
             }
         };
         if save.version > SAVE_VERSION {
@@ -761,40 +783,112 @@ impl RunnerGame {
                 "save: imported save is version {} (newer than {SAVE_VERSION}) — keeping current state",
                 save.version
             );
-            return false;
+            return None;
         }
+        match &save.map {
+            Some(id) => {
+                if let Err(e) = self.project.load_map(id) {
+                    log::warn!("save: saved map '{id}' failed to load ({e:#})");
+                    return None;
+                }
+            }
+            None if self.project.map_ids().is_empty() => {}
+            None => {
+                log::warn!(
+                    "save: save names no map on a map-based project — keeping current state"
+                );
+                return None;
+            }
+        }
+        Some(save)
+    }
+
+    /// Seed an external host save at boot (`WasmRunner` / `MobileRunner`):
+    /// when the boot Title Screen is active (`game.titleScreen: true`), stages
+    /// the validated save behind `Continue` so returning web and mobile players
+    /// still see `New Game` / `Continue` / `Options`; otherwise resumes
+    /// immediately into the saved state. Returns `false` if `json` is invalid,
+    /// from a newer save version, or names a map that cannot load.
+    pub fn boot_external_save(&mut self, json: &str) -> bool {
+        let Some(save) = self.parse_valid_save(json) else {
+            return false;
+        };
+        if self.in_title_screen() {
+            self.external_save = Some(save);
+            self.refresh_title_slots();
+            return true;
+        }
+        let cloned = save.clone();
         let resumed = self.resume_from(save);
-        if resumed && self.panel.is_some() {
-            self.cancel_pointer_input();
-            self.refresh_panel(true);
+        if resumed {
+            if self.external_saves {
+                self.external_save = Some(cloned);
+            }
+            if self.panel.is_some() {
+                self.cancel_pointer_input();
+                self.refresh_panel(true);
+            }
+        }
+        resumed
+    }
+
+    /// Restore a save produced by [`export_save`](Self::export_save) (the
+    /// WASM shell's localStorage bridge). Returns `false` — the game keeps
+    /// its current state — on unparseable JSON, a NEWER save version, or a
+    /// saved map that no longer loads.
+    pub fn import_save(&mut self, json: &str) -> bool {
+        let Some(save) = self.parse_valid_save(json) else {
+            return false;
+        };
+        let cloned = save.clone();
+        let resumed = self.resume_from(save);
+        if resumed {
+            if self.external_saves {
+                self.external_save = Some(cloned);
+            }
+            if self.panel.is_some() {
+                self.cancel_pointer_input();
+                self.refresh_panel(true);
+            }
         }
         resumed
     }
 
     // ── scene dispatch ──────────────────────────────────────────────────────
 
-    /// Fire the current map's opening scene(s): `on_enter` routes first (all,
-    /// sequentially), then `<SceneName>OnLoad`, then a once-only `main`.
+    /// Fire the current map's opening scene(s): eligible `on_enter` routes
+    /// first (ordered by descending `priority`, ties broken by compilation
+    /// order, re-evaluating `after` prerequisites as earlier queued routes
+    /// finish), then `<SceneName>OnLoad`, then a once-only `main`.
     fn dispatch_opening(&mut self) {
         let Some(map) = &self.map else {
             return;
         };
         let map_id = map.id().to_string();
 
-        let on_enters: Vec<(String, String)> = self
+        let mut on_enters: Vec<PendingOnEnter> = self
             .project
             .routes()
             .iter()
-            .filter(|r| r.map == map_id && r.on_enter)
-            .filter_map(|r| {
+            .enumerate()
+            .filter(|(_, r)| r.map == map_id && r.on_enter)
+            .filter_map(|(idx, r)| {
                 self.resolve_route_scene(&map_id, r)
-                    .map(|scene| (scene, r.storyline.clone()))
+                    .map(|scene| PendingOnEnter {
+                        order: idx,
+                        priority: r.priority.unwrap_or(0),
+                        after: r.after.clone(),
+                        scene,
+                        storyline: r.storyline.clone(),
+                    })
             })
             .collect();
         if !on_enters.is_empty() {
+            on_enters.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.order.cmp(&b.order)));
             self.pending_scenes.extend(on_enters);
-            self.pop_pending_scene();
-            return;
+            if self.pop_pending_scene() {
+                return;
+            }
         }
 
         let Some(scene) = self.scene_for_map(&map_id) else {
@@ -914,14 +1008,22 @@ impl RunnerGame {
         }
     }
 
-    /// Pop the next queued `on_enter` storyline and activate it. Returns
-    /// `false` when the queue is drained (or every activation failed).
+    /// Pop the next highest-priority eligible `on_enter` storyline (whose
+    /// optional `after` flag prerequisite is currently satisfied) and activate
+    /// it. Clears remaining unsatisfied entries and returns `false` once none
+    /// can fire.
     fn pop_pending_scene(&mut self) -> bool {
-        while let Some((scene, storyline)) = self.pending_scenes.pop_front() {
-            if self.activate(&scene, &storyline) {
+        while let Some(pos) = self
+            .pending_scenes
+            .iter()
+            .position(|p| p.after.as_deref().is_none_or(|f| self.flag(f)))
+        {
+            let next = self.pending_scenes.remove(pos);
+            if self.activate(&next.scene, &next.storyline) {
                 return true;
             }
         }
+        self.pending_scenes.clear();
         false
     }
 
@@ -975,6 +1077,7 @@ impl RunnerGame {
                     // On a bad dest, enter_map logs and leaves us put; resume
                     // the scene regardless so it can't deadlock on the warp.
                     if self.enter_map(&map, (x as i32, y as i32), Direction::Down) {
+                        self.pending_scenes.clear();
                         self.opening_dispatch_pending = true;
                     }
                     cmd = self.signal(&mut engine, CommandResult::Void);

@@ -199,7 +199,10 @@ impl RunnerGame {
                 s.cursor,
             ),
             Mode::Menu(s) if matches!(s.view, menu::MenuView::Root) => Overlay::RootMenu(s.cursor),
-            Mode::Menu(s) if matches!(s.view, menu::MenuView::Party) && s.scroll > 0 => {
+            Mode::Menu(s)
+                if matches!(s.view, menu::MenuView::Party)
+                    && (s.scroll > 0 || s.party_member > 0) =>
+            {
                 return None
             }
             Mode::Menu(s) => Overlay::Panel(

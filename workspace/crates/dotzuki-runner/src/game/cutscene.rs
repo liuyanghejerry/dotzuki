@@ -263,7 +263,11 @@ impl RunnerGame {
             if state.actor.is_moving() {
                 state.actor.update(None, &UnblockedCollision);
                 changed = true;
-                if state.actor.is_moving() || !state.walk_steps.is_empty() {
+                if state.actor.is_moving()
+                    || !state.walk_steps.is_empty()
+                    || state.actor.locomotion()
+                        != dotzuki_engine::overworld::actor::Locomotion::Idle
+                {
                     still_active = true;
                 }
             } else if let Some(dir) = state.walk_steps.pop_front() {
@@ -271,6 +275,16 @@ impl RunnerGame {
                 state.actor.update(Some(dir), &UnblockedCollision);
                 changed = true;
                 still_active = true;
+            } else if state.actor.locomotion() != dotzuki_engine::overworld::actor::Locomotion::Idle
+            {
+                // Advance stationary NPCs through `OverworldActor`'s `IDLE_GRACE`
+                // frames after arrival so wandering/patrolling and scripted NPCs
+                // settle back to their neutral idle column and invalidate retained draws.
+                state.actor.update(None, &UnblockedCollision);
+                changed = true;
+                if state.actor.locomotion() != dotzuki_engine::overworld::actor::Locomotion::Idle {
+                    still_active = true;
+                }
             }
         }
         self.has_active_npc_fx = still_active;
