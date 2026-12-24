@@ -1894,7 +1894,9 @@ impl RunnerGame {
     /// Set every party member to full HP/MP from the records and clear
     /// status. With a `levels` block the pools heal to the GROWN maxima at
     /// the member's current level. The first battle starts an uninitialized party at full health.
-    pub(super) fn heal_party_to_full(&mut self) {
+    /// Heal every persisted party member to full HP/MP (including level growth
+    /// and equipped-item stat bonuses) and clear non-volatile status.
+    pub fn heal_party_to_full(&mut self) {
         let Some(battle) = self.project.manifest().battle.as_ref() else {
             return;
         };
@@ -1916,12 +1918,31 @@ impl RunnerGame {
                     Some(levels) => growth_stat(raw, member.level.max(1), levels.growth),
                     None => raw,
                 };
-                member.hp = grown(get_num(&rec, &stats.hp).unwrap_or(1));
-                member.mp = grown(
-                    resource
-                        .as_deref()
-                        .and_then(|f| get_num(&rec, f))
-                        .unwrap_or(0),
+                let mut eq_bonuses = EquipBonuses::default();
+                if !member.equipment.is_empty() {
+                    let mut keys: Vec<&String> = member.equipment.keys().collect();
+                    keys.sort();
+                    for k in keys {
+                        if let Some(item_id) = member.equipment.get(k) {
+                            let info = item_info(&self.project, item_id);
+                            eq_bonuses.add(&info.equip_bonuses);
+                        }
+                    }
+                }
+                member.hp = apply_stat_bonus(
+                    grown(get_num(&rec, &stats.hp).unwrap_or(1)),
+                    eq_bonuses.hp,
+                    1,
+                );
+                member.mp = apply_stat_bonus(
+                    grown(
+                        resource
+                            .as_deref()
+                            .and_then(|f| get_num(&rec, f))
+                            .unwrap_or(0),
+                    ),
+                    eq_bonuses.mp,
+                    0,
                 );
                 member.status = None;
             }

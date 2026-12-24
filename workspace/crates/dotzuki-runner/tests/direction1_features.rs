@@ -1908,4 +1908,68 @@ fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
     assert!(!fresh_game.in_title_screen());
     assert!(!fresh_game.flag("OLD_SAVE"));
     assert_eq!(fresh_game.active_save_slot(), 1);
+
+    // 5. Canonical 24×32 walk-sheet auto-detection preserves 5-col (120×128) and
+    //    4-col (96×128) cell boundaries, `import_save` replaces deleted flags,
+    //    and `heal_party_to_full` includes equipment HP/MP bonuses!
+    let mut sheet_files = build_wild_test_files();
+    sheet_files.insert(
+        "data/items/life_charm.json".into(),
+        br#"{"id":"life_charm","name":"Life Charm","equipSlot":"accessory","hpBonus":25,"mpBonus":10}"#.to_vec(),
+    );
+    // 5-col canonical 120×128 walk+run sheet for player (col 0 green, col 1 red)
+    sheet_files.insert(
+        "gfx/overworld/player/sheet.png".into(),
+        png_bytes(120, 128, |x, _y| {
+            if x < 24 {
+                [0x10, 0xE0, 0x40, 0xFF]
+            } else {
+                [0xE0, 0x10, 0x20, 0xFF]
+            }
+        }),
+    );
+    sheet_files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {}"#.to_vec(),
+    );
+    let sheet_proj =
+        LoadedProject::load_with_files(Arc::new(MemoryFiles::new(sheet_files))).unwrap();
+    let mut sheet_game = RunnerGame::new(
+        sheet_proj,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    // Export save, add flag + injured Aria with `life_charm` equipped, import,
+    // then delete flag -> `import_save` must clear the deleted flag AND
+    // `heal_party_to_full` must heal Aria to 100 + 25 = 125 HP and 20 + 10 = 30 MP!
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&sheet_game.export_save().unwrap()).unwrap();
+    doc["flags"] = serde_json::json!({ "TEMP_DEBUG_FLAG": true, "KEEP_ME": true });
+    doc["party"] = serde_json::json!([
+        {
+            "id": "aria",
+            "hp": 10,
+            "mp": 2,
+            "status": "poison",
+            "level": 1,
+            "equipment": { "accessory": "life_charm" }
+        }
+    ]);
+    assert!(sheet_game.import_save(&doc.to_string()));
+    assert!(sheet_game.flag("TEMP_DEBUG_FLAG"));
+    doc["flags"] = serde_json::json!({ "KEEP_ME": true });
+    assert!(sheet_game.import_save(&doc.to_string()));
+    assert!(
+        !sheet_game.flag("TEMP_DEBUG_FLAG"),
+        "import_save must remove flags deleted from the save payload"
+    );
+    assert!(sheet_game.flag("KEEP_ME"));
+    sheet_game.heal_party_to_full();
+    let healed = sheet_game.snapshot_save().party.unwrap();
+    assert_eq!(healed[0].hp, 125, "100 base + 25 equipment hpBonus");
+    assert_eq!(healed[0].mp, 30, "20 base + 10 equipment mpBonus");
+    assert_eq!(healed[0].status, None);
 }

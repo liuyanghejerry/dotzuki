@@ -371,6 +371,15 @@ export function registerSprites(server: any) {
         const absOut = resolveGfxSafe(spriteRel)
         fs.mkdirSync(path.dirname(absOut), { recursive: true })
         fs.writeFileSync(absOut, encodePNG(walkSheet))
+        const cols = Math.max(1, Math.round(walkSheet.width / 24))
+        const rows = Math.max(1, Math.round(walkSheet.height / 32))
+        const metaAbs = path.join(path.dirname(absOut), 'sheet.json')
+        if (cols !== 3 || rows !== 4 || fs.existsSync(metaAbs)) {
+          fs.writeFileSync(
+            metaAbs,
+            JSON.stringify({ frameWidth: 24, frameHeight: 32, cols, rows }, null, 2) + '\n',
+          )
+        }
         sendJson(res, {
           ok: true,
           targetId,

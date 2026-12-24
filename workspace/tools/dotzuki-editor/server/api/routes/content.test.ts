@@ -406,6 +406,21 @@ describe('route hardening', () => {
     )
     expect(dupGui.status).toBe(409)
     expect(fs.readFileSync(path.join(root(), 'assets/ui/hud.gui'), 'utf-8')).toBe('screen Custom {}\n')
+
+    // Nested subdirectory GUI names are rejected so every created/renamed file stays
+    // discoverable by the non-recursive `GET /api/gui` listing.
+    const nestedGui = await call(
+      server.routes,
+      '/api/gui-create',
+      mockReq('POST', { name: 'menus/shop.gui' }, '/api/gui-create'),
+    )
+    expect(nestedGui.status).toBe(400)
+    const nestedRename = await call(
+      server.routes,
+      '/api/gui-rename',
+      mockReq('POST', { from: 'hud.gui', to: 'menus/hud.gui' }, '/api/gui-rename'),
+    )
+    expect(nestedRename.status).toBe(400)
   })
 
   it('POST /api/scripts-create emits valid ES module JavaScript starter for .js projects', async () => {

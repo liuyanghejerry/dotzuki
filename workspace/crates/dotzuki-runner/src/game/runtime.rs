@@ -329,10 +329,14 @@ impl RunnerGame {
                     return false;
                 }
             },
-            None => None,
+            None if self.project.map_ids().is_empty() => None,
+            None => {
+                log::warn!("save: save names no map on a map-based project — keeping current state");
+                return false;
+            }
         };
         self.cancel_pointer_input();
-        Rc::make_mut(&mut self.flags).extend(save.flags);
+        self.flags = Rc::new(save.flags);
         self.vars = save.vars;
         self.play_time_base_secs = save.play_time_secs;
         self.frame_count = 0;
@@ -341,31 +345,42 @@ impl RunnerGame {
         self.object_states = save.object_states;
         // v2 fields: a v1 save (or a v2 save that never battled) has neither —
         // the first battle then starts from the records / starting counts.
-        if let Some(party) = save.party {
-            self.party_state = Some(
-                party
-                    .into_iter()
-                    .map(|m| PartyMemberState {
-                        id: m.id,
-                        hp: m.hp,
-                        mp: m.mp,
-                        status: m.status,
-                        level: m.level,
-                        exp: m.exp,
-                        equipment: m.equipment,
-                    })
-                    .collect(),
-            );
-        }
-        if save.inventory.is_some() {
-            self.inventory = save.inventory;
-        }
-        if let Some(money) = save.money {
-            self.money = money;
-        }
+        self.party_state = save.party.map(|party| {
+            party
+                .into_iter()
+                .map(|m| PartyMemberState {
+                    id: m.id,
+                    hp: m.hp,
+                    mp: m.mp,
+                    status: m.status,
+                    level: m.level,
+                    exp: m.exp,
+                    equipment: m.equipment,
+                })
+                .collect()
+        });
+        self.inventory = save.inventory;
+        self.money = save.money.unwrap_or_else(|| {
+            self.project
+                .manifest()
+                .shop
+                .as_ref()
+                .map(|s| s.start_money)
+                .unwrap_or(DEFAULT_START_MONEY)
+        });
         let Some(map) = saved_map else {
-            log::info!("save: restored flags (dialogue-only project)");
-            return false;
+            log::info!("save: restored state (dialogue-only project)");
+            self.mounted_ui.clear();
+            self.pending_scenes.clear();
+            self.opening_dispatch_pending = false;
+            if let Ok(scene) = self.project.entry_scene_name().map(str::to_string) {
+                if !self.activate(&scene, "main") {
+                    self.mode = Mode::Idle;
+                }
+            } else {
+                self.mode = Mode::Idle;
+            }
+            return true;
         };
         let (x, y) = (save.player.x, save.player.y);
         let facing = parse_facing(&save.player.facing);

@@ -942,15 +942,22 @@ fn validate_maps(
             }
             let sprite = npc.sprite.trim();
             if !sprite.is_empty() {
-                let direct = gfx_dir.join(sprite);
-                if !direct.is_file() {
+                let gfx_rel = manifest.gfx_root.as_deref().unwrap_or("gfx");
+                let candidates = dotzuki_runner::game::walk_sheet_candidates(gfx_rel, sprite);
+                let found =
+                    !candidates.is_empty() && candidates.iter().any(|rel| root.join(rel).is_file());
+                if !found {
+                    let expected = candidates
+                        .first()
+                        .map(|c| root.join(c))
+                        .unwrap_or_else(|| gfx_dir.join(sprite));
                     diags.push(format!(
-                        "map '{}' ({loc}): NPC #{} ('{}') references missing sprite '{}' (expected file at {})",
+                        "map '{}' ({loc}): NPC #{} ('{}') references missing sprite '{}' (expected e.g. {})",
                         map_id,
                         npc.id,
                         npc.name,
                         sprite,
-                        direct.display()
+                        expected.display()
                     ));
                 }
             }
@@ -2114,6 +2121,28 @@ mod tests {
         assert!(
             combined.contains("MissingSfx"),
             "playSound missing sfx detected: {combined}"
+        );
+
+        // Extensionless NPC sprite IDs resolved via `gfx/overworld/<id>.png`
+        // (matching `RunnerGame`'s `walk_sheet_candidates`) must pass `dotzuki check`!
+        let map_dir = root.join("data/maps/Town");
+        fs::create_dir_all(&map_dir).unwrap();
+        fs::write(
+            map_dir.join("objects.json"),
+            r#"{"npcs":[{"id":1,"name":"Guide","x":1,"y":1,"sprite":"guide"}]}"#,
+        )
+        .unwrap();
+        let overworld_gfx = root.join("gfx/overworld");
+        fs::create_dir_all(&overworld_gfx).unwrap();
+        fs::write(overworld_gfx.join("guide.png"), b"\x89PNG").unwrap();
+        let diags_with_npc = diagnose(&root).unwrap();
+        assert!(
+            !diags_with_npc
+                .map_diags
+                .iter()
+                .any(|d| d.contains("missing sprite 'guide'")),
+            "extensionless sprite 'guide' at gfx/overworld/guide.png must pass: {:?}",
+            diags_with_npc.map_diags
         );
     }
 }

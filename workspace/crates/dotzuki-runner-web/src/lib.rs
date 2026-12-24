@@ -365,6 +365,12 @@ impl WasmRunner {
     pub fn import_save(&mut self, json: &str) -> bool {
         self.game.import_save(json)
     }
+
+    /// Heal every persisted party member to their exact level- and
+    /// equipment-adjusted maxima and clear non-volatile status conditions.
+    pub fn heal_party(&mut self) {
+        self.game.heal_party_to_full();
+    }
 }
 
 impl WasmRunner {

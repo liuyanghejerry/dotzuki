@@ -471,12 +471,14 @@ impl TouchList {
             let reserve = if back || items.len() > 1 { rh } else { 0 };
             (rh, bottom.saturating_sub(reserve).max(rh))
         };
-        let max_lines = ((page_cap / row_h).max(1) as usize * 2).min(MAX_LINES);
         let cursor = cursor.min(items.len().saturating_sub(1));
         let large = row_h >= ROW
             && items
                 .iter()
                 .all(|s| !s.contains('\n') && embedded_font::measure_text(s) * 2 <= label_w);
+        let scale = if large { 2 } else { 1 };
+        let line_h = 12 * scale;
+        let max_lines = ((page_cap.saturating_sub(6) / line_h).max(1) as usize).min(MAX_LINES);
         let mut buttons = Vec::new();
         let mut first = 0;
         let mut height = 0;
@@ -492,7 +494,12 @@ impl TouchList {
                 }
                 last.push('…');
             }
-            let h = (row_h * (lines.len() as u32).div_ceil(2)).min(page_cap);
+            let min_text_h = line_h * lines.len() as u32 + 6;
+            let rows_needed = (lines.len() as u32)
+                .div_ceil(2)
+                .max(min_text_h.div_ceil(row_h))
+                .max(1);
+            let h = (row_h * rows_needed).max(min_text_h).min(page_cap);
             if height + h > page_cap {
                 if index > cursor {
                     next = Some(index);
@@ -558,7 +565,7 @@ impl TouchList {
         Self {
             buttons,
             cursor,
-            scale: if large { 2 } else { 1 },
+            scale,
         }
     }
 
@@ -588,7 +595,13 @@ impl TouchList {
             fb.fill_rect(b.x + 3, b.y + 2, b.w - 6, b.h - 5, fill);
             fb.fill_rect(b.x + 2, b.y + 4, b.w - 4, b.h - 9, fill);
             if selected {
-                embedded_font::draw_char('▶', b.x + 8, b.y + b.h / 2 - 7, color, fb);
+                embedded_font::draw_char(
+                    '▶',
+                    b.x + 8,
+                    b.y + (b.h / 2).saturating_sub(7),
+                    color,
+                    fb,
+                );
             }
             let scale = if matches!(b.action, Some(Tap::Choose(_))) {
                 self.scale
@@ -596,7 +609,8 @@ impl TouchList {
                 1
             };
             let line_h = 12 * scale;
-            let mut y = b.y + (b.h - line_h * b.lines.len() as u32) / 2 - 1;
+            let text_h = line_h * b.lines.len() as u32;
+            let mut y = (b.y + b.h.saturating_sub(text_h) / 2).saturating_sub(1);
             for line in &b.lines {
                 let w = embedded_font::measure_text_scaled(line, scale);
                 embedded_font::draw_text_scaled(
@@ -684,6 +698,50 @@ mod tests {
         assert_eq!(
             list.hit(back_btn.x + back_btn.w / 2, back_btn.y + back_btn.h / 2),
             Some(Tap::Back)
+        );
+    }
+
+    #[test]
+    fn compact_viewports_size_and_draw_wrapped_labels_without_underflow() {
+        let items = vec![
+            "A wrapped two-line menu label on compact GB viewport".to_string(),
+            "信".repeat(28),
+            "Short".to_string(),
+        ];
+        for (sw, sh) in [(160u32, 144u32), (128u32, 96u32)] {
+            let list = TouchList::new_for(&items, 0, true, true, "en", sw, sh);
+            for b in &list.buttons {
+                if matches!(b.action, Some(Tap::Choose(_))) && b.lines.len() >= 2 {
+                    assert!(
+                        b.h >= 12 * b.lines.len() as u32,
+                        "button height {} must hold {} wrapped lines on {sw}x{sh}",
+                        b.h,
+                        b.lines.len()
+                    );
+                }
+            }
+            let mut fb = FrameBuffer::new(
+                dotzuki_engine::render_config::RenderConfig::new(sw, sh),
+                Rgba::BLACK,
+            );
+            list.draw(&mut fb);
+        }
+    }
+
+    #[test]
+    fn canonical_24x32_walk_sheets_preserve_4col_and_5col_frame_boundaries() {
+        use crate::game::{detect_walk_frame_size, WalkSheetMeta};
+        assert_eq!(
+            detect_walk_frame_size(72, 128, WalkSheetMeta::default()),
+            (24, 32)
+        );
+        assert_eq!(
+            detect_walk_frame_size(96, 128, WalkSheetMeta::default()),
+            (24, 32)
+        );
+        assert_eq!(
+            detect_walk_frame_size(120, 128, WalkSheetMeta::default()),
+            (24, 32)
         );
     }
 }

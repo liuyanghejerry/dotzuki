@@ -556,41 +556,52 @@ impl dotzuki_app::GameLoop for RunnerGame {
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
-/// Load an optional walk sheet named relative to the project's gfx root,
-/// auto-detecting frame dimensions (`16×16`, `24×32`, `32×32`, `48×48`, 3-col
-/// or 4-col, or optional `<sheet>.json` metadata).
-fn load_walk_sheet(project: &LoadedProject, name: &str) -> Option<WalkSprite> {
+/// Candidate project-relative POSIX paths probed for an overworld walk sheet
+/// reference `name` under `gfx_root` (shared with `dotzuki check` so static
+/// sprite validation matches runtime resolution 1:1).
+pub fn walk_sheet_candidates(gfx_root: &str, name: &str) -> Vec<String> {
     use std::path::Component;
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        return None;
+        return Vec::new();
     }
     let path = Path::new(trimmed);
     if !path
         .components()
         .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
     {
-        return None;
+        return Vec::new();
     }
-    let gfx_root = project.gfx_root_rel();
     let has_png = path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("png"));
     let mut candidates = Vec::new();
     if has_png {
-        candidates.push(join_path(&gfx_root, trimmed));
+        candidates.push(join_path(gfx_root, trimmed));
         if trimmed.starts_with("gfx/") {
             candidates.push(trimmed.to_string());
         }
     } else {
-        candidates.push(join_path(&gfx_root, &format!("{trimmed}.png")));
-        candidates.push(join_path(&gfx_root, &format!("overworld/{trimmed}.png")));
+        candidates.push(join_path(gfx_root, &format!("{trimmed}.png")));
+        candidates.push(join_path(gfx_root, &format!("overworld/{trimmed}.png")));
         candidates.push(join_path(
-            &gfx_root,
+            gfx_root,
             &format!("overworld/{trimmed}/sheet.png"),
         ));
-        candidates.push(join_path(&gfx_root, &format!("{trimmed}/sheet.png")));
+        candidates.push(join_path(gfx_root, &format!("{trimmed}/sheet.png")));
+    }
+    candidates
+}
+
+/// Load an optional walk sheet named relative to the project's gfx root,
+/// auto-detecting frame dimensions (`16×16`, `24×32`, `32×32`, `48×48`, 3..5
+/// cols, or optional `<sheet>.json` metadata).
+fn load_walk_sheet(project: &LoadedProject, name: &str) -> Option<WalkSprite> {
+    let gfx_root = project.gfx_root_rel();
+    let candidates = walk_sheet_candidates(&gfx_root, name);
+    if candidates.is_empty() {
+        return None;
     }
 
     for rel in candidates {
@@ -665,25 +676,34 @@ pub(crate) fn detect_walk_frame_size(w: u32, h: u32, meta: WalkSheetMeta) -> (u3
         if let Some(cols) = meta.cols.filter(|&c| c > 0 && w >= c) {
             return (w / cols, fh);
         }
-        // Square frames: 3-col (48×64, 96×128, 144×192) or 4-col (64×64, 128×128, 192×192).
+        // Canonical 24×32 overworld walk sheets (128px tall, 1..=8 cols of 24px:
+        // 72×128 3-col, 96×128 4-col, 120×128 5-col walk+run, 24×128 1-col idle).
+        // Checked before generic square/3-col heuristics so 96×128 and 120×128
+        // sheets retain exact 24×32 frame boundaries unless overridden by metadata.
+        if fh == 32 && w >= 24 && w.is_multiple_of(24) && w <= 24 * 8 {
+            return (24, 32);
+        }
+        // Square frames: 3-col (48×64, 144×192) or 4-col (64×64, 128×128, 192×192).
         if w == 3 * fh {
             return (fh, fh);
         }
         if w == 4 * fh {
             return (fh, fh);
         }
-        // Tall 3:4 frames (e.g. 72×128 → 24×32 × 3 cols, 36×64 → 12×16 × 3 cols).
-        if w.is_multiple_of(3) && (w / 3) * 4 == fh * 3 {
-            return (w / 3, fh);
-        }
-        if w.is_multiple_of(4) && (w / 4) * 4 == fh * 3 {
-            return (w / 4, fh);
+        // Tall 3:4 frames across 3, 4, or 5 columns (e.g. 36×64, 48×64, 60×64).
+        for cols in [3u32, 4, 5] {
+            if w.is_multiple_of(cols) && (w / cols) * 4 == fh * 3 {
+                return (w / cols, fh);
+            }
         }
         if w.is_multiple_of(3) {
             return (w / 3, fh);
         }
         if w.is_multiple_of(4) {
             return (w / 4, fh);
+        }
+        if w.is_multiple_of(5) {
+            return (w / 5, fh);
         }
         return (w, fh);
     }

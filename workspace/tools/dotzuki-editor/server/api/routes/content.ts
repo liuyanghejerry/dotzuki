@@ -307,6 +307,9 @@ export function registerContent(server: any) {
       if (!name || path.isAbsolute(name)) {
         return sendError(res, 'Valid relative UI filename is required', 400)
       }
+      if (name.includes('/') || name.includes('\\')) {
+        return sendError(res, 'GUI layout filenames must reside directly in guiRoot without subdirectories', 400)
+      }
       if (!exts.some(e => name.endsWith(e))) {
         name += exts[0] ?? '.gui'
       }
@@ -342,6 +345,9 @@ export function registerContent(server: any) {
       const { base, exts } = resolveGuiBase(loadConfig())
       const { from, to } = JSON.parse(await readBody(req))
       if (!from || !to) return sendError(res, 'from and to are required', 400)
+      if (String(from).includes('/') || String(from).includes('\\') || String(to).includes('/') || String(to).includes('\\')) {
+        return sendError(res, 'GUI layout filenames must reside directly in guiRoot without subdirectories', 400)
+      }
       if (!exts.some(e => String(to).endsWith(e))) {
         return sendError(res, `Target filename must end with ${exts.join(', ')}`, 400)
       }

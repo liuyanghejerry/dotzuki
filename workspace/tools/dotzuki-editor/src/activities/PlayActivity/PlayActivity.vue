@@ -314,7 +314,7 @@
                   @change="applyDebugSaveLive"
                   class="w-14 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink text-right font-mono"
                 />
-                <button @click="debugSave.inventory.splice(ii, 1); applyDebugSaveLive()" class="text-ink-disabled hover:text-danger-ink">×</button>
+                <button @click="debugSave.inventory.splice(ii, 1); debugSave.hasInventory = true; applyDebugSaveLive()" class="text-ink-disabled hover:text-danger-ink">×</button>
               </div>
             </div>
           </section>
@@ -623,24 +623,12 @@ const exporting = ref<ExportTarget | null>(null)
 const exportResult = ref<{ ok: boolean; message: string } | null>(null)
 
 // ── Playtest Debug & Inspector Drawer state ──
-interface DebugPartyMember {
-  id: string
-  hp: number
-  mp: number
-  status?: string | null
-  level: number
-  exp?: number
-}
-interface DebugSaveState {
-  version: number
-  map: string
-  player: { x: number; y: number; facing: string }
-  flags: Record<string, boolean>
-  vars: Record<string, string | number>
-  inventory: Array<{ id: string; count: number }>
-  money: number
-  party: DebugPartyMember[]
-}
+import {
+  normalizeDebugSave as parseDebugSave,
+  serializeDebugSave,
+  computeBundlePartyMaxima,
+  type DebugSaveState,
+} from './debugSave'
 
 const debugOpen = ref(false)
 const debugSave = ref<DebugSaveState | null>(null)
@@ -662,31 +650,7 @@ function discoverBundleMaps(files: Record<string, string> | null): string[] {
 }
 
 function normalizeDebugSave(raw: any): DebugSaveState {
-  return {
-    version: Number(raw?.version) || 3,
-    map: String(raw?.map ?? availableMaps.value[0] ?? 'StartTown'),
-    player: {
-      x: Number(raw?.player?.x) || 0,
-      y: Number(raw?.player?.y) || 0,
-      facing: String(raw?.player?.facing ?? 'down'),
-    },
-    flags: raw?.flags && typeof raw.flags === 'object' ? { ...raw.flags } : {},
-    vars: raw?.vars && typeof raw.vars === 'object' ? { ...raw.vars } : {},
-    inventory: Array.isArray(raw?.inventory)
-      ? raw.inventory.map((i: any) => ({ id: String(i.id), count: Math.max(1, Number(i.count) || 1) }))
-      : [],
-    money: Math.max(0, Number(raw?.money) || 0),
-    party: Array.isArray(raw?.party)
-      ? raw.party.map((p: any) => ({
-          id: String(p.id),
-          hp: Math.max(0, Number(p.hp) || 0),
-          mp: Math.max(0, Number(p.mp) || 0),
-          status: p.status ?? null,
-          level: Math.max(1, Number(p.level) || 1),
-          exp: Number(p.exp) || 0,
-        }))
-      : [],
-  }
+  return parseDebugSave(raw, availableMaps.value)
 }
 
 function refreshDebugSave() {
@@ -712,23 +676,37 @@ function toggleDebugDrawer() {
   if (debugOpen.value) refreshDebugSave()
 }
 
-function applyDebugSaveLive() {
-  if (!debugSave.value) return
-  const serialized = JSON.stringify(debugSave.value)
+function applyDebugSaveLive(): boolean {
+  if (!debugSave.value) return false
+  const serialized = serializeDebugSave(debugSave.value)
+  if (runner && typeof runner.import_save === 'function') {
+    try {
+      const ok = runner.import_save(serialized)
+      if (!ok) return false
+    } catch {
+      return false
+    }
+  }
   if (saveKey) localStorage.setItem(saveKey, serialized)
-  try { runner?.import_save(serialized) } catch { /* runner will pick it up on reload if import_save unsupported */ }
+  return true
 }
 
 function warpAndReload() {
   if (!debugSave.value) return
-  const serialized = JSON.stringify(debugSave.value)
+  debugSave.value.hasMap = true
+  const serialized = serializeDebugSave(debugSave.value)
+  if (runner && typeof runner.import_save === 'function') {
+    try {
+      if (!runner.import_save(serialized)) return
+    } catch { /* fall through to reboot */ }
+  }
   if (saveKey) localStorage.setItem(saveKey, serialized)
   void boot(false, true)
 }
 
 function hotReloadWithDebugSave() {
   if (debugSave.value && saveKey) {
-    localStorage.setItem(saveKey, JSON.stringify(debugSave.value))
+    localStorage.setItem(saveKey, serializeDebugSave(debugSave.value))
   } else {
     persistSave()
   }
@@ -764,6 +742,7 @@ function addDebugItem() {
   if (!debugSave.value || !newItemId.value.trim()) return
   const id = newItemId.value.trim()
   const qty = Math.max(1, Math.floor(Number(newItemQty.value) || 1))
+  debugSave.value.hasInventory = true
   const existing = debugSave.value.inventory.find(i => i.id === id)
   if (existing) existing.count += qty
   else debugSave.value.inventory.push({ id, count: qty })
@@ -774,13 +753,25 @@ function addDebugItem() {
 
 function fullHealDebugParty() {
   if (!debugSave.value) return
+  debugSave.value.hasParty = true
+  const anyRunner = runner as any
+  if (anyRunner && typeof anyRunner.heal_party === 'function') {
+    if (!applyDebugSaveLive()) return
+    anyRunner.heal_party()
+    persistSave()
+    refreshDebugSave()
+    return
+  }
+  const maxima = computeBundlePartyMaxima(bundleFiles, debugSave.value.party)
   for (const m of debugSave.value.party) {
-    m.hp = Math.max(m.hp, 9999)
-    m.mp = Math.max(m.mp, 999)
+    const cap = maxima.get(m.id)
+    if (cap) {
+      m.hp = cap.maxHp
+      m.mp = cap.maxMp
+    }
     m.status = null
   }
   applyDebugSaveLive()
-  // Re-read after import_save so runner clamps hp/mp to each member's actual max_hp/max_mp!
   refreshDebugSave()
 }
 

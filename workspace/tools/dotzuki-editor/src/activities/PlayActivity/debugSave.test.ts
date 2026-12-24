@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest'
+import {
+  normalizeDebugSave,
+  serializeDebugSave,
+  computeBundlePartyMaxima,
+} from './debugSave'
+
+function b64(obj: unknown): string {
+  return Buffer.from(JSON.stringify(obj), 'utf-8').toString('base64')
+}
+
+describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
+  it('converts inventory HashMap <-> UI array and preserves all unrelated GameSave fields', () => {
+    const rawRunnerSave = {
+      version: 3,
+      map: 'Clearing',
+      player: { x: 7, y: 9, facing: 'left', level: 2 },
+      healPoint: { map: 'Hometown', x: 10, y: 8, facing: 'down', level: 0 },
+      flags: { INTRO_DONE: true, TEMP_FLAG: true },
+      lang: 'zh',
+      party: [
+        {
+          id: 'aria',
+          hp: 42,
+          mp: 11,
+          status: 'poison',
+          level: 4,
+          exp: 55,
+          equipment: { weapon: 'iron_sword', accessory: 'life_ring' },
+        },
+      ],
+      inventory: { potion: 3, antidote: 1 },
+      money: 250,
+      partyRoster: ['aria'],
+      objectStates: { 'Clearing#2': false },
+      vars: { questStep: 2, heroName: 'Aria' },
+      playTimeSecs: 385,
+    }
+
+    const state = normalizeDebugSave(rawRunnerSave, ['Hometown', 'Clearing'])
+    expect(state.inventory).toEqual([
+      { id: 'antidote', count: 1 },
+      { id: 'potion', count: 3 },
+    ])
+
+    // Edit money, delete TEMP_FLAG, and add 2 potions
+    state.money = 400
+    delete state.flags.TEMP_FLAG
+    state.inventory.find(i => i.id === 'potion')!.count = 5
+
+    const roundTripped = JSON.parse(serializeDebugSave(state))
+    expect(roundTripped.money).toBe(400)
+    expect(roundTripped.flags).toEqual({ INTRO_DONE: true })
+    // Inventory MUST serialize as a Record<string, number> map, never an array!
+    expect(Array.isArray(roundTripped.inventory)).toBe(false)
+    expect(roundTripped.inventory).toEqual({ antidote: 1, potion: 5 })
+    // Unrelated fields preserved verbatim!
+    expect(roundTripped.player).toEqual({ x: 7, y: 9, facing: 'left', level: 2 })
+    expect(roundTripped.healPoint).toEqual(rawRunnerSave.healPoint)
+    expect(roundTripped.partyRoster).toEqual(['aria'])
+    expect(roundTripped.objectStates).toEqual({ 'Clearing#2': false })
+    expect(roundTripped.playTimeSecs).toBe(385)
+    expect(roundTripped.lang).toBe('zh')
+    expect(roundTripped.party[0].equipment).toEqual({
+      weapon: 'iron_sword',
+      accessory: 'life_ring',
+    })
+    expect(roundTripped.party[0].exp).toBe(55)
+  })
+
+  it('omits inventory when absent in source save unless edited, and emits {} when all items are removed', () => {
+    const freshSave = {
+      version: 3,
+      map: 'Hometown',
+      player: { x: 1, y: 2, facing: 'down' },
+      flags: {},
+    }
+    const state = normalizeDebugSave(freshSave, ['Hometown'])
+    expect(state.hasInventory).toBe(false)
+    const untouched = JSON.parse(serializeDebugSave(state))
+    expect('inventory' in untouched).toBe(false)
+
+    // Once inventory was present and emptied, serialize `{}` so cleared bag persists
+    const withBag = normalizeDebugSave({ ...freshSave, inventory: { potion: 1 } }, ['Hometown'])
+    withBag.inventory.splice(0, 1)
+    withBag.hasInventory = true
+    const emptied = JSON.parse(serializeDebugSave(withBag))
+    expect(emptied.inventory).toEqual({})
+  })
+
+  it('computes exact level-grown and equipment-adjusted maxima for Full Heal', () => {
+    const bundleFiles: Record<string, string> = {
+      '.dotzuki-editor.json': b64({
+        name: 'HealMaxTest',
+        dataRoot: './data',
+        activities: [
+          {
+            id: 'data',
+            type: 'data',
+            config: {
+              tables: [
+                { id: 'heroes', dir: 'heroes' },
+                { id: 'items', dir: 'items' },
+              ],
+            },
+          },
+        ],
+        battle: {
+          party: { table: 'heroes' },
+          items: { table: 'items' },
+          stats: { hp: 'hp' },
+          resource: 'mp',
+          levels: { growth: 0.1 },
+        },
+      }),
+      'data/heroes/aria.json': b64({ id: 'aria', name: 'Aria', hp: 100, mp: 20 }),
+      'data/items/life_ring.json': b64({ id: 'life_ring', name: 'Life Ring', hpBonus: 15, mpBonus: 5 }),
+    }
+
+    const state = normalizeDebugSave({
+      version: 3,
+      map: 'Town',
+      player: { x: 0, y: 0, facing: 'down' },
+      party: [
+        {
+          id: 'aria',
+          hp: 12,
+          mp: 3,
+          status: 'burn',
+          level: 5, // floor(100 * (1 + 0.1 * 4)) = 140, + 15 = 155; MP: floor(20 * 1.4) = 28, + 5 = 33
+          equipment: { ring: 'life_ring' },
+        },
+      ],
+    })
+
+    const maxima = computeBundlePartyMaxima(bundleFiles, state.party)
+    expect(maxima.get('aria')).toEqual({ maxHp: 155, maxMp: 33 })
+  })
+})
