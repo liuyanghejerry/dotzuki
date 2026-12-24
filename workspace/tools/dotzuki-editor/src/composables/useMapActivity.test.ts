@@ -768,4 +768,47 @@ describe('useMapActivity entity sidecar (objects.json) signs', () => {
       table: [{ id: 'slime', weight: 5 }],
     })
   })
+
+  it('defaults omitted encounter entry weights to 1 on load while still rejecting explicit invalid weights and i32 zone extent overflow', async () => {
+    const putBodies: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = String(input)
+      if (url.endsWith('/objects.json') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify({
+          npcs: [{ id: 1, name: 'Guide', x: 2, y: 2, facing: 'down' }],
+          warps: [],
+          encounters: {
+            rate: 15,
+            zones: [{ x: 0, y: 0, w: 4, h: 4, table: [{ id: 'slime' }] }],
+          },
+        }), { status: 200 })
+      }
+      if (url.endsWith('/objects.json') && init?.method === 'PUT') {
+        putBodies.push(String(init.body))
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+
+    const store = useMapActivity()
+    store.mapName = 'OmittedWeightMap'
+    await store.loadObjects('OmittedWeightMap')
+    expect(store.objects?.encounters?.zones[0]?.table[0]).toEqual({ id: 'slime', weight: 1 })
+    expect(store.validateObjects()).toBeNull()
+
+    // Unrelated NPC edits save cleanly without being blocked by the omitted weight!
+    store.objects!.npcs[0]!.x = 3
+    store.objectsDirty = true
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(1)
+    expect(store.error).toBeNull()
+
+    // Zone extent `x + w > i32::MAX` (`x = 1, w = 2147483647`) is rejected cleanly before writing:
+    store.objects!.encounters!.zones[0]!.x = 1
+    store.objects!.encounters!.zones[0]!.w = 2147483647
+    store.objectsDirty = true
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(1)
+    expect(store.error).toMatch(/exceeds 32-bit integer tile bounds/)
+  })
 })

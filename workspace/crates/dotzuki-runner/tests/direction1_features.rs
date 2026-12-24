@@ -6893,3 +6893,248 @@ fn round36_title_and_transient_save_guards_touch_panel_portraits_gfx_reload_and_
         );
     }
 }
+
+#[test]
+fn round37_onload_with_routed_same_named_storyline_stationary_npc_save_clash_and_large_encounter_weights(
+) {
+    // 1. Genuine `@load` handler MUST still execute when the scene also defines
+    //    a routed `@storyline("<Scene>OnLoad")` (e.g. bound to an NPC trigger),
+    //    in both Native and Boa!
+    for force_boa in [false, true] {
+        let mut files = build_wild_test_files();
+        let boa_block = if force_boa { "    @run {}\n" } else { "" };
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    { "id": 1, "name": "Elder", "x": 3, "y": 2, "facing": "down" }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        let script = format!(
+            r#"game_scene Town {{
+  @load {{
+{boa_block}    setFlag("GENUINE_ONLOAD_RAN")
+  }}
+  @storyline("TownOnLoad") {{
+    @trigger(map = "Town", npc = "Elder")
+    setFlag("NPC_ONLOAD_STORY_RAN")
+  }}
+}}
+"#
+        );
+        files.insert("data/maps/Town/script.scene".into(), script.into_bytes());
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            game.flag("GENUINE_ONLOAD_RAN"),
+            "@load must fire even when @storyline(\"TownOnLoad\") has an explicit route (force_boa={force_boa})"
+        );
+        assert!(
+            !game.flag("NPC_ONLOAD_STORY_RAN"),
+            "routed NPC storyline TownOnLoad must not fire on map entry"
+        );
+        game.debug_place(3, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert!(game.flag("NPC_ONLOAD_STORY_RAN"));
+    }
+
+    // 2. Restoring a save whose moved wandering NPC `(3, 2)` now collides with a
+    //    newly placed stationary NPC `(3, 2)` (which has no entry in `npcStates`)
+    //    MUST NOT overlap both visible NPCs on `(3, 2)`!
+    {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 1,
+                        "name": "Wanderer",
+                        "x": 1,
+                        "y": 1,
+                        "facing": "right",
+                        "movement": "patrol",
+                        "patrol": [[1, 1], [3, 2]],
+                        "moveInterval": 12,
+                        "talk": "Wanderer line"
+                    },
+                    {
+                        "id": 2,
+                        "name": "StatueClerk",
+                        "x": 3,
+                        "y": 2,
+                        "facing": "down",
+                        "talk": "Clerk line"
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        let save_with_overlap = serde_json::json!({
+            "version": 3,
+            "map": "Town",
+            "player": { "x": 3, "y": 3, "facing": "up" },
+            "flags": {},
+            "npcStates": [
+                { "id": 1, "index": 0, "x": 3, "y": 2, "facing": "left", "patrolIdx": 1 }
+            ]
+        })
+        .to_string();
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(game.import_save(&save_with_overlap));
+        // Wanderer's saved `(3, 2)` clashed with stationary `StatueClerk` at `(3, 2)`,
+        // so Wanderer fell back cleanly to its free authored spawn `(1, 1)` (no `npcStates` override at `(3, 2)`),
+        // and both NPCs are independently interactable!
+        assert!(
+            game.snapshot_save()
+                .npc_states
+                .iter()
+                .all(|ns| (ns.x, ns.y) != (3, 2)),
+            "saved NPC must not overlap stationary unmatched NPC at (3, 2)"
+        );
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(game.dialogue_text(), Some("Clerk line"));
+        press_btn(&mut game, GbButton::A);
+
+        game.debug_place(1, 2, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(game.dialogue_text(), Some("Wanderer line"));
+    }
+
+    // 3. Random encounter tables with `total > 256` (`[256, 1]`) and `u32::MAX`
+    //    sums (`[u32::MAX, u32::MAX]`) sample the full range without `u32` overflow
+    //    and keep rare entries reachable (`raw64 == u64::MAX` selects the tail entry),
+    //    and `EncounterZone::contains` handles `x = 1, w = i32::MAX` without overflow!
+    {
+        let huge_zone = dotzuki_runner::map::EncounterZone {
+            x: 1,
+            y: 1,
+            w: i32::MAX,
+            h: i32::MAX,
+            table: Vec::new(),
+        };
+        assert!(huge_zone.contains(1, 1));
+        assert!(huge_zone.contains(i32::MAX, i32::MAX));
+        assert!(!huge_zone.contains(0, 1));
+
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/enemies/rare_bat.json".into(),
+            br#"{"id":"rare_bat","name":"RareBat","hp":20,"atk":6,"def":4,"spd":5,"mp":0,"skills":["tackle"]}"#
+                .to_vec(),
+        );
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [],
+                "warps": [],
+                "encounters": {
+                    "rate": 255,
+                    "zones": [
+                        {
+                            "x": 0,
+                            "y": 0,
+                            "w": 6,
+                            "h": 6,
+                            "table": [
+                                { "id": "slime", "weight": 256 },
+                                { "id": "rare_bat", "weight": 1 }
+                            ]
+                        }
+                    ]
+                }
+            }))
+            .unwrap(),
+        );
+        // Roll byte `0 < 255` hits; 8 bytes of `0xFF` (`raw64 = u64::MAX`) maps to
+        // `pick == 256`, selecting the weight-1 `rare_bat` entry!
+        let proj =
+            LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files.clone()))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                rng_script: Some(vec![0, 255, 255, 255, 255, 255, 255, 255, 255, 50, 100, 1]),
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        game.debug_place(2, 3, Direction::Up);
+        step_frame(&mut game, GbButton::Up.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+        assert_eq!(
+            game.battle().expect("battle armed").enemy().id,
+            "rare_bat",
+            "expected battle armed against weight-1 rare_bat tail entry"
+        );
+        // Also verify `[u32::MAX, u32::MAX]` never panics on `u32` sum overflow!
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [],
+                "warps": [],
+                "encounters": {
+                    "rate": 255,
+                    "zones": [
+                        {
+                            "x": 0,
+                            "y": 0,
+                            "w": 6,
+                            "h": 6,
+                            "table": [
+                                { "id": "slime", "weight": u32::MAX },
+                                { "id": "rare_bat", "weight": u32::MAX }
+                            ]
+                        }
+                    ]
+                }
+            }))
+            .unwrap(),
+        );
+        let proj_huge = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game_huge = RunnerGame::new(
+            proj_huge,
+            RunnerOptions {
+                headless: true,
+                rng_script: Some(vec![0, 255, 255, 255, 255, 255, 255, 255, 255, 50, 100, 1]),
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        game_huge.debug_place(2, 3, Direction::Up);
+        step_frame(&mut game_huge, GbButton::Up.bit_mask());
+        while game_huge.is_player_moving() {
+            step_frame(&mut game_huge, 0);
+        }
+        assert_eq!(
+            game_huge
+                .battle()
+                .expect("huge-weight battle armed")
+                .enemy()
+                .id,
+            "rare_bat"
+        );
+    }
+}

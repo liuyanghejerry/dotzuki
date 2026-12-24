@@ -1175,15 +1175,24 @@ fn validate_maps(
 
         if let Some(enc_cfg) = &summary.objects.encounters {
             for (z_idx, zone) in enc_cfg.zones.iter().enumerate() {
+                let x_start = i64::from(zone.x);
+                let y_start = i64::from(zone.y);
+                let x_end = x_start + i64::from(zone.w);
+                let y_end = y_start + i64::from(zone.h);
                 if zone.w <= 0 || zone.h <= 0 {
                     diags.push(format!(
                         "map '{}' ({loc}): encounter zone #{z_idx} has non-positive size {}x{}",
                         map_id, zone.w, zone.h
                     ));
-                } else if zone.x >= summary.width
-                    || zone.y >= summary.height
-                    || zone.x + zone.w <= 0
-                    || zone.y + zone.h <= 0
+                } else if x_end > i64::from(i32::MAX) || y_end > i64::from(i32::MAX) {
+                    diags.push(format!(
+                        "map '{}' ({loc}): encounter zone #{z_idx} ({}, {}, {}x{}) overflows 32-bit tile coordinate bounds",
+                        map_id, zone.x, zone.y, zone.w, zone.h
+                    ));
+                } else if x_start >= i64::from(summary.width)
+                    || y_start >= i64::from(summary.height)
+                    || x_end <= 0
+                    || y_end <= 0
                 {
                     diags.push(format!(
                         "map '{}' ({loc}): encounter zone #{z_idx} ({}, {}, {}x{}) lies outside map bounds {}x{}",
@@ -2518,6 +2527,41 @@ mod tests {
             "modern OGG track must remain discoverable alongside chiptune error"
         );
         fs::remove_file(root.join("data/audio/music/broken.json")).unwrap();
+
+        // An encounter zone with `x = 1, w = i32::MAX` must NOT overflow/panic in
+        // `dotzuki check` and must emit a clear diagnostic instead.
+        let town_tmx = serde_json::json!({
+            "width": 4, "height": 4, "tilewidth": 16, "tileheight": 16,
+            "layers": [
+                { "name": "ground", "width": 4, "height": 4, "data": vec![1; 16] },
+                { "name": "collision", "width": 4, "height": 4, "data": vec![0; 16] }
+            ],
+            "tilesets": [
+                { "firstgid": 1, "name": "tileset", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }
+            ]
+        });
+        fs::write(
+            map_dir.join("map.tmx.json"),
+            serde_json::to_string(&town_tmx).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            map_dir.join("objects.json"),
+            format!(
+                r#"{{"npcs":[],"encounters":{{"rate":10,"zones":[{{"x":1,"y":0,"w":{},"h":2,"table":[{{"id":"slime","weight":1}}]}}]}}}}"#,
+                i32::MAX
+            ),
+        )
+        .unwrap();
+        let overflow_diags = diagnose(&root).unwrap();
+        assert!(
+            overflow_diags
+                .map_diags
+                .iter()
+                .any(|d| d.contains("overflows 32-bit tile coordinate bounds")),
+            "x + w > i32::MAX encounter zone must emit overflow diagnostic without panicking: {:?}",
+            overflow_diags.map_diags
+        );
 
         // When `game.entryMap` is explicitly configured to a backdrop-only map
         // directory (`source.png` without `map.tmx.json`) and no playable maps

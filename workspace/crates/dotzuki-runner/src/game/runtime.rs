@@ -517,23 +517,48 @@ impl RunnerGame {
         self.retained.invalidate();
         self.install_map(map);
 
-        // 1. Apply persisted live NPC positions/facings when valid on the loaded map.
+        // 1. Apply persisted live NPC positions/facings when valid on the loaded map,
+        //    checking collisions against BOTH stationary/unmatched visible NPCs (already
+        //    finalized at their authored tiles) and previously placed matched NPCs.
         if !saved_npcs.is_empty() {
+            let mut needs_displace = Vec::new();
             if let Some(loaded_map) = &self.map {
                 let npcs = &loaded_map.objects().npcs;
-                let mut matched = vec![false; npcs.len()];
+                let mut matched_override: Vec<Option<&crate::save::NpcStateSave>> =
+                    vec![None; npcs.len()];
                 for ns in saved_npcs {
                     let target_idx = ns
                         .index
-                        .filter(|&i| i < npcs.len() && !matched[i] && npcs[i].id == ns.id)
+                        .filter(|&i| {
+                            i < npcs.len()
+                                && matched_override[i].is_none()
+                                && npcs[i].id == ns.id
+                        })
                         .or_else(|| {
-                            (0..npcs.len()).find(|&i| !matched[i] && npcs[i].id == ns.id)
+                            (0..npcs.len())
+                                .find(|&i| matched_override[i].is_none() && npcs[i].id == ns.id)
                         });
-                    let Some(idx) = target_idx else {
+                    if let Some(idx) = target_idx {
+                        matched_override[idx] = Some(ns);
+                    }
+                }
+
+                let mut occupied = std::collections::HashSet::new();
+                for (j, def) in npcs.iter().enumerate() {
+                    if matched_override[j].is_none()
+                        && Self::npc_visible_in(loaded_map.id(), def, &self.object_states)
+                    {
+                        occupied.insert((def.x, def.y));
+                    }
+                }
+
+                for (idx, opt_ns) in matched_override.into_iter().enumerate() {
+                    let Some(ns) = opt_ns else {
                         continue;
                     };
-                    matched[idx] = true;
                     let def = &npcs[idx];
+                    let is_visible =
+                        Self::npc_visible_in(loaded_map.id(), def, &self.object_states);
                     let is_autonomous = Self::npc_can_move_off_spawn(def);
                     let on_warp = is_autonomous
                         && loaded_map
@@ -541,27 +566,39 @@ impl RunnerGame {
                             .warps
                             .iter()
                             .any(|w| (w.x, w.y) == (ns.x, ns.y) && !w.dest_map.is_empty());
-                    let npc_clash = (0..npcs.len()).any(|j| {
-                        j != idx
-                            && matched[j]
-                            && Self::npc_visible_in(loaded_map.id(), &npcs[j], &self.object_states)
-                            && self
-                                .npc_states
-                                .get(j)
-                                .is_some_and(|s| s.actor.tile() == (ns.x, ns.y))
-                    });
+                    let npc_clash = is_visible && occupied.contains(&(ns.x, ns.y));
                     let restored_facing = parse_facing(&ns.facing);
                     if let Some(state) = self.npc_states.get_mut(idx) {
                         if !loaded_map.is_blocked(ns.x, ns.y) && !on_warp && !npc_clash {
                             state.actor.place(ns.x, ns.y, restored_facing);
+                            if is_visible {
+                                occupied.insert((ns.x, ns.y));
+                            }
                         } else {
                             state.actor.set_facing(restored_facing);
+                            let default_tile = (def.x, def.y);
+                            if is_visible {
+                                if !loaded_map.is_blocked(default_tile.0, default_tile.1)
+                                    && !occupied.contains(&default_tile)
+                                {
+                                    occupied.insert(default_tile);
+                                } else if is_autonomous {
+                                    needs_displace.push(idx);
+                                }
+                            }
                         }
                         if !def.patrol.is_empty() {
                             state.patrol_idx = ns.patrol_idx % def.patrol.len();
                         }
                     }
                 }
+            }
+            for idx in needs_displace {
+                let cur = self
+                    .npc_states
+                    .get(idx)
+                    .map_or((i32::MIN, i32::MIN), |s| s.actor.tile());
+                self.displace_autonomous_npc_from(idx, cur);
             }
         }
 
@@ -1300,9 +1337,7 @@ impl RunnerGame {
             return;
         };
         let onload = format!("{scene}OnLoad");
-        if scene_has_onload(&self.project, &scene)
-            && !self.storyline_has_explicit_route(&map_id, &scene, &onload)
-        {
+        if scene_has_onload(&self.project, &scene) {
             self.activate_exact(&scene, &onload);
             return;
         }
@@ -3081,18 +3116,24 @@ impl RunnerGame {
         if self.overworld_rng_byte() >= rate {
             return;
         }
-        let total: u32 = table.iter().map(|e| e.weight).sum();
+        let total: u64 = table.iter().map(|e| u64::from(e.weight)).sum();
         if total == 0 {
             return;
         }
-        let mut pick = u32::from(self.overworld_rng_byte()) % total;
+        let mut pick: u64 = if total <= 256 {
+            u64::from(self.overworld_rng_byte()) % total
+        } else {
+            let raw64 = u64::from_le_bytes(std::array::from_fn(|_| self.overworld_rng_byte()));
+            ((u128::from(raw64) * u128::from(total)) >> 64) as u64
+        };
         let id = table
             .iter()
             .find(|e| {
-                if pick < e.weight {
+                let w = u64::from(e.weight);
+                if pick < w {
                     true
                 } else {
-                    pick -= e.weight;
+                    pick -= w;
                     false
                 }
             })

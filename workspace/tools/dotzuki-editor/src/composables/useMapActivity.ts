@@ -470,7 +470,14 @@ export const useMapActivity = defineStore('mapActivity', () => {
             y: Math.max(MIN_I32, Math.min(MAX_I32, Math.trunc(Number(z.y) || 0))),
             w: Math.max(1, Math.min(MAX_I32, Math.trunc(Number(z.w ?? 1) || 1))),
             h: Math.max(1, Math.min(MAX_I32, Math.trunc(Number(z.h ?? 1) || 1))),
-            table: Array.isArray(z.table) ? z.table : [],
+            table: Array.isArray(z.table)
+              ? z.table
+                  .filter((e: any) => e && typeof e === 'object' && !Array.isArray(e))
+                  .map((e: any) => ({
+                    ...e,
+                    weight: e.weight === undefined ? 1 : e.weight,
+                  }))
+              : [],
           }))
       : []
     return { ...raw, rate, zones }
@@ -504,9 +511,13 @@ export const useMapActivity = defineStore('mapActivity', () => {
       if (!isIntInRange(z.w, 1, MAX_I32) || !isIntInRange(z.h, 1, MAX_I32)) {
         return `${label}: width (w) and height (h) must be positive integers (>= 1).`
       }
+      if (z.x + z.w > MAX_I32 || z.y + z.h > MAX_I32) {
+        return `${label}: zone extent (x + w, y + h) exceeds 32-bit integer tile bounds.`
+      }
       if (!Array.isArray(z.table)) {
         return `${label}: encounter table must be an array.`
       }
+      let totalWeight = 0
       for (let ei = 0; ei < z.table.length; ei++) {
         const entry = z.table[ei] as any
         const entryLabel = `${label} entry #${ei + 1}`
@@ -516,6 +527,10 @@ export const useMapActivity = defineStore('mapActivity', () => {
         }
         if (!isIntInRange(entry.weight, 1, MAX_U32)) {
           return `${entryLabel}: weight must be a positive integer (1..${MAX_U32}).`
+        }
+        totalWeight += entry.weight
+        if (totalWeight > Number.MAX_SAFE_INTEGER) {
+          return `${label}: combined encounter weights exceed safe integer range.`
         }
       }
     }

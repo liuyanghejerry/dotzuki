@@ -192,7 +192,12 @@ impl EncounterZone {
     /// `true` when tile `(x, y)` lies inside the rectangle (inclusive).
     #[inline]
     pub fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+        if self.w <= 0 || self.h <= 0 {
+            return false;
+        }
+        let (px, py) = (i64::from(x), i64::from(y));
+        let (zx, zy) = (i64::from(self.x), i64::from(self.y));
+        px >= zx && px < zx + i64::from(self.w) && py >= zy && py < zy + i64::from(self.h)
     }
 }
 
