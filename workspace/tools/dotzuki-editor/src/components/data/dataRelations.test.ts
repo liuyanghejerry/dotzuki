@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import {
@@ -5,9 +7,11 @@ import {
   parseAndValidateJsonField,
   validateJsonFields,
   parseRecordForSave,
+  prepareRecordForForm,
 } from './dataRelations'
+import { validateDataSave } from '../../../server/api/dataValidate'
 import { useProjectStore } from '@/stores/project'
-import type { FieldDef, TableDef } from '@/types'
+import type { FieldDef, FieldType, TableDef } from '@/types'
 
 const TABLES: TableDef[] = [
   { id: 'heroes', label: 'Heroes', dir: 'heroes', fields: [] },
@@ -77,6 +81,114 @@ describe('DataForm relational foreign-key resolution & JSON validation', () => {
         meta: { tier: 2 },
       },
     })
+  })
+
+  it('preserves numeric foreign-key arrays and quotes primitive JSON strings when preparing records for DataForm', () => {
+    const fields: FieldDef[] = [
+      { key: 'id', label: 'ID', type: 'string', required: true },
+      { key: 'name', label: 'Name', type: 'string', required: true },
+      { key: 'skills', label: 'Skills', type: 'array' },
+      { key: 'payloadText', label: 'Payload Text', type: 'json' },
+      { key: 'payloadBoolStr', label: 'Payload Bool String', type: 'json' },
+      { key: 'payloadNumStr', label: 'Payload Num String', type: 'json' },
+      { key: 'payloadNum', label: 'Payload Number', type: 'json' },
+    ]
+
+    const prepared = prepareRecordForForm(
+      fields,
+      {
+        id: 'hero_1',
+        name: 'Hero',
+        skills: [1, 2],
+        payloadText: 'hello',
+        payloadBoolStr: 'true',
+        payloadNumStr: '123',
+        payloadNum: 42,
+      },
+      f => Boolean(resolveForeignKeyTable(f, TABLES, BATTLE_CFG, 'heroes')),
+    )
+
+    // Numeric FK IDs remain numbers `[1, 2]`, never coerced to `["1", "2"]`
+    expect(prepared.rawJsonMode.skills).toBe(false)
+    expect(prepared.values.skills).toEqual([1, 2])
+    // JSON string values are serialized with quotes so JSON.parse preserves their string type!
+    expect(prepared.values.payloadText).toBe('"hello"')
+    expect(prepared.values.payloadBoolStr).toBe('"true"')
+    expect(prepared.values.payloadNumStr).toBe('"123"')
+    expect(prepared.values.payloadNum).toBe('42')
+
+    // Editing an unrelated field and saving preserves `[1, 2]` AND all JSON primitive types!
+    prepared.values.name = 'Hero Updated'
+    const saved = parseRecordForSave(fields, prepared.values)
+    expect(saved).toEqual({
+      ok: true,
+      record: {
+        id: 'hero_1',
+        name: 'Hero Updated',
+        skills: [1, 2],
+        payloadText: 'hello',
+        payloadBoolStr: 'true',
+        payloadNumStr: '123',
+        payloadNum: 42,
+      },
+    })
+  })
+
+  it('validates that vertical-slice .dotzuki-editor.json uses valid editor FieldDefs and round-trips every starter record', () => {
+    const validTypes = new Set<FieldType>([
+      'string',
+      'number',
+      'boolean',
+      'select',
+      'multiselect',
+      'array',
+      'object',
+      'json',
+    ])
+    const vsRoot = path.resolve(__dirname, '../../../../../examples/vertical-slice')
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(vsRoot, '.dotzuki-editor.json'), 'utf8'),
+    )
+    const dataAct = manifest.activities.find((a: any) => a.type === 'data')
+    expect(dataAct).toBeTruthy()
+    const tables: TableDef[] = dataAct.config.tables
+    expect(tables.length).toBeGreaterThanOrEqual(5)
+
+    for (const table of tables) {
+      const idField = table.idField ?? 'id'
+      expect(table.fields.some(f => f.key === idField)).toBe(true)
+      for (const f of table.fields) {
+        expect(typeof f.key).toBe('string')
+        expect(f.key.length).toBeGreaterThan(0)
+        expect((f as any).id).toBeUndefined()
+        expect(validTypes.has(f.type)).toBe(true)
+      }
+
+      const tableDir = path.join(vsRoot, 'data', table.dir)
+      const files = fs.readdirSync(tableDir).filter(fn => fn.endsWith('.json'))
+      expect(files.length).toBeGreaterThan(0)
+      for (const fileName of files) {
+        const diskRec = JSON.parse(fs.readFileSync(path.join(tableDir, fileName), 'utf8'))
+        const prepared = prepareRecordForForm(
+          table.fields,
+          diskRec,
+          f => Boolean(resolveForeignKeyTable(f, tables, manifest.battle, table.id)),
+        )
+        const parsed = parseRecordForSave(table.fields, prepared.values)
+        expect(parsed.ok).toBe(true)
+        if (!parsed.ok) continue
+        const validated = validateDataSave({
+          idField,
+          fileName,
+          body: JSON.stringify(parsed.record),
+          existing: [],
+        })
+        expect(validated.ok).toBe(true)
+        if (validated.ok) {
+          expect(validated.json).toEqual(diskRec)
+        }
+      }
+    }
   })
 })
 

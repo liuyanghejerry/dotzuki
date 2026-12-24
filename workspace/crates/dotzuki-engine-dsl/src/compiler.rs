@@ -262,18 +262,20 @@ fn compile_dsl_file_opt_with_components(
                 .unwrap_or_default();
             let storyline_names: crate::hash::HashSet<String> =
                 scene.storylines.iter().map(|s| s.name.clone()).collect();
+            let scene_bindings = ast::collect_scene_binding_names(scene);
             validate_scene_storyline_calls(scene, &storyline_names)?;
             for storyline in &scene.storylines {
                 let sb = ast::StorylineBlock {
                     statements: storyline.statements.clone(),
                     span: storyline.span.clone(),
                 };
-                let story_js = js_storyline::compile_storyline_with_context(
+                let story_js = js_storyline::compile_storyline_with_scene_bindings(
                     &storyline.name,
                     &sb,
                     &mut sm,
                     &module_vars,
                     &storyline_names,
+                    &scene_bindings,
                 );
                 js.push_str(&story_js);
                 js.push('\n');
@@ -293,12 +295,13 @@ fn compile_dsl_file_opt_with_components(
             }
 
             if let Some(ref onload) = scene.on_load {
-                let onload_js = js_storyline::compile_onload_with_context(
+                let onload_js = js_storyline::compile_onload_with_scene_bindings(
                     &name,
                     onload,
                     &mut sm,
                     &module_vars,
                     &storyline_names,
+                    &scene_bindings,
                 );
                 js.push_str(&onload_js);
                 js.push('\n');
@@ -861,18 +864,20 @@ fn compile_scene_with_imports(
         .unwrap_or_default();
     let storyline_names: crate::hash::HashSet<String> =
         scene.storylines.iter().map(|s| s.name.clone()).collect();
+    let scene_bindings = ast::collect_scene_binding_names(&scene);
     validate_scene_storyline_calls(&scene, &storyline_names)?;
     for storyline in &scene.storylines {
         let sb = ast::StorylineBlock {
             statements: storyline.statements.clone(),
             span: storyline.span.clone(),
         };
-        let story_js = js_storyline::compile_storyline_with_context(
+        let story_js = js_storyline::compile_storyline_with_scene_bindings(
             &storyline.name,
             &sb,
             &mut sm,
             &module_vars,
             &storyline_names,
+            &scene_bindings,
         );
         js.push_str(&story_js);
         js.push('\n');
@@ -890,12 +895,13 @@ fn compile_scene_with_imports(
         }
     }
     if let Some(ref onload) = scene.on_load {
-        let onload_js = js_storyline::compile_onload_with_context(
+        let onload_js = js_storyline::compile_onload_with_scene_bindings(
             &name,
             onload,
             &mut sm,
             &module_vars,
             &storyline_names,
+            &scene_bindings,
         );
         js.push_str(&onload_js);
         js.push('\n');
@@ -1254,6 +1260,7 @@ pub fn compile_scene_to_js(source: &str, file_path: &str) -> Result<String, Stri
                 .unwrap_or_default();
             let storyline_names: crate::hash::HashSet<String> =
                 scene.storylines.iter().map(|s| s.name.clone()).collect();
+            let scene_bindings = ast::collect_scene_binding_names(&scene);
             validate_scene_storyline_calls(&scene, &storyline_names)?;
 
             for storyline in &scene.storylines {
@@ -1261,24 +1268,26 @@ pub fn compile_scene_to_js(source: &str, file_path: &str) -> Result<String, Stri
                     statements: storyline.statements.clone(),
                     span: storyline.span.clone(),
                 };
-                let story_js = js_storyline::compile_storyline_with_context(
+                let story_js = js_storyline::compile_storyline_with_scene_bindings(
                     &storyline.name,
                     &sb,
                     &mut sm,
                     &module_vars,
                     &storyline_names,
+                    &scene_bindings,
                 );
                 js.push_str(&story_js);
                 js.push('\n');
             }
 
             if let Some(ref onload) = scene.on_load {
-                let onload_js = js_storyline::compile_onload_with_context(
+                let onload_js = js_storyline::compile_onload_with_scene_bindings(
                     &scene.name,
                     onload,
                     &mut sm,
                     &module_vars,
                     &storyline_names,
+                    &scene_bindings,
                 );
                 js.push_str(&onload_js);
                 js.push('\n');
@@ -2142,11 +2151,14 @@ game_scene Subroutines {
             "compile_scene_to_js must not emit host method call for sibling storyline:\n{js}"
         );
 
-        // Local or module variables named `storyline_<callee>` must NOT shadow
-        // generated `storyline_<callee>()` subroutine calls in JS/Boa!
+        // Local or module variables named `storyline_<callee>` or `choice` must
+        // preserve their exact authored variable names (so `@run` raw JS blocks
+        // see the authored bindings) while mangling only the colliding generated
+        // function/choice identifiers!
         let shadow_src = "\
 game_scene NoShadow {
   @variables {
+    choice = 5
     storyline_shared = 10
   }
   @storyline(\"shared\") {
@@ -2157,20 +2169,31 @@ game_scene NoShadow {
   }
   @storyline(\"main\") {
     storyline_help = 1
+    @run {
+      choice = choice + 2;
+      storyline_help = storyline_help + 3;
+    }
     help()
     shared()
-    @say(\"\") { \"{storyline_help}:{storyline_shared}\" }
+    @choice {
+      @option(\"Pick\") {
+        @say(\"\") { \"{choice}:{storyline_help}:{storyline_shared}\" }
+      }
+    }
   }
 }";
         let shadow_js =
             compile_scene_to_js(shadow_src, "NoShadow.scene").expect("shadow scene compiles");
         assert!(
-            shadow_js.contains("let $v_storyline_shared = 10;")
-                && shadow_js.contains("let $v_storyline_help = 1;")
-                && shadow_js.contains("export async function storyline_help()")
-                && shadow_js.contains("await storyline_help();")
-                && shadow_js.contains("await storyline_shared();"),
-            "colliding variable bindings must be mangled away from generated storyline_* functions:\n{shadow_js}"
+            shadow_js.contains("let choice = 5;")
+                && shadow_js.contains("let storyline_shared = 10;")
+                && shadow_js.contains("let storyline_help = 1;")
+                && shadow_js.contains("async function $fn_storyline_help()")
+                && shadow_js.contains("export { $fn_storyline_help as storyline_help };")
+                && shadow_js.contains("await $fn_storyline_help();")
+                && shadow_js.contains("await $fn_storyline_shared();")
+                && shadow_js.contains("const $choice = await game.showChoice("),
+            "authored variable bindings must stay intact while colliding generated bindings are mangled:\n{shadow_js}"
         );
 
         let invalid_sync = "\

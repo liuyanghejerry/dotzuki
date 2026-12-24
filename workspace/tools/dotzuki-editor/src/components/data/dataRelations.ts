@@ -126,6 +126,53 @@ export function validateJsonFields(
   return errors
 }
 
+/**
+ * Prepare a record's field values for `DataForm` local editing:
+ * - Foreign-key `array` fields preserve original primitive element types
+ *   (`string | number`) in picker mode so numeric IDs like `[1, 2]` are not
+ *   rewritten as `["1", "2"]` on save.
+ * - Non-null `array` / `object` / `json` textarea fields are always formatted
+ *   with `JSON.stringify(raw, null, 2)` regardless of primitive type, so JSON
+ *   strings like `"hello"`, `"true"`, or `"123"` remain quoted and round-trip
+ *   losslessly through `JSON.parse`.
+ */
+export function prepareRecordForForm(
+  fields: FieldDef[],
+  record: Record<string, unknown>,
+  hasForeignKey: (field: FieldDef) => boolean = () => false,
+): { values: Record<string, any>; rawJsonMode: Record<string, boolean> } {
+  const values: Record<string, any> = {}
+  const rawJsonMode: Record<string, boolean> = {}
+
+  for (const f of fields) {
+    const raw = record[f.key]
+    const fk = hasForeignKey(f)
+    if (f.type === 'array' && fk) {
+      if (Array.isArray(raw) && raw.every(x => typeof x === 'string' || typeof x === 'number')) {
+        values[f.key] = [...raw]
+        rawJsonMode[f.key] = false
+      } else if (raw === undefined || raw === null) {
+        values[f.key] = []
+        rawJsonMode[f.key] = false
+      } else {
+        // Non-primitive array elements (e.g. structured drop objects) → open in Raw JSON mode.
+        values[f.key] = JSON.stringify(raw, null, 2)
+        rawJsonMode[f.key] = true
+      }
+    } else if (JSON_FIELD_TYPES.includes(f.type)) {
+      if (raw === undefined || raw === null) {
+        values[f.key] = f.type === 'array' ? '[]' : f.type === 'object' ? '{}' : 'null'
+      } else {
+        values[f.key] = JSON.stringify(raw, null, 2)
+      }
+    } else {
+      values[f.key] = raw
+    }
+  }
+
+  return { values, rawJsonMode }
+}
+
 /** Build the clean record payload for save, refusing if any JSON field fails validation. */
 export function parseRecordForSave(
   fields: FieldDef[],

@@ -267,4 +267,87 @@ describe('useBattleRulesEditor project-switch isolation & pending matrix Ctrl+S'
 
     rules.dispose()
   })
+
+  it('isolates unsaved drafts between same-named projects loaded through project.loadConfig()', async () => {
+    let serverRoot = '/workspace/game-copy-1'
+    const SAMPLE_RON_B = SAMPLE_RON_A.replace(
+      'types: ["Fire", "Grass"]',
+      'types: ["Water", "Electric"]',
+    )
+    const SAMPLE_PARSED_B = {
+      ...SAMPLE_PARSED_A,
+      types: ['Water', 'Electric'],
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: any) => {
+        const url = String(input)
+        if (url === 'api/project') {
+          // Both projects intentionally share the EXACT same `config.name`!
+          return new Response(
+            JSON.stringify({
+              name: 'My Shared RPG Title',
+              dataRoot: './data',
+              activities: [],
+            }),
+            { status: 200 },
+          )
+        }
+        if (url === 'api/project/root') {
+          // Matches `server/api/routes/project.ts` (`{ projectRoot: getProjectRoot() }`).
+          return new Response(
+            JSON.stringify({ projectRoot: serverRoot }),
+            { status: 200 },
+          )
+        }
+        if (url === 'api/rules') {
+          const isFirst = serverRoot === '/workspace/game-copy-1'
+          return new Response(
+            JSON.stringify({
+              path: 'data/rules.ron',
+              exists: true,
+              content: isFirst ? SAMPLE_RON_A : SAMPLE_RON_B,
+              parsed: isFirst ? SAMPLE_PARSED_A : SAMPLE_PARSED_B,
+              diagnostics: [],
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response('{}', { status: 200 })
+      }),
+    )
+
+    const project = useProjectStore()
+    await project.loadConfig()
+    expect(project.projectRoot).toBe('/workspace/game-copy-1')
+
+    const rules = useBattleRulesEditor({ getActive: () => true })
+    await rules.loadRules()
+    expect(rules.content.value).toBe(SAMPLE_RON_A)
+
+    const dirtyCopy1 = `${SAMPLE_RON_A}\n// Draft specific to copy-1`
+    rules.onEditorUserInput(dirtyCopy1)
+    expect(rules.dirty.value).toBe(true)
+
+    // Switch server root to `/workspace/game-copy-2` (with identical `config.name`)
+    // and reload through `project.loadConfig()`!
+    serverRoot = '/workspace/game-copy-2'
+    await project.loadConfig()
+    expect(project.projectRoot).toBe('/workspace/game-copy-2')
+    await new Promise(r => setTimeout(r, 10))
+
+    expect(rules.isCurrentProjectLoaded.value).toBe(true)
+    expect(rules.content.value).toBe(SAMPLE_RON_B)
+    expect(rules.dirty.value).toBe(false)
+
+    // Switch back to `/workspace/game-copy-1`: copy-1's unsaved draft is preserved!
+    serverRoot = '/workspace/game-copy-1'
+    await project.loadConfig()
+    await new Promise(r => setTimeout(r, 10))
+    expect(rules.content.value).toBe(dirtyCopy1)
+    expect(rules.dirty.value).toBe(true)
+
+    rules.dispose()
+  })
 })

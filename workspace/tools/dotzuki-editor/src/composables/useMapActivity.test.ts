@@ -651,4 +651,46 @@ describe('useMapActivity entity sidecar (objects.json) signs', () => {
     store.removeEncounterZone(0)
     expect(store.objects.encounters!.zones).toEqual([])
   })
+
+  it('normalizes omitted encounter zones/tables and sends pixels_per_unit on initMapArt', async () => {
+    const sentBodies: any[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = String(input)
+      if (url.endsWith('/objects.json')) {
+        return new Response(JSON.stringify({
+          npcs: [],
+          warps: [],
+          // Valid Serde defaults in runner: `encounters` with omitted `zones`,
+          // or zones with omitted `table`!
+          encounters: { rate: 16 },
+        }), { status: 200 })
+      }
+      if (url.startsWith('api/map-art') && init?.method === 'POST') {
+        sentBodies.push(JSON.parse(String(init.body)))
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      if (url === 'api/maps') {
+        return new Response('[]', { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+
+    const store = useMapActivity()
+    await store.loadObjects('SerdeDefaultsMap')
+    expect(store.objects?.encounters).toEqual({ rate: 16, zones: [] })
+
+    // Adding a zone when `zones` was omitted on disk must succeed cleanly!
+    const z0 = store.addEncounterZone(1, 2, 3, 3)
+    expect(z0).toBe(0)
+
+    // Also simulate a directly-assigned zone missing `table`
+    ;(store.objects!.encounters!.zones as any[]).push({ x: 5, y: 5, w: 2, h: 2 })
+    store.addEncounterZoneEntry(1, 'goblin', 8)
+    expect(store.objects!.encounters!.zones[1]!.table).toEqual([{ id: 'goblin', weight: 8 }])
+
+    // `initMapArt` must send `pixels_per_unit` matching `server/api/routes/mapArt.ts`!
+    const ok = await store.initMapArt('SerdeDefaultsMap', 2)
+    expect(ok).toBe(true)
+    expect(sentBodies).toEqual([{ pixels_per_unit: 2 }])
+  })
 })

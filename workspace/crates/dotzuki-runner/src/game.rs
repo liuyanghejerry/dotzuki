@@ -738,7 +738,8 @@ fn scene_has_fn(project: &LoadedProject, scene: &str, fn_name: &str) -> bool {
     #[cfg(feature = "script-boa")]
     if let Some(js) = project.scene_js(scene) {
         return js.contains(&format!("storyline_{fn_name}"))
-            || js.contains(&format!("function {fn_name}"));
+            || js.contains(&format!("function {fn_name}"))
+            || js.contains(&format!("as {fn_name} }}"));
     }
     false
 }

@@ -6,25 +6,6 @@
 use crate::ast::*;
 use crate::sourcemap::SourceMapBuilder;
 
-/// Map a DSL variable name to a collision-safe JavaScript identifier.
-///
-/// Ordinary variable names emit verbatim (`gold` → `gold`) so generated JS
-/// stays readable and snapshot-stable. Any variable name that could shadow or
-/// collide with generated runtime bindings (`storyline_*` exported functions,
-/// `*OnLoad` hooks, the `game` host object, or `@choice`'s local `choice`
-/// binding) is prefixed with `$v_` — valid in JS/Boa and impossible in DSL
-/// source because the lexer rejects `$`.
-pub(crate) fn js_var_ident(name: &str) -> std::borrow::Cow<'_, str> {
-    if name.starts_with("storyline_")
-        || name.ends_with("OnLoad")
-        || matches!(name, "game" | "choice")
-    {
-        std::borrow::Cow::Owned(format!("$v_{name}"))
-    } else {
-        std::borrow::Cow::Borrowed(name)
-    }
-}
-
 /// Compile a `@variables` block into JavaScript `let` declarations.
 ///
 /// Each declaration gets a source map entry mapping the DSL variable span
@@ -43,7 +24,7 @@ pub fn compile_variables(vars: &VariablesBlock, sourcemap: &mut SourceMapBuilder
 
     for decl in &vars.decls {
         let value_js = compile_expression(&decl.value);
-        let stmt = format!("let {} = {};", js_var_ident(&decl.name), value_js);
+        let stmt = format!("let {} = {};", decl.name, value_js);
 
         // Record source mapping: generated line 0-based → DSL source position
         sourcemap.add_mapping(
@@ -97,7 +78,7 @@ pub fn compile_expression(expr: &Expression) -> String {
         Expression::BoolLit(true) => "true".to_string(),
         Expression::BoolLit(false) => "false".to_string(),
 
-        Expression::Variable(name) => js_var_ident(name).into_owned(),
+        Expression::Variable(name) => name.clone(),
 
         Expression::ArrayLit(elements) => {
             let parts: Vec<String> = elements.iter().map(compile_expression).collect();

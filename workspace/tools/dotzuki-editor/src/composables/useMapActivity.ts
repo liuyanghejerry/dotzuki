@@ -452,6 +452,24 @@ export const useMapActivity = defineStore('mapActivity', () => {
     }
   }
 
+  function normalizeEncounters(raw: any): MapEncountersDef | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+    const rate = Math.max(0, Math.min(255, Math.floor(Number(raw.rate ?? 0) || 0)))
+    const zones = Array.isArray(raw.zones)
+      ? raw.zones
+          .filter((z: any) => z && typeof z === 'object' && !Array.isArray(z))
+          .map((z: any) => ({
+            ...z,
+            x: Math.max(0, Math.floor(Number(z.x) || 0)),
+            y: Math.max(0, Math.floor(Number(z.y) || 0)),
+            w: Math.max(1, Math.floor(Number(z.w ?? 1) || 1)),
+            h: Math.max(1, Math.floor(Number(z.h ?? 1) || 1)),
+            table: Array.isArray(z.table) ? z.table : [],
+          }))
+      : []
+    return { ...raw, rate, zones }
+  }
+
   // ── Entity sidecar (objects.json, with legacy map.json fallback) load / save / mutate ──
   async function loadObjects(name: string): Promise<void> {
     try {
@@ -461,7 +479,16 @@ export const useMapActivity = defineStore('mapActivity', () => {
       }
       if (resp.ok) {
         const raw = (await resp.json()) as MapObjects
-        objects.value = { ...raw, npcs: raw.npcs ?? [], warps: raw.warps ?? [], signs: raw.signs ?? [] }
+        const encounters = normalizeEncounters(raw.encounters)
+        const next: MapObjects = {
+          ...raw,
+          npcs: Array.isArray(raw.npcs) ? raw.npcs : [],
+          warps: Array.isArray(raw.warps) ? raw.warps : [],
+          signs: Array.isArray(raw.signs) ? raw.signs : [],
+        }
+        if (encounters) next.encounters = encounters
+        else delete next.encounters
+        objects.value = next
       } else {
         objects.value = { npcs: [], warps: [], signs: [] }
       }
@@ -533,24 +560,25 @@ export const useMapActivity = defineStore('mapActivity', () => {
   }
 
   // ── Random encounter zones (`objects.encounters`) + `art.json` init ──
-  function ensureEncounters(): MapEncountersDef | null {
+  function ensureEncounters(): MapEncountersDef {
     if (!objects.value) objects.value = { npcs: [], warps: [], signs: [] }
-    if (!objects.value.encounters) {
+    const normalized = normalizeEncounters(objects.value.encounters)
+    if (!normalized) {
       objects.value.encounters = { rate: 16, zones: [] }
+    } else {
+      objects.value.encounters = normalized
     }
     return objects.value.encounters
   }
 
   function setEncounterRate(rate: number): void {
     const enc = ensureEncounters()
-    if (!enc) return
     enc.rate = Math.max(0, Math.min(255, Math.floor(Number(rate) || 0)))
     objectsDirty.value = true
   }
 
   function addEncounterZone(x: number, y: number, w = 4, h = 4): number {
     const enc = ensureEncounters()
-    if (!enc) return -1
     enc.zones.push({
       x: Math.max(0, Math.floor(x)),
       y: Math.max(0, Math.floor(y)),
@@ -564,19 +592,24 @@ export const useMapActivity = defineStore('mapActivity', () => {
 
   function removeEncounterZone(i: number): void {
     if (!objects.value?.encounters) return
-    objects.value.encounters.zones.splice(i, 1)
+    const enc = ensureEncounters()
+    enc.zones.splice(i, 1)
     objectsDirty.value = true
   }
 
   function addEncounterZoneEntry(zoneIndex: number, id = '', weight = 1): void {
-    const zone = objects.value?.encounters?.zones[zoneIndex]
+    if (!objects.value?.encounters) return
+    const enc = ensureEncounters()
+    const zone = enc.zones[zoneIndex]
     if (!zone) return
     zone.table.push({ id, weight: Math.max(1, Math.floor(Number(weight) || 1)) })
     objectsDirty.value = true
   }
 
   function removeEncounterZoneEntry(zoneIndex: number, entryIndex: number): void {
-    const zone = objects.value?.encounters?.zones[zoneIndex]
+    if (!objects.value?.encounters) return
+    const enc = ensureEncounters()
+    const zone = enc.zones[zoneIndex]
     if (!zone) return
     zone.table.splice(entryIndex, 1)
     objectsDirty.value = true
@@ -589,7 +622,7 @@ export const useMapActivity = defineStore('mapActivity', () => {
       const resp = await fetch(`api/map-art?name=${encodeURIComponent(name)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixelsPerUnit }),
+        body: JSON.stringify({ pixels_per_unit: pixelsPerUnit }),
       })
       const body = await resp.json().catch(() => ({}))
       if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to initialize art.json')

@@ -6,7 +6,6 @@
 // Mapping rules are defined in `docs/DSL_MAPPING.md` entries 1-4.
 
 use crate::ast::*;
-use crate::codegen::js_variables::js_var_ident;
 use crate::sourcemap::SourceMapBuilder;
 
 /// Convert an AST `SourceSpan` into the sourcemap-layer `SourceSpan`.
@@ -101,7 +100,7 @@ fn compile_expression_with_storylines(
                 "false".to_string()
             }
         }
-        Expression::Variable(name) => js_var_ident(name).into_owned(),
+        Expression::Variable(name) => name.clone(),
         Expression::ArrayLit(elements) => {
             let parts: Vec<String> = elements
                 .iter()
@@ -189,7 +188,7 @@ fn emit_js_text(raw: &str, scope: &crate::hash::HashSet<String>) -> String {
                 if !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
                     if scope.contains(key) {
                         tpl.push_str("${");
-                        tpl.push_str(&js_var_ident(key));
+                        tpl.push_str(key);
                         tpl.push('}');
                     } else {
                         tpl.push_str(&format!(
@@ -234,9 +233,10 @@ fn compile_story_stmt(
     depth: usize,
 ) -> String {
     let empty = crate::hash::HashSet::default();
-    compile_story_stmt_in_scope(stmt, sourcemap, line, depth, &empty, &empty)
+    compile_story_stmt_in_scope(stmt, sourcemap, line, depth, &empty, &empty, &empty)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_story_stmt_in_scope(
     stmt: &StoryStmt,
     sourcemap: &mut SourceMapBuilder,
@@ -244,6 +244,7 @@ fn compile_story_stmt_in_scope(
     depth: usize,
     scope: &crate::hash::HashSet<String>,
     storylines: &crate::hash::HashSet<String>,
+    shadowed_fns: &crate::hash::HashSet<String>,
 ) -> String {
     match stmt {
         StoryStmt::Speaker {
@@ -278,9 +279,16 @@ fn compile_story_stmt_in_scope(
             scope,
             storylines,
         ),
-        StoryStmt::Choice { options, span } => {
-            compile_choice(options, span, sourcemap, line, depth, scope, storylines)
-        }
+        StoryStmt::Choice { options, span } => compile_choice(
+            options,
+            span,
+            sourcemap,
+            line,
+            depth,
+            scope,
+            storylines,
+            shadowed_fns,
+        ),
         StoryStmt::If {
             condition,
             then_branch,
@@ -296,6 +304,7 @@ fn compile_story_stmt_in_scope(
             depth,
             scope,
             storylines,
+            shadowed_fns,
         ),
         StoryStmt::Each {
             item_var,
@@ -306,15 +315,38 @@ fn compile_story_stmt_in_scope(
             let mut inner = scope.clone();
             inner.insert(item_var.clone());
             compile_each(
-                item_var, source, body, span, sourcemap, line, depth, &inner, storylines,
+                item_var,
+                source,
+                body,
+                span,
+                sourcemap,
+                line,
+                depth,
+                &inner,
+                storylines,
+                shadowed_fns,
             )
         }
-        StoryStmt::Assign { name, value, span } => {
-            compile_assign(name, value, span, sourcemap, line, depth, storylines)
-        }
-        StoryStmt::Command { name, args, span } => {
-            compile_command(name, args, span, sourcemap, line, depth, storylines)
-        }
+        StoryStmt::Assign { name, value, span } => compile_assign(
+            name,
+            value,
+            span,
+            sourcemap,
+            line,
+            depth,
+            storylines,
+            shadowed_fns,
+        ),
+        StoryStmt::Command { name, args, span } => compile_command(
+            name,
+            args,
+            span,
+            sourcemap,
+            line,
+            depth,
+            storylines,
+            shadowed_fns,
+        ),
         StoryStmt::Return { span } => {
             sourcemap.record_span(&to_sm_span(span), *line, 0);
             *line += 1;
@@ -441,6 +473,7 @@ fn compile_speaker(
 ///
 /// The last option uses an `else` branch; all preceding options use
 /// `if (choice === N)` / `else if (choice === N)`.
+#[allow(clippy::too_many_arguments)]
 fn compile_choice(
     options: &[ChoiceOption],
     span: &SourceSpan,
@@ -449,11 +482,19 @@ fn compile_choice(
     depth: usize,
     scope: &crate::hash::HashSet<String>,
     storylines: &crate::hash::HashSet<String>,
+    shadowed_fns: &crate::hash::HashSet<String>,
 ) -> String {
     sourcemap.record_span(&to_sm_span(span), *line, 0);
 
     let pad = indent(depth);
     let mut out = String::new();
+    // Preserve authored `choice` variables in scope (e.g. `@variables { choice = 1 }`
+    // used in `@run` blocks) by mangling only the generated temporary when needed.
+    let choice_ident = if scope.contains("choice") {
+        "$choice"
+    } else {
+        "choice"
+    };
 
     let labels: Vec<String> = options
         .iter()
@@ -481,8 +522,8 @@ fn compile_choice(
     let labels_js = format!("[{}]", labels.join(", "));
 
     out.push_str(&format!(
-        "{}const choice = await game.showChoice({});\n",
-        pad, labels_js
+        "{}const {} = await game.showChoice({});\n",
+        pad, choice_ident, labels_js
     ));
     *line += 1;
 
@@ -493,11 +534,11 @@ fn compile_choice(
     let last = options.len() - 1;
     for (i, opt) in options.iter().enumerate() {
         let guard = if i == 0 {
-            format!("{}if (choice === {}) {{\n", pad, i)
+            format!("{}if ({} === {}) {{\n", pad, choice_ident, i)
         } else if i == last {
             format!("{}}} else {{\n", pad)
         } else {
-            format!("{}}} else if (choice === {}) {{\n", pad, i)
+            format!("{}}} else if ({} === {}) {{\n", pad, choice_ident, i)
         };
         out.push_str(&guard);
         *line += 1;
@@ -510,6 +551,7 @@ fn compile_choice(
                 depth + 1,
                 scope,
                 storylines,
+                shadowed_fns,
             );
             out.push_str(&body_js);
         }
@@ -533,6 +575,7 @@ fn compile_if(
     depth: usize,
     scope: &crate::hash::HashSet<String>,
     storylines: &crate::hash::HashSet<String>,
+    shadowed_fns: &crate::hash::HashSet<String>,
 ) -> String {
     sourcemap.record_span(&to_sm_span(span), *line, 0);
 
@@ -545,7 +588,15 @@ fn compile_if(
     *line += 1;
 
     for stmt in then_branch {
-        let js = compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope, storylines);
+        let js = compile_story_stmt_in_scope(
+            stmt,
+            sourcemap,
+            line,
+            depth + 1,
+            scope,
+            storylines,
+            shadowed_fns,
+        );
         out.push_str(&js);
     }
 
@@ -557,8 +608,15 @@ fn compile_if(
         *line += 1;
 
         for stmt in else_branch {
-            let js =
-                compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope, storylines);
+            let js = compile_story_stmt_in_scope(
+                stmt,
+                sourcemap,
+                line,
+                depth + 1,
+                scope,
+                storylines,
+                shadowed_fns,
+            );
             out.push_str(&js);
         }
 
@@ -581,6 +639,7 @@ fn compile_each(
     depth: usize,
     scope: &crate::hash::HashSet<String>,
     storylines: &crate::hash::HashSet<String>,
+    shadowed_fns: &crate::hash::HashSet<String>,
 ) -> String {
     sourcemap.record_span(&to_sm_span(span), *line, 0);
 
@@ -590,14 +649,20 @@ fn compile_each(
 
     out.push_str(&format!(
         "{}for (const {} of {}) {{\n",
-        pad,
-        js_var_ident(item_var),
-        source_js
+        pad, item_var, source_js
     ));
     *line += 1;
 
     for stmt in body {
-        let js = compile_story_stmt_in_scope(stmt, sourcemap, line, depth + 1, scope, storylines);
+        let js = compile_story_stmt_in_scope(
+            stmt,
+            sourcemap,
+            line,
+            depth + 1,
+            scope,
+            storylines,
+            shadowed_fns,
+        );
         out.push_str(&js);
     }
 
@@ -607,7 +672,17 @@ fn compile_each(
     out
 }
 
+fn storyline_call_ident(callee: &str, shadowed_fns: &crate::hash::HashSet<String>) -> String {
+    let fn_name = format!("storyline_{callee}");
+    if shadowed_fns.contains(&fn_name) {
+        format!("$fn_{fn_name}")
+    } else {
+        fn_name
+    }
+}
+
 /// Compile `name = value` → `let name = value;`
+#[allow(clippy::too_many_arguments)]
 fn compile_assign(
     name: &str,
     value: &Expression,
@@ -616,6 +691,7 @@ fn compile_assign(
     line: &mut u32,
     depth: usize,
     storylines: &crate::hash::HashSet<String>,
+    shadowed_fns: &crate::hash::HashSet<String>,
 ) -> String {
     let pad = indent(depth);
     let val_js = match value {
@@ -625,20 +701,22 @@ fn compile_assign(
                 .map(|e| compile_expression_with_storylines(e, storylines))
                 .collect();
             if storylines.contains(callee) {
-                format!("await storyline_{}({})", callee, args_js.join(", "))
+                let target = storyline_call_ident(callee, shadowed_fns);
+                format!("await {}({})", target, args_js.join(", "))
             } else {
                 format!("await game.{}({})", callee, args_js.join(", "))
             }
         }
         other => compile_expression_with_storylines(other, storylines),
     };
-    let js = format!("{}{} = {};\n", pad, js_var_ident(name), val_js);
+    let js = format!("{}{} = {};\n", pad, name, val_js);
     *line += 1;
     js
 }
 
 /// Compile `@command("name", args...)` → `await game["name"](args...);`
 /// (or `await storyline_name(args...);` when `name` is a storyline in the scene).
+#[allow(clippy::too_many_arguments)]
 fn compile_command(
     name: &str,
     args: &[Expression],
@@ -647,6 +725,7 @@ fn compile_command(
     line: &mut u32,
     depth: usize,
     storylines: &crate::hash::HashSet<String>,
+    shadowed_fns: &crate::hash::HashSet<String>,
 ) -> String {
     sourcemap.record_span(&to_sm_span(span), *line, 0);
 
@@ -656,7 +735,8 @@ fn compile_command(
         .map(|e| compile_expression_with_storylines(e, storylines))
         .collect();
     let js = if storylines.contains(name) {
-        format!("{}await storyline_{}({});\n", pad, name, args_js.join(", "))
+        let target = storyline_call_ident(name, shadowed_fns);
+        format!("{}await {}({});\n", pad, target, args_js.join(", "))
     } else {
         format!("{}await game[\"{}\"]({});\n", pad, name, args_js.join(", "))
     };
@@ -694,8 +774,38 @@ pub fn compile_storyline_with_context(
     module_vars: &[String],
     storylines: &crate::hash::HashSet<String>,
 ) -> String {
+    let empty = crate::hash::HashSet::default();
+    compile_storyline_with_scene_bindings(
+        name,
+        storyline,
+        sourcemap,
+        module_vars,
+        storylines,
+        &empty,
+    )
+}
+
+/// Compile a storyline with module variables, sibling storyline names, and the
+/// set of all authored variable bindings declared across the scene so only
+/// colliding generated function identifiers are mangled (preserving authored
+/// variable bindings verbatim for `@run` raw JavaScript blocks).
+pub fn compile_storyline_with_scene_bindings(
+    name: &str,
+    storyline: &StorylineBlock,
+    sourcemap: &mut SourceMapBuilder,
+    module_vars: &[String],
+    storylines: &crate::hash::HashSet<String>,
+    scene_bindings: &crate::hash::HashSet<String>,
+) -> String {
     let func_name = format!("storyline_{}", name);
-    compile_named_block(&func_name, storyline, sourcemap, module_vars, storylines)
+    compile_named_block(
+        &func_name,
+        storyline,
+        sourcemap,
+        module_vars,
+        storylines,
+        scene_bindings,
+    )
 }
 
 pub fn compile_onload(
@@ -714,8 +824,34 @@ pub fn compile_onload_with_context(
     module_vars: &[String],
     storylines: &crate::hash::HashSet<String>,
 ) -> String {
+    let empty = crate::hash::HashSet::default();
+    compile_onload_with_scene_bindings(
+        scene_name,
+        block,
+        sourcemap,
+        module_vars,
+        storylines,
+        &empty,
+    )
+}
+
+pub fn compile_onload_with_scene_bindings(
+    scene_name: &str,
+    block: &StorylineBlock,
+    sourcemap: &mut SourceMapBuilder,
+    module_vars: &[String],
+    storylines: &crate::hash::HashSet<String>,
+    scene_bindings: &crate::hash::HashSet<String>,
+) -> String {
     let func_name = format!("{}OnLoad", scene_name);
-    compile_named_block(&func_name, block, sourcemap, module_vars, storylines)
+    compile_named_block(
+        &func_name,
+        block,
+        sourcemap,
+        module_vars,
+        storylines,
+        scene_bindings,
+    )
 }
 
 fn compile_named_block(
@@ -724,11 +860,23 @@ fn compile_named_block(
     sourcemap: &mut SourceMapBuilder,
     module_vars: &[String],
     storylines: &crate::hash::HashSet<String>,
+    scene_bindings: &crate::hash::HashSet<String>,
 ) -> String {
     let mut line: u32 = 0;
     let mut out = String::new();
 
-    out.push_str(&format!("export async function {}() {{\n", func_name));
+    let mut shadowed_fns = scene_bindings.clone();
+    for mv in module_vars {
+        shadowed_fns.insert(mv.clone());
+    }
+    collect_stmt_binding_names(&block.statements, &mut shadowed_fns);
+
+    let export_via_alias = shadowed_fns.contains(func_name);
+    if export_via_alias {
+        out.push_str(&format!("async function $fn_{}() {{\n", func_name));
+    } else {
+        out.push_str(&format!("export async function {}() {{\n", func_name));
+    }
     line += 1;
 
     let (decls, rest): (Vec<&StoryStmt>, Vec<&StoryStmt>) =
@@ -742,19 +890,9 @@ fn compile_named_block(
         if let StoryStmt::Assign { name, value, .. } = stmt {
             let val_js = compile_expression_with_storylines(value, storylines);
             if module_vars.contains(name) {
-                out.push_str(&format!(
-                    "{}{} = {};\n",
-                    indent(1),
-                    js_var_ident(name),
-                    val_js
-                ));
+                out.push_str(&format!("{}{} = {};\n", indent(1), name, val_js));
             } else {
-                out.push_str(&format!(
-                    "{}let {} = {};\n",
-                    indent(1),
-                    js_var_ident(name),
-                    val_js
-                ));
+                out.push_str(&format!("{}let {} = {};\n", indent(1), name, val_js));
                 declared.push(name.clone());
             }
             line += 1;
@@ -765,7 +903,7 @@ fn compile_named_block(
     collect_assign_names(&block.statements, &mut extra);
     for name in extra {
         if !declared.contains(&name) && !module_vars.contains(&name) {
-            out.push_str(&format!("{}let {};\n", indent(1), js_var_ident(&name)));
+            out.push_str(&format!("{}let {};\n", indent(1), name));
             line += 1;
             declared.push(name);
         }
@@ -780,11 +918,22 @@ fn compile_named_block(
     scope.extend(declared.iter().cloned());
 
     for stmt in &rest {
-        let js = compile_story_stmt_in_scope(stmt, sourcemap, &mut line, 1, &scope, storylines);
+        let js = compile_story_stmt_in_scope(
+            stmt,
+            sourcemap,
+            &mut line,
+            1,
+            &scope,
+            storylines,
+            &shadowed_fns,
+        );
         out.push_str(&js);
     }
 
     out.push_str("}\n");
+    if export_via_alias {
+        out.push_str(&format!("export {{ $fn_{0} as {0} }};\n", func_name));
+    }
     out
 }
 

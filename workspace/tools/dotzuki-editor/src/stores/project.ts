@@ -33,20 +33,30 @@ export const useProjectStore = defineStore('project', () => {
     loading.value = true
     error.value = null
     try {
-      const resp = await fetch('api/project')
+      const [resp, rootResp] = await Promise.all([
+        fetch('api/project'),
+        fetch('api/project/root').catch(() => null),
+      ])
       if (!resp.ok) {
         const msg = await resp.json().then(j => j.error).catch(() => 'Unknown error')
         throw new Error(msg)
       }
-      config.value = await resp.json()
-      try {
-        const rootResp = await fetch('api/project/root')
-        if (rootResp.ok) {
-          const rj = await rootResp.json()
-          projectRoot.value = typeof rj?.root === 'string' ? rj.root : ''
-        }
-      } catch { /* best-effort in isolated unit tests */ }
+      const nextConfig = await resp.json()
+      let nextRoot = ''
+      if (rootResp && rootResp.ok) {
+        const rj = await rootResp.json().catch(() => null)
+        nextRoot =
+          typeof rj?.projectRoot === 'string'
+            ? rj.projectRoot
+            : typeof rj?.root === 'string'
+              ? rj.root
+              : ''
+      }
+      projectRoot.value = nextRoot
+      config.value = nextConfig
     } catch (e) {
+      config.value = null
+      projectRoot.value = ''
       error.value = e instanceof Error ? e.message : 'Failed to load project config'
     } finally {
       loading.value = false

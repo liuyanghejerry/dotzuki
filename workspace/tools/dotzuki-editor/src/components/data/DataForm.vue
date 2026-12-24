@@ -115,16 +115,16 @@
           :data-testid="`fk-picker-${field.key}`"
         >
           <!-- Current ordered items (supports duplicate entries for encounter enemy lists!) -->
-          <div v-if="fkArrayValues(field.key).length" class="flex flex-wrap gap-1.5">
+          <div v-if="fkArrayItems(field.key).length" class="flex flex-wrap gap-1.5">
             <span
-              v-for="(item, idx) in fkArrayValues(field.key)"
-              :key="`${item}-${idx}`"
+              v-for="(item, idx) in fkArrayItems(field.key)"
+              :key="`${String(item)}-${idx}`"
               class="inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-xs font-mono border"
               :class="isKnownFkId(field, item)
                 ? 'bg-accent-surface border-accent-deep/40 text-accent-ink-strong'
                 : 'bg-warning-surface border-warning-deep/40 text-warning-ink-strong'"
             >
-              <span>{{ item }}</span>
+              <span>{{ String(item) }}</span>
               <button
                 type="button"
                 @click="removeFkAt(field.key, idx)"
@@ -139,7 +139,7 @@
           <div class="flex items-center gap-1.5">
             <select
               v-model="pendingFkPick[field.key]"
-              @change="addPendingFk(field.key)"
+              @change="addPendingFk(field)"
               class="flex-1 bg-inset border border-border rounded-control px-2 py-1 text-xs text-ink focus:outline-none focus:border-accent-strong"
             >
               <option value="">{{ $t('data.addRefPlaceholder') }}</option>
@@ -226,11 +226,16 @@ import {
   JSON_FIELD_TYPES,
   parseAndValidateJsonField,
   parseRecordForSave,
+  prepareRecordForForm,
   resolveForeignKeyTable,
 } from './dataRelations'
 import type { FieldDef, FieldType } from '@/types'
 
-interface FkOption { id: string; label: string }
+interface FkOption {
+  value: string | number
+  id: string
+  label: string
+}
 
 const { t } = useI18n()
 const { localize } = useLocalize()
@@ -273,8 +278,9 @@ function fkOptionsFor(field: FieldDef): FkOption[] {
   return target ? (fkOptionsCache.value[target] ?? []) : []
 }
 
-function isKnownFkId(field: FieldDef, id: string): boolean {
+function isKnownFkId(field: FieldDef, item: string | number): boolean {
   const opts = fkOptionsFor(field)
+  const id = String(item)
   return opts.length === 0 || opts.some(o => o.id === id)
 }
 
@@ -294,12 +300,18 @@ async function ensureFkOptionsLoaded() {
       const idKey = tableDef?.idField ?? 'id'
       fkOptionsCache.value[tableId] = rows
         .map(r => {
-          const id = String(r[idKey] ?? String(r._file ?? '').replace(/\.json$/, ''))
+          const rawId =
+            r[idKey] !== undefined && r[idKey] !== null
+              ? r[idKey]
+              : String(r._file ?? '').replace(/\.json$/, '')
+          const value: string | number =
+            typeof rawId === 'number' ? rawId : String(rawId)
+          const id = String(value)
           const rawName = r.name ?? r.title ?? id
           const label = typeof rawName === 'object' && rawName !== null
             ? localize(rawName)
             : String(rawName)
-          return { id, label }
+          return { value, id, label }
         })
         .filter(o => o.id)
     } catch { /* best effort */ }
@@ -307,56 +319,43 @@ async function ensureFkOptionsLoaded() {
 }
 
 function syncLocal() {
-  const copy: Record<string, any> = {}
-  const nextRawMode: Record<string, boolean> = {}
   jsonErrors.value = {}
-  for (const f of props.fields) {
-    const raw = props.record[f.key]
-    const fk = fkTargetFor(f)
-    if (f.type === 'array' && fk) {
-      if (Array.isArray(raw) && raw.every(x => typeof x === 'string' || typeof x === 'number')) {
-        copy[f.key] = raw.map(String)
-        nextRawMode[f.key] = false
-      } else if (raw === undefined || raw === null) {
-        copy[f.key] = []
-        nextRawMode[f.key] = false
-      } else {
-        // Non-primitive array elements (e.g. structured drop objects) → open in Raw JSON mode.
-        copy[f.key] = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)
-        nextRawMode[f.key] = true
-      }
-    } else if (jsonTypes.includes(f.type) && typeof raw === 'object' && raw !== null) {
-      copy[f.key] = JSON.stringify(raw, null, 2)
-    } else if (jsonTypes.includes(f.type) && (raw === undefined || raw === null)) {
-      copy[f.key] = f.type === 'array' ? '[]' : f.type === 'object' ? '{}' : 'null'
-    } else {
-      copy[f.key] = raw
-    }
-  }
-  rawJsonMode.value = nextRawMode
-  local.value = copy
+  const prepared = prepareRecordForForm(
+    props.fields,
+    props.record,
+    f => Boolean(fkTargetFor(f)),
+  )
+  rawJsonMode.value = prepared.rawJsonMode
+  local.value = prepared.values
   void ensureFkOptionsLoaded()
 }
 
 onMounted(syncLocal)
 watch(() => [props.record, props.fields], syncLocal, { deep: true })
 
-function fkArrayValues(key: string): string[] {
+function fkArrayItems(key: string): Array<string | number> {
   const cur = local.value[key]
-  if (Array.isArray(cur)) return cur.map(String)
+  if (Array.isArray(cur)) {
+    return cur.filter(
+      (x): x is string | number => typeof x === 'string' || typeof x === 'number',
+    )
+  }
   return []
 }
 
-function addPendingFk(key: string) {
+function addPendingFk(field: FieldDef) {
+  const key = field.key
   const picked = pendingFkPick.value[key]
   if (!picked) return
-  const cur = fkArrayValues(key)
-  local.value[key] = [...cur, picked]
+  const matched = fkOptionsFor(field).find(o => o.id === picked)
+  const nextVal: string | number = matched ? matched.value : picked
+  const cur = fkArrayItems(key)
+  local.value[key] = [...cur, nextVal]
   pendingFkPick.value[key] = ''
 }
 
 function removeFkAt(key: string, idx: number) {
-  const cur = fkArrayValues(key)
+  const cur = [...fkArrayItems(key)]
   cur.splice(idx, 1)
   local.value[key] = cur
 }
@@ -371,12 +370,12 @@ function toggleRawJsonMode(field: FieldDef) {
       return
     }
     if (Array.isArray(res.value) && res.value.every(x => typeof x === 'string' || typeof x === 'number')) {
-      local.value[key] = res.value.map(String)
+      local.value[key] = [...res.value]
       delete jsonErrors.value[key]
       rawJsonMode.value[key] = false
     }
   } else {
-    local.value[key] = JSON.stringify(fkArrayValues(key), null, 2)
+    local.value[key] = JSON.stringify(fkArrayItems(key), null, 2)
     delete jsonErrors.value[key]
     rawJsonMode.value[key] = true
   }

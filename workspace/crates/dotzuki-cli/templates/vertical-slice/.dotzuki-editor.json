@@ -57,19 +57,22 @@
             "icon": "user",
             "idField": "id",
             "fields": [
-              { "id": "name", "label": "Name", "type": "string" },
-              { "id": "level", "label": "Level", "type": "number" },
-              { "id": "hp", "label": "HP", "type": "number" },
-              { "id": "atk", "label": "Attack", "type": "number" },
-              { "id": "def", "label": "Defense", "type": "number" },
-              { "id": "spd", "label": "Speed", "type": "number" },
-              { "id": "mp", "label": "MP", "type": "number" },
-              { "id": "element", "label": "Element", "type": "string" },
-              { "id": "portrait", "label": "Portrait", "type": "string" },
-              { "id": "battleSprite", "label": "Battle Sprite", "type": "string" },
-              { "id": "backSprite", "label": "Back Sprite", "type": "string" },
-              { "id": "skills", "label": "Skills", "type": "list" },
-              { "id": "learnset", "label": "Learnset", "type": "list" }
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "level", "label": "Level", "type": "number" },
+              { "key": "hp", "label": "HP", "type": "number" },
+              { "key": "atk", "label": "Attack", "type": "number" },
+              { "key": "def", "label": "Defense", "type": "number" },
+              { "key": "spd", "label": "Speed", "type": "number" },
+              { "key": "mp", "label": "MP", "type": "number" },
+              { "key": "element", "label": "Element", "type": "string" },
+              { "key": "ability", "label": "Ability", "type": "string" },
+              { "key": "heldItem", "label": "Held Item", "type": "string" },
+              { "key": "portrait", "label": "Portrait", "type": "string" },
+              { "key": "battleSprite", "label": "Battle Sprite", "type": "string" },
+              { "key": "backSprite", "label": "Back Sprite", "type": "string" },
+              { "key": "skills", "label": "Skills", "type": "array" },
+              { "key": "learnset", "label": "Learnset", "type": "array" }
             ]
           },
           {
@@ -79,18 +82,20 @@
             "icon": "bug",
             "idField": "id",
             "fields": [
-              { "id": "name", "label": "Name", "type": "string" },
-              { "id": "level", "label": "Level", "type": "number" },
-              { "id": "hp", "label": "HP", "type": "number" },
-              { "id": "atk", "label": "Attack", "type": "number" },
-              { "id": "def", "label": "Defense", "type": "number" },
-              { "id": "spd", "label": "Speed", "type": "number" },
-              { "id": "mp", "label": "MP", "type": "number" },
-              { "id": "exp", "label": "EXP", "type": "number" },
-              { "id": "element", "label": "Element", "type": "string" },
-              { "id": "ability", "label": "Ability", "type": "string" },
-              { "id": "battleSprite", "label": "Battle Sprite", "type": "string" },
-              { "id": "skills", "label": "Skills", "type": "list" }
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "level", "label": "Level", "type": "number" },
+              { "key": "hp", "label": "HP", "type": "number" },
+              { "key": "atk", "label": "Attack", "type": "number" },
+              { "key": "def", "label": "Defense", "type": "number" },
+              { "key": "spd", "label": "Speed", "type": "number" },
+              { "key": "mp", "label": "MP", "type": "number" },
+              { "key": "exp", "label": "EXP", "type": "number" },
+              { "key": "element", "label": "Element", "type": "string" },
+              { "key": "ability", "label": "Ability", "type": "string" },
+              { "key": "heldItem", "label": "Held Item", "type": "string" },
+              { "key": "battleSprite", "label": "Battle Sprite", "type": "string" },
+              { "key": "skills", "label": "Skills", "type": "array" }
             ]
           },
           {
@@ -100,11 +105,12 @@
             "icon": "crosshair",
             "idField": "id",
             "fields": [
-              { "id": "name", "label": "Name", "type": "string" },
-              { "id": "enemies", "label": "Enemies", "type": "list" },
-              { "id": "trainer", "label": "Trainer", "type": "boolean" },
-              { "id": "money", "label": "Money", "type": "number" },
-              { "id": "music", "label": "Music", "type": "string" }
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "enemies", "label": "Enemies", "type": "array" },
+              { "key": "trainer", "label": "Trainer", "type": "boolean" },
+              { "key": "money", "label": "Money", "type": "number" },
+              { "key": "music", "label": "Music", "type": "string" }
             ]
           },
           {
@@ -114,14 +120,15 @@
             "icon": "sparkles",
             "idField": "id",
             "fields": [
-              { "id": "name", "label": "Name", "type": "string" },
-              { "id": "type", "label": "Category", "type": "string" },
-              { "id": "power", "label": "Power", "type": "number" },
-              { "id": "accuracy", "label": "Accuracy", "type": "number" },
-              { "id": "element", "label": "Element", "type": "string" },
-              { "id": "vfx", "label": "VFX", "type": "string" },
-              { "id": "stat", "label": "Stat", "type": "string" },
-              { "id": "mpCost", "label": "MP Cost", "type": "number" }
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "type", "label": "Category", "type": "string" },
+              { "key": "power", "label": "Power", "type": "number" },
+              { "key": "accuracy", "label": "Accuracy", "type": "number" },
+              { "key": "element", "label": "Element", "type": "string" },
+              { "key": "vfx", "label": "VFX", "type": "string" },
+              { "key": "stat", "label": "Stat", "type": "string" },
+              { "key": "mpCost", "label": "MP Cost", "type": "number" }
             ]
           },
           {
@@ -131,16 +138,17 @@
             "icon": "package",
             "idField": "id",
             "fields": [
-              { "id": "name", "label": "Name", "type": "string" },
-              { "id": "healHp", "label": "Heal HP", "type": "number" },
-              { "id": "healMp", "label": "Heal MP", "type": "number" },
-              { "id": "revive", "label": "Revive", "type": "boolean" },
-              { "id": "cureStatus", "label": "Cure Status", "type": "string" },
-              { "id": "equipSlot", "label": "Equip Slot", "type": "string" },
-              { "id": "atkBonus", "label": "ATK Bonus", "type": "number" },
-              { "id": "defBonus", "label": "DEF Bonus", "type": "number" },
-              { "id": "price", "label": "Price", "type": "number" },
-              { "id": "effect", "label": "Effect", "type": "string" }
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "healHp", "label": "Heal HP", "type": "number" },
+              { "key": "healMp", "label": "Heal MP", "type": "number" },
+              { "key": "revive", "label": "Revive", "type": "boolean" },
+              { "key": "cureStatus", "label": "Cure Status", "type": "string" },
+              { "key": "equipSlot", "label": "Equip Slot", "type": "string" },
+              { "key": "atkBonus", "label": "ATK Bonus", "type": "number" },
+              { "key": "defBonus", "label": "DEF Bonus", "type": "number" },
+              { "key": "price", "label": "Price", "type": "number" },
+              { "key": "effect", "label": "Effect", "type": "string" }
             ]
           }
         ]

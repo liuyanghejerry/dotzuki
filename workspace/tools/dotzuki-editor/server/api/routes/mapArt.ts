@@ -46,64 +46,84 @@ export function registerMapArt(server: any): void {
         }
         const bodyRaw = await readBody(req)
         const opts = bodyRaw ? JSON.parse(bodyRaw) : {}
-        const ppu = [1, 2, 3, 4].includes(Number(opts.pixels_per_unit)) ? Number(opts.pixels_per_unit) : 1
+        const rawPpu = opts.pixels_per_unit ?? opts.pixelsPerUnit
+        let ppu = 1
+        if (rawPpu !== undefined) {
+          const parsedPpu = Number(rawPpu)
+          if (![1, 2, 3, 4].includes(parsedPpu)) {
+            throw Error('Unsupported art version or density')
+          }
+          ppu = parsedPpu
+        }
         const pxW = map.width * map.tilewidth * ppu
         const pxH = map.height * map.tileheight * ppu
         const groundPath = path.join(dir, 'ground.png')
-        if (!fs.existsSync(groundPath)) {
-          const png = new PNG({ width: pxW, height: pxH })
-          // Bake ground layer from tileset.png when available, else soft grass canvas.
-          const tilesetPath = path.join(dir, 'tileset.png')
-          const groundLayer = (map.layers ?? []).find((l: any) => l.name === 'ground' && Array.isArray(l.data))
-          let baked = false
-          if (groundLayer && fs.existsSync(tilesetPath)) {
-            try {
-              const ts = PNG.sync.read(fs.readFileSync(tilesetPath))
-              const tw = map.tilewidth, th = map.tileheight
-              const cols = Math.max(1, Math.floor(ts.width / tw))
-              for (let ty = 0; ty < map.height; ty++) {
-                for (let tx = 0; tx < map.width; tx++) {
-                  const gid = (Number(groundLayer.data[ty * map.width + tx]) || 0) & 0x1fffffff
-                  if (gid <= 0) continue
-                  const slot = gid - 1
-                  const sx0 = (slot % cols) * tw
-                  const sy0 = Math.floor(slot / cols) * th
-                  for (let py = 0; py < th * ppu; py++) {
-                    const sy = sy0 + Math.floor(py / ppu)
-                    if (sy >= ts.height) continue
-                    for (let px = 0; px < tw * ppu; px++) {
-                      const sx = sx0 + Math.floor(px / ppu)
-                      if (sx >= ts.width) continue
-                      const si = (sy * ts.width + sx) * 4
-                      const di = ((ty * th * ppu + py) * pxW + (tx * tw * ppu + px)) * 4
-                      png.data[di] = ts.data[si]
-                      png.data[di + 1] = ts.data[si + 1]
-                      png.data[di + 2] = ts.data[si + 2]
-                      png.data[di + 3] = ts.data[si + 3]
+        const groundExisted = Boolean(fs.lstatSync(groundPath, { throwIfNoEntry: false }))
+        let createdGround = false
+        try {
+          if (!groundExisted) {
+            containedFile(root, dir)
+            const png = new PNG({ width: pxW, height: pxH })
+            // Bake ground layer from tileset.png when available, else soft grass canvas.
+            const tilesetPath = path.join(dir, 'tileset.png')
+            const groundLayer = (map.layers ?? []).find((l: any) => l.name === 'ground' && Array.isArray(l.data))
+            let baked = false
+            if (groundLayer && fs.existsSync(tilesetPath)) {
+              try {
+                const ts = PNG.sync.read(fs.readFileSync(tilesetPath))
+                const tw = map.tilewidth, th = map.tileheight
+                const cols = Math.max(1, Math.floor(ts.width / tw))
+                for (let ty = 0; ty < map.height; ty++) {
+                  for (let tx = 0; tx < map.width; tx++) {
+                    const gid = (Number(groundLayer.data[ty * map.width + tx]) || 0) & 0x1fffffff
+                    if (gid <= 0) continue
+                    const slot = gid - 1
+                    const sx0 = (slot % cols) * tw
+                    const sy0 = Math.floor(slot / cols) * th
+                    for (let py = 0; py < th * ppu; py++) {
+                      const sy = sy0 + Math.floor(py / ppu)
+                      if (sy >= ts.height) continue
+                      for (let px = 0; px < tw * ppu; px++) {
+                        const sx = sx0 + Math.floor(px / ppu)
+                        if (sx >= ts.width) continue
+                        const si = (sy * ts.width + sx) * 4
+                        const di = ((ty * th * ppu + py) * pxW + (tx * tw * ppu + px)) * 4
+                        png.data[di] = ts.data[si]
+                        png.data[di + 1] = ts.data[si + 1]
+                        png.data[di + 2] = ts.data[si + 2]
+                        png.data[di + 3] = ts.data[si + 3]
+                      }
                     }
                   }
                 }
-              }
-              baked = true
-            } catch { /* fallback fill below */ }
-          }
-          if (!baked) {
-            for (let i = 0; i < png.data.length; i += 4) {
-              png.data[i] = 0x4c; png.data[i + 1] = 0xa6; png.data[i + 2] = 0x52; png.data[i + 3] = 255
+                baked = true
+              } catch { /* fallback fill below */ }
             }
+            if (!baked) {
+              for (let i = 0; i < png.data.length; i += 4) {
+                png.data[i] = 0x4c; png.data[i + 1] = 0xa6; png.data[i + 2] = 0x52; png.data[i + 3] = 255
+              }
+            }
+            fs.writeFileSync(groundPath, PNG.sync.write(png))
+            createdGround = true
           }
-          fs.writeFileSync(groundPath, PNG.sync.write(png))
+          const initialArt: NativeMapArt = {
+            version: 1,
+            pixels_per_unit: ppu,
+            ground: 'ground.png',
+            components: [],
+          }
+          validateArt(initialArt)
+          validateImages(initialArt, dir, root, map)
+          const content = JSON.stringify(initialArt, null, 2) + '\n'
+          fs.writeFileSync(rawArtPath, content, 'utf8')
+          return sendJson(res, { ok: true, art: initialArt, revision: revision(content) })
+        } catch (err) {
+          if (createdGround && fs.existsSync(groundPath)) {
+            try { fs.unlinkSync(groundPath) } catch { /* ignore */ }
+          }
+          throw err
         }
-        const initialArt: NativeMapArt = {
-          version: 1,
-          pixels_per_unit: ppu,
-          ground: 'ground.png',
-          components: [],
-        }
-        validateArt(initialArt)
-        const content = JSON.stringify(initialArt, null, 2) + '\n'
-        fs.writeFileSync(rawArtPath, content, 'utf8')
-        return sendJson(res, { ok: true, art: initialArt, revision: revision(content) })
       }
 
       const file = containedFile(root, path.join(dir, 'art.json'))

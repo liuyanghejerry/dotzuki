@@ -3014,6 +3014,7 @@ fn round14_persisted_mounted_ui_vertical_slice_quest_hud_and_boa_storyline_var_n
         "data/maps/Town/script.scene".into(),
         br#"game_scene Town {
   @variables {
+    choice = 2
     storyline_modsub = 7
   }
   @storyline("modsub") {
@@ -3024,13 +3025,15 @@ fn round14_persisted_mounted_ui_vertical_slice_quest_hud_and_boa_storyline_var_n
   }
   @storyline("boot") {
     @trigger(map = "Town", on_enter = true)
-    // `delay("0")` forces Boa execution when `script-boa` is enabled instead of
-    // confining execution to the native AST interpreter!
-    delay("0")
     storyline_help = 1
+    @run {
+      choice = choice + 3;
+      storyline_help = storyline_help + 4;
+      storyline_modsub = storyline_modsub + 1;
+    }
     help()
     modsub()
-    @say("") { "vals={storyline_help},{storyline_modsub}" }
+    @say("") { "vals={choice},{storyline_help},{storyline_modsub}" }
   }
 }
 "#
@@ -3048,22 +3051,21 @@ fn round14_persisted_mounted_ui_vertical_slice_quest_hud_and_boa_storyline_var_n
         },
     )
     .unwrap();
-    // Tick past `delay("0")` so `help()`, `modsub()`, and `@say` execute!
     for _ in 0..8 {
         if game.dialogue_text().is_some() {
             break;
         }
         step_frame(&mut game, 0);
     }
-    assert_eq!(game.dialogue_text(), Some("vals=1,7"));
+    assert_eq!(game.dialogue_text(), Some("vals=5,5,8"));
     dismiss_all_text(&mut game);
     assert!(
         game.flag("HELP_CALLED"),
-        "`storyline_help = 1` followed by `help()` must invoke @storyline(\"help\") without shadowing"
+        "`storyline_help = 1` + `@run` followed by `help()` must invoke @storyline(\"help\") without shadowing"
     );
     assert!(
         game.flag("MODSUB_CALLED"),
-        "`@variables {{ storyline_modsub = 7 }}` followed by `modsub()` must invoke @storyline(\"modsub\")"
+        "`@variables {{ storyline_modsub = 7 }}` + `@run` followed by `modsub()` must invoke @storyline(\"modsub\")"
     );
 
     // Also run the exact same scene WITHOUT `delay("0")` so the Native AST
