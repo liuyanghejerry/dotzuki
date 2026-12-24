@@ -1066,63 +1066,90 @@ fn parse_single_scene(
     Ok((imports, scene))
 }
 
-fn collect_imported_scenes<'a>(
-    importer_path: &str,
-    imports: &[String],
-    sources: &std::collections::BTreeMap<String, (&'a str, &'a str)>,
-    visiting: &mut std::collections::HashSet<String>,
-    visited: &mut std::collections::HashSet<String>,
-    collected: &mut Vec<(String, ast::GameScene)>,
-) -> Result<(), String> {
-    for rel in imports {
-        let (target_key, target_path, target_src) =
-            resolve_import_path(importer_path, rel, sources)
-                .ok_or_else(|| format!("@import \"{rel}\" not found (from {importer_path})"))?;
-        if visiting.contains(&target_key) {
-            return Err(format!("circular @import \"{rel}\" (from {importer_path})"));
-        }
-        if visited.contains(&target_key) {
-            continue;
-        }
-        let (child_imports, child_scene) = parse_single_scene(target_src, target_path)?;
-        visiting.insert(target_key.clone());
-        collect_imported_scenes(
-            target_path,
-            &child_imports,
-            sources,
-            visiting,
-            visited,
-            collected,
-        )?;
-        visiting.remove(&target_key);
-        visited.insert(target_key);
-        collected.push((target_path.to_string(), child_scene));
-    }
-    Ok(())
+#[derive(Clone, Debug)]
+struct DeclOrigin {
+    origin_key: String,
+    origin_path: String,
+    declaring_scene: String,
 }
 
-fn parse_scene_with_imports(
-    source: &str,
-    file_path: &str,
-    sources: &std::collections::BTreeMap<String, (&str, &str)>,
-) -> Result<(ast::GameScene, Vec<(String, String, String)>), String> {
-    let (imports, mut scene) = parse_single_scene(source, file_path)?;
-    if imports.is_empty() {
-        return Ok((scene, Vec::new()));
+#[derive(Clone)]
+struct ResolvedSceneWithOrigins {
+    scene: ast::GameScene,
+    var_origins: std::collections::HashMap<String, DeclOrigin>,
+    story_origins: std::collections::HashMap<String, DeclOrigin>,
+    imported_storylines: Vec<(String, String, String)>,
+}
+
+fn resolve_scene_recursive<'a>(
+    source: &'a str,
+    file_path: &'a str,
+    canon_key: &str,
+    sources: &std::collections::BTreeMap<String, (&'a str, &'a str)>,
+    visiting: &mut std::collections::HashSet<String>,
+    memo: &mut std::collections::HashMap<String, ResolvedSceneWithOrigins>,
+) -> Result<ResolvedSceneWithOrigins, String> {
+    if let Some(cached) = memo.get(canon_key) {
+        return Ok(cached.clone());
     }
-    let root_key = canonicalize_source_path(file_path);
-    let mut visiting = std::collections::HashSet::new();
-    let mut visited = std::collections::HashSet::new();
-    let mut collected: Vec<(String, ast::GameScene)> = Vec::new();
-    visiting.insert(root_key);
-    collect_imported_scenes(
-        file_path,
-        &imports,
-        sources,
-        &mut visiting,
-        &mut visited,
-        &mut collected,
-    )?;
+    let (imports, mut scene) = parse_single_scene(source, file_path)?;
+    let self_origin = DeclOrigin {
+        origin_key: canon_key.to_string(),
+        origin_path: file_path.to_string(),
+        declaring_scene: scene.name.clone(),
+    };
+
+    if imports.is_empty() {
+        let mut var_origins = std::collections::HashMap::new();
+        if let Some(ref vb) = scene.variables {
+            for decl in &vb.decls {
+                var_origins.insert(decl.name.clone(), self_origin.clone());
+            }
+        }
+        let mut story_origins = std::collections::HashMap::new();
+        for story in &scene.storylines {
+            story_origins.insert(story.name.clone(), self_origin.clone());
+        }
+        let resolved = ResolvedSceneWithOrigins {
+            scene,
+            var_origins,
+            story_origins,
+            imported_storylines: Vec::new(),
+        };
+        memo.insert(canon_key.to_string(), resolved.clone());
+        return Ok(resolved);
+    }
+
+    visiting.insert(canon_key.to_string());
+    let mut direct_children = Vec::with_capacity(imports.len());
+    let mut seen_direct = std::collections::HashSet::new();
+    for rel in &imports {
+        let (target_key, target_path, target_src) = resolve_import_path(file_path, rel, sources)
+            .ok_or_else(|| format!("@import \"{rel}\" not found (from {file_path})"))?;
+        if visiting.contains(&target_key) {
+            visiting.remove(canon_key);
+            return Err(format!("circular @import \"{rel}\" (from {file_path})"));
+        }
+        if !seen_direct.insert(target_key.clone()) {
+            continue;
+        }
+        let child = match resolve_scene_recursive(
+            target_src,
+            target_path,
+            &target_key,
+            sources,
+            visiting,
+            memo,
+        ) {
+            Ok(c) => c,
+            Err(e) => {
+                visiting.remove(canon_key);
+                return Err(e);
+            }
+        };
+        direct_children.push(child);
+    }
+    visiting.remove(canon_key);
 
     let local_var_block = scene.variables.take();
     let mut local_var_overrides: std::collections::HashMap<String, ast::VariableDecl> =
@@ -1139,62 +1166,93 @@ fn parse_scene_with_imports(
     let local_stories: std::collections::HashSet<String> =
         scene.storylines.iter().map(|s| s.name.clone()).collect();
 
-    let mut imported_var_origins: std::collections::HashMap<String, String> =
+    let mut imported_var_origins: std::collections::HashMap<String, DeclOrigin> =
+        std::collections::HashMap::new();
+    let mut effective_var_origins: std::collections::HashMap<String, DeclOrigin> =
         std::collections::HashMap::new();
     let mut merged_vars: Vec<ast::VariableDecl> = Vec::new();
     let mut placed_local_vars: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut imported_story_origins: std::collections::HashMap<String, String> =
+
+    let mut imported_story_origins: std::collections::HashMap<String, DeclOrigin> =
         std::collections::HashMap::new();
+    let mut effective_story_origins: std::collections::HashMap<String, DeclOrigin> =
+        std::collections::HashMap::new();
+    for s in &scene.storylines {
+        effective_story_origins.insert(s.name.clone(), self_origin.clone());
+    }
     let mut merged_stories: Vec<ast::Storyline> = Vec::new();
     let mut imported_storylines: Vec<(String, String, String)> = Vec::new();
 
-    for (origin_path, mut imported) in collected {
-        let declaring_scene = imported.name.clone();
-        if let Some(vars) = imported.variables.take() {
+    for child in direct_children {
+        if let Some(vars) = child.scene.variables {
             for decl in vars.decls {
-                if let Some(prev_origin) = imported_var_origins.get(&decl.name) {
+                if local_var_overrides.contains_key(&decl.name) {
+                    if placed_local_vars.insert(decl.name.clone()) {
+                        if let Some(override_decl) = local_var_overrides.get(&decl.name) {
+                            effective_var_origins.insert(decl.name.clone(), self_origin.clone());
+                            merged_vars.push(override_decl.clone());
+                        }
+                    }
+                    continue;
+                }
+                let child_origin = child
+                    .var_origins
+                    .get(&decl.name)
+                    .cloned()
+                    .unwrap_or_else(|| self_origin.clone());
+                if let Some(prev) = imported_var_origins.get(&decl.name) {
+                    if prev.origin_key == child_origin.origin_key {
+                        // Diamond import of the exact same underlying declaration.
+                        continue;
+                    }
                     return Err(format!(
                         "conflicting @import variable '{}' defined in both {} and {} (imported by {})",
-                        decl.name, prev_origin, origin_path, file_path
+                        decl.name, prev.origin_path, child_origin.origin_path, file_path
                     ));
                 }
-                imported_var_origins.insert(decl.name.clone(), origin_path.clone());
-                if let Some(override_decl) = local_var_overrides.get(&decl.name) {
-                    // Replace the imported declaration in place with the local override,
-                    // then topologically order all merged declarations below.
-                    placed_local_vars.insert(decl.name.clone());
-                    merged_vars.push(override_decl.clone());
-                } else {
-                    merged_vars.push(decl);
-                }
+                imported_var_origins.insert(decl.name.clone(), child_origin.clone());
+                effective_var_origins.insert(decl.name.clone(), child_origin);
+                merged_vars.push(decl);
             }
         }
-        for mut story in imported.storylines {
-            if let Some(prev_origin) = imported_story_origins.get(&story.name) {
+        for mut story in child.scene.storylines {
+            if local_stories.contains(&story.name) {
+                continue;
+            }
+            let child_origin = child
+                .story_origins
+                .get(&story.name)
+                .cloned()
+                .unwrap_or_else(|| self_origin.clone());
+            if let Some(prev) = imported_story_origins.get(&story.name) {
+                if prev.origin_key == child_origin.origin_key {
+                    // Diamond import of the exact same underlying storyline.
+                    continue;
+                }
                 return Err(format!(
                     "conflicting @import storyline '{}' defined in both {} and {} (imported by {})",
-                    story.name, prev_origin, origin_path, file_path
+                    story.name, prev.origin_path, child_origin.origin_path, file_path
                 ));
             }
-            imported_story_origins.insert(story.name.clone(), origin_path.clone());
-            if !local_stories.contains(&story.name) {
-                // Trigger routes belong exclusively to the scene that locally
-                // declared the storyline; importing scenes inherit the callable
-                // storyline body while recording its declaring-scene provenance.
-                imported_storylines.push((
-                    scene.name.clone(),
-                    story.name.clone(),
-                    declaring_scene.clone(),
-                ));
-                story.triggers.clear();
-                merged_stories.push(story);
-            }
+            imported_story_origins.insert(story.name.clone(), child_origin.clone());
+            // Trigger routes belong exclusively to the scene that locally
+            // declared (or locally overrode) the storyline; importing scenes
+            // inherit the callable storyline body and provenance.
+            imported_storylines.push((
+                scene.name.clone(),
+                story.name.clone(),
+                child_origin.declaring_scene.clone(),
+            ));
+            effective_story_origins.insert(story.name.clone(), child_origin);
+            story.triggers.clear();
+            merged_stories.push(story);
         }
     }
 
     for name in local_var_order {
         if !placed_local_vars.contains(&name) {
             if let Some(decl) = local_var_overrides.remove(&name) {
+                effective_var_origins.insert(name, self_origin.clone());
                 merged_vars.push(decl);
             }
         }
@@ -1212,7 +1270,34 @@ fn parse_scene_with_imports(
     }
     scene.storylines.extend(merged_stories);
     validate_merged_scene_semantics(&scene)?;
-    Ok((scene, imported_storylines))
+
+    let resolved = ResolvedSceneWithOrigins {
+        scene,
+        var_origins: effective_var_origins,
+        story_origins: effective_story_origins,
+        imported_storylines,
+    };
+    memo.insert(canon_key.to_string(), resolved.clone());
+    Ok(resolved)
+}
+
+fn parse_scene_with_imports(
+    source: &str,
+    file_path: &str,
+    sources: &std::collections::BTreeMap<String, (&str, &str)>,
+) -> Result<(ast::GameScene, Vec<(String, String, String)>), String> {
+    let root_key = canonicalize_source_path(file_path);
+    let mut visiting = std::collections::HashSet::new();
+    let mut memo = std::collections::HashMap::new();
+    let resolved = resolve_scene_recursive(
+        source,
+        file_path,
+        &root_key,
+        sources,
+        &mut visiting,
+        &mut memo,
+    )?;
+    Ok((resolved.scene, resolved.imported_storylines))
 }
 
 fn compile_scene_with_imports(
@@ -3534,6 +3619,189 @@ game_scene BadShop {
         assert!(
             cyc_err.contains("circular @variables"),
             "expected circular @variables diagnostic, got: {cyc_err}"
+        );
+    }
+
+    #[test]
+    fn transitive_import_overrides_propagate_cleanly_while_asymmetric_diamonds_still_conflict() {
+        // Base `a.scene` defines `tax`, `total`, `greet`, and `untouched`.
+        let scene_a = r#"game_scene BaseA {
+  @variables {
+    tax = 5
+    total = 10 + tax
+  }
+  @storyline("greet") {
+    @say("A") { "from A {total}" }
+  }
+  @storyline("untouched") {
+    @say("A") { "shared untouched" }
+  }
+}
+"#;
+        // Intermediate `b.scene` imports `a.scene` and overrides BOTH `tax` and `greet`.
+        let scene_b = r#"@import "a.scene"
+game_scene MidB {
+  @variables {
+    tax = 2
+  }
+  @storyline("greet") {
+    @say("B") { "from B {total}" }
+  }
+}
+"#;
+        // Pass-through `raw.scene` imports `a.scene` without overriding `greet` or `tax`.
+        let scene_raw = r#"@import "a.scene"
+game_scene RawPass {
+  @storyline("extra") {
+    heal()
+  }
+}
+"#;
+        // Leaf `c.scene` imports ONLY `b.scene`: must inherit `B`'s overridden `tax = 2`
+        // (`total == 12`) and `B`'s overridden `greet`, plus `A`'s `untouched`, with zero conflict!
+        let scene_c = r#"@import "b.scene"
+game_scene LeafC {
+  @storyline("entry") {
+    greet()
+    untouched()
+  }
+}
+"#;
+        // Diamond `e.scene` imports BOTH `b.scene` and `c.scene`: both branches carry `B`'s
+        // effective `tax`/`greet` origin and `A`'s `untouched` origin, so diamond dedup succeeds!
+        let scene_e = r#"@import "b.scene"
+@import "c.scene"
+game_scene DiamondE {
+  @storyline("run_e") {
+    greet()
+  }
+}
+"#;
+        // Asymmetric diamond `d.scene` imports BOTH `b.scene` (overrode `greet`) and `raw.scene`
+        // (kept `A`'s `greet`) without locally overriding `greet`: MUST report a conflict!
+        let scene_d_story_conflict = r#"@import "b.scene"
+@import "raw.scene"
+game_scene ConflictD {
+  @variables {
+    tax = 9
+  }
+  @storyline("run_d") {
+    greet()
+  }
+}
+"#;
+        let scene_d_var_conflict = r#"@import "b.scene"
+@import "raw.scene"
+game_scene VarConflictD {
+  @storyline("greet") {
+    @say("D") { "resolved greet" }
+  }
+}
+"#;
+
+        let sources = vec![
+            ("scenes/a.scene".to_string(), scene_a.to_string()),
+            ("scenes/b.scene".to_string(), scene_b.to_string()),
+            ("scenes/raw.scene".to_string(), scene_raw.to_string()),
+            ("scenes/c.scene".to_string(), scene_c.to_string()),
+        ];
+
+        let ast_c = compile_scene_to_ast_with_sources(scene_c, "scenes/c.scene", &sources)
+            .expect("C -> B -> A transitive override must compile without conflict");
+        let ast_e = compile_scene_to_ast_with_sources(scene_e, "scenes/e.scene", &sources)
+            .expect("diamond rooted at overriding scene B must deduplicate cleanly");
+        assert!(
+            ast_e.storylines.iter().any(|s| s.name == "greet"),
+            "DiamondE must inherit overridden greet storyline"
+        );
+
+        // Execute `LeafC::entry` in the native AST interpreter to confirm `B`'s `greet`
+        // body AND `B`'s `tax = 2` (`total = 12`) are what actually run!
+        struct DummyHost;
+        impl crate::interpreter::ScriptHost for DummyHost {
+            fn call(
+                &mut self,
+                name: &str,
+                args: &[crate::interpreter::Value],
+            ) -> Result<crate::interpreter::HostCall, String> {
+                if let Some(cmd) = crate::core_host::dispatch_core_async(name, args)? {
+                    return Ok(crate::interpreter::HostCall::Command(cmd));
+                }
+                Err(format!("unexpected call {name}"))
+            }
+        }
+        let mut interp = crate::interpreter::Interpreter::new(DummyHost);
+        for st in &ast_c.storylines {
+            interp.register_function(st.name.clone(), st.statements.clone());
+        }
+        let entry_body = &ast_c
+            .storylines
+            .iter()
+            .find(|s| s.name == "entry")
+            .unwrap()
+            .statements;
+        interp
+            .load_scene_function(entry_body, &ast_c.variables.as_ref().unwrap().decls)
+            .expect("LeafC variables must initialize cleanly");
+        let first_cmd = interp.tick().expect("first tick must succeed");
+        assert_eq!(
+            first_cmd,
+            Some(dotzuki_engine_script::command::ScriptCommand::ShowText {
+                text: "B: from B 12".to_string()
+            }),
+            "LeafC must execute MidB's overridden greet storyline with total = 12"
+        );
+
+        // Also verify batch `compile_files` records provenance (`declaring_scene == "MidB"` for `greet`,
+        // `"BaseA"` for `untouched`) and rejects asymmetric diamonds!
+        let batch_ok = compile_files(
+            &[
+                ("scene".into(), "scenes/a.scene".into(), scene_a.into()),
+                ("scene".into(), "scenes/b.scene".into(), scene_b.into()),
+                ("scene".into(), "scenes/c.scene".into(), scene_c.into()),
+            ],
+            None,
+        );
+        assert!(
+            batch_ok.diagnostics.is_empty(),
+            "compile_files on C -> B -> A must have zero diagnostics: {:?}",
+            batch_ok.diagnostics
+        );
+        assert!(
+            batch_ok
+                .imported_storylines
+                .contains(&("LeafC".into(), "greet".into(), "MidB".into())),
+            "LeafC::greet provenance must point to overriding scene MidB, got: {:?}",
+            batch_ok.imported_storylines
+        );
+        assert!(
+            batch_ok.imported_storylines.contains(&(
+                "LeafC".into(),
+                "untouched".into(),
+                "BaseA".into()
+            )),
+            "LeafC::untouched provenance must point to BaseA, got: {:?}",
+            batch_ok.imported_storylines
+        );
+
+        let err_story =
+            compile_scene_to_ast_with_sources(scene_d_story_conflict, "scenes/d.scene", &sources)
+                .expect_err(
+                    "asymmetric storyline diamond (B overrode greet, RawPass kept A) must conflict",
+                );
+        assert!(
+            err_story.contains("conflicting @import storyline 'greet'"),
+            "expected conflicting @import storyline 'greet', got: {err_story}"
+        );
+
+        let err_var =
+            compile_scene_to_ast_with_sources(scene_d_var_conflict, "scenes/d_var.scene", &sources)
+                .expect_err(
+                    "asymmetric variable diamond (B overrode tax, RawPass kept A) must conflict",
+                );
+        assert!(
+            err_var.contains("conflicting @import variable 'tax'"),
+            "expected conflicting @import variable 'tax', got: {err_var}"
         );
     }
 }

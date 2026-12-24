@@ -979,6 +979,16 @@ pub enum AudioAssetKind {
     Other,
 }
 
+fn strip_ascii_suffix_ignore_case<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = s.len().checked_sub(suffix.len())?;
+    let tail = s.as_bytes().get(split..)?;
+    if tail.eq_ignore_ascii_case(suffix.as_bytes()) {
+        s.get(..split)
+    } else {
+        None
+    }
+}
+
 /// Classify an audio-directory-relative POSIX path (`rel_path`).
 pub fn classify_audio_asset_path(rel_path: &str) -> AudioAssetKind {
     let rel = rel_path.trim_matches('/');
@@ -988,15 +998,20 @@ pub fn classify_audio_asset_path(rel_path: &str) -> AudioAssetKind {
     if !rel.contains('/') && rel.eq_ignore_ascii_case("loops.json") {
         return AudioAssetKind::Reserved;
     }
-    if rel.len() > ".meta.json".len()
-        && rel[rel.len() - ".meta.json".len()..].eq_ignore_ascii_case(".meta.json")
-    {
-        return AudioAssetKind::Reserved;
-    }
     let file_name = rel.rsplit('/').next().unwrap_or(rel);
-    let Some((_, raw_ext)) = file_name.rsplit_once('.') else {
+    if let Some(stem) = strip_ascii_suffix_ignore_case(file_name, ".meta.json") {
+        return if stem.is_empty() {
+            AudioAssetKind::Other
+        } else {
+            AudioAssetKind::Reserved
+        };
+    }
+    let Some((file_stem, raw_ext)) = file_name.rsplit_once('.') else {
         return AudioAssetKind::Other;
     };
+    if file_stem.is_empty() {
+        return AudioAssetKind::Other;
+    }
     if raw_ext.eq_ignore_ascii_case("json") {
         return AudioAssetKind::ChiptuneJson;
     }
@@ -1071,11 +1086,11 @@ fn load_loop_points(files: &dyn ProjectFiles, prefix: &str) -> HashMap<String, f
     }
     for path in all_paths {
         let rel = audio_rel_path(&path, prefix);
-        if rel.len() <= ".meta.json".len()
-            || !rel[rel.len() - ".meta.json".len()..].eq_ignore_ascii_case(".meta.json")
-        {
+        let Some(raw_stem) = strip_ascii_suffix_ignore_case(rel, ".meta.json")
+            .filter(|stem| !stem.is_empty() && !stem.ends_with('/'))
+        else {
             continue;
-        }
+        };
         let Ok(bytes) = files.read_bytes(&path) else {
             continue;
         };
@@ -1087,10 +1102,12 @@ fn load_loop_points(files: &dyn ProjectFiles, prefix: &str) -> HashMap<String, f
             .or_else(|| val.get("loop_start"))
             .and_then(serde_json::Value::as_f64);
         if let Some(s) = secs.filter(|s| *s >= 0.0 && s.is_finite()) {
-            let mut id = rel[..rel.len() - ".meta.json".len()].to_string();
+            let mut id = raw_stem.to_string();
             for ext in [".ogg", ".wav", ".flac", ".mp3"] {
-                if id.len() > ext.len() && id[id.len() - ext.len()..].eq_ignore_ascii_case(ext) {
-                    id.truncate(id.len() - ext.len());
+                if let Some(stripped) =
+                    strip_ascii_suffix_ignore_case(&id, ext).filter(|stem| !stem.is_empty())
+                {
+                    id = stripped.to_string();
                     break;
                 }
             }
@@ -1670,5 +1687,70 @@ mod tests {
             rebuilt_bgm_energy > 1.0,
             "music channel covered by SFX at push_bgm_state must rebuild cleanly on pop_bgm_state (got {rebuilt_bgm_energy})"
         );
+    }
+
+    #[test]
+    fn utf8_multibyte_audio_filenames_classify_and_load_without_panicking() {
+        // `"music/森林.json"` is 17 UTF-8 bytes; `17 - ".meta.json".len() == 7`,
+        // which falls inside the 3-byte codepoint `'森'` (`6..9`).
+        // `"森林.json"` is 11 UTF-8 bytes; `11 - 10 == 1`, inside `'森'` (`0..3`).
+        assert_eq!(
+            classify_audio_asset_path("music/森林.json"),
+            AudioAssetKind::ChiptuneJson
+        );
+        assert_eq!(
+            classify_audio_asset_path("森林.json"),
+            AudioAssetKind::ChiptuneJson
+        );
+        assert_eq!(
+            classify_audio_asset_path("music/森林.OGG"),
+            AudioAssetKind::ModernTrack {
+                track_id: "music/森林".to_string(),
+                ext: "ogg".to_string(),
+            }
+        );
+        assert_eq!(
+            classify_audio_asset_path("sfx/风.WAV"),
+            AudioAssetKind::ModernTrack {
+                track_id: "sfx/风".to_string(),
+                ext: "wav".to_string(),
+            }
+        );
+        assert_eq!(
+            classify_audio_asset_path("music/森林.ogg.META.JSON"),
+            AudioAssetKind::Reserved
+        );
+        assert_eq!(
+            classify_audio_asset_path("music/.ogg"),
+            AudioAssetKind::Other
+        );
+        assert_eq!(
+            classify_audio_asset_path("music/.meta.json"),
+            AudioAssetKind::Other
+        );
+
+        let mut track: TrackDef = serde_json::from_str(THEME_JSON).unwrap();
+        track.id = "森林".to_string();
+        let files = crate::vfs::MemoryFiles::new(
+            [
+                (
+                    "data/audio/music/森林.json".to_string(),
+                    serde_json::to_vec(&track).unwrap(),
+                ),
+                (
+                    "data/audio/music/森林.ogg.META.JSON".to_string(),
+                    br#"{"loopStart": 1.75}"#.to_vec(),
+                ),
+                (
+                    "data/audio/曲.meta.json".to_string(),
+                    br#"{"loop_start": 0.5}"#.to_vec(),
+                ),
+            ]
+            .into(),
+        );
+        let audio = RunnerAudio::from_files(&files, "data", false);
+        assert!(audio.library.get("森林").is_some());
+        assert_eq!(audio.loop_points.get("music/森林"), Some(&1.75));
+        assert_eq!(audio.loop_points.get("曲"), Some(&0.5));
     }
 }

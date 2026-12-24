@@ -222,4 +222,68 @@ describe('checkScene — scene.checkCmd (project compiler, priority over WASM)',
       fs.rmSync(mockWasmDir, { recursive: true, force: true })
     }
   })
+
+  it('prefers configured story scene path over colliding assets/scenes suffix while keeping unambiguous suffix fallback', async () => {
+    const mockWasmDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jrpg-mock-wasm-collision-'))
+    const shadowDir = path.join(ROOT, 'assets/scenes/Town')
+    const helperPath = path.join(ROOT, 'assets/scenes/shared/helper.scene')
+    try {
+      const seenPaths: string[] = []
+      ;(globalThis as Record<string, unknown>).__seenScenePaths = seenPaths
+      fs.writeFileSync(
+        path.join(mockWasmDir, 'dotzuki_web.js'),
+        `module.exports = {
+          compile_scene() {
+            return JSON.stringify({ ok: false, error: 'unexpected compile_scene', raw: '1:0: err', line: 1, col: 0 });
+          },
+          compile_scene_in_project(_source, filePath, _sourcesJson) {
+            if (Array.isArray(globalThis.__seenScenePaths)) globalThis.__seenScenePaths.push(filePath);
+            return JSON.stringify({ ok: true, js: '// ok ' + filePath });
+          }
+        };\n`,
+        'utf-8',
+      )
+      fs.mkdirSync(shadowDir, { recursive: true })
+      fs.writeFileSync(
+        path.join(shadowDir, 'script.scene'),
+        'game_scene ShadowTown {\n  @storyline("shadow") { setFlag("EVENT_TOWN_DONE") }\n}\n',
+        'utf-8',
+      )
+      fs.mkdirSync(path.dirname(helperPath), { recursive: true })
+      fs.writeFileSync(
+        helperPath,
+        'game_scene Helper {\n  @storyline("assist") { setFlag("EVENT_TOWN_DONE") }\n}\n',
+        'utf-8',
+      )
+
+      process.env.DOTZUKI_WASM_NODE_ROOT = mockWasmDir
+      _resetWasmCompilerForTests()
+      writeConfig({ ext: '.scene' })
+      const p = createProjectContext(ROOT)
+      const draft = 'game_scene Town {\n  @storyline("s") { setFlag("EVENT_TOWN_DONE") }\n}\n'
+
+      const r1 = await checkScene(p, 'Town/script.scene', draft)
+      expect(r1.ok).toBe(true)
+      const r2 = await checkScene(p, '0:Town/script.scene', draft)
+      expect(r2.ok).toBe(true)
+      const r3 = await checkScene(p, 'Town', draft)
+      expect(r3.ok).toBe(true)
+      const r4 = await checkScene(p, 'assets/scenes/Town/script.scene', draft)
+      expect(r4.ok).toBe(true)
+      const r5 = await checkScene(p, 'helper.scene', draft)
+      expect(r5.ok).toBe(true)
+
+      expect(seenPaths).toEqual([
+        'data/maps/Town/script.scene',
+        'data/maps/Town/script.scene',
+        'data/maps/Town/script.scene',
+        'assets/scenes/Town/script.scene',
+        'assets/scenes/shared/helper.scene',
+      ])
+    } finally {
+      delete (globalThis as Record<string, unknown>).__seenScenePaths
+      fs.rmSync(path.join(ROOT, 'assets'), { recursive: true, force: true })
+      fs.rmSync(mockWasmDir, { recursive: true, force: true })
+    }
+  })
 })

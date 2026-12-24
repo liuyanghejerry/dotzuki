@@ -378,7 +378,12 @@ impl RunnerGame {
                 return false;
             }
         };
+        self.transition = None;
+        self.flash = 0;
+        self.joy_ignore = 0;
+        self.cancel_navigation();
         self.cancel_pointer_input();
+        self.retained.invalidate();
         self.audio.clear_bgm_stack();
         self.stop_music_if_unscored(saved_map.as_ref());
         self.mounted_ui.clear();
@@ -487,8 +492,12 @@ impl RunnerGame {
     }
 
     /// Write the current state to save slot `slot` (`0..SAVE_SLOTS`).
-    /// Returns `true` when the slot persisted cleanly.
+    /// Returns `true` when `slot` is in bounds and persisted cleanly.
     pub(crate) fn write_save_slot(&self, slot: usize) -> bool {
+        if slot >= SAVE_SLOTS {
+            log::warn!("save: slot index {slot} out of range (0..{SAVE_SLOTS})");
+            return false;
+        }
         if self.external_saves {
             return slot == 0;
         }
@@ -584,9 +593,13 @@ impl RunnerGame {
 
     /// Save the current game state into `slot` (`0..SAVE_SLOTS`) and, on
     /// success, remember `slot` as the active save slot. Returns `false` and
-    /// leaves `active_save_slot` untouched if writing fails.
+    /// leaves `active_save_slot` untouched if `slot >= SAVE_SLOTS` or writing
+    /// fails.
     pub fn save_to_slot(&mut self, slot: usize) -> bool {
-        let slot = slot % SAVE_SLOTS;
+        if slot >= SAVE_SLOTS {
+            log::warn!("save: slot index {slot} out of range (0..{SAVE_SLOTS})");
+            return false;
+        }
         if self.external_saves {
             if slot != 0 {
                 return false;
@@ -605,11 +618,15 @@ impl RunnerGame {
     }
 
     /// Load save slot `slot` (`0..SAVE_SLOTS`) into the running game. Returns
-    /// `true` when the slot existed and resumed cleanly; on any failure (empty
-    /// slot, newer save version, or missing destination map) the running
-    /// game's state and active save slot remain completely untouched.
+    /// `true` when `slot` is in bounds, existed, and resumed cleanly; on any
+    /// failure (out-of-range slot, empty slot, newer save version, or missing
+    /// destination map) the running game's state and active save slot remain
+    /// completely untouched.
     pub fn load_from_slot(&mut self, slot: usize) -> bool {
-        let slot = slot % SAVE_SLOTS;
+        if slot >= SAVE_SLOTS {
+            log::warn!("save: slot index {slot} out of range (0..{SAVE_SLOTS})");
+            return false;
+        }
         if self.external_saves {
             if slot != 0 {
                 return false;
@@ -640,106 +657,15 @@ impl RunnerGame {
                 );
                 return false;
             }
-            let preloaded_map = match &save.map {
-                Some(id) => match self.project.load_map(id) {
-                    Ok(map) => Some(map),
-                    Err(e) => {
-                        log::warn!(
-                            "save: slot {} map '{id}' failed to load ({e:#}) — keeping current state",
-                            slot + 1
-                        );
-                        return false;
-                    }
-                },
-                None if self.project.map_ids().is_empty() => None,
-                None => {
-                    log::warn!(
-                        "save: slot {} names no map on a map-based project — keeping current state",
-                        slot + 1
-                    );
-                    return false;
+            let resumed = self.resume_from(save);
+            if resumed {
+                self.active_save_slot = slot;
+                if self.panel.is_some() {
+                    self.cancel_pointer_input();
+                    self.refresh_panel(true);
                 }
-            };
-
-            // Validation succeeded: atomically replace all live progress.
-            self.cancel_pointer_input();
-            self.audio.clear_bgm_stack();
-            self.stop_music_if_unscored(preloaded_map.as_ref());
-            self.active_save_slot = slot;
-            self.flags = Rc::new(save.flags);
-            self.vars = save.vars;
-            self.completed_storylines = save.completed_storylines;
-            self.active_scene = None;
-            self.active_storyline = None;
-            self.active_storyline_failed = false;
-            self.play_time_base_secs = save.play_time_secs;
-            self.frame_count = 0;
-            self.heal_point = save.heal_point;
-            self.party_roster = save.party_roster;
-            self.object_states = save.object_states;
-            self.party_state = save.party.map(|party| {
-                party
-                    .into_iter()
-                    .map(|m| PartyMemberState {
-                        id: m.id,
-                        hp: m.hp,
-                        mp: m.mp,
-                        status: m.status,
-                        level: m.level,
-                        level_explicit: m.level_explicit,
-                        exp: m.exp,
-                        equipment: m.equipment,
-                    })
-                    .collect()
-            });
-            self.inventory = save.inventory;
-            self.money = save.money.unwrap_or_else(|| {
-                self.project
-                    .manifest()
-                    .shop
-                    .as_ref()
-                    .map(|s| s.start_money)
-                    .unwrap_or(DEFAULT_START_MONEY)
-            });
-            self.restore_mounted_ui(&save.mounted_ui);
-            self.pending_scenes.clear();
-            self.opening_dispatch_pending = false;
-            self.pending_whiteout = false;
-            self.pending_portrait = None;
-            self.pending_weather = None;
-            self.scripted_weather = normalize_overworld_weather(save.scripted_weather.as_deref());
-            self.overworld_weather = self.scripted_weather.clone();
-            self.scripted_ambient_tint = save
-                .scripted_ambient_tint
-                .map(|[r, g, b, a]| Rgba::new(r, g, b, a))
-                .filter(|c| c.a > 0);
-            self.ambient_tint = self.scripted_ambient_tint;
-
-            if let Some(map) = preloaded_map {
-                let (x, y) = (save.player.x, save.player.y);
-                let facing = parse_facing(&save.player.facing);
-                let level = save.player.level.min((map.level_count() - 1) as u8);
-                self.place_on_map(map, (x, y), facing, level);
-                if let Some(active_w) = normalize_overworld_weather(save.active_weather.as_deref())
-                {
-                    self.overworld_weather = Some(active_w);
-                }
-                if let Some(active_t) = save
-                    .active_ambient_tint
-                    .map(|[r, g, b, a]| Rgba::new(r, g, b, a))
-                    .filter(|c| c.a > 0)
-                {
-                    self.ambient_tint = Some(active_t);
-                }
-                self.mode = Mode::Overworld;
-            } else if let Ok(scene) = self.project.entry_scene_name().map(str::to_string) {
-                if !self.activate(&scene, "main") {
-                    self.mode = Mode::Idle;
-                }
-            } else {
-                self.mode = Mode::Idle;
             }
-            true
+            resumed
         }
         #[cfg(target_arch = "wasm32")]
         {

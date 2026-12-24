@@ -192,30 +192,53 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
 
   // Resolve `sceneHint` (e.g. "0:Hometown/script.scene", "data/maps/Hometown/script.scene",
   // "Hometown/script.scene", or "Hometown") to a project-root-relative POSIX `.scene` path.
+  // Priority:
+  //   1. Exact project-root-relative match in `sources`
+  //   2. Configured story/scene target (`project.resolveSceneRel`) when it exists
+  //   3. Single unambiguous suffix match in `sources`
+  //   4. Configured story/scene target (new unsaved draft) or `.scene` hint
   let rawHint = String(sceneHint ?? '').trim().replace(/\\/g, '/')
   rawHint = rawHint.replace(/^\d+:/, '').replace(/^\/+/, '').replace(/^\.\//, '')
   let filePath = 'editor/script.scene'
   if (rawHint) {
     const keys = Object.keys(sources).sort()
-    const direct = keys.find(k =>
-      k === rawHint ||
-      k === `${rawHint}.scene` ||
-      k === `${rawHint}/script.scene` ||
-      k.endsWith(`/${rawHint}`) ||
-      k.endsWith(`/${rawHint}.scene`) ||
-      k.endsWith(`/${rawHint}/script.scene`),
+    const exactMatch = keys.find(
+      k => k === rawHint || k === `${rawHint}.scene` || k === `${rawHint}/script.scene`,
     )
-    if (direct) {
-      filePath = direct
+    if (exactMatch) {
+      filePath = exactMatch
     } else {
+      let configuredRel: string | null = null
       try {
         const resolvedDataRel = project.resolveSceneRel(rawHint).split(path.sep).join('/')
         const abs = project.resolveData(resolvedDataRel)
         const rel = path.relative(project.root, abs).split(path.sep).join('/')
-        if (rel && !rel.startsWith('..')) filePath = rel
-        else if (rawHint.endsWith('.scene')) filePath = rawHint
+        if (rel && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel)) {
+          configuredRel = rel
+        }
       } catch {
-        if (rawHint.endsWith('.scene')) filePath = rawHint
+        configuredRel = null
+      }
+
+      if (
+        configuredRel &&
+        (configuredRel in sources || fs.existsSync(path.resolve(project.root, configuredRel)))
+      ) {
+        filePath = configuredRel
+      } else {
+        const suffixMatches = keys.filter(
+          k =>
+            k.endsWith(`/${rawHint}`) ||
+            k.endsWith(`/${rawHint}.scene`) ||
+            k.endsWith(`/${rawHint}/script.scene`),
+        )
+        if (suffixMatches.length === 1) {
+          filePath = suffixMatches[0]!
+        } else if (configuredRel) {
+          filePath = configuredRel
+        } else if (rawHint.endsWith('.scene')) {
+          filePath = rawHint
+        }
       }
     }
   }

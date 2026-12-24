@@ -6207,3 +6207,149 @@ fn failed_sight_encounter_suppresses_auto_retrigger_until_player_leaves_sight_wh
         }
     }
 }
+
+#[test]
+fn out_of_range_save_slots_are_rejected_and_mid_warp_restore_clears_transition() {
+    let tmp = TestDir::new("save-slot-bounds-and-warp-cancel");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [],
+            "warps": [
+                { "x": 3, "y": 2, "dest_map": "Forest", "dest_x": 1, "dest_y": 1 }
+            ]
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        b"game_scene Town {\n  @storyline(\"mark_slot0\") {\n    @trigger(map = \"Town\", coord = [2, 2])\n    setFlag(\"SLOT0_GUARD\")\n  }\n  @storyline(\"mark_slot1\") {\n    @trigger(map = \"Town\", coord = [4, 4])\n    setFlag(\"SLOT1_ACTIVE\")\n  }\n}\n"
+            .to_vec(),
+    );
+    files.insert(
+        "data/maps/Forest/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    files.insert("data/maps/Forest/tileset.png".into(), flat_tileset_png());
+
+    let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // 1. Seed Slot 0 at (2, 2) with `SLOT0_GUARD`.
+    game.debug_place(2, 3, Direction::Up);
+    step_frame(&mut game, GbButton::Up.bit_mask());
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    assert!(game.flag("SLOT0_GUARD"));
+    assert!(game.save_to_slot(0));
+    assert_eq!(game.active_save_slot(), 0);
+
+    // 2. Switch active slot to Slot 1 first (so storyline completion autosaves
+    //    target Slot 1 rather than Slot 0), then step onto (4, 4) to trigger
+    //    `SLOT1_ACTIVE` and save to Slot 1.
+    game.debug_place(4, 3, Direction::Down);
+    assert!(game.save_to_slot(1));
+    assert_eq!(game.active_save_slot(), 1);
+    step_frame(&mut game, GbButton::Down.bit_mask());
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    assert!(game.flag("SLOT1_ACTIVE"));
+    assert!(game.save_to_slot(1));
+    assert_eq!(game.active_save_slot(), 1);
+    let saved_slot1_json = game.export_save().expect("idle overworld must export save");
+
+    // 3. Out-of-range `save_to_slot` (`SAVE_SLOTS` == 3, 99) MUST return `false`,
+    //    leave `active_save_slot` == 1, and NOT wrap modulo 3 to overwrite Slot 0!
+    assert!(!game.save_to_slot(dotzuki_runner::save::SAVE_SLOTS));
+    assert!(!game.save_to_slot(99));
+    assert_eq!(game.active_save_slot(), 1);
+    let slot0_disk = dotzuki_runner::GameSave::load_slot(&save_file, 0).expect("slot 0 must exist");
+    assert_eq!((slot0_disk.player.x, slot0_disk.player.y), (2, 2));
+    assert_eq!(slot0_disk.flags.get("SLOT0_GUARD"), Some(&true));
+    assert_ne!(slot0_disk.flags.get("SLOT1_ACTIVE"), Some(&true));
+
+    // 4. Out-of-range `load_from_slot` (`SAVE_SLOTS` == 3, 99) MUST return `false`,
+    //    leave `active_save_slot` == 1, and NOT wrap modulo 3 to load Slot 0!
+    assert!(!game.load_from_slot(dotzuki_runner::save::SAVE_SLOTS));
+    assert!(!game.load_from_slot(99));
+    assert_eq!(game.active_save_slot(), 1);
+    assert_eq!(
+        (game.snapshot_save().player.x, game.snapshot_save().player.y),
+        (4, 4)
+    );
+    assert!(game.flag("SLOT1_ACTIVE"));
+
+    // 5. Step onto warp tile (3, 2) -> Forest so `WarpTransition` begins fading
+    //    (after `current_tile_walk_frames()`, `snapshot_save().player == (3, 2)` so
+    //    `actor.is_moving()` is false while `is_player_moving()` / `transition` is true
+    //    on `Town`), then call `load_from_slot(0)`: the in-flight warp MUST be cancelled!
+    game.debug_place(3, 3, Direction::Up);
+    let walk_frames = game.current_tile_walk_frames();
+    step_frame(&mut game, GbButton::Up.bit_mask());
+    for _ in 1..walk_frames {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.current_map_id(), Some("Town"));
+    assert_eq!(
+        (game.snapshot_save().player.x, game.snapshot_save().player.y),
+        (3, 2),
+        "tile step must have completed onto warp tile (3, 2)"
+    );
+    assert!(
+        game.is_player_moving() && game.export_save().is_none(),
+        "warp fade must be active immediately after stepping onto warp tile"
+    );
+    step_frame(&mut game, 0); // advance 1 frame deeper into fade-out
+    assert_eq!(game.current_map_id(), Some("Town"));
+
+    assert!(game.load_from_slot(0));
+    assert_eq!(game.active_save_slot(), 0);
+    assert!(
+        !game.is_player_moving() && game.export_save().is_some(),
+        "load_from_slot must clear active WarpTransition immediately"
+    );
+    for _ in 0..45 {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.current_map_id(), Some("Town"));
+    assert_eq!(
+        (game.snapshot_save().player.x, game.snapshot_save().player.y),
+        (2, 2)
+    );
+
+    // 6. Repeat mid-warp restore via `import_save(&saved_slot1_json)` to verify
+    //    external save imports also cancel an active warp fade!
+    game.debug_place(3, 3, Direction::Up);
+    step_frame(&mut game, GbButton::Up.bit_mask());
+    for _ in 1..walk_frames {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.current_map_id(), Some("Town"));
+    assert!(game.is_player_moving() && game.export_save().is_none());
+    assert!(game.import_save(&saved_slot1_json));
+    assert!(
+        !game.is_player_moving() && game.export_save().is_some(),
+        "import_save must clear active WarpTransition immediately"
+    );
+    for _ in 0..45 {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.current_map_id(), Some("Town"));
+    assert_eq!(
+        (game.snapshot_save().player.x, game.snapshot_save().player.y),
+        (4, 4)
+    );
+}
