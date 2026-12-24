@@ -9,6 +9,8 @@ import path from 'path'
 import { registerRules } from './rules'
 import { registerMapArt } from './mapArt'
 import { registerSprites } from './sprites'
+import { resetConfigCache } from '../projectConfig'
+import { createProjectContext } from '../../context/projectContext'
 import { parseRulesRon, updateTypeChartInRon, validateRulesRonText } from '../../rulesEngine'
 import { scaffoldProject } from '../../scaffold'
 import { encodePNG, decodePNG, newImg } from '../../spriteSheet/image'
@@ -499,5 +501,100 @@ Ruleset(
       const diags = validateRulesRonText(src)
       expect(diags.join('\n'), `expected fallback validator to reject: ${label}`).toMatch(expected)
     }
+  })
+
+  it('rejects symlinked rules.ron and symlinked parent directories escaping the physical project root', async () => {
+    scaffoldProject(root(), { name: 'RulesSymlinkSandbox', templateId: 'dotzuki' })
+    const server = makeServer()
+    registerRules(server)
+
+    const outsideDir = fs.mkdtempSync(path.join(path.dirname(root()), 'outside-rules-'))
+    const outsideFile = path.join(outsideDir, 'secret-rules.ron')
+    const sentinel = 'Ruleset(types: ["ExternalSecret"], effects: [])\n'
+    fs.writeFileSync(outsideFile, sentinel, 'utf-8')
+
+    try {
+      // 1. Direct file symlink `data/rules.ron -> outsideFile`
+      const rulesFile = path.join(root(), 'data', 'rules.ron')
+      fs.unlinkSync(rulesFile)
+      fs.symlinkSync(outsideFile, rulesFile)
+
+      const getFileLink = await call(server.routes, '/api/rules', mockReq('GET', undefined, '/api/rules'))
+      expect(getFileLink.status).toBe(403)
+      const putFileLink = await call(
+        server.routes,
+        '/api/rules',
+        mockReq('PUT', { content: 'Ruleset(types: ["Overwritten"], effects: [])' }, '/api/rules'),
+      )
+      expect(putFileLink.status).toBe(403)
+      expect(fs.readFileSync(outsideFile, 'utf-8')).toBe(sentinel)
+      expect(() => createProjectContext(root()).rulesAbsPath()).toThrow(/access denied/)
+
+      // 2. Parent directory symlink (`battle.rules = "ext_link/rules.ron"` where `ext_link -> outsideDir`)
+      fs.unlinkSync(rulesFile)
+      fs.symlinkSync(outsideDir, path.join(root(), 'ext_link'))
+      const cfgPath = path.join(root(), '.dotzuki-editor.json')
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'))
+      cfg.battle.rules = 'ext_link/secret-rules.ron'
+      fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf-8')
+      resetConfigCache()
+
+      const getDirLink = await call(server.routes, '/api/rules', mockReq('GET', undefined, '/api/rules'))
+      expect(getDirLink.status).toBe(403)
+      const putDirLink = await call(
+        server.routes,
+        '/api/rules',
+        mockReq('PUT', { content: 'Ruleset(types: ["Overwritten"], effects: [])' }, '/api/rules'),
+      )
+      expect(putDirLink.status).toBe(403)
+      expect(fs.readFileSync(outsideFile, 'utf-8')).toBe(sentinel)
+      expect(() => createProjectContext(root()).rulesAbsPath()).toThrow(/access denied/)
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true })
+    }
+  })
+
+  it('convertToRunnerWalkSheet treats undirected right-facing walk animations as right row and mirrors left row', () => {
+    // Build a 1-row × 3-frame right-facing walk strip where the left half of each
+    // cell is red (back of head) and the right half is green (face/nose pointing right).
+    const src = newImg(WALK_CELL_W * 3, WALK_CELL_H)
+    for (let c = 0; c < 3; c++) {
+      for (let y = 0; y < WALK_CELL_H; y++) {
+        for (let x = 0; x < WALK_CELL_W; x++) {
+          const idx = (y * src.width + (c * WALK_CELL_W + x)) * 4
+          const isRightHalf = x >= WALK_CELL_W / 2
+          src.data[idx] = isRightHalf ? 10 : 230
+          src.data[idx + 1] = isRightHalf ? 220 : 20
+          src.data[idx + 2] = 30
+          src.data[idx + 3] = 255
+        }
+      }
+    }
+
+    const sampleSide = (img: ReturnType<typeof newImg>, row: number, rightHalf: boolean) => {
+      const px = rightHalf ? WALK_CELL_W - 4 : 4
+      const py = row * WALK_CELL_H + 16
+      const idx = (py * img.width + px) * 4
+      return [img.data[idx]!, img.data[idx + 1]!, img.data[idx + 2]!]
+    }
+
+    // 1. Default AnimatedSpriteGen manifest with undirected `"walk"` key:
+    const fromManifest = convertToRunnerWalkSheet(src, {
+      animations: {
+        walk: {
+          rects: [0, 1, 2].map(c => ({ x: c * WALK_CELL_W, y: 0, w: WALK_CELL_W, h: WALK_CELL_H })),
+        },
+      },
+    })
+    // Row 3 (`right`) keeps green face on the right; Row 2 (`left`) mirrors green face to the left!
+    expect(sampleSide(fromManifest, 3, true)).toEqual([10, 220, 30])
+    expect(sampleSide(fromManifest, 3, false)).toEqual([230, 20, 30])
+    expect(sampleSide(fromManifest, 2, false)).toEqual([10, 220, 30])
+    expect(sampleSide(fromManifest, 2, true)).toEqual([230, 20, 30])
+
+    // 2. Raw horizontal 1-row strip without manifest behaves identically:
+    const fromStrip = convertToRunnerWalkSheet(src, null)
+    expect(sampleSide(fromStrip, 3, true)).toEqual([10, 220, 30])
+    expect(sampleSide(fromStrip, 2, false)).toEqual([10, 220, 30])
   })
 })

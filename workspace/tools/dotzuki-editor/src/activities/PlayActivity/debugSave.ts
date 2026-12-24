@@ -766,3 +766,39 @@ export function applyPartyMemberFieldEdit(
   }
   return true
 }
+
+export type LanguageChangeAction =
+  | { kind: 'in-place' }
+  | { kind: 'reboot'; save: string | null; resumeImmediately: boolean }
+  | { kind: 'defer' }
+
+export function bundleHasTitleScreen(bundleFiles: Record<string, string> | null): boolean {
+  const manifest = bundleFiles ? decodeBase64Json(bundleFiles['.dotzuki-editor.json']) : null
+  return Boolean(manifest?.game?.titleScreen)
+}
+
+/**
+ * Decide how `PlayActivity.changeLanguage()` should switch locales without
+ * discarding unsaved mid-step / mid-dialogue / mid-battle progress.
+ */
+export function resolveLanguageChangeAction(opts: {
+  hasRunner: boolean
+  supportsInPlaceSetLang: boolean
+  exportedSave: string | null
+  saveSuspended: boolean
+  hasLiveSession: boolean
+}): LanguageChangeAction {
+  if (!opts.hasRunner) {
+    return { kind: 'reboot', save: null, resumeImmediately: false }
+  }
+  if (opts.supportsInPlaceSetLang) {
+    return { kind: 'in-place' }
+  }
+  if (!opts.saveSuspended && opts.exportedSave) {
+    return { kind: 'reboot', save: opts.exportedSave, resumeImmediately: true }
+  }
+  if (opts.hasLiveSession) {
+    return { kind: 'defer' }
+  }
+  return { kind: 'reboot', save: null, resumeImmediately: false }
+}

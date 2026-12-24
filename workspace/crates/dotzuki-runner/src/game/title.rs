@@ -51,15 +51,24 @@ impl RunnerGame {
         &self.lang
     }
 
-    /// Switch the active UI/story language (`"en"` or `"zh"`).
+    /// Switch the active UI/story language (e.g. `"en"`, `"zh"`).
     pub fn set_lang(&mut self, lang: &str) {
-        self.lang = if lang == "zh" {
-            "zh".to_string()
-        } else {
+        let trimmed = lang.trim();
+        self.lang = if trimmed.is_empty() {
             "en".to_string()
+        } else {
+            trimmed.to_string()
         };
+        match &mut self.mode {
+            Mode::Menu(s) => s.party_cache = None,
+            Mode::Battle(s) => s.battle.set_lang(&self.lang),
+            _ => {}
+        }
         self.retained.invalidate();
         self.invalidate_overlay();
+        if self.panel.is_some() {
+            self.refresh_panel(true);
+        }
     }
 
     /// Whether the boot Title Screen currently owns input.

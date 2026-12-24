@@ -375,6 +375,14 @@ impl WasmRunner {
     pub fn heal_party(&mut self) {
         self.game.heal_party_to_full();
     }
+
+    /// Switch the active UI/story language in place without discarding live
+    /// mid-step, mid-dialogue, or mid-battle runtime state.
+    pub fn set_lang(&mut self, lang: &str) {
+        self.game.set_lang(lang);
+        self.game.draw(&mut self.fb);
+        self.pending = DirtyRegion::full(self.fb.width, self.fb.height);
+    }
 }
 
 impl WasmRunner {

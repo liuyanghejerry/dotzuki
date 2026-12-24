@@ -238,10 +238,10 @@ impl RunnerGame {
     }
 
     fn install_map(&mut self, map: RuntimeMap) {
-        if let Some(track) = map.music() {
-            if self.audio.has_track(track) {
-                self.audio.play_music(track);
-            }
+        if let Some(track) = map.music().filter(|t| self.audio.has_track(t)) {
+            self.audio.play_music(track);
+        } else {
+            self.audio.stop_music();
         }
         self.overworld_weather = normalize_overworld_weather(map.objects().weather.as_deref())
             .or_else(|| self.scripted_weather.clone());
@@ -387,10 +387,13 @@ impl RunnerGame {
         self.pending_whiteout = false;
         self.pending_portrait = None;
         self.pending_weather = None;
-        self.overworld_weather = None;
-        self.scripted_weather = None;
-        self.ambient_tint = None;
-        self.scripted_ambient_tint = None;
+        self.scripted_weather = normalize_overworld_weather(save.scripted_weather.as_deref());
+        self.overworld_weather = self.scripted_weather.clone();
+        self.scripted_ambient_tint = save
+            .scripted_ambient_tint
+            .map(|[r, g, b, a]| Rgba::new(r, g, b, a))
+            .filter(|c| c.a > 0);
+        self.ambient_tint = self.scripted_ambient_tint;
         self.flags = Rc::new(save.flags);
         self.vars = save.vars;
         self.completed_storylines = save.completed_storylines;
@@ -678,10 +681,13 @@ impl RunnerGame {
             self.pending_whiteout = false;
             self.pending_portrait = None;
             self.pending_weather = None;
-            self.overworld_weather = None;
-            self.scripted_weather = None;
-            self.ambient_tint = None;
-            self.scripted_ambient_tint = None;
+            self.scripted_weather = normalize_overworld_weather(save.scripted_weather.as_deref());
+            self.overworld_weather = self.scripted_weather.clone();
+            self.scripted_ambient_tint = save
+                .scripted_ambient_tint
+                .map(|[r, g, b, a]| Rgba::new(r, g, b, a))
+                .filter(|c| c.a > 0);
+            self.ambient_tint = self.scripted_ambient_tint;
 
             if let Some(map) = preloaded_map {
                 let (x, y) = (save.player.x, save.player.y);
@@ -802,6 +808,8 @@ impl RunnerGame {
             mounted_ui: self.export_mounted_ui(),
             completed_storylines: self.completed_storylines.clone(),
             play_time_secs: self.play_time_secs(),
+            scripted_weather: self.scripted_weather.clone(),
+            scripted_ambient_tint: self.scripted_ambient_tint.map(|c| [c.r, c.g, c.b, c.a]),
         }
     }
 

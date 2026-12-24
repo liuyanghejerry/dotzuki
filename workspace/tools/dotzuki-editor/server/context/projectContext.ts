@@ -482,11 +482,25 @@ export class ProjectContext {
     return String(cfg.battle?.rules ?? 'data/rules.ron').replace(/^\.\//, '')
   }
 
-  /** Absolute sandboxed path to `rules.ron`. */
+  /** Absolute sandboxed path to `rules.ron` (verified against physical symlinks). */
   rulesAbsPath(): string {
     const abs = path.resolve(this.root, this.rulesRelPath())
-    if (abs !== this.root && !abs.startsWith(this.root + path.sep)) throw new Error('access denied')
-    return abs
+    if (abs === this.root || !abs.startsWith(this.root + path.sep)) throw new Error('access denied')
+    const physicalOf = (target: string): string => {
+      if (fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        if (!fs.existsSync(target)) throw new Error('access denied')
+        return fs.realpathSync(target)
+      }
+      if (fs.existsSync(target)) return fs.realpathSync(target)
+      return path.join(physicalOf(path.dirname(target)), path.basename(target))
+    }
+    const physRoot = physicalOf(this.root)
+    const physAbs = physicalOf(abs)
+    const rel = path.relative(physRoot, physAbs)
+    if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
+      throw new Error('access denied')
+    }
+    return physAbs
   }
 
   /** Read `rules.ron` if it exists on disk, else null. */

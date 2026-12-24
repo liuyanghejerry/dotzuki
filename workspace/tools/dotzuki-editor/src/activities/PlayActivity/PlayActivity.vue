@@ -537,6 +537,22 @@ function frame(now: number) {
     )
   }
   preview.value?.frame()
+  if (runner && (!hasLiveSession || pendingLanguageChange)) {
+    try {
+      const snap = !saveSuspended.value ? (runner.export_save() ?? null) : null
+      if (snap) {
+        hasLiveSession = true
+        if (pendingLanguageChange) {
+          pendingLanguageChange = false
+          if (saveKey) localStorage.setItem(saveKey, snap)
+          void boot(false, true, true)
+          return
+        }
+      }
+    } catch {
+      /* wait for next stable frame */
+    }
+  }
   if (debugOpen.value) {
     debugPollCounter = (debugPollCounter + 1) % 20
     if (debugPollCounter === 0) syncLiveDebugView()
@@ -588,6 +604,8 @@ function destroyRunner() {
 async function boot(refreshBundle: boolean, keepSave: boolean, resumeImmediately = false) {
   destroyRunner()
   clearKeys()
+  pendingLanguageChange = false
+  hasLiveSession = false
   status.value = 'loading'
   errorMessage.value = ''
   if (!keepSave) {
@@ -632,6 +650,10 @@ async function boot(refreshBundle: boolean, keepSave: boolean, resumeImmediately
       )
     }
     status.value = 'running'
+    hasLiveSession =
+      resumeImmediately ||
+      !bundleHasTitleScreen(bundleFiles) ||
+      Boolean(runner.export_save?.())
     await nextTick()
     ctx = canvasEl.value?.getContext('2d') ?? null
     refreshCanvas = true
@@ -660,21 +682,50 @@ function clearSave() {
   void boot(false, false)
 }
 
-/** Reboot in the selected project locale while preserving the current save. */
+/** Switch to the selected project locale without losing mid-step or mid-scene progress. */
 function changeLanguage() {
-  let hadLiveSave = false
-  if (runner && saveKey) {
+  let exportedSave: string | null = null
+  if (runner && !saveSuspended.value) {
     try {
-      const save = runner.export_save()
-      if (save) {
-        localStorage.setItem(saveKey, save)
-        hadLiveSave = true
-      }
+      exportedSave = runner.export_save() ?? null
+      if (exportedSave) hasLiveSession = true
     } catch {
       /* best effort */
     }
   }
-  void boot(false, true, hadLiveSave)
+  const activeSession =
+    hasLiveSession ||
+    (runner !== null && (
+      !bundleHasTitleScreen(bundleFiles) ||
+      Boolean((runner as any).story_prompt?.()) ||
+      Boolean((runner as any).battle_prompt?.())
+    ))
+  const action = resolveLanguageChangeAction({
+    hasRunner: runner !== null,
+    supportsInPlaceSetLang: Boolean(runner && typeof runner.set_lang === 'function'),
+    exportedSave,
+    saveSuspended: saveSuspended.value,
+    hasLiveSession: activeSession,
+  })
+  if (action.kind === 'in-place') {
+    pendingLanguageChange = false
+    if (runner?.set_lang) {
+      runner.set_lang(selectedLanguage.value)
+      refreshCanvas = true
+      persistSave()
+      if (debugOpen.value) refreshDebugSave()
+    }
+    return
+  }
+  if (action.kind === 'defer') {
+    pendingLanguageChange = true
+    return
+  }
+  pendingLanguageChange = false
+  if (action.save && saveKey) {
+    localStorage.setItem(saveKey, action.save)
+  }
+  void boot(false, true, action.resumeImmediately)
 }
 
 /** Toolbar: mute toggle — silences output while the queue keeps draining. */
@@ -696,8 +747,10 @@ import {
   hasDebugSaveEdits,
   mergeDebugSaveEdits,
   applyPartyMemberFieldEdit,
+  bundleHasTitleScreen,
   canMutateLiveDebugState,
   canRestoreSaveAgainstBundle,
+  resolveLanguageChangeAction,
   verifyRunnerSaveRestoration,
   computeBundlePartyMaxima,
   discoverBundleMaps,
@@ -708,6 +761,8 @@ import {
 } from './debugSave'
 
 const saveSuspended = ref(false)
+let hasLiveSession = false
+let pendingLanguageChange = false
 const debugOpen = ref(false)
 const debugDrawerEl = ref<HTMLElement | null>(null)
 const debugTransient = ref(false)

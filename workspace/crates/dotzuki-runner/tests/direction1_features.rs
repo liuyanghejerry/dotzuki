@@ -1516,6 +1516,8 @@ game_scene RainTown {
         mounted_ui: Vec::new(),
         completed_storylines: Default::default(),
         play_time_secs: 42,
+        scripted_weather: None,
+        scripted_ambient_tint: None,
     };
     existing_slot0.write_slot(&save_file, 0).unwrap();
 
@@ -1880,6 +1882,8 @@ fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
         mounted_ui: Vec::new(),
         completed_storylines: Default::default(),
         play_time_secs: 99,
+        scripted_weather: None,
+        scripted_ambient_tint: None,
     };
     slot0.write_slot(&fresh_save_path, 0).unwrap();
 
@@ -2459,6 +2463,8 @@ fn round9_title_continue_32px_tile_size_and_portrait_inline_precedence() {
         mounted_ui: Vec::new(),
         completed_storylines: Default::default(),
         play_time_secs: 10,
+        scripted_weather: None,
+        scripted_ambient_tint: None,
     };
     saved.write_slot(&save_path, 0).unwrap();
 
@@ -3996,6 +4002,8 @@ fn round20_failed_storyline_blocks_after_on_enter_depth_oversized_party_scroll_a
         mounted_ui: Vec::new(),
         completed_storylines: Default::default(),
         play_time_secs: 5,
+        scripted_weather: None,
+        scripted_ambient_tint: None,
     };
     valid_slot0.write_slot(&save_path, 0).unwrap();
 
@@ -4520,6 +4528,8 @@ fn native_save_slots_hide_continue_for_deleted_maps_while_retaining_overwrite_pr
             mounted_ui: Vec::new(),
             completed_storylines: Default::default(),
             play_time_secs: 10,
+            scripted_weather: None,
+            scripted_ambient_tint: None,
         };
         stale.write_slot(&save_file, slot).unwrap();
     }
@@ -4687,6 +4697,8 @@ fn ingame_save_menu_flags_incompatible_saves_and_requires_explicit_overwrite_con
         mounted_ui: Vec::new(),
         completed_storylines: Default::default(),
         play_time_secs: 42,
+        scripted_weather: None,
+        scripted_ambient_tint: None,
     };
     stale.write_slot(&save_file, 1).unwrap();
 
@@ -5216,4 +5228,165 @@ fn mid_step_movement_is_transient_for_export_save_and_never_skips_coord_triggers
         reloaded.flag("STEPPED_ON_TRAP"),
         "completing the step after reloading mid-step save must trigger coords = [4, 3]"
     );
+}
+
+#[test]
+fn unscored_map_warp_stops_previous_bgm_and_scripted_weather_tint_survive_save_restore() {
+    fn tiny_wav(freq_hz: f32) -> Vec<u8> {
+        let rate = 8000u32;
+        let samples = 4000u32;
+        let data_len = samples * 2;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..samples {
+            let v = (i as f32 * 2.0 * std::f32::consts::PI * freq_hz / rate as f32).sin();
+            wav.extend_from_slice(&((v * 20000.0) as i16).to_le_bytes());
+        }
+        wav
+    }
+
+    let tmp = TestDir::new("warp-bgm-and-scripted-weather-save");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut files = build_wild_test_files();
+    files.insert("data/audio/music/town.wav".into(), tiny_wav(440.0));
+    files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(6, 6, Some("music/town"), false),
+    );
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [],
+            "warps": [
+                { "x": 4, "y": 3, "dest_map": "SilentCave", "dest_x": 2, "dest_y": 2 }
+            ]
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/SilentCave/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    files.insert(
+        "data/maps/SilentCave/tileset.png".into(),
+        flat_tileset_png(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br##"game_scene Town {
+  @storyline("curse") {
+    @trigger(map = "Town", coords = [2, 3])
+    setWeather("snow")
+    setAmbientTint("#20306080")
+  }
+}
+"##
+        .to_vec(),
+    );
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let proj = LoadedProject::load_with_files(Arc::clone(&mem)).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            pcm_audio: true,
+            write_saves: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // 1. Town boots with `music/town` playing.
+    assert_eq!(game.audio().current_music_id(), Some("music/town"));
+
+    // 2. Step onto (2, 3) to trigger scripted `snow` weather and `#20306080` ambient tint.
+    game.debug_place(1, 3, Direction::Right);
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    while game.is_player_moving() {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.overworld_weather(), Some("snow"));
+    let expected_tint = Some(Rgba::new(0x20, 0x30, 0x60, 0x80));
+    assert_eq!(game.ambient_tint(), expected_tint);
+
+    // 3. Export save + write native slot 0, then verify BOTH `import_save` (`resume_from`)
+    //    AND `load_from_slot(0)` restore the scripted weather and ambient tint!
+    let exported = game.export_save().expect("stable overworld save");
+    game.save_to_slot(0);
+
+    let mut fresh1 = RunnerGame::new(
+        LoadedProject::load_with_files(Arc::clone(&mem)).unwrap(),
+        RunnerOptions {
+            headless: true,
+            pcm_audio: true,
+            fresh: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(fresh1.overworld_weather(), None);
+    assert_eq!(fresh1.ambient_tint(), None);
+    assert!(fresh1.import_save(&exported));
+    assert_eq!(
+        fresh1.overworld_weather(),
+        Some("snow"),
+        "import_save must preserve scripted weather override"
+    );
+    assert_eq!(
+        fresh1.ambient_tint(),
+        expected_tint,
+        "import_save must preserve scripted ambient tint override"
+    );
+
+    let mut fresh2 = RunnerGame::new(
+        LoadedProject::load_with_files(mem).unwrap(),
+        RunnerOptions {
+            headless: true,
+            pcm_audio: true,
+            fresh: true,
+            save_file: Some(save_file),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(fresh2.load_from_slot(0));
+    assert_eq!(
+        fresh2.overworld_weather(),
+        Some("snow"),
+        "load_from_slot must preserve scripted weather override"
+    );
+    assert_eq!(
+        fresh2.ambient_tint(),
+        expected_tint,
+        "load_from_slot must preserve scripted ambient tint override"
+    );
+
+    // 4. Walk onto warp (4, 3) -> unscored `SilentCave`:
+    //    `music/town` MUST stop, while the restored scripted `snow` weather & ambient tint carry over!
+    fresh1.debug_place(3, 3, Direction::Right);
+    for _ in 0..45 {
+        step_frame(&mut fresh1, GbButton::Right.bit_mask());
+    }
+    assert_eq!(fresh1.current_map_id(), Some("SilentCave"));
+    assert_eq!(
+        fresh1.audio().current_music_id(),
+        None,
+        "warping from scored Town to unscored SilentCave must stop previous map music"
+    );
+    assert_eq!(fresh1.overworld_weather(), Some("snow"));
+    assert_eq!(fresh1.ambient_tint(), expected_tint);
 }

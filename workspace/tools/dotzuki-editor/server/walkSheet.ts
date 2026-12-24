@@ -164,11 +164,14 @@ export function convertToRunnerWalkSheet(src: Img, manifest?: AnimManifestLike |
       }) as [Img, Img, Img]
     }
 
+    // Undirected side-view walk presets (e.g. default AnimatedSpriteGen "walk")
+    // face right: use the un-mirrored frames for the `right` row (row 3) and
+    // mirror horizontally (`flipH`) for the `left` row (row 2).
     const rows: Array<[Img, Img, Img]> = [
       pick3(downRects),
       pick3(upRects),
-      leftRaw ? pick3(leftRaw) : rightRaw ? pick3(rightRaw, true) : pick3(downRects),
-      rightRaw ? pick3(rightRaw) : leftRaw ? pick3(leftRaw, true) : pick3(downRects, true),
+      leftRaw ? pick3(leftRaw) : rightRaw ? pick3(rightRaw, true) : pick3(downRects, true),
+      rightRaw ? pick3(rightRaw) : leftRaw ? pick3(leftRaw, true) : pick3(downRects),
     ]
 
     const out = newImg(WALK_CELL_W * 3, WALK_CELL_H * 4)
@@ -199,7 +202,12 @@ export function convertToRunnerWalkSheet(src: Img, manifest?: AnimManifestLike |
   }
 
   // Case 3: Single horizontal strip (1 row of N frames) or single frame -> replicate into 4 rows
-  const approxFrames = src.width > src.height ? Math.max(1, Math.round(src.width / src.height)) : 1
+  const approxFrames =
+    src.height === WALK_CELL_H && src.width >= WALK_CELL_W && src.width % WALK_CELL_W === 0
+      ? src.width / WALK_CELL_W
+      : src.width > src.height
+        ? Math.max(1, Math.round(src.width / src.height))
+        : 1
   const fw = Math.max(1, Math.floor(src.width / approxFrames))
   const fh = src.height
   const getFrame = (idx: number) => crop(src, Math.min(approxFrames - 1, idx) * fw, 0, fw, fh)
@@ -207,9 +215,11 @@ export function convertToRunnerWalkSheet(src: Img, manifest?: AnimManifestLike |
   const f1 = fitToWalkCell(getFrame(approxFrames > 1 ? 1 : 0))
   const f2 = fitToWalkCell(getFrame(approxFrames > 2 ? 2 : 0))
 
+  // Row 2 is `left` and Row 3 is `right`: single-row side-view strips face right
+  // by default, so mirror row 2 (`left`) and keep row 3 (`right`) un-mirrored.
   const out = newImg(WALK_CELL_W * 3, WALK_CELL_H * 4)
   for (let r = 0; r < 4; r++) {
-    const mirror = r === 3 && approxFrames > 1
+    const mirror = r === 2
     blit(out, 0, r * WALK_CELL_H, mirror ? flipH(f0) : f0)
     blit(out, WALK_CELL_W, r * WALK_CELL_H, mirror ? flipH(f1) : f1)
     blit(out, WALK_CELL_W * 2, r * WALK_CELL_H, mirror ? flipH(f2) : f2)

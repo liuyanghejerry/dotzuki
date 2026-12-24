@@ -14,15 +14,38 @@ import {
   validateRulesRonWithRuntime,
 } from '../../rulesEngine'
 
-function resolveRulesFile(): { rel: string; abs: string } {
+function inside(dir: string, file: string): boolean {
+  const rel = path.relative(dir, file)
+  return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
+}
+
+// Resolve through existing ancestors as PUT may create parent directories.
+// Reject dangling symlinks so writes cannot follow a broken link outside root.
+function physicalPath(file: string): string {
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    if (!fs.existsSync(file)) {
+      throw Object.assign(new Error('Broken symbolic link'), { status: 403 })
+    }
+    return fs.realpathSync(file)
+  }
+  if (fs.existsSync(file)) return fs.realpathSync(file)
+  return path.join(physicalPath(path.dirname(file)), path.basename(file))
+}
+
+function resolveRulesFile(): { rel: string; abs: string; physRoot: string } {
   const root = getProjectRoot()
   const cfg = loadConfig() as any
   const rel = String(cfg.battle?.rules ?? 'data/rules.ron').replace(/^\.\//, '')
   const abs = path.resolve(root, rel)
-  if (abs !== root && !abs.startsWith(root + path.sep)) {
-    throw new Error('battle.rules escapes project root')
+  if (abs === root || !inside(root, abs)) {
+    throw Object.assign(new Error('battle.rules escapes project root'), { status: 403 })
   }
-  return { rel, abs }
+  const physRoot = physicalPath(root)
+  const physAbs = physicalPath(abs)
+  if (physAbs === physRoot || !inside(physRoot, physAbs)) {
+    throw Object.assign(new Error('battle.rules escapes project root'), { status: 403 })
+  }
+  return { rel, abs: physAbs, physRoot }
 }
 
 export function registerRules(server: any) {
@@ -65,7 +88,7 @@ export function registerRules(server: any) {
   // GET / PUT /api/rules — read or write the project's `rules.ron`
   server.middlewares.use('/api/rules', async (req, res) => {
     try {
-      const { rel, abs } = resolveRulesFile()
+      const { rel, abs, physRoot } = resolveRulesFile()
       if (req.method === 'GET') {
         const exists = fs.existsSync(abs) && fs.statSync(abs).isFile()
         const content = exists ? fs.readFileSync(abs, 'utf-8') : DEFAULT_RULES_RON_TEMPLATE
@@ -87,14 +110,18 @@ export function registerRules(server: any) {
           return
         }
         fs.mkdirSync(path.dirname(abs), { recursive: true })
-        fs.writeFileSync(abs, content, 'utf-8')
+        const verifiedAbs = physicalPath(abs)
+        if (verifiedAbs === physRoot || !inside(physRoot, verifiedAbs)) {
+          throw Object.assign(new Error('battle.rules escapes project root'), { status: 403 })
+        }
+        fs.writeFileSync(verifiedAbs, content, 'utf-8')
         const parsed = parseRulesRon(content)
         return sendJson(res, { ok: true, path: rel, parsed, diagnostics: [] })
       }
       res.writeHead(405)
       res.end('Method Not Allowed')
     } catch (e) {
-      sendError(res, (e as Error).message, 500)
+      sendError(res, (e as Error).message, (e as any)?.status ?? 500)
     }
   })
 

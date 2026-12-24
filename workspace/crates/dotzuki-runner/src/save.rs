@@ -412,6 +412,22 @@ pub struct GameSave {
     /// Total play time in seconds at save time.
     #[serde(default, rename = "playTimeSecs", skip_serializing_if = "is_zero")]
     pub play_time_secs: u32,
+    /// Active scripted overworld weather override (`"rain"`, `"snow"`, `"sandstorm"`),
+    /// persisted so saving after `setWeather(...)` retains atmospheric effects.
+    #[serde(
+        default,
+        rename = "scriptedWeather",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scripted_weather: Option<String>,
+    /// Active scripted ambient tint override (`[r, g, b, a]`), persisted so saving
+    /// after `setAmbientTint(...)` retains color grading across save/continue.
+    #[serde(
+        default,
+        rename = "scriptedAmbientTint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scripted_ambient_tint: Option<[u8; 4]>,
 }
 
 impl GameSave {
@@ -577,6 +593,8 @@ mod tests {
             mounted_ui: Vec::new(),
             completed_storylines: BTreeSet::new(),
             play_time_secs: 0,
+            scripted_weather: None,
+            scripted_ambient_tint: None,
             heal_point: None,
         }
     }

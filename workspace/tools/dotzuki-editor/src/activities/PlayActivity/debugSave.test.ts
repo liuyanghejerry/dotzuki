@@ -8,6 +8,7 @@ import {
   applyPartyMemberFieldEdit,
   canMutateLiveDebugState,
   canRestoreSaveAgainstBundle,
+  resolveLanguageChangeAction,
   verifyRunnerSaveRestoration,
   computeBundlePartyMaxima,
   discoverBundleMaps,
@@ -513,5 +514,51 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
     expect(live.party[0]!.levelExplicit).toBe(true)
     expect(live.party[0]!.hp).toBe(60)
     expect(live.party[0]!.mp).toBe(19)
+  })
+
+  it('resolveLanguageChangeAction switches in place when supported and defers mid-step/mid-scene reboots on legacy runners', () => {
+    expect(
+      resolveLanguageChangeAction({
+        hasRunner: true,
+        supportsInPlaceSetLang: true,
+        exportedSave: null,
+        saveSuspended: false,
+        hasLiveSession: true,
+      }),
+    ).toEqual({ kind: 'in-place' })
+
+    // Mid-step on a legacy WASM package (`exportedSave === null` while in a live session):
+    // must defer rather than rebooting onto stale localStorage or Title Screen!
+    expect(
+      resolveLanguageChangeAction({
+        hasRunner: true,
+        supportsInPlaceSetLang: false,
+        exportedSave: null,
+        saveSuspended: false,
+        hasLiveSession: true,
+      }),
+    ).toEqual({ kind: 'defer' })
+
+    // Stable overworld frame on a legacy WASM package: persists fresh save and resumes immediately.
+    expect(
+      resolveLanguageChangeAction({
+        hasRunner: true,
+        supportsInPlaceSetLang: false,
+        exportedSave: '{"version":3}',
+        saveSuspended: false,
+        hasLiveSession: true,
+      }),
+    ).toEqual({ kind: 'reboot', save: '{"version":3}', resumeImmediately: true })
+
+    // Still on initial Title Screen (`hasLiveSession === false`): reboots Title Screen cleanly.
+    expect(
+      resolveLanguageChangeAction({
+        hasRunner: true,
+        supportsInPlaceSetLang: false,
+        exportedSave: null,
+        saveSuspended: false,
+        hasLiveSession: false,
+      }),
+    ).toEqual({ kind: 'reboot', save: null, resumeImmediately: false })
   })
 })
