@@ -24,6 +24,79 @@ const CONVENTIONAL_RELATIONS: Record<string, { battleKey?: string; fallbacks: st
   encounters: { battleKey: 'encounters', fallbacks: ['encounters'] },
 }
 
+export interface FkOption {
+  value: string | number
+  id: string
+  label: string
+}
+
+/**
+ * Determine whether a foreign-key relationship is backed by `dotzuki-runner`'s
+ * `Records::read`, which resolves references by filename stem (`<dir>/<stem>.json`)
+ * rather than internal `record[idField]`.
+ */
+export function isRuntimeBackedForeignKey(
+  field: FieldDef,
+  targetTableId: string | null,
+  battleConfig?: Record<string, any> | null,
+): boolean {
+  if (!targetTableId) return false
+  // Any zero-Rust runner project (declaring `battle` in `.dotzuki-editor.json`)
+  // indexes all runtime data tables by `<dir>/<stem>.json`.
+  if (battleConfig && typeof battleConfig === 'object') {
+    return true
+  }
+  // Conventional runtime relation fields (`skills`, `enemies`, `heldItem`, …)
+  return Boolean(CONVENTIONAL_RELATIONS[field.key])
+}
+
+/**
+ * Build foreign-key picker options from `/api/data/list/:table` rows.
+ * For runtime-backed relationships (`preferFileStem = true`), the filename stem
+ * (`fire.json` → `"fire"`) takes precedence over a divergent `r[idField]`
+ * (`"flame"`), while preserving numeric ID types when `r[idField]` is a number
+ * matching the stem (`1.json` with `{ id: 1 }` → `1`).
+ */
+export function extractForeignKeyOptions(
+  rows: Array<Record<string, any>>,
+  tableDef: TableDef | undefined,
+  preferFileStem: boolean,
+  localize: (val: any) => string = v => String(v),
+): FkOption[] {
+  const idKey = tableDef?.idField ?? 'id'
+  return rows
+    .filter(r => r && !r._error)
+    .map(r => {
+      const fileStem =
+        typeof r._file === 'string' && r._file.endsWith('.json')
+          ? r._file.slice(0, -5)
+          : ''
+      const fieldVal = r[idKey]
+      let rawId: unknown
+      if (preferFileStem && fileStem) {
+        rawId =
+          typeof fieldVal === 'number' && String(fieldVal) === fileStem
+            ? fieldVal
+            : fileStem
+      } else {
+        rawId =
+          fieldVal !== undefined && fieldVal !== null && fieldVal !== ''
+            ? fieldVal
+            : fileStem
+      }
+      const value: string | number =
+        typeof rawId === 'number' ? rawId : String(rawId ?? '')
+      const id = String(value)
+      const rawName = r.name ?? r.title ?? id
+      const label =
+        typeof rawName === 'object' && rawName !== null
+          ? localize(rawName)
+          : String(rawName)
+      return { value, id, label }
+    })
+    .filter(o => o.id.length > 0)
+}
+
 /**
  * Resolve which data table (if any) a field references as a foreign key.
  * Honors explicit `field.refTable`, then `project.battle` table wiring and

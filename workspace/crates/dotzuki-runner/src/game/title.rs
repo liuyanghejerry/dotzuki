@@ -485,6 +485,7 @@ impl RunnerGame {
     }
 
     pub(crate) fn boot_new_game_from_title(&mut self, slot: usize) {
+        self.audio.clear_bgm_stack();
         self.external_save = None;
         self.flags = std::rc::Rc::default();
         self.vars.clear();

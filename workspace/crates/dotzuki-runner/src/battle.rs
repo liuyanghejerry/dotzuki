@@ -968,6 +968,40 @@ pub fn parse_equip_item(
     ))
 }
 
+/// Resolve a combatant's effective level (`1..=255`), shared by battle setup,
+/// Party menu inspection, and `joinParty` initialization so `learnset` skills
+/// unlock identically across battle and menu views.
+///
+/// - Explicit `level_override` (`> 0`, e.g. `joinParty(id, lv)` or simulation
+///   overrides) always wins.
+/// - When `levels_level_field` is `Some(field)` (`battle.levels` configured),
+///   persistent `saved_level` wins over `record[field]` (defaulting to 1).
+/// - When `levels_level_field` is `None` (no `battle.levels` block),
+///   `record["level"]` is used (defaulting to 1), unless `saved_level` carries
+///   an explicit non-default (`> 1`) override.
+pub fn resolve_combatant_level(
+    record: &serde_json::Value,
+    levels_level_field: Option<&str>,
+    saved_level: Option<u8>,
+    level_override: Option<u8>,
+) -> u8 {
+    if let Some(ovr) = level_override.filter(|&lv| lv > 0) {
+        return ovr;
+    }
+    let field = levels_level_field.unwrap_or("level");
+    let record_level = get_num(record, field).unwrap_or(1).clamp(1, 255) as u8;
+    match levels_level_field {
+        Some(_) => saved_level
+            .filter(|&lv| lv > 0)
+            .unwrap_or(record_level)
+            .max(1),
+        None => match saved_level {
+            Some(lv) if lv > 1 => lv,
+            _ => record_level.max(1),
+        },
+    }
+}
+
 /// Parse a combatant record's `learnset` field into ordered `(level, skill_id)`
 /// pairs. Accepts both `[{"level": 2, "skill": "fire-bolt"}]` (or `"skills": [...]`)
 /// and `{"2": ["fire-bolt"]}` / `{"2": "fire-bolt"}`.
@@ -1554,18 +1588,13 @@ impl BattleSetup {
         let mut party = Vec::with_capacity(ids.len());
         for id in ids.iter() {
             let state = party_state.and_then(|states| states.iter().find(|s| &s.id == id));
-            let effective_level = party_level_overrides
-                .and_then(|m| m.get(id).copied())
-                .or_else(|| {
-                    self.levels
-                        .as_ref()
-                        .and_then(|_| state.map(|s| s.level.max(1)))
-                });
+            let level_override = party_level_overrides.and_then(|m| m.get(id).copied());
             let mut c = self.load_combatant_with_side_and_level(
                 &self.party_dir,
                 id,
                 true,
-                effective_level,
+                state.map(|s| s.level),
+                level_override,
             )?;
             if let Some(state) = state {
                 // v2-c: effective level + grown stats + learnset skills were
@@ -1608,6 +1637,7 @@ impl BattleSetup {
                         &self.enemies_dir,
                         id,
                         false,
+                        None,
                         lv_ovr,
                     )?);
                 }
@@ -1655,6 +1685,7 @@ impl BattleSetup {
                         &self.enemies_dir,
                         &enemy_id,
                         false,
+                        None,
                         enemy_level_override,
                     )?,
                     Vec::new(),
@@ -1803,7 +1834,7 @@ impl BattleSetup {
     }
 
     fn load_combatant_with_side(&self, dir: &str, id: &str, is_party: bool) -> Result<Combatant> {
-        self.load_combatant_with_side_and_level(dir, id, is_party, None)
+        self.load_combatant_with_side_and_level(dir, id, is_party, None, None)
     }
 
     fn load_combatant_with_side_and_level(
@@ -1811,19 +1842,16 @@ impl BattleSetup {
         dir: &str,
         id: &str,
         is_party: bool,
+        saved_level: Option<u8>,
         level_override: Option<u8>,
     ) -> Result<Combatant> {
         let record = self.records.read(dir, id)?;
-        let level_field = self
-            .levels
-            .as_ref()
-            .map(|l| l.level_field.as_str())
-            .unwrap_or("level");
-        let record_level = get_num(&record, level_field).unwrap_or(1).min(255) as u8;
-        let level = level_override
-            .filter(|&lv| lv > 0)
-            .unwrap_or(record_level)
-            .max(1);
+        let level = resolve_combatant_level(
+            &record,
+            self.levels.as_ref().map(|l| l.level_field.as_str()),
+            saved_level,
+            level_override,
+        );
         let stat = |field: &str| get_num(&record, field).unwrap_or(1);
         let base = BaseStats {
             max_hp: stat(&self.stats.hp),

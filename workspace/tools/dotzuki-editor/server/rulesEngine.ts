@@ -912,7 +912,15 @@ export async function runProjectIntegrityCheck(project: ProjectContext, strict =
         dataDiags.push(`table '${t.id}' file ${(r as any)._file}: invalid JSON`)
         continue
       }
-      const rid = String(r[idField] ?? String((r as any)._file ?? '').replace(/\.json$/, ''))
+      const rawFile = typeof (r as any)._file === 'string' ? (r as any)._file : ''
+      const fileStem = rawFile.endsWith('.json') ? rawFile.slice(0, -5) : ''
+      const fieldId = r[idField] !== undefined && r[idField] !== null ? String(r[idField]) : ''
+      const rid = cfg.battle && fileStem ? fileStem : (fieldId || fileStem)
+      if (cfg.battle && fileStem && fieldId && fieldId !== fileStem) {
+        warnings.push(
+          `table '${t.id}' file ${rawFile}: '${idField}' is '${fieldId}' but filename stem is '${fileStem}' (runtime resolves by filename stem)`,
+        )
+      }
       ids.add(rid)
       for (const f of (t.fields ?? []) as any[]) {
         if (!f || typeof f !== 'object') continue

@@ -1409,6 +1409,13 @@ fn readonly_bundle_save_path_falls_back_to_user_data_dir() {
         fb_str.contains("dotzuki") && fb_str.contains("moonvale-vertical-slice"),
         "expected user-data fallback path, got {fb_str}"
     );
+    // Distinct ASCII titles that normalize to the same words must resolve to distinct fallback save paths!
+    let fb_space = dotzuki_runner::save::resolve_bundle_save_path(&missing_ro, "Moon Vale");
+    let fb_dash = dotzuki_runner::save::resolve_bundle_save_path(&missing_ro, "Moon-Vale");
+    assert_ne!(
+        fb_space, fb_dash,
+        "Moon Vale and Moon-Vale must not collide on the same fallback save directory"
+    );
 }
 
 fn distinct_colors(fb: &FrameBuffer) -> usize {
@@ -3405,5 +3412,218 @@ fn round16_external_save_title_staging_on_enter_priority_after_party_cursor_cach
     assert!(
         equip_lines[0].contains("empty") && !equip_lines[0].contains("Iron Sword"),
         "Right from Bryn in Party view must open Bryn's equipment, got: {equip_lines:?}"
+    );
+}
+
+#[test]
+fn round17_regressions_menu_learnset_without_levels_block_and_mid_battle_import_bgm_unwind() {
+    fn tiny_wav(freq_hz: f32) -> Vec<u8> {
+        let rate = 8000u32;
+        let samples = 4000u32;
+        let data_len = samples * 2;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..samples {
+            let v = (i as f32 * 2.0 * std::f32::consts::PI * freq_hz / rate as f32).sin();
+            wav.extend_from_slice(&((v * 20000.0) as i16).to_le_bytes());
+        }
+        wav
+    }
+
+    // Project WITHOUT `battle.levels`, hero record has `"level": 5` + level-3 `learnset` skill,
+    // and modern WAV tracks for map BGM (`music/town`) and battle BGM (`music/battle`).
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Round17Parity",
+            "dataRoot": "data",
+            "game": { "entryMap": "Town" },
+            "battle": {
+                "music": "music/battle",
+                "party": { "table": "party", "starting": ["aria"] },
+                "enemies": { "table": "enemies" },
+                "skills": { "table": "skills" }
+            },
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } },
+                { "id": "data", "type": "data", "enabled": true, "config": {
+                    "tables": [
+                        { "id": "party", "label": "Party", "dir": "party", "fields": [] },
+                        { "id": "enemies", "label": "Enemies", "dir": "enemies", "fields": [] },
+                        { "id": "skills", "label": "Skills", "dir": "skills", "fields": [] }
+                    ]
+                } }
+            ]
+        }))
+        .unwrap(),
+    );
+    files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+    files.insert("data/maps/Quiet/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(6, 6, Some("music/town"), false),
+    );
+    files.insert(
+        "data/maps/Quiet/map.tmx.json".into(),
+        simple_tmx(6, 6, None, false),
+    );
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [{ "id": 1, "name": "Duelist", "x": 3, "y": 4, "facing": "up", "talk": "duel" }]
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("duel") {
+    @trigger(map = "Town", npc = 1)
+    startBattle("slime")
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert("data/audio/music/town.wav".into(), tiny_wav(440.0));
+    files.insert("data/audio/music/battle.wav".into(), tiny_wav(660.0));
+    files.insert(
+        "data/party/aria.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "id": "aria",
+            "name": "Aria",
+            "level": 5,
+            "hp": 80,
+            "mp": 25,
+            "attack": 18,
+            "defense": 10,
+            "speed": 14,
+            "skills": ["slash"],
+            "learnset": [{ "level": 3, "skill": "flame_burst" }, { "level": 8, "skill": "meteor" }]
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/enemies/slime.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "id": "slime",
+            "name": "Slime",
+            "hp": 50,
+            "attack": 6,
+            "defense": 4,
+            "speed": 5,
+            "skills": ["slash"]
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/skills/slash.json".into(),
+        serde_json::to_vec(&serde_json::json!({ "id": "slash", "name": "Slash", "power": 15 }))
+            .unwrap(),
+    );
+    files.insert(
+        "data/skills/flame_burst.json".into(),
+        serde_json::to_vec(
+            &serde_json::json!({ "id": "flame_burst", "name": "Flame Burst", "power": 30 }),
+        )
+        .unwrap(),
+    );
+    files.insert(
+        "data/skills/meteor.json".into(),
+        serde_json::to_vec(&serde_json::json!({ "id": "meteor", "name": "Meteor", "power": 90 }))
+            .unwrap(),
+    );
+
+    let loaded = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        loaded,
+        RunnerOptions {
+            lang: "en".into(),
+            headless: true,
+            pcm_audio: true,
+            fresh: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    step_frame(&mut game, 0);
+
+    // 1. Open Start -> Party: without `battle.levels`, Aria (`"level": 5`) MUST list
+    //    `Flame Burst` (level-3 learnset) and NOT `Meteor` (level-8 learnset), matching battle!
+    press_btn(&mut game, GbButton::Start);
+    press_btn(&mut game, GbButton::A); // Open `MenuView::Party`
+    let party_lines = game.menu_lines().expect("Party view open");
+    let joined = party_lines.join("\n");
+    assert!(
+        joined.contains("Slash") && joined.contains("Flame Burst") && !joined.contains("Meteor"),
+        "MenuView::Party without battle.levels must unlock level-3 learnset skill for level-5 hero, got:\n{joined}"
+    );
+    press_btn(&mut game, GbButton::B); // Party -> Root
+    press_btn(&mut game, GbButton::B); // Root -> Overworld
+
+    let town_save = game.export_save().expect("stable overworld save");
+    let mut quiet_save_val: serde_json::Value = serde_json::from_str(&town_save).unwrap();
+    quiet_save_val["map"] = serde_json::Value::String("Quiet".into());
+    let quiet_save = serde_json::to_string(&quiet_save_val).unwrap();
+
+    // 2. Verify Town modern BGM is playing (1 active voice, 0 suspended).
+    assert_eq!(game.audio().current_music_id(), Some("music/town"));
+    assert_eq!(game.audio().suspended_bgm_depth(), 0);
+    assert_eq!(game.audio().modern_active_voices(), 1);
+
+    // Talk to duelist (at (3,4); player spawned at (3,3) facing down) -> starts battle!
+    // Map BGM is paused onto `bgm_stack` (1 paused voice + 1 active battle voice = 2 voices).
+    for _ in 0..3 {
+        // Trigger three mid-battle save imports in a row to verify zero accumulation!
+        press_btn(&mut game, GbButton::A);
+        for _ in 0..5 {
+            step_frame(&mut game, 0);
+        }
+        assert!(game.battle().is_some(), "expected battle to be active");
+        assert_eq!(game.audio().current_music_id(), Some("music/battle"));
+        assert_eq!(game.audio().suspended_bgm_depth(), 1);
+        assert_eq!(game.audio().modern_active_voices(), 2);
+
+        // Import onto Town (`music/town`): suspended paused voice is dropped and Town plays (1 voice, 0 stack).
+        assert!(game.import_save(&town_save));
+        assert!(game.battle().is_none());
+        assert_eq!(game.audio().current_music_id(), Some("music/town"));
+        assert_eq!(game.audio().suspended_bgm_depth(), 0);
+        assert_eq!(
+            game.audio().modern_active_voices(),
+            1,
+            "mid-battle import_save onto scored map must release detached paused BGM voice"
+        );
+    }
+
+    // Start battle one more time and import onto unscored `Quiet`: 0 active voices, 0 stack!
+    press_btn(&mut game, GbButton::A);
+    for _ in 0..5 {
+        step_frame(&mut game, 0);
+    }
+    assert!(game.battle().is_some());
+    assert_eq!(game.audio().modern_active_voices(), 2);
+    assert!(game.import_save(&quiet_save));
+    assert_eq!(game.audio().current_music_id(), None);
+    assert_eq!(game.audio().suspended_bgm_depth(), 0);
+    assert_eq!(
+        game.audio().modern_active_voices(),
+        0,
+        "mid-battle import_save onto unscored map must stop both battle and suspended voices"
     );
 }

@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   normalizeDebugSave,
   serializeDebugSave,
+  cloneDebugSave,
+  hasDebugSaveEdits,
+  mergeDebugSaveEdits,
   computeBundlePartyMaxima,
   discoverBundleMaps,
   extractBundleStartingInventory,
@@ -195,5 +198,66 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
     }
 
     expect(discoverBundleMaps(bundleFiles)).toEqual(['Forest', 'Town'])
+  })
+
+  it('mergeDebugSaveEdits merges only dirty drawer fields and preserves concurrent live progress', () => {
+    const initialRaw = {
+      version: 3,
+      map: 'Hometown',
+      player: { x: 2, y: 3, facing: 'down' },
+      flags: { INTRO_DONE: true, OLD_TEMP: true },
+      vars: { questStep: 1, title: 'Novice' },
+      money: 100,
+      inventory: { potion: 2, herb: 1 },
+      party: [
+        { id: 'aria', hp: 50, mp: 20, level: 2, exp: 10 },
+        { id: 'bryn', hp: 80, mp: 10, level: 2, exp: 10 },
+      ],
+      playTimeSecs: 10,
+    }
+    const baseline = normalizeDebugSave(initialRaw, ['Hometown', 'Clearing'])
+    const draft = cloneDebugSave(baseline)
+    expect(hasDebugSaveEdits(draft, baseline)).toBe(false)
+
+    // User edits ONLY money (100 -> 999) and Aria's HP (50 -> 75) while focused in the drawer
+    draft.money = 999
+    draft.party[0]!.hp = 75
+    expect(hasDebugSaveEdits(draft, baseline)).toBe(true)
+
+    // Meanwhile, live gameplay earned CHEST_OPENED, advanced questStep -> 2,
+    // picked up phoenix_feather: 1, used 1 herb, and Aria spent 5 MP & gained EXP!
+    const live = normalizeDebugSave({
+      version: 3,
+      map: 'Clearing',
+      player: { x: 8, y: 9, facing: 'right' },
+      flags: { INTRO_DONE: true, OLD_TEMP: true, CHEST_OPENED: true },
+      vars: { questStep: 2, title: 'Novice', kills: 3 },
+      money: 140,
+      inventory: { potion: 2, phoenix_feather: 1 },
+      party: [
+        { id: 'aria', hp: 44, mp: 15, status: 'poison', level: 3, exp: 0 },
+        { id: 'bryn', hp: 72, mp: 8, level: 2, exp: 25 },
+      ],
+      playTimeSecs: 42,
+    }, ['Hometown', 'Clearing'])
+
+    mergeDebugSaveEdits(live, draft, baseline)
+    const merged = JSON.parse(serializeDebugSave(live))
+
+    // Dirty edits applied:
+    expect(merged.money).toBe(999)
+    expect(merged.party[0].hp).toBe(75)
+
+    // Concurrent live progress preserved untouched!
+    expect(merged.map).toBe('Clearing')
+    expect(merged.player).toEqual({ x: 8, y: 9, facing: 'right' })
+    expect(merged.playTimeSecs).toBe(42)
+    expect(merged.flags).toEqual({ INTRO_DONE: true, OLD_TEMP: true, CHEST_OPENED: true })
+    expect(merged.vars).toEqual({ questStep: 2, title: 'Novice', kills: 3 })
+    expect(merged.inventory).toEqual({ potion: 2, phoenix_feather: 1 })
+    expect(merged.party[0].mp).toBe(15)
+    expect(merged.party[0].level).toBe(3)
+    expect(merged.party[0].status).toBe('poison')
+    expect(merged.party[1]).toEqual({ id: 'bryn', hp: 72, mp: 8, level: 2, exp: 25 })
   })
 })

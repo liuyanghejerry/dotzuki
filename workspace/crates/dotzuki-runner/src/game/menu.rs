@@ -53,8 +53,8 @@ use dotzuki_renderer::input::{GbButton, InputState};
 use super::{draw_textbox, find_spawn, paginate, parse_facing, Mode, RunnerGame};
 use crate::battle::{
     apply_stat_bonus, draw_panel, exp_to_next, get_num, get_str, growth_stat, parse_cure_target,
-    parse_equip_item, parse_learnset_entries, parse_revive, text, CureTarget, EquipBonuses,
-    PartyMemberState, BASIC_ATTACK_NAME,
+    parse_equip_item, parse_learnset_entries, parse_revive, resolve_combatant_level, text,
+    CureTarget, EquipBonuses, PartyMemberState, BASIC_ATTACK_NAME,
 };
 use crate::manifest::{
     DEFAULT_CURE_FIELD, DEFAULT_CURRENCY, DEFAULT_EQUIP_EFFECT_FIELD, DEFAULT_EQUIP_SLOTS,
@@ -534,20 +534,21 @@ pub fn party_info_with_roster(
             continue;
         };
         let cur = state.and_then(|s| s.iter().find(|m| &m.id == id));
-        // v2-c: the persistent level wins; the record's levelField is the
-        // fallback (default 1 ⇒ ×1, numerically identical to v1).
-        let (level, exp, exp_to_next) = match &battle.levels {
-            Some(levels) => {
-                let level = cur.map(|m| m.level.max(1)).unwrap_or_else(|| {
-                    get_num(&rec, &levels.level_field).unwrap_or(1).min(255) as u8
-                });
-                (
-                    level,
-                    cur.map(|m| m.exp).unwrap_or(0),
-                    Some(exp_to_next(levels.curve.base, levels.curve.exponent, level)),
-                )
-            }
-            None => (1, 0, None),
+        // Share effective-level resolution with `BattleSetup` so `learnset`
+        // skills unlock identically in `MenuView::Party` even when the
+        // project omits a `battle.levels` growth block.
+        let level = resolve_combatant_level(
+            &rec,
+            battle.levels.as_ref().map(|l| l.level_field.as_str()),
+            cur.map(|m| m.level),
+            None,
+        );
+        let (exp, exp_to_next) = match &battle.levels {
+            Some(levels) => (
+                cur.map(|m| m.exp).unwrap_or(0),
+                Some(exp_to_next(levels.curve.base, levels.curve.exponent, level)),
+            ),
+            None => (0, None),
         };
         let grown = |raw: u32| match &battle.levels {
             Some(levels) => growth_stat(raw, level, levels.growth),
@@ -791,27 +792,17 @@ impl RunnerGame {
 
         let party = self.party_state.get_or_insert_with(Vec::new);
         if let Some(existing) = party.iter_mut().find(|m| m.id == id) {
-            if level_override > 0 && levels.is_some() {
+            if level_override > 0 {
                 existing.level = level_override;
             }
             return true;
         }
-        let level = match &levels {
-            Some(levels) => {
-                if level_override > 0 {
-                    level_override
-                } else {
-                    get_num(&rec, &levels.level_field).unwrap_or(1).min(255) as u8
-                }
-            }
-            None => {
-                if level_override > 0 {
-                    level_override
-                } else {
-                    1
-                }
-            }
-        };
+        let level = resolve_combatant_level(
+            &rec,
+            levels.as_ref().map(|l| l.level_field.as_str()),
+            None,
+            Some(level_override),
+        );
         let grown = |raw: u32| match &levels {
             Some(levels) => growth_stat(raw, level.max(1), levels.growth),
             None => raw,

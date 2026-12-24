@@ -353,6 +353,7 @@ impl RunnerGame {
             }
         };
         self.cancel_pointer_input();
+        self.audio.clear_bgm_stack();
         self.stop_music_if_unscored(saved_map.as_ref());
         self.mounted_ui.clear();
         self.pending_scenes.clear();
@@ -599,6 +600,7 @@ impl RunnerGame {
 
             // Validation succeeded: atomically replace all live progress.
             self.cancel_pointer_input();
+            self.audio.clear_bgm_stack();
             self.stop_music_if_unscored(preloaded_map.as_ref());
             self.active_save_slot = slot;
             self.flags = Rc::new(save.flags);

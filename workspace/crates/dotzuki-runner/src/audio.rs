@@ -534,6 +534,56 @@ impl RunnerAudio {
         self.requested_music = saved.requested_music;
     }
 
+    /// Discard all suspended BGM states on `bgm_stack`, permanently stopping
+    /// any detached paused modern-audio handles so mid-battle save imports /
+    /// loads never leak paused voices in the mixer.
+    pub fn clear_bgm_stack(&mut self) {
+        if self.bgm_stack.is_empty() {
+            return;
+        }
+        let drained: Vec<SavedBgm> = self.bgm_stack.drain(..).collect();
+        #[cfg(feature = "modern-audio")]
+        if let Some(engine) = &self.engine {
+            let mut e = engine.lock().unwrap();
+            if let Some(modern) = &mut e.modern {
+                for saved in drained {
+                    if let Some(handle) = saved.modern_handle {
+                        modern.drop_paused_music(handle);
+                    }
+                }
+            }
+        }
+        #[cfg(not(feature = "modern-audio"))]
+        let _ = drained;
+    }
+
+    /// Number of suspended BGM states currently held on `bgm_stack` (test/debug introspection).
+    pub fn suspended_bgm_depth(&self) -> usize {
+        self.bgm_stack.len()
+    }
+
+    /// Number of unfinished modern-audio voices in the mixer, including paused
+    /// detached BGM handles (test/debug introspection).
+    pub fn modern_active_voices(&self) -> usize {
+        #[cfg(feature = "modern-audio")]
+        {
+            self.engine
+                .as_ref()
+                .and_then(|eng| {
+                    eng.lock()
+                        .unwrap()
+                        .modern
+                        .as_ref()
+                        .map(ModernAudio::active_voices)
+                })
+                .unwrap_or(0)
+        }
+        #[cfg(not(feature = "modern-audio"))]
+        {
+            0
+        }
+    }
+
     /// Number of loaded JSON tracks (0 ⇒ every command is a silent no-op).
     pub fn track_count(&self) -> usize {
         self.library.len()

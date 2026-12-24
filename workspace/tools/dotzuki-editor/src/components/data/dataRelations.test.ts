@@ -3,6 +3,8 @@ import path from 'node:path'
 import { describe, expect, it, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import {
+  extractForeignKeyOptions,
+  isRuntimeBackedForeignKey,
   resolveForeignKeyTable,
   parseAndValidateJsonField,
   validateJsonFields,
@@ -42,6 +44,44 @@ describe('DataForm relational foreign-key resolution & JSON validation', () => {
 
     const explicitField: FieldDef = { key: 'rewardRef', label: 'Reward', type: 'string', refTable: 'items' }
     expect(resolveForeignKeyTable(explicitField, TABLES, null, 'encounters')).toBe('items')
+  })
+
+  it('uses filename stems for runtime-backed foreign-key options while preserving numeric stems and custom non-runtime idFields', () => {
+    const skillsField: FieldDef = { key: 'skills', label: 'Skills', type: 'array' }
+    const target = resolveForeignKeyTable(skillsField, TABLES, BATTLE_CFG, 'heroes')
+    expect(target).toBe('spells')
+    expect(isRuntimeBackedForeignKey(skillsField, target, BATTLE_CFG)).toBe(true)
+
+    const spellRows = [
+      // Edited inner `id` ('flame') diverged from `fire.json` — runtime `Records::read` resolves `<dir>/fire.json`!
+      { _file: 'fire.json', id: 'flame', name: 'Flame' },
+      // Numeric ID matching filename stem (`1.json` with `{ id: 1 }`) preserves number type!
+      { _file: '1.json', id: 1, name: 'Slash' },
+    ]
+    const runtimeOpts = extractForeignKeyOptions(
+      spellRows,
+      TABLES.find(t => t.id === 'spells'),
+      true,
+    )
+    expect(runtimeOpts).toEqual([
+      { value: 'fire', id: 'fire', label: 'Flame' },
+      { value: 1, id: '1', label: 'Slash' },
+    ])
+
+    // Custom non-runtime refTable in a non-runner Rust project (no `battleConfig`) honors custom `idField`
+    const customTables: TableDef[] = [
+      { id: 'npcs', label: 'NPCs', dir: 'npcs', idField: 'slug', fields: [] },
+    ]
+    const mentorField: FieldDef = { key: 'mentor', label: 'Mentor', type: 'string', refTable: 'npcs' }
+    const customTarget = resolveForeignKeyTable(mentorField, customTables, null, 'quests')
+    expect(customTarget).toBe('npcs')
+    expect(isRuntimeBackedForeignKey(mentorField, customTarget, null)).toBe(false)
+    const customOpts = extractForeignKeyOptions(
+      [{ _file: 'npc_01.json', slug: 'elder_lin', name: 'Elder Lin' }],
+      customTables[0],
+      false,
+    )
+    expect(customOpts).toEqual([{ value: 'elder_lin', id: 'elder_lin', label: 'Elder Lin' }])
   })
 
   it('catches malformed JSON and root-shape mismatches instead of silently swallowing errors', () => {

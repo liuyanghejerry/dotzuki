@@ -158,7 +158,8 @@
           >{{ $t('play.applyLive') }}</button>
           <button
             @click="hotReloadWithDebugSave"
-            class="flex-1 px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay text-ink-secondary"
+            :disabled="status !== 'running' || debugTransient"
+            class="flex-1 px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay text-ink-secondary disabled:opacity-40"
           >⚡ {{ $t('play.hotReload') }}</button>
         </div>
 
@@ -271,6 +272,7 @@
                 <span class="font-mono text-tiny text-ink-muted truncate w-24">{{ vk }}</span>
                 <input
                   :value="String(debugSave.vars[vk])"
+                  @input="onDraftVarInput(vk, ($event.target as HTMLInputElement).value)"
                   @change="updateVarValue(vk, ($event.target as HTMLInputElement).value)"
                   class="flex-1 min-w-0 px-1.5 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono"
                 />
@@ -566,9 +568,11 @@ function destroyRunner() {
 
 /**
  * (Re)boot the playtest. `refreshBundle` re-fetches /api/play/bundle;
- * `keepSave` restores the localStorage save into the fresh runner.
+ * `keepSave` restores the localStorage save into the fresh runner;
+ * `resumeImmediately` imports `save` straight into the live world after boot
+ * (for mid-playtest hot-reload / locale switch rather than staging behind Title Screen).
  */
-async function boot(refreshBundle: boolean, keepSave: boolean) {
+async function boot(refreshBundle: boolean, keepSave: boolean, resumeImmediately = false) {
   destroyRunner()
   clearKeys()
   status.value = 'loading'
@@ -581,6 +585,9 @@ async function boot(refreshBundle: boolean, keepSave: boolean) {
     }
     const save = keepSave && saveKey ? localStorage.getItem(saveKey) : null
     runner = await createRunner(bundleFiles!, save, selectedLanguage.value)
+    if (resumeImmediately && save && typeof runner.import_save === 'function') {
+      runner.import_save(save)
+    }
     canvasWidth.value = runner.width?.() || 320
     canvasHeight.value = runner.height?.() || 240
     // Older runner pkgs predate take_audio() — skip audio silently (warn once).
@@ -621,8 +628,19 @@ function clearSave() {
 
 /** Reboot in the selected project locale while preserving the current save. */
 function changeLanguage() {
-  persistSave()
-  void boot(false, true)
+  let hadLiveSave = false
+  if (runner && saveKey) {
+    try {
+      const save = runner.export_save()
+      if (save) {
+        localStorage.setItem(saveKey, save)
+        hadLiveSave = true
+      }
+    } catch {
+      /* best effort */
+    }
+  }
+  void boot(false, true, hadLiveSave)
 }
 
 /** Toolbar: mute toggle — silences output while the queue keeps draining. */
@@ -640,6 +658,9 @@ const exportResult = ref<{ ok: boolean; message: string } | null>(null)
 import {
   normalizeDebugSave as parseDebugSave,
   serializeDebugSave,
+  cloneDebugSave,
+  hasDebugSaveEdits,
+  mergeDebugSaveEdits,
   computeBundlePartyMaxima,
   discoverBundleMaps,
   extractBundleStartingInventory,
@@ -651,6 +672,7 @@ const debugOpen = ref(false)
 const debugDrawerEl = ref<HTMLElement | null>(null)
 const debugTransient = ref(false)
 const debugSave = ref<DebugSaveState | null>(null)
+const debugBaseline = ref<DebugSaveState | null>(null)
 const availableMaps = ref<string[]>([])
 const warpTarget = ref({ map: 'StartTown', x: 0, y: 0, facing: 'down' })
 let lastSyncedPositionKey = ''
@@ -706,13 +728,29 @@ function isFocusedInsideDrawer(): boolean {
   )
 }
 
+function setDebugSnapshot(state: DebugSaveState, forceSyncWarp = false) {
+  debugSave.value = state
+  debugBaseline.value = cloneDebugSave(state)
+  syncWarpTargetFrom(state, forceSyncWarp)
+}
+
 function syncLiveDebugView() {
   if (!runner) return
-  if (isFocusedInsideDrawer()) return
+  if (
+    isFocusedInsideDrawer() ||
+    (debugSave.value && debugBaseline.value && hasDebugSaveEdits(debugSave.value, debugBaseline.value))
+  ) {
+    // Still keep `debugTransient` up to date without clobbering unapplied drawer edits!
+    try {
+      debugTransient.value = !runner.export_save()
+    } catch {
+      debugTransient.value = true
+    }
+    return
+  }
   const live = exportLiveDebugSave()
   if (live) {
-    debugSave.value = live
-    syncWarpTargetFrom(live, false)
+    setDebugSnapshot(live, false)
   }
 }
 
@@ -721,11 +759,9 @@ function refreshDebugSave() {
   if (runner) {
     const live = exportLiveDebugSave()
     if (live) {
-      debugSave.value = live
-      syncWarpTargetFrom(live, true)
+      setDebugSnapshot(live, true)
     } else if (!debugSave.value && bundleFiles) {
-      debugSave.value = normalizeDebugSave({})
-      syncWarpTargetFrom(debugSave.value, true)
+      setDebugSnapshot(normalizeDebugSave({}), true)
     }
     return
   }
@@ -733,14 +769,12 @@ function refreshDebugSave() {
   const stored = saveKey ? localStorage.getItem(saveKey) : null
   if (!stored) {
     if (bundleFiles) {
-      debugSave.value = normalizeDebugSave({})
-      syncWarpTargetFrom(debugSave.value, true)
+      setDebugSnapshot(normalizeDebugSave({}), true)
     }
     return
   }
   try {
-    debugSave.value = normalizeDebugSave(JSON.parse(stored))
-    syncWarpTargetFrom(debugSave.value, true)
+    setDebugSnapshot(normalizeDebugSave(JSON.parse(stored)), true)
   } catch {
     /* ignore malformed save */
   }
@@ -770,34 +804,16 @@ function mutateLiveDebugSave(mutator: (live: DebugSaveState) => void): boolean {
     }
   }
   if (saveKey) localStorage.setItem(saveKey, serialized)
-  debugSave.value = base
-  syncWarpTargetFrom(base, false)
+  setDebugSnapshot(base, false)
   return true
 }
 
 function applyDebugSaveLive(): boolean {
   const ui = debugSave.value
   if (!ui) return false
+  const baseline = debugBaseline.value
   return mutateLiveDebugSave((live) => {
-    live.flags = { ...ui.flags }
-    live.vars = { ...ui.vars }
-    live.money = Math.max(0, Math.floor(Number(ui.money) || 0))
-    if (ui.hasInventory) {
-      live.hasInventory = true
-      live.inventory = ui.inventory.map(i => ({ ...i }))
-    }
-    if (ui.hasParty && ui.party.length > 0) {
-      live.hasParty = true
-      for (const edited of ui.party) {
-        const hit = live.party.find(p => p.id === edited.id)
-        if (hit) {
-          hit.level = edited.level
-          hit.hp = edited.hp
-          hit.mp = edited.mp
-          hit.status = edited.status ?? null
-        }
-      }
-    }
+    mergeDebugSaveEdits(live, ui, baseline)
   })
 }
 
@@ -813,12 +829,26 @@ function warpAndReload() {
     }
   })
   if (!ok) return
-  void boot(false, true)
+  if (runner) {
+    clearKeys()
+    refreshCanvas = true
+    if (debugSave.value) syncWarpTargetFrom(debugSave.value, true)
+    canvasEl.value?.focus()
+  } else {
+    void boot(false, true, true)
+  }
 }
 
 function hotReloadWithDebugSave() {
-  persistSave()
-  void boot(true, true)
+  if (!runner) return
+  if (debugSave.value) {
+    if (!applyDebugSaveLive()) return
+  } else {
+    const fresh = exportLiveDebugSave()
+    if (!fresh) return
+    if (saveKey) localStorage.setItem(saveKey, serializeDebugSave(fresh))
+  }
+  void boot(true, true, true)
 }
 
 function toggleDebugFlag(key: string, val: boolean) {
@@ -853,10 +883,19 @@ function setDebugVar() {
   }
 }
 
-function updateVarValue(key: string, val: string) {
+function parseVarInput(val: string): string | number {
   const trimmed = val.trim()
   const num = Number(trimmed)
-  const parsedVal = trimmed !== '' && Number.isFinite(num) ? num : val
+  return trimmed !== '' && Number.isFinite(num) ? num : val
+}
+
+function onDraftVarInput(key: string, val: string) {
+  if (!debugSave.value) return
+  debugSave.value.vars[key] = parseVarInput(val)
+}
+
+function updateVarValue(key: string, val: string) {
+  const parsedVal = parseVarInput(val)
   mutateLiveDebugSave((live) => {
     live.vars[key] = parsedVal
   })

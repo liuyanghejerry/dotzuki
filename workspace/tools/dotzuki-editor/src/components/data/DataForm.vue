@@ -224,18 +224,15 @@ import { useProjectStore } from '@/stores/project'
 import { useDataActivity } from '@/composables/useDataActivity'
 import {
   JSON_FIELD_TYPES,
+  extractForeignKeyOptions,
+  isRuntimeBackedForeignKey,
   parseAndValidateJsonField,
   parseRecordForSave,
   prepareRecordForForm,
   resolveForeignKeyTable,
+  type FkOption,
 } from './dataRelations'
 import type { FieldDef, FieldType } from '@/types'
-
-interface FkOption {
-  value: string | number
-  id: string
-  label: string
-}
 
 const { t } = useI18n()
 const { localize } = useLocalize()
@@ -273,9 +270,15 @@ function fkTargetFor(field: FieldDef): string | null {
   return resolveForeignKeyTable(field, tables.value, project.config?.battle, selectedTableId.value)
 }
 
+function fkCacheKeyFor(field: FieldDef, targetTableId: string): string {
+  const preferStem = isRuntimeBackedForeignKey(field, targetTableId, project.config?.battle)
+  return `${targetTableId}:${preferStem ? 'stem' : 'id'}`
+}
+
 function fkOptionsFor(field: FieldDef): FkOption[] {
   const target = fkTargetFor(field)
-  return target ? (fkOptionsCache.value[target] ?? []) : []
+  if (!target) return []
+  return fkOptionsCache.value[fkCacheKeyFor(field, target)] ?? []
 }
 
 function isKnownFkId(field: FieldDef, item: string | number): boolean {
@@ -285,35 +288,31 @@ function isKnownFkId(field: FieldDef, item: string | number): boolean {
 }
 
 async function ensureFkOptionsLoaded() {
-  const targets = new Set<string>()
+  const requests = new Map<string, { tableId: string; preferStem: boolean }>()
   for (const f of props.fields) {
     const target = fkTargetFor(f)
-    if (target) targets.add(target)
+    if (!target) continue
+    const preferStem = isRuntimeBackedForeignKey(f, target, project.config?.battle)
+    requests.set(`${target}:${preferStem ? 'stem' : 'id'}`, { tableId: target, preferStem })
   }
-  for (const tableId of targets) {
-    if (fkOptionsCache.value[tableId]) continue
+  const rowsByTable = new Map<string, Array<Record<string, any>>>()
+  for (const [cacheKey, { tableId, preferStem }] of requests) {
+    if (fkOptionsCache.value[cacheKey]) continue
     try {
-      const resp = await fetch(`api/data/list/${encodeURIComponent(tableId)}`)
-      if (!resp.ok) continue
-      const rows = (await resp.json()) as Array<Record<string, any>>
+      let rows = rowsByTable.get(tableId)
+      if (!rows) {
+        const resp = await fetch(`api/data/list/${encodeURIComponent(tableId)}`)
+        if (!resp.ok) continue
+        rows = (await resp.json()) as Array<Record<string, any>>
+        rowsByTable.set(tableId, rows)
+      }
       const tableDef = tables.value.find(tb => tb.id === tableId)
-      const idKey = tableDef?.idField ?? 'id'
-      fkOptionsCache.value[tableId] = rows
-        .map(r => {
-          const rawId =
-            r[idKey] !== undefined && r[idKey] !== null
-              ? r[idKey]
-              : String(r._file ?? '').replace(/\.json$/, '')
-          const value: string | number =
-            typeof rawId === 'number' ? rawId : String(rawId)
-          const id = String(value)
-          const rawName = r.name ?? r.title ?? id
-          const label = typeof rawName === 'object' && rawName !== null
-            ? localize(rawName)
-            : String(rawName)
-          return { value, id, label }
-        })
-        .filter(o => o.id)
+      fkOptionsCache.value[cacheKey] = extractForeignKeyOptions(
+        rows,
+        tableDef,
+        preferStem,
+        localize,
+      )
     } catch { /* best effort */ }
   }
 }

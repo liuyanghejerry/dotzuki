@@ -205,6 +205,208 @@ export function serializeDebugSave(state: DebugSaveState): string {
   return JSON.stringify(out)
 }
 
+/** Deep-clone `DebugSaveState` so baseline snapshots stay isolated from draft v-model edits. */
+export function cloneDebugSave(state: DebugSaveState): DebugSaveState {
+  return {
+    version: state.version,
+    map: state.map,
+    hasMap: state.hasMap,
+    player: { ...state.player },
+    flags: { ...state.flags },
+    vars: { ...state.vars },
+    inventory: state.inventory.map(i => ({ ...i })),
+    hasInventory: state.hasInventory,
+    money: state.money,
+    party: state.party.map(p => ({
+      ...p,
+      _raw: p._raw ? { ...p._raw } : undefined,
+    })),
+    hasParty: state.hasParty,
+    _raw: { ...state._raw },
+  }
+}
+
+function inventoryCountsMap(items: DebugInventoryItem[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const item of items) {
+    const id = item.id.trim()
+    const qty = Math.max(0, Math.floor(Number(item.count) || 0))
+    if (id && qty > 0) {
+      counts.set(id, (counts.get(id) ?? 0) + qty)
+    }
+  }
+  return counts
+}
+
+/** Return true when `draft` has any unapplied drawer edits relative to `baseline`. */
+export function hasDebugSaveEdits(
+  draft: DebugSaveState,
+  baseline: DebugSaveState | null,
+): boolean {
+  if (!baseline) return true
+
+  const flagKeys = new Set([...Object.keys(baseline.flags), ...Object.keys(draft.flags)])
+  for (const k of flagKeys) {
+    const inBase = Object.prototype.hasOwnProperty.call(baseline.flags, k)
+    const inDraft = Object.prototype.hasOwnProperty.call(draft.flags, k)
+    if (inBase !== inDraft || Boolean(draft.flags[k]) !== Boolean(baseline.flags[k])) {
+      return true
+    }
+  }
+
+  const varKeys = new Set([...Object.keys(baseline.vars), ...Object.keys(draft.vars)])
+  for (const k of varKeys) {
+    const inBase = Object.prototype.hasOwnProperty.call(baseline.vars, k)
+    const inDraft = Object.prototype.hasOwnProperty.call(draft.vars, k)
+    if (inBase !== inDraft || draft.vars[k] !== baseline.vars[k]) {
+      return true
+    }
+  }
+
+  const draftMoney = Math.max(0, Math.floor(Number(draft.money) || 0))
+  const baseMoney = Math.max(0, Math.floor(Number(baseline.money) || 0))
+  if (draftMoney !== baseMoney) return true
+
+  if (draft.hasInventory !== baseline.hasInventory) return true
+  const baseInv = inventoryCountsMap(baseline.inventory)
+  const draftInv = inventoryCountsMap(draft.inventory)
+  if (baseInv.size !== draftInv.size) return true
+  for (const [id, qty] of draftInv) {
+    if (baseInv.get(id) !== qty) return true
+  }
+
+  const baseParty = new Map(baseline.party.map(m => [m.id, m]))
+  for (const edited of draft.party) {
+    const baseM = baseParty.get(edited.id)
+    if (!baseM) return true
+    if (Math.max(1, Math.floor(Number(edited.level) || 1)) !== Math.max(1, Math.floor(Number(baseM.level) || 1))) return true
+    if (Math.max(0, Math.floor(Number(edited.hp) || 0)) !== Math.max(0, Math.floor(Number(baseM.hp) || 0))) return true
+    if (Math.max(0, Math.floor(Number(edited.mp) || 0)) !== Math.max(0, Math.floor(Number(baseM.mp) || 0))) return true
+    if ((edited.status ?? null) !== (baseM.status ?? null)) return true
+  }
+
+  return false
+}
+
+/**
+ * Merge ONLY the fields in `draft` that actually changed relative to `baseline`
+ * into a fresh `live` export, so concurrent gameplay progress (newly earned
+ * flags, variables, loot, money, or party HP/MP/EXP) is never rolled back.
+ */
+export function mergeDebugSaveEdits(
+  live: DebugSaveState,
+  draft: DebugSaveState,
+  baseline: DebugSaveState | null,
+): DebugSaveState {
+  if (!baseline) {
+    live.flags = { ...draft.flags }
+    live.vars = { ...draft.vars }
+    live.money = Math.max(0, Math.floor(Number(draft.money) || 0))
+    if (draft.hasInventory) {
+      live.hasInventory = true
+      live.inventory = draft.inventory.map(i => ({ ...i }))
+    }
+    if (draft.hasParty && draft.party.length > 0) {
+      live.hasParty = true
+      for (const edited of draft.party) {
+        const hit = live.party.find(p => p.id === edited.id)
+        if (hit) {
+          hit.level = Math.max(1, Math.floor(Number(edited.level) || 1))
+          hit.hp = Math.max(0, Math.floor(Number(edited.hp) || 0))
+          hit.mp = Math.max(0, Math.floor(Number(edited.mp) || 0))
+          hit.status = edited.status ?? null
+        }
+      }
+    }
+    return live
+  }
+
+  // 1. Flags: apply only added, toggled, or deleted keys relative to baseline.
+  const flagKeys = new Set([...Object.keys(baseline.flags), ...Object.keys(draft.flags)])
+  for (const k of flagKeys) {
+    const inBase = Object.prototype.hasOwnProperty.call(baseline.flags, k)
+    const inDraft = Object.prototype.hasOwnProperty.call(draft.flags, k)
+    if (inBase && !inDraft) {
+      delete live.flags[k]
+    } else if (inDraft && (!inBase || Boolean(draft.flags[k]) !== Boolean(baseline.flags[k]))) {
+      live.flags[k] = Boolean(draft.flags[k])
+    }
+  }
+
+  // 2. Variables: apply only added, edited, or deleted keys relative to baseline.
+  const varKeys = new Set([...Object.keys(baseline.vars), ...Object.keys(draft.vars)])
+  for (const k of varKeys) {
+    const inBase = Object.prototype.hasOwnProperty.call(baseline.vars, k)
+    const inDraft = Object.prototype.hasOwnProperty.call(draft.vars, k)
+    if (inBase && !inDraft) {
+      delete live.vars[k]
+    } else if (inDraft && (!inBase || draft.vars[k] !== baseline.vars[k])) {
+      live.vars[k] = draft.vars[k]!
+    }
+  }
+
+  // 3. Money: overwrite only when edited relative to baseline.
+  const draftMoney = Math.max(0, Math.floor(Number(draft.money) || 0))
+  const baseMoney = Math.max(0, Math.floor(Number(baseline.money) || 0))
+  if (draftMoney !== baseMoney) {
+    live.money = draftMoney
+  }
+
+  // 4. Inventory: apply per-item edits/removals without discarding untouched live items.
+  const baseInv = inventoryCountsMap(baseline.inventory)
+  const draftInv = inventoryCountsMap(draft.inventory)
+  const allItemIds = new Set([...baseInv.keys(), ...draftInv.keys()])
+  const changedItems: Array<{ id: string; qty: number | null }> = []
+  for (const id of allItemIds) {
+    const b = baseInv.get(id) ?? null
+    const d = draftInv.get(id) ?? null
+    if (b !== d) changedItems.push({ id, qty: d })
+  }
+  if (changedItems.length > 0 || (draft.hasInventory && !baseline.hasInventory)) {
+    live.hasInventory = true
+    const liveInv = inventoryCountsMap(live.inventory)
+    for (const { id, qty } of changedItems) {
+      if (qty === null || qty <= 0) {
+        liveInv.delete(id)
+      } else {
+        liveInv.set(id, qty)
+      }
+    }
+    live.inventory = [...liveInv.entries()]
+      .map(([id, count]) => ({ id, count }))
+      .sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  // 5. Party: overwrite only individual member fields that differed from baseline.
+  const baseParty = new Map(baseline.party.map(m => [m.id, m]))
+  let partyTouched = false
+  for (const edited of draft.party) {
+    const baseM = baseParty.get(edited.id)
+    const edLv = Math.max(1, Math.floor(Number(edited.level) || 1))
+    const edHp = Math.max(0, Math.floor(Number(edited.hp) || 0))
+    const edMp = Math.max(0, Math.floor(Number(edited.mp) || 0))
+    const edStatus = edited.status ?? null
+    const lvDirty = !baseM || edLv !== Math.max(1, Math.floor(Number(baseM.level) || 1))
+    const hpDirty = !baseM || edHp !== Math.max(0, Math.floor(Number(baseM.hp) || 0))
+    const mpDirty = !baseM || edMp !== Math.max(0, Math.floor(Number(baseM.mp) || 0))
+    const statusDirty = !baseM || edStatus !== (baseM.status ?? null)
+    if (!lvDirty && !hpDirty && !mpDirty && !statusDirty) continue
+    partyTouched = true
+    const hit = live.party.find(p => p.id === edited.id)
+    if (hit) {
+      if (lvDirty) hit.level = edLv
+      if (hpDirty) hit.hp = edHp
+      if (mpDirty) hit.mp = edMp
+      if (statusDirty) hit.status = edStatus
+    }
+  }
+  if (partyTouched) {
+    live.hasParty = true
+  }
+
+  return live
+}
+
 function decodeBase64Json(b64: string | undefined): any | null {
   if (!b64) return null
   try {

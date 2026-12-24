@@ -121,12 +121,13 @@ pub fn slot_path(base: &Path, slot: usize) -> PathBuf {
     parent.join(name)
 }
 
-/// Convert a project display name into a filesystem-safe lowercase slug.
+/// Convert a project display name into a filesystem-safe lowercase slug with a
+/// deterministic 8-hex-digit FNV-1a discriminator (`<slug>-<hash8>`).
 ///
-/// Pure-ASCII names produce human-readable slugs (`"Moonvale"` → `"moonvale"`).
-/// Names containing non-ASCII characters (e.g. CJK titles) or no ASCII
-/// alphanumerics append a deterministic 8-hex-digit FNV-1a hash of the trimmed
-/// name so distinct non-ASCII games never share a fallback save directory.
+/// Every project name — ASCII or non-ASCII — carries the hash suffix of its
+/// trimmed display name so titles that normalize to the same ASCII words
+/// (such as `"Moon Vale"`, `"Moon-Vale"`, and `"moonvale"`) never collide on
+/// the same fallback user-data save directory when installed read-only.
 pub fn slugify_project_name(name: &str) -> String {
     let trimmed = name.trim();
     let mut slug = String::new();
@@ -143,20 +144,15 @@ pub fn slugify_project_name(name: &str) -> String {
     while slug.ends_with('-') {
         slug.pop();
     }
-    let needs_hash = slug.is_empty() || !trimmed.is_ascii();
     let base = if slug.is_empty() {
         "dotzuki-game"
     } else {
         slug.as_str()
     };
-    if needs_hash {
-        let hash = trimmed.bytes().fold(0x811C_9DC5_u32, |h, b| {
-            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-        });
-        format!("{base}-{hash:08x}")
-    } else {
-        base.to_string()
-    }
+    let hash = trimmed.bytes().fold(0x811C_9DC5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    format!("{base}-{hash:08x}")
 }
 
 /// Platform user-data save directory (`$XDG_DATA_HOME/dotzuki/<slug>` or
@@ -724,7 +720,18 @@ mod tests {
 
     #[test]
     fn resolve_bundle_save_path_falls_back_when_dir_unwritable() {
-        assert_eq!(slugify_project_name("Vertical Slice!"), "vertical-slice");
+        let vs_slug = slugify_project_name("Vertical Slice!");
+        assert!(vs_slug.starts_with("vertical-slice-"), "{vs_slug}");
+        // Distinct ASCII titles that normalize to the same words must NOT collide
+        // on the same fallback user-data save directory!
+        assert_ne!(
+            slugify_project_name("Moon Vale"),
+            slugify_project_name("Moon-Vale")
+        );
+        assert_ne!(
+            slugify_project_name("MoonVale"),
+            slugify_project_name("moonvale")
+        );
         // Distinct non-ASCII / CJK game names must produce distinct deterministic slugs
         // rather than colliding on a shared `"dotzuki-game"` save directory.
         let cjk_a = slugify_project_name("月见山谷");
@@ -747,13 +754,11 @@ mod tests {
         // Non-existent / unwritable bundle directory falls back to user data dir.
         let missing = Path::new("/nonexistent-dotzuki-readonly-bundle-dir/sub");
         let fallback = resolve_bundle_save_path(missing, "Vertical Slice!");
+        let expected_unix = format!("dotzuki/{vs_slug}/.dotzuki-save.json");
+        let expected_win = format!("dotzuki\\{vs_slug}\\.dotzuki-save.json");
         assert!(
-            fallback
-                .to_string_lossy()
-                .contains("dotzuki/vertical-slice/.dotzuki-save.json")
-                || fallback
-                    .to_string_lossy()
-                    .contains("dotzuki\\vertical-slice\\.dotzuki-save.json"),
+            fallback.to_string_lossy().contains(&expected_unix)
+                || fallback.to_string_lossy().contains(&expected_win),
             "unexpected fallback path: {}",
             fallback.display()
         );
