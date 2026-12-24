@@ -1234,40 +1234,33 @@ fn discover_audio_tracks(manifest: &Manifest, root: &Path) -> (bool, HashSet<Str
             if p.is_dir() {
                 walk_audio(base, &p, ids);
             } else if p.is_file() {
-                let file_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                let is_root_loops = p.parent() == Some(base) && file_name == "loops.json";
-                if is_root_loops || file_name.ends_with(".meta.json") {
+                let Ok(rel) = p.strip_prefix(base) else {
                     continue;
-                }
-                let ext = p
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if ext == "json" {
-                    if let Ok(text) = fs::read_to_string(&p) {
-                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
-                            if let Some(id) = val
-                                .get("id")
-                                .and_then(|v| v.as_str())
-                                .filter(|s| !s.is_empty())
-                            {
-                                ids.insert(id.to_string());
+                };
+                let posix = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                match dotzuki_runner::audio::classify_audio_asset_path(&posix) {
+                    dotzuki_runner::audio::AudioAssetKind::ChiptuneJson => {
+                        if let Ok(text) = fs::read_to_string(&p) {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                                if let Some(id) = val
+                                    .get("id")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    ids.insert(id.to_string());
+                                }
                             }
                         }
                     }
-                } else if matches!(ext.as_str(), "wav" | "ogg" | "flac" | "mp3") {
-                    if let Ok(rel) = p.strip_prefix(base) {
-                        let rel_no_ext = rel.with_extension("");
-                        let posix = rel_no_ext
-                            .components()
-                            .map(|c| c.as_os_str().to_string_lossy())
-                            .collect::<Vec<_>>()
-                            .join("/");
-                        if !posix.is_empty() {
-                            ids.insert(posix);
-                        }
+                    dotzuki_runner::audio::AudioAssetKind::ModernTrack { track_id, .. } => {
+                        ids.insert(track_id);
                     }
+                    dotzuki_runner::audio::AudioAssetKind::Reserved
+                    | dotzuki_runner::audio::AudioAssetKind::Other => {}
                 }
             }
         }

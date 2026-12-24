@@ -5706,3 +5706,96 @@ fn routed_storyline_named_scene_onload_respects_after_gate_in_native_and_boa() {
         assert_eq!(game.dialogue_text(), None);
     }
 }
+
+#[test]
+fn exported_storyline_prefix_in_npc_talk_respects_after_gates_and_explicit_dual_names() {
+    for force_boa in [false, true] {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 1,
+                        "name": "Guide",
+                        "x": 3,
+                        "y": 2,
+                        "facing": "down",
+                        "talk": "storyline_help"
+                    },
+                    {
+                        "id": 2,
+                        "name": "Twin",
+                        "x": 1,
+                        "y": 2,
+                        "facing": "down",
+                        "talk": "storyline_dual"
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        let boa_block = if force_boa {
+            "  @storyline(\"_force_boa\") {\n    @run {}\n  }\n"
+        } else {
+            ""
+        };
+        // 1. `@storyline("help")` has an unmet `after = "HELP_UNLOCKED"` prerequisite, while
+        //    Guide's `talk` uses the generated export name `"storyline_help"`!
+        // 2. `@storyline("dual")` IS gated by `after = "NEVER_SET"`, while `@storyline("storyline_dual")`
+        //    is ALSO explicitly declared WITHOUT a trigger — Twin's `talk: "storyline_dual"` must
+        //    run the explicitly declared `@storyline("storyline_dual")`, NOT `@storyline("dual")`!
+        let script = format!(
+            r#"game_scene Town {{
+{boa_block}  @storyline("help") {{
+    @trigger(map = "Town", npc = "Guide", after = "HELP_UNLOCKED")
+    setFlag("HELP_RAN")
+    @say("Guide") {{ "Secret help!" }}
+  }}
+
+  @storyline("dual") {{
+    @trigger(map = "Town", npc = "Twin", after = "NEVER_SET")
+    setFlag("LOCKED_DUAL_RAN")
+    @say("Twin") {{ "Locked dual!" }}
+  }}
+
+  @storyline("storyline_dual") {{
+    setFlag("EXPLICIT_STORYLINE_DUAL_RAN")
+    @say("Twin") {{ "Explicit storyline_dual!" }}
+  }}
+}}
+"#
+        );
+        files.insert("data/maps/Town/script.scene".into(), script.into_bytes());
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Talking to Guide (`talk: "storyline_help"`) MUST NOT bypass `@storyline("help")`'s `after` gate!
+        game.debug_place(3, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert!(
+            !game.flag("HELP_RAN"),
+            "npc.talk = 'storyline_help' must not bypass unmet after gate on @storyline('help') (force_boa={force_boa})"
+        );
+        assert_eq!(game.dialogue_text(), None);
+
+        // Talking to Twin (`talk: "storyline_dual"`) MUST resolve the explicitly declared
+        // `@storyline("storyline_dual")` instead of colliding with locked `@storyline("dual")`!
+        game.debug_place(1, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert!(
+            game.flag("EXPLICIT_STORYLINE_DUAL_RAN") && !game.flag("LOCKED_DUAL_RAN"),
+            "explicit @storyline('storyline_dual') must remain distinct from @storyline('dual') (force_boa={force_boa})"
+        );
+        assert_eq!(game.dialogue_text(), Some("Twin: Explicit storyline_dual!"));
+    }
+}

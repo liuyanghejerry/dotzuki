@@ -46,6 +46,7 @@ const EDITOR_ROOT = process.env.DOTZUKI_EDITOR_ROOT
 
 interface WasmSceneCompiler {
   compile_scene(source: string): string
+  compile_scene_in_project?(source: string, filePath: string, projectScenesJson: string): string
 }
 
 interface WasmCompileFail {
@@ -88,12 +89,108 @@ export function _resetWasmCompilerForTests(): void {
   wasmCompiler = undefined
 }
 
+function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
+  filePath: string
+  absPath: string
+  sources: Record<string, string>
+} {
+  const physRoot = fs.existsSync(project.root) ? fs.realpathSync(project.root) : path.resolve(project.root)
+  const sources: Record<string, string> = {}
+
+  const walk = (dir: string) => {
+    if (!fs.existsSync(dir)) return
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'target') continue
+      const full = path.join(dir, entry.name)
+      let real: string
+      try {
+        real = fs.realpathSync(full)
+      } catch {
+        continue
+      }
+      const relToRoot = path.relative(physRoot, real)
+      if (!relToRoot || relToRoot === '..' || relToRoot.startsWith('..' + path.sep) || path.isAbsolute(relToRoot)) {
+        continue
+      }
+      let st: fs.Stats
+      try {
+        st = fs.statSync(real)
+      } catch {
+        continue
+      }
+      if (st.isDirectory()) {
+        walk(real)
+      } else if (st.isFile() && entry.name.endsWith('.scene')) {
+        try {
+          const posixRel = relToRoot.split(path.sep).join('/')
+          sources[posixRel] = fs.readFileSync(real, 'utf-8')
+        } catch {
+          /* ignore unreadable scene */
+        }
+      }
+    }
+  }
+  walk(physRoot)
+
+  // Resolve `sceneHint` (e.g. "0:Hometown/script.scene", "data/maps/Hometown/script.scene",
+  // "Hometown/script.scene", or "Hometown") to a project-root-relative POSIX `.scene` path.
+  let rawHint = String(sceneHint ?? '').trim().replace(/\\/g, '/')
+  rawHint = rawHint.replace(/^\d+:/, '').replace(/^\/+/, '').replace(/^\.\//, '')
+  let filePath = 'editor/script.scene'
+  if (rawHint) {
+    const keys = Object.keys(sources).sort()
+    const direct = keys.find(k =>
+      k === rawHint ||
+      k === `${rawHint}.scene` ||
+      k === `${rawHint}/script.scene` ||
+      k.endsWith(`/${rawHint}`) ||
+      k.endsWith(`/${rawHint}.scene`) ||
+      k.endsWith(`/${rawHint}/script.scene`),
+    )
+    if (direct) {
+      filePath = direct
+    } else {
+      try {
+        const resolvedDataRel = project.resolveSceneRel(rawHint).split(path.sep).join('/')
+        const abs = project.resolveData(resolvedDataRel)
+        const rel = path.relative(project.root, abs).split(path.sep).join('/')
+        if (rel && !rel.startsWith('..')) filePath = rel
+        else if (rawHint.endsWith('.scene')) filePath = rawHint
+      } catch {
+        if (rawHint.endsWith('.scene')) filePath = rawHint
+      }
+    }
+  }
+  return {
+    filePath,
+    absPath: path.resolve(project.root, filePath),
+    sources,
+  }
+}
+
 /** Run the WASM compiler; null when the pkg is unavailable (lint-only mode). */
-function compileSceneWasm(content: string): WasmCompileFail | null {
+function compileSceneWasm(
+  project: ProjectContext,
+  content: string,
+  sceneHint?: string,
+): WasmCompileFail | null {
   const wasm = loadWasmCompiler()
   if (!wasm) return null
   try {
-    const res = JSON.parse(wasm.compile_scene(content))
+    let rawJson: string
+    if (typeof wasm.compile_scene_in_project === 'function') {
+      const ctx = collectProjectScenes(project, sceneHint)
+      rawJson = wasm.compile_scene_in_project(content, ctx.filePath, JSON.stringify(ctx.sources))
+    } else {
+      rawJson = wasm.compile_scene(content)
+    }
+    const res = JSON.parse(rawJson)
     if (res?.ok === true) return null
     return res as WasmCompileFail
   } catch (e) {
@@ -114,14 +211,22 @@ function lintReport(findings: LintFinding[]): string {
  * flat diagnostics for aggregation (jobs run-scene-check). Compile errors map
  * to a single warn finding at the reported position; lint findings pass through.
  */
-export async function checkSceneFindings(project: ProjectContext, content: string): Promise<LintFinding[]> {
-  return (await sceneDiagnostics(project, content)).findings
+export async function checkSceneFindings(
+  project: ProjectContext,
+  content: string,
+  scenePath?: string,
+): Promise<LintFinding[]> {
+  return (await sceneDiagnostics(project, content, scenePath)).findings
 }
 
-export async function sceneDiagnostics(project: ProjectContext, content: string): Promise<{
+export async function sceneDiagnostics(
+  project: ProjectContext,
+  content: string,
+  scenePath?: string,
+): Promise<{
   source: 'compile' | 'lint'; findings: LintFinding[]
 }> {
-  const fail = compileSceneWasm(content)
+  const fail = compileSceneWasm(project, content, scenePath)
   if (fail) {
     // Located DSL errors use zero-based Unicode character columns. Present
     // a one-based position in the editor. Unlocated errors anchor at 1:1.
@@ -150,10 +255,17 @@ export async function checkScene(project: ProjectContext, sceneName: string, con
     const file = path.join(dir, `draft${ext}`)
     try {
       fs.writeFileSync(file, content, 'utf-8')
+      const ctx = collectProjectScenes(project, sceneName)
       const cmd = String(cmdTmpl).replace(/\{file\}/g, file).replace(/\{scene\}/g, sceneName || 'draft')
       const { execSync } = await import('child_process')
       try {
-        const out = execSync(cmd, { cwd: project.root, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000 })
+        const out = execSync(cmd, {
+          cwd: project.root,
+          env: { ...process.env, DOTZUKI_SCENE_TARGET_PATH: ctx.absPath },
+          encoding: 'utf-8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 180000,
+        })
         return { ok: true, source: 'compile', output: (out || '').trim().slice(0, CAP) || 'OK: scene compiles.' }
       } catch (e: any) {
         const out = (String(e.stdout || '') + String(e.stderr || '') + (e.message ? '\n' + e.message : '')).trim()
@@ -167,7 +279,7 @@ export async function checkScene(project: ProjectContext, sceneName: string, con
   // Default: real compile via the dotzuki-web WASM compiler, then layer the lint
   // on top (the single-file compile does not check cross-scene flag usage or
   // game.* command names — lint catches those).
-  const fail = compileSceneWasm(content)
+  const fail = compileSceneWasm(project, content, sceneName)
   if (fail) {
     const report = `compile FAIL at ${fail.line}:${fail.col}: ${fail.error}${fail.raw && fail.raw !== fail.error ? `\n${fail.raw}` : ''}`
     return { ok: false, source: 'compile', output: report.slice(0, CAP) }

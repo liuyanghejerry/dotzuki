@@ -132,4 +132,42 @@ describe('checkScene — scene.checkCmd (project compiler, priority over WASM)',
     await checkScene(p, 'Town', '@storyline("draft only")\n// should never hit disk\n')
     expect(fs.readFileSync(path.join(ROOT, 'data/maps/Town/script.scene'), 'utf-8')).toBe(before)
   })
+
+  it('passes project scene sources and target path to compile_scene_in_project for @import resolution', async () => {
+    const mockWasmDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jrpg-mock-wasm-import-'))
+    try {
+      fs.writeFileSync(
+        path.join(mockWasmDir, 'dotzuki_web.js'),
+        `module.exports = {
+          compile_scene() {
+            return JSON.stringify({ ok: false, error: 'legacy compile_scene called without imports', raw: '1:0: err', line: 1, col: 0 });
+          },
+          compile_scene_in_project(source, filePath, sourcesJson) {
+            const map = JSON.parse(sourcesJson);
+            if (filePath === 'data/maps/Town/script.scene' && map['data/maps/Town/common.scene'] && source.includes('@import "common.scene"')) {
+              return JSON.stringify({ ok: true, js: '// compiled with import' });
+            }
+            return JSON.stringify({ ok: false, error: 'missing import context: ' + filePath, raw: '1:0: missing', line: 1, col: 0 });
+          }
+        };\n`,
+        'utf-8',
+      )
+      fs.writeFileSync(
+        path.join(ROOT, 'data/maps/Town/common.scene'),
+        'game_scene Common {\n  @storyline("shared_inn") { setFlag("EVENT_TOWN_DONE") }\n}\n',
+        'utf-8',
+      )
+      process.env.DOTZUKI_WASM_NODE_ROOT = mockWasmDir
+      _resetWasmCompilerForTests()
+      writeConfig({ ext: '.scene' })
+      const p = createProjectContext(ROOT)
+      const draft = '@import "common.scene"\n\ngame_scene Town {\n  @storyline("s") {\n    shared_inn()\n  }\n}\n'
+      const res = await checkScene(p, 'Town', draft)
+      expect(res.source).toBe('compile')
+      expect(res.ok).toBe(true)
+      expect(res.output).toContain('compile PASS')
+    } finally {
+      fs.rmSync(mockWasmDir, { recursive: true, force: true })
+    }
+  })
 })

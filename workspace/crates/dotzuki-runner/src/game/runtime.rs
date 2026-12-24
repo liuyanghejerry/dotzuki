@@ -1033,7 +1033,7 @@ impl RunnerGame {
         if scene_has_onload(&self.project, &scene)
             && !self.storyline_has_explicit_route(&map_id, &scene, &onload)
         {
-            self.activate(&scene, &onload);
+            self.activate_exact(&scene, &onload);
             return;
         }
         let played_flag = format!("__played_main_{map_id}");
@@ -1116,18 +1116,40 @@ impl RunnerGame {
     /// The scene exporting a storyline: the current map's scene first, then
     /// any compiled scene (matched on the generated export names).
     fn scene_with_storyline(&self, map_id: &str, storyline: &str) -> Option<String> {
-        if let Some(scene) = self.scene_for_map(map_id) {
-            if scene_has_fn(&self.project, &scene, storyline) {
-                return Some(scene);
+        self.resolve_storyline_target(map_id, storyline)
+            .map(|(scene, _)| scene)
+    }
+
+    /// Resolve a storyline reference (`"help"` or generated export name
+    /// `"storyline_help"`) to `(owning_scene, authored_storyline_name)`.
+    /// Always checks an explicitly declared `@storyline("<candidate>")` first
+    /// (`storyline_<candidate>`) before stripping a leading `"storyline_"`
+    /// prefix, preserving the distinction when both `@storyline("help")` and
+    /// `@storyline("storyline_help")` exist in the project.
+    fn resolve_storyline_target(&self, map_id: &str, candidate: &str) -> Option<(String, String)> {
+        let find_authored = |authored: &str| -> Option<String> {
+            if let Some(scene) = self.scene_for_map(map_id) {
+                if scene_has_authored_storyline(&self.project, &scene, authored) {
+                    return Some(scene);
+                }
+            }
+            self.project
+                .report()
+                .scenes
+                .iter()
+                .map(|(name, _, _)| name)
+                .find(|name| scene_has_authored_storyline(&self.project, name, authored))
+                .cloned()
+        };
+        if let Some(scene) = find_authored(candidate) {
+            return Some((scene, candidate.to_string()));
+        }
+        if let Some(stripped) = candidate.strip_prefix("storyline_") {
+            if let Some(scene) = find_authored(stripped) {
+                return Some((scene, stripped.to_string()));
             }
         }
-        self.project
-            .report()
-            .scenes
-            .iter()
-            .map(|(name, _, _)| name)
-            .find(|name| scene_has_fn(&self.project, name, storyline))
-            .cloned()
+        None
     }
 
     /// Verify that a dialogue-only project's entry scene and `main` storyline
@@ -1169,6 +1191,16 @@ impl RunnerGame {
     /// Activate a fresh scene with the current flags, language, player tile,
     /// and live inventory/money/party query state.
     fn activate(&mut self, scene: &str, storyline: &str) -> bool {
+        self.activate_inner(scene, storyline, false)
+    }
+
+    /// Activate an exact top-level export (such as `<Scene>OnLoad`) without
+    /// aliasing a `@storyline("<Scene>OnLoad")` export.
+    fn activate_exact(&mut self, scene: &str, export_name: &str) -> bool {
+        self.activate_inner(scene, export_name, true)
+    }
+
+    fn activate_inner(&mut self, scene: &str, storyline: &str, exact_export: bool) -> bool {
         self.pending_portrait = None;
         let (x, y) = self.actor.tile();
         let position = (x.clamp(0, 255) as u8, y.clamp(0, 255) as u8);
@@ -1189,19 +1221,37 @@ impl RunnerGame {
             },
             link_connected: self.link_room.is_some(),
         };
-        match SceneVm::start_with_state(
-            &self.project,
-            scene,
-            storyline,
-            &self.flags,
-            &self.lang,
-            position,
-            query,
-        ) {
+        let started = if exact_export {
+            SceneVm::start_exact_with_state(
+                &self.project,
+                scene,
+                storyline,
+                &self.flags,
+                &self.lang,
+                position,
+                query,
+            )
+        } else {
+            let export_fn = if scene_has_authored_storyline(&self.project, scene, storyline) {
+                format!("storyline_{storyline}")
+            } else {
+                storyline.to_string()
+            };
+            SceneVm::start_with_state(
+                &self.project,
+                scene,
+                &export_fn,
+                &self.flags,
+                &self.lang,
+                position,
+                query,
+            )
+        };
+        match started {
             Ok((engine, cmd)) if !engine.had_error() => {
                 log::info!("activate {scene}::{storyline}");
                 self.active_scene = Some(scene.to_owned());
-                self.active_storyline = Some(storyline.to_owned());
+                self.active_storyline = (!exact_export).then(|| storyline.to_owned());
                 self.active_storyline_failed = false;
                 self.pump(engine, cmd, true);
                 true
@@ -2961,17 +3011,19 @@ impl RunnerGame {
             rollback_sight(self);
         }
 
-        // 2. The talk field names an unrouted storyline handler. If that
-        //    storyline carries an explicit `@trigger(...)`, its prerequisites
-        //    govern when it may run so Step 2 never bypasses an unmet `after`.
-        let talk_scene = (!talk.is_empty())
-            .then(|| self.scene_with_storyline(&map_id, &talk))
+        // 2. The talk field names an unrouted storyline handler (either by its
+        //    authored name `"help"` or its generated export `"storyline_help"`).
+        //    Resolve to the true authored storyline identity before checking
+        //    explicit routes so `"storyline_help"` cannot bypass an unmet
+        //    `after` prerequisite on `@storyline("help")`.
+        let talk_target = (!talk.is_empty())
+            .then(|| self.resolve_storyline_target(&map_id, &talk))
             .flatten();
-        let talk_names_storyline = talk_scene.is_some();
-        if let Some(scene) = talk_scene {
-            if !self.storyline_has_explicit_route(&map_id, &scene, &talk) {
+        let talk_names_storyline = talk_target.is_some();
+        if let Some((scene, authored_storyline)) = talk_target {
+            if !self.storyline_has_explicit_route(&map_id, &scene, &authored_storyline) {
                 arm_sight(self);
-                if self.activate(&scene, &talk) {
+                if self.activate(&scene, &authored_storyline) {
                     return true;
                 }
                 rollback_sight(self);

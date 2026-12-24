@@ -42,7 +42,11 @@ impl AudioLibrary {
             let path = entry?.path();
             if path.is_dir() {
                 self.add_dir(&path)?;
-            } else if path.extension().and_then(|e| e.to_str()) == Some("json") {
+            } else if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            {
                 let text = std::fs::read_to_string(&path)?;
                 let track: TrackDef = serde_json::from_str(&text).map_err(|e| {
                     std::io::Error::new(

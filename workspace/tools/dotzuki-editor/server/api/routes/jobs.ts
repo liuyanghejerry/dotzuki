@@ -99,13 +99,13 @@ export interface SceneCheckReport {
  */
 export async function runSceneCheck(
   project: ProjectContext,
-  check: (p: ProjectContext, content: string) => LintFinding[] | Promise<LintFinding[]> = checkSceneFindings,
+  check: (p: ProjectContext, content: string, scenePath?: string) => LintFinding[] | Promise<LintFinding[]> = checkSceneFindings,
 ): Promise<SceneCheckReport> {
   const scenes: SceneCheckSceneReport[] = []
   for (const entry of project.listScenes()) {
     let diagnostics: LintFinding[]
     try {
-      diagnostics = await check(project, project.readScene(entry.path))
+      diagnostics = await check(project, project.readScene(entry.path), entry.path)
     } catch (e) {
       diagnostics = [{ line: 0, severity: 'warn', message: `Failed to check scene: ${(e as Error).message}` }]
     }

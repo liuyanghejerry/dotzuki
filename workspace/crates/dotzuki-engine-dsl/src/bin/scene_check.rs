@@ -16,13 +16,22 @@ use dotzuki_engine_dsl::compiler::compile_scene_to_js;
 use std::process::exit;
 
 fn main() {
-    let path = match std::env::args().nth(1) {
+    let mut args = std::env::args().skip(1);
+    let path = match args.next() {
         Some(p) => p,
         None => {
-            println!("usage: scene_check <file.scene>");
+            println!("usage: scene_check <file.scene> [logical_target.scene]");
             exit(2);
         }
     };
+    let logical_path = args
+        .next()
+        .or_else(|| {
+            std::env::var("DOTZUKI_SCENE_TARGET_PATH")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or_else(|| path.clone());
     let src = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {
@@ -30,7 +39,7 @@ fn main() {
             exit(2);
         }
     };
-    match compile_scene_to_js(&src, &path) {
+    match compile_scene_to_js(&src, &logical_path) {
         Ok(_) => println!("OK: scene compiles."),
         Err(e) => {
             // to STDOUT so `2>/dev/null` keeps the real error but drops build noise

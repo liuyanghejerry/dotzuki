@@ -931,6 +931,68 @@ impl RunnerAudio {
 #[cfg(feature = "modern-audio")]
 const MODERN_FADE_SECS: f32 = 1.2;
 
+/// Shared classification of an audio-root-relative asset path (e.g.
+/// `"music/town.OGG"` or `"loops.json"`), used identically by [`RunnerAudio`]
+/// and `dotzuki check` so validation and runtime discovery never diverge on
+/// extension casing or reserved metadata files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AudioAssetKind {
+    /// Root `loops.json` or per-track `*.meta.json` sidecar (not a playable track).
+    Reserved,
+    /// Chiptune `TrackDef` JSON file (`*.json`, case-insensitive).
+    ChiptuneJson,
+    /// Playable modern audio file (`wav` / `ogg` / `flac` / `mp3`, case-insensitive)
+    /// with its extension-stripped relative `track_id` and normalized lowercase `ext`.
+    ModernTrack { track_id: String, ext: String },
+    /// Any unrelated file under the audio directory.
+    Other,
+}
+
+/// Classify an audio-directory-relative POSIX path (`rel_path`).
+pub fn classify_audio_asset_path(rel_path: &str) -> AudioAssetKind {
+    let rel = rel_path.trim_matches('/');
+    if rel.is_empty() {
+        return AudioAssetKind::Other;
+    }
+    if !rel.contains('/') && rel.eq_ignore_ascii_case("loops.json") {
+        return AudioAssetKind::Reserved;
+    }
+    if rel.len() > ".meta.json".len()
+        && rel[rel.len() - ".meta.json".len()..].eq_ignore_ascii_case(".meta.json")
+    {
+        return AudioAssetKind::Reserved;
+    }
+    let file_name = rel.rsplit('/').next().unwrap_or(rel);
+    let Some((_, raw_ext)) = file_name.rsplit_once('.') else {
+        return AudioAssetKind::Other;
+    };
+    if raw_ext.eq_ignore_ascii_case("json") {
+        return AudioAssetKind::ChiptuneJson;
+    }
+    let lower_ext = raw_ext.to_ascii_lowercase();
+    if matches!(lower_ext.as_str(), "wav" | "ogg" | "flac" | "mp3") {
+        let strip_len = raw_ext.len() + 1;
+        let track_id = rel[..rel.len() - strip_len].to_string();
+        if !track_id.is_empty() {
+            return AudioAssetKind::ModernTrack {
+                track_id,
+                ext: lower_ext,
+            };
+        }
+    }
+    AudioAssetKind::Other
+}
+
+fn audio_rel_path<'a>(path: &'a str, prefix: &str) -> &'a str {
+    if prefix.is_empty() {
+        path.trim_start_matches('/')
+    } else {
+        path.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .unwrap_or(path)
+    }
+}
+
 /// Load every `*.json` track under `prefix` (recursively) through the VFS
 /// into an [`AudioLibrary`] — the [`ProjectFiles`] counterpart of
 /// `AudioLibrary::load_dir`. A missing prefix yields an empty library; a
@@ -938,12 +1000,9 @@ const MODERN_FADE_SECS: f32 = 1.2;
 /// file (same bar as the disk loader).
 fn load_library(files: &dyn ProjectFiles, prefix: &str) -> anyhow::Result<AudioLibrary> {
     let mut lib = AudioLibrary::new();
-    let root_loops = join_path(prefix, "loops.json");
     for path in files.list(prefix) {
-        if path.rsplit('.').next() != Some("json") {
-            continue;
-        }
-        if path == root_loops || path.ends_with(".meta.json") {
+        let rel = audio_rel_path(&path, prefix);
+        if classify_audio_asset_path(rel) != AudioAssetKind::ChiptuneJson {
             continue;
         }
         let bytes = files.read_bytes(&path)?;
@@ -959,22 +1018,31 @@ fn load_library(files: &dyn ProjectFiles, prefix: &str) -> anyhow::Result<AudioL
 /// per-track `<track>.meta.json` sidecars (`{ "loopStart": 2.5 }`).
 fn load_loop_points(files: &dyn ProjectFiles, prefix: &str) -> HashMap<String, f64> {
     let mut out = HashMap::new();
-    let loops_path = join_path(prefix, "loops.json");
-    if let Ok(bytes) = files.read_bytes(&loops_path) {
-        if let Ok(serde_json::Value::Object(map)) = serde_json::from_slice(&bytes) {
-            for (k, v) in map {
-                let secs = v
-                    .as_f64()
-                    .or_else(|| v.get("loopStart").and_then(serde_json::Value::as_f64))
-                    .or_else(|| v.get("loop_start").and_then(serde_json::Value::as_f64));
-                if let Some(s) = secs.filter(|s| *s >= 0.0 && s.is_finite()) {
-                    out.insert(k, s);
+    let all_paths = files.list(prefix);
+    let root_loops = all_paths.iter().find(|p| {
+        let rel = audio_rel_path(p, prefix);
+        !rel.contains('/') && rel.eq_ignore_ascii_case("loops.json")
+    });
+    if let Some(loops_path) = root_loops {
+        if let Ok(bytes) = files.read_bytes(loops_path) {
+            if let Ok(serde_json::Value::Object(map)) = serde_json::from_slice(&bytes) {
+                for (k, v) in map {
+                    let secs = v
+                        .as_f64()
+                        .or_else(|| v.get("loopStart").and_then(serde_json::Value::as_f64))
+                        .or_else(|| v.get("loop_start").and_then(serde_json::Value::as_f64));
+                    if let Some(s) = secs.filter(|s| *s >= 0.0 && s.is_finite()) {
+                        out.insert(k, s);
+                    }
                 }
             }
         }
     }
-    for path in files.list(prefix) {
-        if !path.ends_with(".meta.json") {
+    for path in all_paths {
+        let rel = audio_rel_path(&path, prefix);
+        if rel.len() <= ".meta.json".len()
+            || !rel[rel.len() - ".meta.json".len()..].eq_ignore_ascii_case(".meta.json")
+        {
             continue;
         }
         let Ok(bytes) = files.read_bytes(&path) else {
@@ -988,14 +1056,10 @@ fn load_loop_points(files: &dyn ProjectFiles, prefix: &str) -> HashMap<String, f
             .or_else(|| val.get("loop_start"))
             .and_then(serde_json::Value::as_f64);
         if let Some(s) = secs.filter(|s| *s >= 0.0 && s.is_finite()) {
-            let mut id = path
-                .strip_prefix(&format!("{prefix}/"))
-                .unwrap_or(&path)
-                .trim_end_matches(".meta.json")
-                .to_string();
+            let mut id = rel[..rel.len() - ".meta.json".len()].to_string();
             for ext in [".ogg", ".wav", ".flac", ".mp3"] {
-                if let Some(stripped) = id.strip_suffix(ext) {
-                    id = stripped.to_string();
+                if id.len() > ext.len() && id[id.len() - ext.len()..].eq_ignore_ascii_case(ext) {
+                    id.truncate(id.len() - ext.len());
                     break;
                 }
             }
@@ -1005,13 +1069,9 @@ fn load_loop_points(files: &dyn ProjectFiles, prefix: &str) -> HashMap<String, f
     out
 }
 
-/// File extensions the modern decoder can play.
-#[cfg(feature = "modern-audio")]
-const AUDIO_FILE_EXTS: [&str; 4] = ["wav", "ogg", "flac", "mp3"];
-
 /// Load every playable audio file under `prefix` (recursively) through the
 /// VFS. Track ids are the extension-stripped `prefix`-relative path, e.g.
-/// `"data/audio/music/town.ogg"` → `"music/town"`.
+/// `"data/audio/music/town.OGG"` → `"music/town"`.
 #[cfg(feature = "modern-audio")]
 fn load_file_tracks(
     files: &dyn ProjectFiles,
@@ -1019,17 +1079,12 @@ fn load_file_tracks(
 ) -> anyhow::Result<BTreeMap<String, FileTrack>> {
     let mut out = BTreeMap::new();
     for path in files.list(prefix) {
-        let ext = match path.rsplit('.').next() {
-            Some(e) if AUDIO_FILE_EXTS.contains(&e) => e.to_string(),
-            _ => continue,
+        let rel = audio_rel_path(&path, prefix);
+        let AudioAssetKind::ModernTrack { track_id, ext } = classify_audio_asset_path(rel) else {
+            continue;
         };
         let bytes = files.read(&path)?;
-        let id = path
-            .strip_prefix(&format!("{prefix}/"))
-            .unwrap_or(&path)
-            .trim_end_matches(&format!(".{ext}"))
-            .to_string();
-        out.insert(id, FileTrack { bytes, ext });
+        out.insert(track_id, FileTrack { bytes, ext });
     }
     Ok(out)
 }
@@ -1388,5 +1443,32 @@ mod tests {
             "nested data/audio/music/loops.json must load as a TrackDef track"
         );
         assert_eq!(audio.loop_points.get("music/overworld"), Some(&2.25));
+    }
+
+    #[cfg(feature = "modern-audio")]
+    #[test]
+    fn uppercase_audio_and_json_extensions_discover_identically_to_check() {
+        use std::collections::HashMap;
+        let mut map = HashMap::new();
+        map.insert("data/audio/music/town.WAV".to_string(), test_wav_bytes());
+        map.insert(
+            "data/audio/music/town.WAV.META.JSON".to_string(),
+            br#"{"loopStart": 1.5}"#.to_vec(),
+        );
+        map.insert(
+            "data/audio/chip.JSON".to_string(),
+            THEME_JSON.as_bytes().to_vec(),
+        );
+        let files = MemoryFiles::from(map);
+        let audio = RunnerAudio::from_files(&files, "data", false);
+        assert!(
+            audio.has_track("music/town"),
+            "uppercase .WAV track must load into RunnerAudio"
+        );
+        assert!(
+            audio.has_track("theme"),
+            "uppercase .JSON chiptune track must load into RunnerAudio"
+        );
+        assert_eq!(audio.loop_points.get("music/town"), Some(&1.5));
     }
 }

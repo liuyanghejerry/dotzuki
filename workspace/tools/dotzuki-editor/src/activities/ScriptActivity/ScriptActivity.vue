@@ -138,7 +138,7 @@ async function runLint() {
   try {
     const resp = await fetch('api/scene-lint', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: draft, compile: isScene.value }),
+      body: JSON.stringify({ content: draft, compile: isScene.value, path: file }),
     })
     if (!resp.ok) throw new Error(String(resp.status))
     const data = await resp.json()

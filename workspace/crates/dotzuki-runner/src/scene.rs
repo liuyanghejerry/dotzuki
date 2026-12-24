@@ -76,6 +76,10 @@ impl<F> NativeScene<F> {
             .or_else(|| self.functions.get(&format!("storyline_{name}")))
     }
 
+    pub(crate) fn exact_function(&self, name: &str) -> Option<&F> {
+        self.functions.get(name)
+    }
+
     pub(crate) fn has_exact_function(&self, name: &str) -> bool {
         self.functions.contains_key(name)
     }
@@ -564,10 +568,41 @@ impl SceneVm {
         position: (u8, u8),
         query: SceneQueryState,
     ) -> Result<(Self, Option<ScriptCommand>), String> {
+        Self::start_with_state_inner(
+            project, scene, function, false, flags, lang, position, query,
+        )
+    }
+
+    pub(crate) fn start_exact_with_state(
+        project: &LoadedProject,
+        scene: &str,
+        function: &str,
+        flags: &Rc<HashMap<String, bool>>,
+        lang: &str,
+        position: (u8, u8),
+        query: SceneQueryState,
+    ) -> Result<(Self, Option<ScriptCommand>), String> {
+        Self::start_with_state_inner(project, scene, function, true, flags, lang, position, query)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_with_state_inner(
+        project: &LoadedProject,
+        scene: &str,
+        function: &str,
+        exact_export: bool,
+        flags: &Rc<HashMap<String, bool>>,
+        lang: &str,
+        position: (u8, u8),
+        query: SceneQueryState,
+    ) -> Result<(Self, Option<ScriptCommand>), String> {
         if let Some(native) = project.native_scenes.get(scene) {
-            let body = native
-                .function(function)
-                .ok_or_else(|| format!("missing function {function}"))?;
+            let body = if exact_export {
+                native.exact_function(function)
+            } else {
+                native.function(function)
+            }
+            .ok_or_else(|| format!("missing function {function}"))?;
             let body = body
                 .statements(project.files().as_ref())
                 .map_err(|e| format!("{scene}::{function}: {e}"))?;

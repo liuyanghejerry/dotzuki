@@ -914,28 +914,33 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 bail!("map '{}' does not exist at {}", map_id, map_dir.display());
             }
 
-            // Bounds-check against `map.tmx.json` if present.
+            // Bounds-check against `map.tmx.json` if present (enforcing physical
+            // containment within `map_dir` so symlinked TMX files cannot escape).
             let mut warnings = Vec::new();
-            let tmx_path = map_dir.join("map.tmx.json");
-            if tmx_path.is_file() {
-                if let Ok(tmx) = serde_json::from_str::<Value>(&fs::read_to_string(&tmx_path)?) {
-                    let w = tmx.get("width").and_then(Value::as_i64).unwrap_or(0) as i32;
-                    let h = tmx.get("height").and_then(Value::as_i64).unwrap_or(0) as i32;
-                    if w > 0 && h > 0 {
-                        for npc in &parsed.npcs {
-                            if npc.x < 0 || npc.y < 0 || npc.x >= w || npc.y >= h {
-                                warnings.push(format!(
-                                    "NPC #{} at ({}, {}) is outside map bounds {}x{}",
-                                    npc.id, npc.x, npc.y, w, h
-                                ));
+            let raw_tmx_path = map_dir.join("map.tmx.json");
+            if fs::symlink_metadata(&raw_tmx_path).is_ok() {
+                let tmx_path = ensure_within_base(&map_dir, &raw_tmx_path, "map.tmx.json")?;
+                if tmx_path.is_file() {
+                    if let Ok(tmx) = serde_json::from_str::<Value>(&fs::read_to_string(&tmx_path)?)
+                    {
+                        let w = tmx.get("width").and_then(Value::as_i64).unwrap_or(0) as i32;
+                        let h = tmx.get("height").and_then(Value::as_i64).unwrap_or(0) as i32;
+                        if w > 0 && h > 0 {
+                            for npc in &parsed.npcs {
+                                if npc.x < 0 || npc.y < 0 || npc.x >= w || npc.y >= h {
+                                    warnings.push(format!(
+                                        "NPC #{} at ({}, {}) is outside map bounds {}x{}",
+                                        npc.id, npc.x, npc.y, w, h
+                                    ));
+                                }
                             }
-                        }
-                        for warp in &parsed.warps {
-                            if warp.x < 0 || warp.y < 0 || warp.x >= w || warp.y >= h {
-                                warnings.push(format!(
-                                    "warp at ({}, {}) is outside map bounds {}x{}",
-                                    warp.x, warp.y, w, h
-                                ));
+                            for warp in &parsed.warps {
+                                if warp.x < 0 || warp.y < 0 || warp.x >= w || warp.y >= h {
+                                    warnings.push(format!(
+                                        "warp at ({}, {}) is outside map bounds {}x{}",
+                                        warp.x, warp.y, w, h
+                                    ));
+                                }
                             }
                         }
                     }
@@ -1385,13 +1390,24 @@ fn resolve_writable_scene_path(root: &Path, manifest: &Manifest, rel: &str) -> R
     Ok(real_target)
 }
 
+/// Maximum tile cells permitted when inspecting a TMX map (`1024 × 1024`).
+const MAX_INSPECT_MAP_CELLS: usize = 1_048_576;
+
 /// Build an LLM-friendly map inspection payload including an ASCII collision
 /// and entity overlay grid.
 pub fn build_map_inspection(map_id: &str, map_dir: &Path) -> Result<Value> {
-    let sidecar_path = [OBJECTS_SIDECAR, LEGACY_SIDECAR]
-        .into_iter()
-        .map(|n| map_dir.join(n))
-        .find(|p| p.is_file());
+    let canon_map_dir = ensure_within_base(map_dir, map_dir, "map directory")?;
+    let mut sidecar_path: Option<PathBuf> = None;
+    for name in [OBJECTS_SIDECAR, LEGACY_SIDECAR] {
+        let candidate = canon_map_dir.join(name);
+        if fs::symlink_metadata(&candidate).is_ok() {
+            let safe = ensure_within_base(&canon_map_dir, &candidate, "map objects sidecar")?;
+            if safe.is_file() {
+                sidecar_path = Some(safe);
+                break;
+            }
+        }
+    }
     let objects_raw: Value = match &sidecar_path {
         Some(p) => serde_json::from_str(&fs::read_to_string(p)?)
             .with_context(|| format!("failed to parse {}", p.display()))?,
@@ -1400,37 +1416,70 @@ pub fn build_map_inspection(map_id: &str, map_dir: &Path) -> Result<Value> {
     let objects: dotzuki_runner::MapObjects =
         serde_json::from_value(objects_raw.clone()).unwrap_or_default();
 
-    let tmx_path = map_dir.join("map.tmx.json");
-    if !tmx_path.is_file() {
+    let raw_tmx_path = canon_map_dir.join("map.tmx.json");
+    let tmx_path = if fs::symlink_metadata(&raw_tmx_path).is_ok() {
+        let safe = ensure_within_base(&canon_map_dir, &raw_tmx_path, "map.tmx.json")?;
+        safe.is_file().then_some(safe)
+    } else {
+        None
+    };
+    let Some(tmx_path) = tmx_path else {
+        let raw_backdrop = canon_map_dir.join("source.png");
+        let has_backdrop = if fs::symlink_metadata(&raw_backdrop).is_ok() {
+            ensure_within_base(&canon_map_dir, &raw_backdrop, "map backdrop")?.is_file()
+        } else {
+            false
+        };
         return Ok(json!({
             "map": map_id,
             "has_tmx": false,
-            "has_backdrop": map_dir.join("source.png").is_file(),
+            "has_backdrop": has_backdrop,
             "objects": objects_raw,
         }));
-    }
+    };
 
     let tmx: Value = serde_json::from_str(&fs::read_to_string(&tmx_path)?)
         .with_context(|| format!("failed to parse {}", tmx_path.display()))?;
-    let width = tmx.get("width").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let height = tmx.get("height").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let raw_w = tmx.get("width").and_then(Value::as_u64).unwrap_or(0);
+    let raw_h = tmx.get("height").and_then(Value::as_u64).unwrap_or(0);
+    let width = usize::try_from(raw_w).unwrap_or(usize::MAX);
+    let height = usize::try_from(raw_h).unwrap_or(usize::MAX);
+    let Some(cells) = (width > 0 && height > 0)
+        .then(|| width.checked_mul(height))
+        .flatten()
+        .filter(|&c| c <= MAX_INSPECT_MAP_CELLS)
+    else {
+        bail!(
+            "invalid or oversized map dimensions {}x{} in {} (max {} cells)",
+            raw_w,
+            raw_h,
+            tmx_path.display(),
+            MAX_INSPECT_MAP_CELLS
+        );
+    };
     let tile_w = tmx.get("tilewidth").and_then(Value::as_u64).unwrap_or(16);
     let tile_h = tmx.get("tileheight").and_then(Value::as_u64).unwrap_or(16);
-    let cells = width * height;
 
-    let mut collision = vec![false; cells];
-    let mut stairs = vec![0u64; cells];
-    let mut ground = vec![0u64; cells];
+    // Allocate ONLY the bounded 96×96 preview window while streaming layer counts
+    // so large maps never allocate full-map grid vectors.
+    let max_vis_w = width.min(96);
+    let max_vis_h = height.min(96);
+    let vis_cells = max_vis_w * max_vis_h;
+    let mut vis_collision = vec![false; vis_cells];
+    let mut vis_stairs = vec![0u64; vis_cells];
+    let mut vis_ground = vec![0u64; vis_cells];
+    let mut ground_assigned = false;
+    let mut blocked_cells = 0usize;
     let mut layer_summaries = Vec::new();
 
     if let Some(layers) = tmx.get("layers").and_then(Value::as_array) {
         for layer in layers {
             let lname = layer.get("name").and_then(Value::as_str).unwrap_or("");
+            let empty = Vec::new();
             let data = layer
                 .get("data")
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+                .unwrap_or(&empty);
             let non_zero = data.iter().filter(|v| v.as_u64().unwrap_or(0) != 0).count();
             layer_summaries.push(json!({
                 "name": lname,
@@ -1438,41 +1487,61 @@ pub fn build_map_inspection(map_id: &str, map_dir: &Path) -> Result<Value> {
                 "total_cells": data.len()
             }));
             if lname == "collision" {
-                for (i, v) in data.iter().enumerate().take(cells) {
-                    collision[i] = v.as_u64().unwrap_or(0) != 0;
+                blocked_cells = data
+                    .iter()
+                    .take(cells)
+                    .filter(|v| v.as_u64().unwrap_or(0) != 0)
+                    .count();
+                for y in 0..max_vis_h {
+                    let row_base = y * width;
+                    for x in 0..max_vis_w {
+                        if let Some(v) = data.get(row_base + x) {
+                            vis_collision[y * max_vis_w + x] = v.as_u64().unwrap_or(0) != 0;
+                        }
+                    }
                 }
             } else if lname == "stairs" {
-                for (i, v) in data.iter().enumerate().take(cells) {
-                    stairs[i] = v.as_u64().unwrap_or(0) & 0x1FFF_FFFF;
+                for y in 0..max_vis_h {
+                    let row_base = y * width;
+                    for x in 0..max_vis_w {
+                        if let Some(v) = data.get(row_base + x) {
+                            vis_stairs[y * max_vis_w + x] = v.as_u64().unwrap_or(0) & 0x1FFF_FFFF;
+                        }
+                    }
                 }
-            } else if lname == "ground" || ground.iter().all(|&g| g == 0) {
-                for (i, v) in data.iter().enumerate().take(cells) {
-                    ground[i] = v.as_u64().unwrap_or(0) & 0x1FFF_FFFF;
+            } else if lname == "ground" || !ground_assigned {
+                if lname == "ground" || non_zero > 0 {
+                    ground_assigned = true;
+                }
+                for y in 0..max_vis_h {
+                    let row_base = y * width;
+                    for x in 0..max_vis_w {
+                        if let Some(v) = data.get(row_base + x) {
+                            vis_ground[y * max_vis_w + x] = v.as_u64().unwrap_or(0) & 0x1FFF_FFFF;
+                        }
+                    }
                 }
             }
         }
     }
 
-    // Build ASCII visualization (capped at 96×96 so huge maps never blow up context).
-    let max_vis_w = width.min(96);
-    let max_vis_h = height.min(96);
     let mut ascii_rows = Vec::with_capacity(max_vis_h);
     for y in 0..max_vis_h {
         let mut row = String::with_capacity(max_vis_w);
         for x in 0..max_vis_w {
             let (ix, iy) = (x as i32, y as i32);
-            let idx = y * width + x;
+            let idx = y * max_vis_w + x;
             let ch = if objects.npcs.iter().any(|n| n.x == ix && n.y == iy) {
                 'N'
             } else if objects.warps.iter().any(|w| w.x == ix && w.y == iy) {
                 'W'
             } else if objects.signs.iter().any(|s| s.x == ix && s.y == iy) {
                 'S'
-            } else if stairs[idx] == 1 {
+            } else if vis_stairs[idx] == 1 {
                 '^'
-            } else if stairs[idx] == 2 {
+            } else if vis_stairs[idx] == 2 {
                 'v'
-            } else if collision[idx] {
+            } else if vis_collision[idx] {
                 '#'
             } else if objects
                 .encounters
@@ -1480,7 +1549,7 @@ pub fn build_map_inspection(map_id: &str, map_dir: &Path) -> Result<Value> {
                 .is_some_and(|e| e.zones.iter().any(|z| z.contains(ix, iy)))
             {
                 'E'
-            } else if ground[idx] == 0 {
+            } else if vis_ground[idx] == 0 {
                 ' '
             } else {
                 '.'
@@ -1490,7 +1559,7 @@ pub fn build_map_inspection(map_id: &str, map_dir: &Path) -> Result<Value> {
         ascii_rows.push(format!("{y:02} | {row}"));
     }
 
-    let walkable_count = collision.iter().filter(|&&b| !b).count();
+    let walkable_count = cells.saturating_sub(blocked_cells);
 
     Ok(json!({
         "map": map_id,
@@ -1500,7 +1569,7 @@ pub fn build_map_inspection(map_id: &str, map_dir: &Path) -> Result<Value> {
         "tile_width": tile_w,
         "tile_height": tile_h,
         "walkable_cells": walkable_count,
-        "blocked_cells": cells.saturating_sub(walkable_count),
+        "blocked_cells": blocked_cells,
         "layers": layer_summaries,
         "legend": "'.'=walkable, '#'=blocked(collision), ' '=empty(gid 0), 'N'=NPC, 'W'=Warp, 'S'=Sign, 'E'=EncounterZone, '^'=StairUp, 'v'=StairDown",
         "ascii_grid": ascii_rows.join("\n"),
@@ -1846,5 +1915,77 @@ mod tests {
             }),
         );
         assert_eq!(esc_rec["result"]["isError"], true, "{esc_rec}");
+    }
+
+    #[test]
+    fn mcp_inspect_map_and_write_map_objects_reject_symlinked_sidecars_and_oversized_tmx() {
+        let (tmp, proj) = seed_tutorial_project("map-security-and-bounds");
+        let call = |id: u64, tool: &str, arguments: Value| -> Value {
+            let req = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": tool, "arguments": arguments }
+            });
+            handle_rpc_request(&req, &proj).expect("response")
+        };
+
+        let map_dir = proj.join("data/maps/Hometown");
+
+        // 1. Malformed oversized TMX dimensions (`1_000_000_000 x 1_000_000_000` with empty data)
+        //    must return a clean tool error without overflowing `width * height` or exhausting memory!
+        let orig_tmx = fs::read_to_string(map_dir.join("map.tmx.json")).unwrap();
+        fs::write(
+            map_dir.join("map.tmx.json"),
+            r#"{"width":1000000000,"height":1000000000,"tilewidth":16,"tileheight":16,"layers":[]}"#,
+        )
+        .unwrap();
+        let huge_res = call(1, "inspect_map", json!({ "map": "Hometown" }));
+        assert_eq!(huge_res["result"]["isError"], true, "{huge_res}");
+        assert!(
+            huge_res["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("invalid or oversized map dimensions"),
+            "{huge_res}"
+        );
+        fs::write(map_dir.join("map.tmx.json"), &orig_tmx).unwrap();
+
+        // 2. Symlinked `objects.json` or `map.tmx.json` pointing outside the project must be rejected!
+        #[cfg(unix)]
+        {
+            let outside = tmp.0.join("outside-secret.json");
+            fs::write(
+                &outside,
+                r#"{"npcs":[{"id":99,"name":"Leaked","x":0,"y":0}]}"#,
+            )
+            .unwrap();
+
+            let obj_path = map_dir.join("objects.json");
+            let orig_obj = fs::read_to_string(&obj_path).unwrap();
+            fs::remove_file(&obj_path).unwrap();
+            std::os::unix::fs::symlink(&outside, &obj_path).unwrap();
+
+            let sym_obj_res = call(2, "inspect_map", json!({ "map": "Hometown" }));
+            assert_eq!(sym_obj_res["result"]["isError"], true, "{sym_obj_res}");
+            fs::remove_file(&obj_path).unwrap();
+            fs::write(&obj_path, orig_obj).unwrap();
+
+            let tmx_path = map_dir.join("map.tmx.json");
+            fs::remove_file(&tmx_path).unwrap();
+            std::os::unix::fs::symlink(&outside, &tmx_path).unwrap();
+
+            let sym_tmx_inspect = call(3, "inspect_map", json!({ "map": "Hometown" }));
+            assert_eq!(
+                sym_tmx_inspect["result"]["isError"], true,
+                "{sym_tmx_inspect}"
+            );
+            let sym_tmx_write = call(
+                4,
+                "write_map_objects",
+                json!({ "map": "Hometown", "objects": { "npcs": [], "warps": [], "signs": [] } }),
+            );
+            assert_eq!(sym_tmx_write["result"]["isError"], true, "{sym_tmx_write}");
+        }
     }
 }

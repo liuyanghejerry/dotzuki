@@ -220,6 +220,33 @@ pub fn compile_scene(source: &str) -> String {
     }
 }
 
+/// Compile `.scene` DSL source to JavaScript with project-wide `.scene` sources
+/// (`project_scenes_json`: `{ "<rel_path>": "<scene_source>", ... }`) so
+/// relative `@import "..."` directives resolve identically to `compile_files`.
+#[wasm_bindgen]
+pub fn compile_scene_in_project(
+    source: &str,
+    file_path: &str,
+    project_scenes_json: &str,
+) -> String {
+    let effective_path = if file_path.trim().is_empty() {
+        EDITOR_SCENE_PATH
+    } else {
+        file_path.trim()
+    };
+    let map: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(project_scenes_json).unwrap_or_default();
+    let pairs: Vec<(String, String)> = map.into_iter().collect();
+    match dotzuki_engine_dsl::compiler::compile_scene_to_js_with_sources(
+        source,
+        effective_path,
+        &pairs,
+    ) {
+        Ok(js) => dsl_ok_json("js", &js),
+        Err(e) => dsl_err_json(&e),
+    }
+}
+
 /// Compile `.scene` DSL source to its `script_config.json` representation.
 ///
 /// Returns a JSON string (parse with `JSON.parse`):
