@@ -50,7 +50,7 @@ use dotzuki_engine::render::{FrameBuffer, Rgba};
 use dotzuki_engine_script::command::CommandResult;
 use dotzuki_renderer::input::{GbButton, InputState};
 
-use super::{draw_textbox, find_spawn, paginate, parse_facing, Mode, RunnerGame};
+use super::{draw_textbox, find_spawn, paginate_for, parse_facing, Mode, RunnerGame};
 use crate::battle::{
     apply_stat_bonus, draw_panel, exp_to_next, get_num, get_str, growth_stat, parse_cure_target,
     parse_equip_item, parse_learnset_entries, parse_revive, resolve_combatant_level, text,
@@ -2088,7 +2088,7 @@ impl RunnerGame {
         };
         self.mode = Mode::Whiteout(WhiteoutState {
             blackout: WHITEOUT_BLACKOUT_FRAMES,
-            pages: paginate(&collapsed_line(&self.lang, &name)),
+            pages: paginate_for(&collapsed_line(&self.lang, &name), self.screen_w, false),
         });
     }
 

@@ -906,12 +906,8 @@ fn facing_name(dir: Direction) -> &'static str {
 }
 
 /// Wrap `text` into pages of at most [`DIALOG_LINES_PER_PAGE`] lines each
-/// (the join of the page's lines with `\n`). Always at least one page.
-fn paginate(text: &str) -> VecDeque<String> {
-    paginate_for(text, SCREEN_W as u32, false)
-}
-
-fn paginate_for(text: &str, screen_w: u32, with_portrait: bool) -> VecDeque<String> {
+/// for a viewport of width `screen_w` pixels (always at least one page).
+pub(crate) fn paginate_for(text: &str, screen_w: u32, with_portrait: bool) -> VecDeque<String> {
     let cols = (screen_w / 8).max(16) as usize;
     let full_budget = (cols.saturating_sub(2)) * 8;
     let width_px = if with_portrait {

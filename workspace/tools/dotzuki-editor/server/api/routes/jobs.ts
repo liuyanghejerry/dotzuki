@@ -15,7 +15,7 @@ import { sendJson, sendError, readBody } from '../http'
 import { getProjectRoot, loadConfig } from '../projectConfig'
 import { getProjectContext, type ProjectContext } from '../../context/projectContext'
 import { type LintFinding } from '../../sceneLint'
-import { checkSceneFindings } from '../../sceneCheck'
+import { checkSceneFindings, createSceneCheckBatch } from '../../sceneCheck'
 
 export interface ScheduledJob {
   id: string
@@ -102,10 +102,20 @@ export async function runSceneCheck(
   check: (p: ProjectContext, content: string, scenePath?: string) => LintFinding[] | Promise<LintFinding[]> = checkSceneFindings,
 ): Promise<SceneCheckReport> {
   const scenes: SceneCheckSceneReport[] = []
-  for (const entry of project.listScenes()) {
+  const entries = project.listScenes()
+  const batch = check === checkSceneFindings ? createSceneCheckBatch(project, entries) : undefined
+  for (const entry of entries) {
     let diagnostics: LintFinding[]
     try {
-      diagnostics = await check(project, project.readScene(entry.path), entry.path)
+      let content: string
+      if (batch) {
+        const resolved = batch.resolveFilePath(entry.path)
+        content = resolved in batch.sources ? batch.sources[resolved]! : project.readScene(entry.path)
+        diagnostics = await checkSceneFindings(project, content, entry.path, batch)
+      } else {
+        content = project.readScene(entry.path)
+        diagnostics = await check(project, content, entry.path)
+      }
     } catch (e) {
       diagnostics = [{ line: 0, severity: 'warn', message: `Failed to check scene: ${(e as Error).message}` }]
     }

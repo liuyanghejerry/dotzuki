@@ -244,17 +244,49 @@ export class ProjectContext {
     const root = this.scenesDir()
     const ext = this.sceneExt()
     if (!fs.existsSync(root)) return []
+    let physProjectRoot: string
+    let physScenesRoot: string
+    try {
+      physProjectRoot = fs.realpathSync(this.root)
+      physScenesRoot = fs.realpathSync(root)
+    } catch {
+      return []
+    }
+    const visitedDirs = new Set<string>([physScenesRoot])
     const out: SceneEntry[] = []
     const walk = (dir: string, rel: string) => {
-      for (const name of fs.readdirSync(dir).sort()) {
+      let namesInDir: string[]
+      try {
+        namesInDir = fs.readdirSync(dir).sort()
+      } catch {
+        return
+      }
+      for (const name of namesInDir) {
         const full = path.join(dir, name)
         const childRel = rel ? `${rel}/${name}` : name
-        if (fs.statSync(full).isDirectory()) { walk(full, childRel); continue }
+        let realFull: string
+        let st: fs.Stats
+        try {
+          realFull = fs.realpathSync(full)
+          st = fs.statSync(realFull)
+        } catch {
+          continue
+        }
+        const relToRoot = path.relative(physProjectRoot, realFull)
+        if (!relToRoot || relToRoot === '..' || relToRoot.startsWith('..' + path.sep) || path.isAbsolute(relToRoot)) {
+          continue
+        }
+        if (st.isDirectory()) {
+          if (visitedDirs.has(realFull)) continue
+          visitedDirs.add(realFull)
+          walk(full, childRel)
+          continue
+        }
         if (!name.endsWith(ext)) continue
         const stem = childRel.slice(0, -ext.length).replace(/\/script$/, '')
         let names: string[] = []
         try {
-          const text = fs.readFileSync(full, 'utf-8')
+          const text = fs.readFileSync(realFull, 'utf-8')
           names = [...text.matchAll(/@storyline\("([^"]+)"\)/g)].map(m => m[1])
           if (!names.length) names = [...text.matchAll(/game_scene\s+(\w+)/g)].map(m => m[1])
         } catch { /* unreadable — leave names empty */ }
@@ -316,10 +348,11 @@ export class ProjectContext {
    * (propose_scene_write, generate-scene, apply-scene, applyChange) routes
    * through this so the proposed path always equals the applied one.
    */
-  resolveSceneRel(scene: string): string {
+  resolveSceneRel(scene: string, prelisted?: SceneEntry[]): string {
     const raw = String(scene).trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
     const stem = this.sceneStem(raw)
-    const hit = this.listScenes().find(s =>
+    const list = prelisted ?? this.listScenes()
+    const hit = list.find(s =>
       s.path === raw || s.stem === raw || s.stem === stem ||
       s.names.includes(raw) || s.names.includes(stem),
     )
@@ -452,12 +485,44 @@ export class ProjectContext {
     const root = this.guiRoot()
     const exts = this.guiExts()
     if (!root || !fs.existsSync(root)) return []
+    let physProjectRoot: string
+    let physGuiRoot: string
+    try {
+      physProjectRoot = fs.realpathSync(this.root)
+      physGuiRoot = fs.realpathSync(root)
+    } catch {
+      return []
+    }
+    const visitedDirs = new Set<string>([physGuiRoot])
     const out: string[] = []
     const walk = (dir: string, rel: string) => {
-      for (const name of fs.readdirSync(dir).sort()) {
+      let namesInDir: string[]
+      try {
+        namesInDir = fs.readdirSync(dir).sort()
+      } catch {
+        return
+      }
+      for (const name of namesInDir) {
         const full = path.join(dir, name)
         const childRel = rel ? `${rel}/${name}` : name
-        if (fs.statSync(full).isDirectory()) { walk(full, childRel); continue }
+        let realFull: string
+        let st: fs.Stats
+        try {
+          realFull = fs.realpathSync(full)
+          st = fs.statSync(realFull)
+        } catch {
+          continue
+        }
+        const relToRoot = path.relative(physProjectRoot, realFull)
+        if (!relToRoot || relToRoot === '..' || relToRoot.startsWith('..' + path.sep) || path.isAbsolute(relToRoot)) {
+          continue
+        }
+        if (st.isDirectory()) {
+          if (visitedDirs.has(realFull)) continue
+          visitedDirs.add(realFull)
+          walk(full, childRel)
+          continue
+        }
         if (exts.some(ext => name.endsWith(ext))) out.push(childRel)
       }
     }

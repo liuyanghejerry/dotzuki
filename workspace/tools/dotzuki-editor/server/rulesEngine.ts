@@ -1274,11 +1274,416 @@ export function validateRulesRonWithRuntime(src: string): string[] {
   }
 }
 
+interface ArrayElemSpan {
+  tokenStart: number
+  tokenEnd: number
+  commaIdx: number | null
+}
+
+interface SpanEdit {
+  start: number
+  end: number
+  text: string
+  order?: number
+}
+
+function hasRonComment(src: string, clean: string, start: number, end: number): boolean {
+  return src.slice(start, end) !== clean.slice(start, end)
+}
+
+function locateArrayElemSpans(clean: string, openBracket: number, closeBracket: number): ArrayElemSpan[] {
+  const out: ArrayElemSpan[] = []
+  let depth = 0
+  let inStr = false
+  let segStart = openBracket + 1
+
+  const recordSeg = (start: number, end: number, commaIdx: number | null) => {
+    let ts = start
+    while (ts < end && /\s/.test(clean[ts]!)) ts++
+    let te = end
+    while (te > ts && /\s/.test(clean[te - 1]!)) te--
+    if (ts < te) {
+      out.push({ tokenStart: ts, tokenEnd: te, commaIdx })
+    }
+  }
+
+  for (let i = openBracket + 1; i < closeBracket; i++) {
+    const c = clean[i]!
+    if (inStr) {
+      if (c === '\\') i++
+      else if (c === '"') inStr = false
+      continue
+    }
+    if (c === '"') { inStr = true; continue }
+    if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (c === ',' && depth === 0) {
+      recordSeg(segStart, i, i)
+      segStart = i + 1
+    }
+  }
+  recordSeg(segStart, closeBracket, null)
+  return out
+}
+
+function computeElemRemovalRange(
+  src: string,
+  clean: string,
+  openBracket: number,
+  closeBracket: number,
+  elem: ArrayElemSpan,
+  prevElem: ArrayElemSpan | null,
+): { start: number; end: number; hasAttachedComment: boolean } {
+  const rawEnd = elem.commaIdx !== null ? elem.commaIdx + 1 : elem.tokenEnd
+  const hasInternal = hasRonComment(src, clean, elem.tokenStart, rawEnd)
+
+  let lineEnd = rawEnd
+  while (lineEnd < closeBracket && src[lineEnd] !== '\n') lineEnd++
+  const noOtherTokenOnLine = clean.slice(rawEnd, lineEnd).trim() === ''
+  const hasTrailingSameLine = noOtherTokenOnLine && hasRonComment(src, clean, rawEnd, lineEnd)
+  const hasAttachedComment = hasInternal || hasTrailingSameLine
+
+  let ls = elem.tokenStart
+  while (ls > openBracket + 1 && (src[ls - 1] === ' ' || src[ls - 1] === '\t')) ls--
+  const startsOwnLine = ls > openBracket && src[ls - 1] === '\n'
+
+  if (startsOwnLine) {
+    let re = rawEnd
+    while (re < closeBracket && (src[re] === ' ' || src[re] === '\t')) re++
+    if (re < closeBracket && src[re] === '\n') {
+      return { start: ls, end: re + 1, hasAttachedComment }
+    }
+    if (re + 1 < closeBracket && src[re] === '\r' && src[re + 1] === '\n') {
+      return { start: ls, end: re + 2, hasAttachedComment }
+    }
+    return { start: ls, end: rawEnd, hasAttachedComment }
+  }
+
+  if (elem.commaIdx !== null) {
+    let re = rawEnd
+    while (re < closeBracket && (src[re] === ' ' || src[re] === '\t')) re++
+    return { start: elem.tokenStart, end: re, hasAttachedComment }
+  }
+
+  if (
+    prevElem &&
+    prevElem.commaIdx !== null &&
+    !hasRonComment(src, clean, prevElem.commaIdx + 1, elem.tokenStart) &&
+    !src.slice(prevElem.commaIdx + 1, elem.tokenStart).includes('\n')
+  ) {
+    return { start: prevElem.commaIdx, end: elem.tokenEnd, hasAttachedComment }
+  }
+  return { start: elem.tokenStart, end: rawEnd, hasAttachedComment }
+}
+
+function appendItemsToCommentedArray(
+  src: string,
+  openBracket: number,
+  closeBracket: number,
+  survivingSpans: ArrayElemSpan[],
+  formattedItems: string[],
+  edits: SpanEdit[],
+): void {
+  if (formattedItems.length === 0) return
+  const isMultiLine = src.slice(openBracket, closeBracket + 1).includes('\n')
+  const lastSurviving = survivingSpans.length > 0 ? survivingSpans[survivingSpans.length - 1]! : null
+  if (lastSurviving && lastSurviving.commaIdx === null) {
+    edits.push({ start: lastSurviving.tokenEnd, end: lastSurviving.tokenEnd, text: ',', order: 0 })
+  }
+
+  if (isMultiLine) {
+    let closeLineStart = closeBracket
+    while (closeLineStart > openBracket + 1 && (src[closeLineStart - 1] === ' ' || src[closeLineStart - 1] === '\t')) {
+      closeLineStart--
+    }
+    const closeIndent = src.slice(closeLineStart, closeBracket)
+    let elemIndent = `${closeIndent}    `
+    for (const sp of survivingSpans) {
+      let ls = sp.tokenStart
+      while (ls > openBracket + 1 && (src[ls - 1] === ' ' || src[ls - 1] === '\t')) ls--
+      if (ls > openBracket && src[ls - 1] === '\n') {
+        elemIndent = src.slice(ls, sp.tokenStart)
+        break
+      }
+    }
+    const block = formattedItems.map(it => `${elemIndent}${it},`).join('\n')
+    if (closeLineStart > openBracket && src[closeLineStart - 1] === '\n') {
+      edits.push({ start: closeLineStart, end: closeLineStart, text: `${block}\n`, order: 1 })
+    } else {
+      edits.push({ start: closeBracket, end: closeBracket, text: `\n${block}\n${closeIndent}`, order: 1 })
+    }
+    return
+  }
+
+  const joined = formattedItems.join(', ')
+  const needsLeadSpace = closeBracket > openBracket + 1 && !/[\s[]/.test(src[closeBracket - 1]!)
+  edits.push({
+    start: closeBracket,
+    end: closeBracket,
+    text: `${needsLeadSpace ? ' ' : ''}${joined}`,
+    order: 1,
+  })
+}
+
+function applySpanEdits(src: string, edits: SpanEdit[]): string {
+  if (edits.length === 0) return src
+  const sorted = [...edits].sort((a, b) => (b.start - a.start) || ((b.order ?? 0) - (a.order ?? 0)))
+  let out = src
+  for (const ed of sorted) {
+    out = out.slice(0, ed.start) + ed.text + out.slice(ed.end)
+  }
+  return out
+}
+
+function locateChartEntryMultSpan(
+  clean: string,
+  sp: ArrayElemSpan,
+): { atk: string; def: string; mult: [number, number]; multStart: number; multEnd: number } | null {
+  const relParen = clean.slice(sp.tokenStart, sp.tokenEnd).indexOf('(')
+  if (relParen < 0 || clean[sp.tokenEnd - 1] !== ')') return null
+  const parenOpen = sp.tokenStart + relParen
+  const parenClose = sp.tokenEnd - 1
+  const fieldSpans = locateArrayElemSpans(clean, parenOpen, parenClose)
+  let atk: string | null = null
+  let def: string | null = null
+  let mult: [number, number] | null = null
+  let multStart = -1
+  let multEnd = -1
+  for (const fs of fieldSpans) {
+    const piece = clean.slice(fs.tokenStart, fs.tokenEnd)
+    const m = /^([A-Za-z_]\w*)\s*:\s*/.exec(piece)
+    if (!m) return null
+    const key = m[1]!
+    const vs = fs.tokenStart + m[0].length
+    const ve = fs.tokenEnd
+    const valRaw = clean.slice(vs, ve)
+    if (key === 'atk') atk = parseRonStringLiteral(valRaw)
+    else if (key === 'def') def = parseRonStringLiteral(valRaw)
+    else if (key === 'mult') {
+      mult = parseRonRational(valRaw)
+      multStart = vs
+      multEnd = ve
+    } else return null
+  }
+  if (atk === null || def === null || mult === null || multStart < 0) return null
+  return { atk, def, mult, multStart, multEnd }
+}
+
+function patchTypesInRon(src: string, types: string[], formattedTypes: string): string | null {
+  const clean = stripRonComments(src)
+  const spans = locateTopLevelStructSpans(clean)
+  const hit = spans?.fields.get('types')
+  if (!hit) return null
+
+  const openBracket = hit.valStart
+  const closeBracket = hit.valEnd - 1
+  const formattedTypesArray = `[${types.map(t => JSON.stringify(t)).join(', ')}]`
+  if (clean[openBracket] !== '[' || clean[closeBracket] !== ']') {
+    return src.slice(0, hit.valStart) + formattedTypesArray + src.slice(hit.valEnd)
+  }
+
+  const elemSpans = locateArrayElemSpans(clean, openBracket, closeBracket)
+  const existingTypes = elemSpans.map(sp => parseRonStringLiteral(clean.slice(sp.tokenStart, sp.tokenEnd)) ?? '')
+  if (existingTypes.length === types.length && existingTypes.every((t, i) => t === types[i])) {
+    return src
+  }
+
+  if (!hasRonComment(src, clean, openBracket, closeBracket + 1)) {
+    return src.slice(0, hit.valStart) + formattedTypesArray + src.slice(hit.valEnd)
+  }
+
+  // In-place token swap when element count is identical and no token span contains internal comments.
+  if (elemSpans.length === types.length) {
+    const edits: SpanEdit[] = []
+    for (let i = 0; i < elemSpans.length; i++) {
+      if (existingTypes[i] === types[i]) continue
+      const sp = elemSpans[i]!
+      if (hasRonComment(src, clean, sp.tokenStart, sp.tokenEnd)) {
+        throw new Error(
+          'Refusing to overwrite comment inside types: [...] — edit types in the Raw RON editor.',
+        )
+      }
+      edits.push({ start: sp.tokenStart, end: sp.tokenEnd, text: JSON.stringify(types[i]!) })
+    }
+    return applySpanEdits(src, edits)
+  }
+
+  // Match surviving existing types as an order-preserving subsequence of `types`.
+  const desiredSet = new Set(types)
+  const survivingIndices: number[] = []
+  const deletedIndices: number[] = []
+  for (let i = 0; i < existingTypes.length; i++) {
+    if (desiredSet.has(existingTypes[i]!)) survivingIndices.push(i)
+    else deletedIndices.push(i)
+  }
+
+  // Verify surviving existing types keep their relative order in `types` and locate insertions.
+  let cursor = 0
+  const matchedDesiredIndices: number[] = []
+  for (const survIdx of survivingIndices) {
+    const targetName = existingTypes[survIdx]!
+    let found = -1
+    for (let j = cursor; j < types.length; j++) {
+      if (types[j] === targetName) {
+        found = j
+        break
+      }
+    }
+    if (found < 0) {
+      throw new Error(
+        'Refusing to reorder commented entries in types: [...] — edit types in the Raw RON editor so comments stay aligned.',
+      )
+    }
+    matchedDesiredIndices.push(found)
+    cursor = found + 1
+  }
+
+  const edits: SpanEdit[] = []
+  for (const delIdx of deletedIndices) {
+    const prev = delIdx > 0 ? elemSpans[delIdx - 1]! : null
+    const rem = computeElemRemovalRange(src, clean, openBracket, closeBracket, elemSpans[delIdx]!, prev)
+    if (rem.hasAttachedComment) {
+      throw new Error(
+        'Refusing to remove commented entry from types: [...] — update or remove its comment in the Raw RON editor first.',
+      )
+    }
+    edits.push({ start: rem.start, end: rem.end, text: '' })
+  }
+
+  // Insert any mid-list additions right before the surviving element they precede.
+  let prevDesiredIdx = -1
+  for (let k = 0; k < survivingIndices.length; k++) {
+    const desiredIdx = matchedDesiredIndices[k]!
+    if (desiredIdx > prevDesiredIdx + 1) {
+      const midItems = types.slice(prevDesiredIdx + 1, desiredIdx).map(t => `${JSON.stringify(t)}, `)
+      const anchor = elemSpans[survivingIndices[k]!]!.tokenStart
+      edits.push({ start: anchor, end: anchor, text: midItems.join('') })
+    }
+    prevDesiredIdx = desiredIdx
+  }
+
+  // Append trailing additions before `]`.
+  const trailingNew = types.slice(prevDesiredIdx + 1).map(t => JSON.stringify(t))
+  const survivingSpans = survivingIndices.map(i => elemSpans[i]!)
+  appendItemsToCommentedArray(src, openBracket, closeBracket, survivingSpans, trailingNew, edits)
+  return applySpanEdits(src, edits)
+}
+
+function patchTypeChartInRon(
+  src: string,
+  types: string[],
+  nonNeutral: TypeChartEdge[],
+  formattedChart: string,
+  maxAtk: number,
+  maxDef: number,
+): string | null {
+  const clean = stripRonComments(src)
+  const spans = locateTopLevelStructSpans(clean)
+  const hit = spans?.fields.get('type_chart')
+  if (!hit) return null
+
+  const openBracket = hit.valStart
+  const closeBracket = hit.valEnd - 1
+  const formattedChartArray = formattedChart.replace(/^type_chart:\s*/, '')
+  if (
+    clean[openBracket] !== '[' ||
+    clean[closeBracket] !== ']' ||
+    !hasRonComment(src, clean, openBracket, closeBracket + 1)
+  ) {
+    return src.slice(0, hit.valStart) + formattedChartArray + src.slice(hit.valEnd)
+  }
+
+  const elemSpans = locateArrayElemSpans(clean, openBracket, closeBracket)
+  const pairKey = (atk: string, def: string) => `${JSON.stringify(atk)}=>${JSON.stringify(def)}`
+  const desiredMap = new Map<string, TypeChartEdge>()
+  for (const e of nonNeutral) {
+    desiredMap.set(pairKey(e.atk, e.def), e)
+  }
+  const validTypeSet = new Set(types)
+  const matchedKeys = new Set<string>()
+  const survivingSpans: ArrayElemSpan[] = []
+  const edits: SpanEdit[] = []
+
+  for (let i = 0; i < elemSpans.length; i++) {
+    const sp = elemSpans[i]!
+    const parsedEntry = locateChartEntryMultSpan(clean, sp)
+    if (!parsedEntry) {
+      throw new Error(
+        'Refusing to rewrite type_chart: existing rules.ron has an unparseable type_chart entry. Fix the RON syntax first.',
+      )
+    }
+    const key = pairKey(parsedEntry.atk, parsedEntry.def)
+    const desired = !matchedKeys.has(key) ? desiredMap.get(key) : undefined
+    if (desired) {
+      matchedKeys.add(key)
+      survivingSpans.push(sp)
+      if (desired.mult[0] !== parsedEntry.mult[0] || desired.mult[1] !== parsedEntry.mult[1]) {
+        if (hasRonComment(src, clean, parsedEntry.multStart, parsedEntry.multEnd)) {
+          throw new Error(
+            'Refusing to overwrite comment inside mult: [...] — edit this matchup in the Raw RON editor.',
+          )
+        }
+        edits.push({
+          start: parsedEntry.multStart,
+          end: parsedEntry.multEnd,
+          text: `[${desired.mult[0]}, ${desired.mult[1]}]`,
+        })
+      }
+      continue
+    }
+
+    const prev = i > 0 ? elemSpans[i - 1]! : null
+    const rem = computeElemRemovalRange(src, clean, openBracket, closeBracket, sp, prev)
+    if (!rem.hasAttachedComment) {
+      edits.push({ start: rem.start, end: rem.end, text: '' })
+      continue
+    }
+
+    // If this commented matchup was reset to neutral 1x while both types remain valid,
+    // update its `mult` in place to `[1, 1]` so its annotation is preserved!
+    if (
+      !matchedKeys.has(key) &&
+      validTypeSet.has(parsedEntry.atk) &&
+      validTypeSet.has(parsedEntry.def)
+    ) {
+      if (hasRonComment(src, clean, parsedEntry.multStart, parsedEntry.multEnd)) {
+        throw new Error(
+          'Refusing to overwrite comment inside mult: [...] — edit this matchup in the Raw RON editor.',
+        )
+      }
+      matchedKeys.add(key)
+      survivingSpans.push(sp)
+      if (parsedEntry.mult[0] !== 1 || parsedEntry.mult[1] !== 1) {
+        edits.push({
+          start: parsedEntry.multStart,
+          end: parsedEntry.multEnd,
+          text: '[1, 1]',
+        })
+      }
+      continue
+    }
+
+    throw new Error(
+      'Refusing to remove commented entry from type_chart: [...] — update or remove its comment in the Raw RON editor first.',
+    )
+  }
+
+  const addedFormatted: string[] = []
+  for (const [key, e] of desiredMap) {
+    if (matchedKeys.has(key)) continue
+    const a = (JSON.stringify(e.atk) + ',').padEnd(maxAtk + 2)
+    const d = (JSON.stringify(e.def) + ',').padEnd(maxDef + 2)
+    addedFormatted.push(`( atk: ${a} def: ${d} mult: [${e.mult[0]}, ${e.mult[1]}] )`)
+  }
+  appendItemsToCommentedArray(src, openBracket, closeBracket, survivingSpans, addedFormatted, edits)
+  return applySpanEdits(src, edits)
+}
+
 /**
  * Rewrite `types: [...]` and `type_chart: [...]` inside an existing `rules.ron`
- * buffer while preserving comments, stats, resources, and `effects: [...]`.
- * Throws if the existing `type_chart` contains entries that cannot be parsed cleanly,
- * preventing accidental data loss.
+ * buffer while preserving comments (both outside and inside `types` / `type_chart`),
+ * stats, resources, and `effects: [...]`. Throws rather than silently discarding
+ * annotations when an edit would delete or reorder a commented entry.
  */
 export function updateTypeChartInRon(
   existingRon: string,
@@ -1316,14 +1721,6 @@ export function updateTypeChartInRon(
       ].join('\n')
 
   let out = base
-  const replaceSpan = (src: string, field: string, replacement: string): string => {
-    const clean = stripRonComments(src)
-    const spans = locateTopLevelStructSpans(clean)
-    const hit = spans?.fields.get(field)
-    if (!hit) return ''
-    return src.slice(0, hit.keyStart) + replacement + src.slice(hit.valEnd)
-  }
-
   const insertFieldAtStructTop = (src: string, formattedField: string): string => {
     const clean = stripRonComments(src)
     const spans = locateTopLevelStructSpans(clean)
@@ -1334,15 +1731,15 @@ export function updateTypeChartInRon(
     return `${src.slice(0, openParenIdx + 1)}\n    ${formattedField},${src.slice(openParenIdx + 1)}`
   }
 
-  const withTypes = replaceSpan(out, 'types', formattedTypes)
-  if (withTypes) {
+  const withTypes = patchTypesInRon(out, types, formattedTypes)
+  if (withTypes !== null) {
     out = withTypes
   } else {
     out = insertFieldAtStructTop(out, formattedTypes)
   }
 
-  const withChart = replaceSpan(out, 'type_chart', formattedChart)
-  if (withChart) {
+  const withChart = patchTypeChartInRon(out, types, nonNeutral, formattedChart, maxAtk, maxDef)
+  if (withChart !== null) {
     out = withChart
   } else {
     out = insertFieldAtStructTop(out, formattedChart)

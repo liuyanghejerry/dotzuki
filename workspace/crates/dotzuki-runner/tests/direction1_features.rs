@@ -7534,3 +7534,252 @@ fn round39_dialogue_only_slot_load_autosave_mid_step_menu_export_and_npc_sprite_
         );
     }
 }
+
+#[test]
+fn round40_context_aware_after_chain_depth_and_narrow_viewport_whiteout_pagination() {
+    // 1. Context-aware `after_chain_depth_for_route`:
+    //    - `Alpha` (compiled alphabetically BEFORE `Town`!) declares `@storyline("intro")`
+    //      at the end of a 3-step `after` chain (`alpha_0` -> `alpha_1` -> `alpha_2` -> `intro`, depth 3).
+    //    - `Town` declares:
+    //      - `@storyline("intro")` on `Guide` with NO `after` (depth 0), PLUS an unrelated
+    //        second `@trigger` on `Town` `on_enter` gated behind `UNMET_DEEP_CHAIN`!
+    //      - `@storyline("after_intro")` on `Elder` with `after = "intro"` (true depth on `Town` = 1)
+    //      - `@storyline("quest_step1")` on `Elder` with `after = "after_intro"` (depth 2)
+    //      - `@storyline("quest_step2")` on `Elder` with `after = "quest_step1"` (depth 3 — wait:
+    //        let's test an equal-priority sibling branch on `Elder` connected via `intro` -> `quest_step1`
+    //        vs a second map's `intro`, OR on `Town` `on_enter` routes where conflict checker allows
+    //        independent `after` chains!).
+    {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Alpha/map.tmx.json".into(),
+            simple_tmx(6, 6, None, false),
+        );
+        files.insert("data/maps/Alpha/tileset.png".into(), flat_tileset_png());
+        files.insert(
+            "data/maps/Alpha/script.scene".into(),
+            br#"game_scene Alpha {
+  @storyline("a1") {
+    @trigger(map = "Alpha", on_enter = true, after = "ALPHA_FLAG_0")
+    setFlag("A1")
+  }
+  @storyline("a2") {
+    @trigger(map = "Alpha", on_enter = true, after = "a1")
+    setFlag("A2")
+  }
+  @storyline("intro") {
+    @trigger(map = "Alpha", on_enter = true, after = "a2")
+    setFlag("ALPHA_INTRO")
+  }
+}
+"#
+            .to_vec(),
+        );
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    { "id": 1, "name": "Guide", "x": 2, "y": 2, "facing": "down" }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        // On `Town`:
+        // - `intro` has TWO triggers: an unmet `on_enter` trigger gated by `a2` (depth 3 if followed!)
+        //   and an unconditional `npc = "Guide"` trigger (`after = None`, depth 0).
+        // - Two coordinate triggers sit on tile (3, 3) at equal default priority (0):
+        //   - `from_intro`: `coord = [3, 3], after = "intro"` (true depth on `Town` = 1)
+        //   - `from_two_step`: `coord = [3, 3], after = "step_one"` where `step_one` has
+        //     `coord = [4, 3], after = "SEED_FLAG"` (true depth = 2!).
+        // Both `Town::intro` (via Guide) and `Town::step_one` (via stepping on (4, 3)) complete!
+        // Stepping onto (3, 3) MUST fire `from_two_step` (depth 2) FIRST rather than letting
+        // `from_intro` inherit `Alpha::intro`'s depth 3 or `intro`'s unmet `on_enter` trigger!
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            br#"game_scene Town {
+  @storyline("seed") {
+    @trigger(map = "Town", coord = [1, 3])
+    setFlag("SEED_FLAG")
+  }
+
+  @storyline("intro") {
+    @trigger(map = "Town", on_enter = true, after = "a2")
+    @trigger(map = "Town", npc = "Guide")
+    setFlag("TOWN_INTRO_DONE")
+  }
+
+  @storyline("step_one") {
+    @trigger(map = "Town", coord = [4, 3], after = "SEED_FLAG")
+    setFlag("STEP_ONE_DONE")
+  }
+
+  @storyline("from_intro") {
+    @trigger(map = "Town", coord = [3, 3], after = "intro")
+    @say("Narrator") { "Wrong: shallow intro won!" }
+  }
+
+  @storyline("from_two_step") {
+    @trigger(map = "Town", coord = [3, 3], after = "step_one")
+    @say("Narrator") { "Right: two-step chain won!" }
+  }
+}
+"#
+            .to_vec(),
+        );
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // 1) Talk to Guide at (2, 2) from (2, 3) facing Up -> completes `Town::intro` (at depth 0).
+        game.debug_place(2, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert!(game.flag("TOWN_INTRO_DONE"));
+
+        // 2) Step onto (1, 3) -> sets `SEED_FLAG`, then step onto (4, 3) -> completes `step_one` (depth 1).
+        game.debug_place(2, 3, Direction::Left);
+        step_frame(&mut game, GbButton::Left.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+        assert!(game.flag("SEED_FLAG"));
+
+        game.debug_place(3, 4, Direction::Right);
+        step_frame(&mut game, GbButton::Right.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+        step_frame(&mut game, GbButton::Up.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+        assert!(game.flag("STEP_ONE_DONE"));
+
+        // 3) Step Left from (4, 3) onto (3, 3): `from_two_step` (depth 2) MUST beat `from_intro` (depth 1)!
+        step_frame(&mut game, GbButton::Left.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+        assert_eq!(
+            game.dialogue_text(),
+            Some("Narrator: Right: two-step chain won!")
+        );
+    }
+
+    // 2. Narrow viewport (`160×144`) whiteout pagination:
+    //    On a 160px-wide screen, `"Archmage Bartholomew Alexandria collapsed…"`
+    //    wraps to >2 lines (3+ lines across 2 pages), whereas at 320px it fits on 1 page!
+    //    Verify losing a battle enters `Whiteout`, requires TWO `A` presses after blackout
+    //    to dismiss all pages, and only respawns/heals after the final page!
+    {
+        let mut files = build_wild_test_files();
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&files[".dotzuki-editor.json"]).unwrap();
+        manifest["game"]["screenWidth"] = serde_json::json!(160);
+        manifest["game"]["screenHeight"] = serde_json::json!(144);
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&manifest).unwrap(),
+        );
+        files.insert(
+            "data/heroes/aria.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "aria",
+                "name": "Grand Archmage Bartholomew of Northern Alexandria",
+                "hp": 1,
+                "atk": 1,
+                "def": 1,
+                "spd": 1,
+                "skills": ["slash"]
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/monsters/boss.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "boss",
+                "name": "Titan",
+                "hp": 999,
+                "atk": 999,
+                "def": 99,
+                "spd": 250,
+                "skills": ["slash"]
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            b"game_scene Town {\n  @storyline(\"doom\") {\n    @trigger(map = \"Town\", coord = [3, 3])\n    res = startWildBattle(\"boss\", 50)\n  }\n}\n"
+                .to_vec(),
+        );
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                rng_seed: Some(1),
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(game.screen_size(), (160, 144));
+
+        // Walk onto (3, 3) to start the unwinnable battle against Titan.
+        game.debug_place(2, 3, Direction::Right);
+        step_frame(&mut game, GbButton::Right.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+        assert!(game.battle().is_some());
+
+        // Drive battle until Hero faints and battle ends into Whiteout.
+        for _ in 0..80 {
+            if game.battle().is_none() {
+                break;
+            }
+            press_btn(&mut game, GbButton::A);
+        }
+        assert!(game.battle().is_none(), "battle must conclude in loss");
+
+        // Advance past the 30-frame whiteout blackout so page 1 of the whiteout textbox is active.
+        for _ in 0..35 {
+            step_frame(&mut game, 0);
+        }
+        // While still in `Mode::Whiteout`, `export_save()` is `Some`, and party HP has NOT healed yet (hp == 0)!
+        assert_eq!(
+            game.snapshot_save().party.as_ref().unwrap()[0].hp,
+            0,
+            "party must not heal until all whiteout pages are dismissed"
+        );
+
+        // First `A` press advances from page 1 to page 2 of `"Archmage Bartholomew Alexandria collapsed…"`
+        // at 160px width — MUST NOT exit whiteout yet!
+        press_btn(&mut game, GbButton::A);
+        assert_eq!(
+            game.snapshot_save().party.as_ref().unwrap()[0].hp,
+            0,
+            "narrow 160px whiteout message must span >=2 pages instead of truncating on page 1"
+        );
+
+        // Dismiss remaining page(s): now whiteout finishes and heals Hero back to full HP (1)!
+        for _ in 0..4 {
+            press_btn(&mut game, GbButton::A);
+            if game.snapshot_save().party.as_ref().unwrap()[0].hp > 0 {
+                break;
+            }
+        }
+        assert_eq!(
+            game.snapshot_save().party.as_ref().unwrap()[0].hp,
+            1,
+            "dismissing final whiteout page must heal party and respawn"
+        );
+    }
+}

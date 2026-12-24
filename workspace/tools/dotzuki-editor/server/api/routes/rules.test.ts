@@ -728,4 +728,95 @@ Ruleset(
     expect(parsed.save_snapshot.vars.seed).toBe(7)
     expect(typeof parsed.save_snapshot.vars.seed).toBe('number')
   })
+
+  it('preserves comments inside types and type_chart during chart edits and refuses destructive deletion of commented entries', async () => {
+    scaffoldProject(root(), { name: 'CommentedRules', templateId: 'dotzuki' })
+    const server = makeServer()
+    registerRules(server)
+
+    const annotatedRon = `Ruleset(
+    stats: ["hp", "attack", "defense", "speed"],
+    types: [
+        // Core triad
+        "Metal", // sharp
+        "Wood",
+        "Water" // trailing without comma
+    ],
+    resources: ["mp"],
+    type_chart: [
+        // Five-elements header comment
+        ( atk: "Metal", def: "Wood",  mult: [2, 1] ), // 金克木
+        ( atk: "Wood",  def: "Metal", mult: [1, 2] ),
+        ( /* block note */ atk: "Water", def: "Metal", mult: [1, 2] ) // last without comma
+    ],
+    effects: [],
+)`
+
+    // 1. Update an existing multiplier, remove an uncommented edge ("Wood"->"Metal"),
+    //    reset a commented edge ("Metal"->"Wood") to 1x, and append a new type ("Fire") + new edge!
+    const updRes = await call(
+      server.routes,
+      '/api/rules/update-chart',
+      mockReq(
+        'POST',
+        {
+          content: annotatedRon,
+          types: ['Metal', 'Wood', 'Water', 'Fire'],
+          type_chart: [
+            { atk: 'Water', def: 'Metal', mult: [2, 1] },
+            { atk: 'Fire', def: 'Metal', mult: [2, 1] },
+          ],
+        },
+        '/api/rules/update-chart',
+      ),
+    )
+    expect(updRes.status).toBe(200)
+    const body = updRes.json()
+    expect(body.ok).toBe(true)
+    expect(body.diagnostics).toEqual([])
+    expect(body.content).toContain('// Core triad')
+    expect(body.content).toContain('"Metal", // sharp')
+    expect(body.content).toContain('"Water", // trailing without comma')
+    expect(body.content).toContain('"Fire",')
+    expect(body.content).toContain('// Five-elements header comment')
+    expect(body.content).toContain('mult: [1, 1] ), // 金克木')
+    expect(body.content).toContain('/* block note */ atk: "Water", def: "Metal", mult: [2, 1] ), // last without comma')
+    expect(body.content).not.toContain('atk: "Wood",  def: "Metal"')
+    expect(body.parsed.types).toEqual(['Metal', 'Wood', 'Water', 'Fire'])
+
+    // 2. Removing an UNCOMMENTED type ("Fire") succeeds and keeps all comments intact.
+    const rmFireRes = await call(
+      server.routes,
+      '/api/rules/update-chart',
+      mockReq(
+        'POST',
+        {
+          content: body.content,
+          types: ['Metal', 'Wood', 'Water'],
+          type_chart: [{ atk: 'Water', def: 'Metal', mult: [2, 1] }],
+        },
+        '/api/rules/update-chart',
+      ),
+    )
+    expect(rmFireRes.status).toBe(200)
+    expect(rmFireRes.json().ok).toBe(true)
+    expect(rmFireRes.json().content).toContain('// 金克木')
+
+    // 3. Attempting to remove a COMMENTED type ("Metal") refuses with 400 rather than losing comments!
+    const rmMetalRes = await call(
+      server.routes,
+      '/api/rules/update-chart',
+      mockReq(
+        'POST',
+        {
+          content: body.content,
+          types: ['Wood', 'Water'],
+          type_chart: [],
+        },
+        '/api/rules/update-chart',
+      ),
+    )
+    expect(rmMetalRes.status).toBe(400)
+    expect(rmMetalRes.json().error).toMatch(/Raw RON editor/)
+  })
 })

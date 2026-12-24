@@ -22,9 +22,9 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import type { ProjectContext } from './context/projectContext'
+import type { ProjectContext, SceneEntry } from './context/projectContext'
 import { createRequire } from 'node:module'
-import { lintScene, type LintFinding } from './sceneLint'
+import { createSceneLintContext, lintScene, type LintFinding, type SceneLintContext } from './sceneLint'
 
 export interface SceneCheckResult {
   ok: boolean
@@ -134,15 +134,19 @@ function configuredProjectDslDirs(project: ProjectContext, physRoot: string): st
   return out
 }
 
-function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
-  filePath: string
-  absPath: string
+export interface SceneCheckBatch {
   sources: Record<string, string>
-} {
+  sourcesJson: string
+  sortedSourceKeys: string[]
+  lintCtx: SceneLintContext
+  resolveFilePath(sceneHint?: string): string
+}
+
+function collectProjectSceneSources(project: ProjectContext): Record<string, string> {
   const physRoot = fs.existsSync(project.root) ? fs.realpathSync(project.root) : path.resolve(project.root)
   const sources: Record<string, string> = {}
 
-  const walk = (dir: string, rootBound: string) => {
+  const walk = (dir: string, rootBound: string, visitedDirs: Set<string>) => {
     if (!fs.existsSync(dir)) return
     let entries: fs.Dirent[]
     try {
@@ -173,7 +177,9 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
         continue
       }
       if (st.isDirectory()) {
-        walk(real, rootBound)
+        if (visitedDirs.has(real)) continue
+        visitedDirs.add(real)
+        walk(real, rootBound, visitedDirs)
       } else if (st.isFile() && entry.name.endsWith('.scene')) {
         try {
           const posixRel = relToRoot.split(path.sep).join('/')
@@ -187,9 +193,18 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
     }
   }
   for (const dslRoot of configuredProjectDslDirs(project, physRoot)) {
-    walk(dslRoot, dslRoot)
+    walk(dslRoot, dslRoot, new Set<string>([dslRoot]))
   }
+  return sources
+}
 
+function resolveProjectSceneTargetPath(
+  project: ProjectContext,
+  sources: Record<string, string>,
+  sortedSourceKeys: string[],
+  sceneHint?: string,
+  prelistedScenes?: SceneEntry[],
+): string {
   // Resolve `sceneHint` (e.g. "0:Hometown/script.scene", "data/maps/Hometown/script.scene",
   // "Hometown/script.scene", or "Hometown") to a project-root-relative POSIX `.scene` path.
   // Priority:
@@ -201,8 +216,7 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
   rawHint = rawHint.replace(/^\d+:/, '').replace(/^\/+/, '').replace(/^\.\//, '')
   let filePath = 'editor/script.scene'
   if (rawHint) {
-    const keys = Object.keys(sources).sort()
-    const exactMatch = keys.find(
+    const exactMatch = sortedSourceKeys.find(
       k => k === rawHint || k === `${rawHint}.scene` || k === `${rawHint}/script.scene`,
     )
     if (exactMatch) {
@@ -210,7 +224,7 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
     } else {
       let configuredRel: string | null = null
       try {
-        const resolvedDataRel = project.resolveSceneRel(rawHint).split(path.sep).join('/')
+        const resolvedDataRel = project.resolveSceneRel(rawHint, prelistedScenes).split(path.sep).join('/')
         const abs = project.resolveData(resolvedDataRel)
         const rel = path.relative(project.root, abs).split(path.sep).join('/')
         if (rel && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel)) {
@@ -226,7 +240,7 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
       ) {
         filePath = configuredRel
       } else {
-        const suffixMatches = keys.filter(
+        const suffixMatches = sortedSourceKeys.filter(
           k =>
             k.endsWith(`/${rawHint}`) ||
             k.endsWith(`/${rawHint}.scene`) ||
@@ -242,6 +256,54 @@ function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
       }
     }
   }
+  return filePath
+}
+
+/**
+ * Snapshot all configured project `.scene` sources + flag/API lint tables once
+ * so batch validation (`runSceneCheck`) checks N scenes in O(N) file reads and
+ * a single JSON serialization rather than O(N²).
+ */
+export function createSceneCheckBatch(
+  project: ProjectContext,
+  prelistedScenes?: SceneEntry[],
+): SceneCheckBatch {
+  const listedScenes = prelistedScenes ?? project.listScenes()
+  const sources = collectProjectSceneSources(project)
+  const sortedSourceKeys = Object.keys(sources).sort()
+  const sourcesJson = JSON.stringify(sources)
+  const lintCtx = createSceneLintContext(project)
+  const resolvedCache = new Map<string, string>()
+  return {
+    sources,
+    sourcesJson,
+    sortedSourceKeys,
+    lintCtx,
+    resolveFilePath(sceneHint?: string): string {
+      const key = String(sceneHint ?? '')
+      const cached = resolvedCache.get(key)
+      if (cached !== undefined) return cached
+      const resolved = resolveProjectSceneTargetPath(
+        project,
+        sources,
+        sortedSourceKeys,
+        sceneHint,
+        listedScenes,
+      )
+      resolvedCache.set(key, resolved)
+      return resolved
+    },
+  }
+}
+
+function collectProjectScenes(project: ProjectContext, sceneHint?: string): {
+  filePath: string
+  absPath: string
+  sources: Record<string, string>
+} {
+  const sources = collectProjectSceneSources(project)
+  const sortedKeys = Object.keys(sources).sort()
+  const filePath = resolveProjectSceneTargetPath(project, sources, sortedKeys, sceneHint)
   return {
     filePath,
     absPath: path.resolve(project.root, filePath),
@@ -254,14 +316,20 @@ function compileSceneWasm(
   project: ProjectContext,
   content: string,
   sceneHint?: string,
+  batch?: SceneCheckBatch,
 ): WasmCompileFail | null {
   const wasm = loadWasmCompiler()
   if (!wasm) return null
   try {
     let rawJson: string
     if (typeof wasm.compile_scene_in_project === 'function') {
-      const ctx = collectProjectScenes(project, sceneHint)
-      rawJson = wasm.compile_scene_in_project(content, ctx.filePath, JSON.stringify(ctx.sources))
+      if (batch) {
+        const filePath = batch.resolveFilePath(sceneHint)
+        rawJson = wasm.compile_scene_in_project(content, filePath, batch.sourcesJson)
+      } else {
+        const ctx = collectProjectScenes(project, sceneHint)
+        rawJson = wasm.compile_scene_in_project(content, ctx.filePath, JSON.stringify(ctx.sources))
+      }
     } else {
       rawJson = wasm.compile_scene(content)
     }
@@ -290,18 +358,20 @@ export async function checkSceneFindings(
   project: ProjectContext,
   content: string,
   scenePath?: string,
+  batch?: SceneCheckBatch,
 ): Promise<LintFinding[]> {
-  return (await sceneDiagnostics(project, content, scenePath)).findings
+  return (await sceneDiagnostics(project, content, scenePath, batch)).findings
 }
 
 export async function sceneDiagnostics(
   project: ProjectContext,
   content: string,
   scenePath?: string,
+  batch?: SceneCheckBatch,
 ): Promise<{
   source: 'compile' | 'lint'; findings: LintFinding[]
 }> {
-  const fail = compileSceneWasm(project, content, scenePath)
+  const fail = compileSceneWasm(project, content, scenePath, batch)
   if (fail) {
     // Located DSL errors use zero-based Unicode character columns. Present
     // a one-based position in the editor. Unlocated errors anchor at 1:1.
@@ -313,7 +383,10 @@ export async function sceneDiagnostics(
       message: `Compile error: ${fail.error}`,
     }] }
   }
-  return { source: loadWasmCompiler() ? 'compile' : 'lint', findings: lintScene(project, content) }
+  return {
+    source: loadWasmCompiler() ? 'compile' : 'lint',
+    findings: lintScene(project, content, batch?.lintCtx),
+  }
 }
 
 /**
