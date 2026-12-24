@@ -52,6 +52,9 @@ pub enum CompileOutput {
         js: String,
         /// Routing entries extracted from storylines with @trigger declarations
         routes: Vec<RouteEntry>,
+        /// `(importing_scene, storyline, declaring_scene)` provenance triples for
+        /// `@import`-inherited storylines whose triggers were stripped on copy.
+        imported_storylines: Vec<(String, String, String)>,
         source_path: String,
     },
     UILayout {
@@ -374,6 +377,7 @@ fn compile_dsl_file_opt_with_components(
                 name,
                 js,
                 routes,
+                imported_storylines: Vec::new(),
                 source_path: file_path.to_string(),
             })
         }
@@ -507,6 +511,10 @@ pub struct CompileReport {
     pub styles: Vec<(String, String, String)>,
     /// Routing entries collected from all scenes, in compile order.
     pub routes: Vec<RouteEntry>,
+    /// `(importing_scene, storyline_name, declaring_scene)` provenance triples
+    /// for storylines inherited via `@import`, sorted deterministically.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imported_storylines: Vec<(String, String, String)>,
     /// All discovered `(extension, path)` pairs that were attempted,
     /// sorted by path.
     pub files: Vec<(String, String)>,
@@ -682,30 +690,144 @@ fn validate_scene_storyline_calls(
     Ok(())
 }
 
-/// Extract top-level `@import "path.scene"` lines from a `.scene` source,
-/// returning `(import_paths, stripped_source)` with line numbers preserved.
+/// Extract top-level `@import "path.scene"` directives located outside line
+/// comments (`//`), block comments (`/* ... */`), string literals, and `{ ... }`
+/// blocks, returning `(import_paths, stripped_source)` with every newline
+/// preserved 1:1 so downstream lexer/parser line numbers remain exact.
 fn strip_scene_imports(source: &str) -> (Vec<String>, String) {
     let mut imports = Vec::new();
     let mut out = String::with_capacity(source.len());
-    for line in source.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("@import") {
-            let rest = rest
-                .split("//")
-                .next()
-                .unwrap_or(rest)
-                .trim()
-                .trim_end_matches(';')
-                .trim();
-            if let Some(inner) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-                imports.push(inner.to_string());
-                if line.ends_with('\n') {
-                    out.push('\n');
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+
+    while i < len {
+        let b = bytes[i];
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            let start = i;
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let start = i;
+            i += 2;
+            while i < len {
+                if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    i += 2;
+                    break;
                 }
-                continue;
+                i += 1;
+            }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            let start = i;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i += 1;
+                    if i < len {
+                        i += source[i..].chars().next().map_or(1, char::len_utf8);
+                    }
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        if b == b'{' {
+            brace_depth += 1;
+            out.push('{');
+            i += 1;
+            continue;
+        }
+        if b == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            out.push('}');
+            i += 1;
+            continue;
+        }
+        if brace_depth == 0
+            && b == b'@'
+            && source[i..].starts_with("@import")
+            && !bytes
+                .get(i + 7)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        {
+            let mut j = i + 7;
+            while j < len && matches!(bytes[j], b' ' | b'\t') {
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'"') {
+                j += 1;
+                let mut path = String::new();
+                let mut closed = false;
+                while j < len {
+                    match bytes[j] {
+                        b'\n' | b'\r' => break,
+                        b'\\' => {
+                            j += 1;
+                            if let Some(ch) = source.get(j..).and_then(|s| s.chars().next()) {
+                                match ch {
+                                    '"' | '\\' | '\'' => path.push(ch),
+                                    'n' => path.push('\n'),
+                                    't' => path.push('\t'),
+                                    'r' => path.push('\r'),
+                                    other => {
+                                        path.push('\\');
+                                        path.push(other);
+                                    }
+                                }
+                                j += ch.len_utf8();
+                            }
+                        }
+                        b'"' => {
+                            j += 1;
+                            closed = true;
+                            break;
+                        }
+                        _ => {
+                            let ch = source[j..].chars().next().unwrap();
+                            path.push(ch);
+                            j += ch.len_utf8();
+                        }
+                    }
+                }
+                if closed {
+                    while j < len && matches!(bytes[j], b' ' | b'\t') {
+                        j += 1;
+                    }
+                    if bytes.get(j) == Some(&b';') {
+                        j += 1;
+                    }
+                    imports.push(path);
+                    let line_start = out.rfind('\n').map_or(0, |idx| idx + 1);
+                    if out[line_start..].bytes().all(|c| matches!(c, b' ' | b'\t')) {
+                        out.truncate(line_start);
+                        while j < len && matches!(bytes[j], b' ' | b'\t') {
+                            j += 1;
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
             }
         }
-        out.push_str(line);
+        let ch = source[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     (imports, out)
 }
@@ -864,10 +986,10 @@ fn parse_scene_with_imports(
     source: &str,
     file_path: &str,
     sources: &std::collections::BTreeMap<String, (&str, &str)>,
-) -> Result<ast::GameScene, String> {
+) -> Result<(ast::GameScene, Vec<(String, String, String)>), String> {
     let (imports, mut scene) = parse_single_scene(source, file_path)?;
     if imports.is_empty() {
-        return Ok(scene);
+        return Ok((scene, Vec::new()));
     }
     let root_key = canonicalize_source_path(file_path);
     let mut visiting = std::collections::HashSet::new();
@@ -897,8 +1019,10 @@ fn parse_scene_with_imports(
     let mut imported_story_origins: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     let mut merged_stories: Vec<ast::Storyline> = Vec::new();
+    let mut imported_storylines: Vec<(String, String, String)> = Vec::new();
 
     for (origin_path, mut imported) in collected {
+        let declaring_scene = imported.name.clone();
         if let Some(vars) = imported.variables.take() {
             for decl in vars.decls {
                 if let Some(prev_origin) = imported_var_origins.get(&decl.name) {
@@ -923,8 +1047,13 @@ fn parse_scene_with_imports(
             imported_story_origins.insert(story.name.clone(), origin_path.clone());
             if !local_stories.contains(&story.name) {
                 // Trigger routes belong exclusively to the scene that locally
-                // declared the storyline; importing scenes inherit only the
-                // callable storyline body for subroutine calls.
+                // declared the storyline; importing scenes inherit the callable
+                // storyline body while recording its declaring-scene provenance.
+                imported_storylines.push((
+                    scene.name.clone(),
+                    story.name.clone(),
+                    declaring_scene.clone(),
+                ));
                 story.triggers.clear();
                 merged_stories.push(story);
             }
@@ -944,7 +1073,7 @@ fn parse_scene_with_imports(
         }
     }
     scene.storylines.extend(merged_stories);
-    Ok(scene)
+    Ok((scene, imported_storylines))
 }
 
 fn compile_scene_with_imports(
@@ -965,7 +1094,7 @@ fn compile_scene_with_imports(
             on_scene,
         );
     }
-    let scene = parse_scene_with_imports(source, file_path, sources)?;
+    let (scene, imported_storylines) = parse_scene_with_imports(source, file_path, sources)?;
     let name = scene.name.clone();
     let mut sm = sourcemap::SourceMapBuilder::new(file_path, &format!("{}.js", name));
     let mut js = String::new();
@@ -1042,6 +1171,7 @@ fn compile_scene_with_imports(
         name,
         js,
         routes,
+        imported_storylines,
         source_path: file_path.to_string(),
     })
 }
@@ -1138,10 +1268,12 @@ pub fn compile_files_with_scene_asts(
                 name,
                 js,
                 routes,
+                imported_storylines,
                 source_path,
             }) => {
                 report.scenes.push((name, js, source_path));
                 report.routes.extend(routes);
+                report.imported_storylines.extend(imported_storylines);
             }
             Ok(CompileOutput::UILayout {
                 name,
@@ -1175,6 +1307,7 @@ pub fn compile_files_with_scene_asts(
     }
 
     report.scenes.sort_by(|a, b| a.0.cmp(&b.0));
+    report.imported_storylines.sort();
     report.ui_layouts.sort_by(|a, b| a.0.cmp(&b.0));
     report.themes.sort_by(|a, b| a.0.cmp(&b.0));
     report.styles.sort_by(|a, b| a.0.cmp(&b.0));
@@ -2708,5 +2841,62 @@ game_scene ConflictBStory {
             "expected storyline conflict diagnostic, got: {:?}",
             story_conflict_report.diagnostics
         );
+        assert!(
+            report.imported_storylines.contains(&(
+                "DiamondRoot".to_string(),
+                "shared_bless".to_string(),
+                "Common".to_string()
+            )),
+            "imported_storylines must preserve original declaring scene provenance: {:?}",
+            report.imported_storylines
+        );
+    }
+
+    #[test]
+    fn commented_and_string_literal_imports_are_ignored_while_preserving_line_numbers() {
+        let helper = r#"
+game_scene Helper {
+  @storyline("real_helper") { setFlag("REAL") }
+}
+"#;
+        let main_with_comments = r#"/*
+@import "nonexistent_in_block_comment.scene"
+*/
+// @import "nonexistent_in_line_comment.scene"
+/* inline comment */ @import "helper.scene" // trailing comment
+
+game_scene CommentedImports {
+  @storyline("entry") {
+    real_helper()
+    @say("Guide") {
+      "@import \"nonexistent_in_string.scene\""
+    }
+  }
+}
+"#;
+        let report = compile_files(
+            &[
+                (
+                    "scene".to_string(),
+                    "maps/Town/helper.scene".to_string(),
+                    helper.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/script.scene".to_string(),
+                    main_with_comments.to_string(),
+                ),
+            ],
+            None,
+        );
+        assert!(
+            report.diagnostics.is_empty(),
+            "commented-out and string-literal @import lines must be ignored: {:?}",
+            report.diagnostics
+        );
+        assert!(report
+            .scenes
+            .iter()
+            .any(|(n, _, _)| n == "CommentedImports"));
     }
 }

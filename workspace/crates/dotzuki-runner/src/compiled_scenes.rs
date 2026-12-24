@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{manifest::Manifest, project::compile_project_dsl, scene::NativeScene, ProjectFiles};
 
-// v4 adds declaring scene names and trigger priority to serialized routes.
+// v5 adds declaring-scene provenance for `@import`-inherited storylines.
 // Older packs still load through their original sources.
-pub(crate) const VERSION: u32 = 4;
+pub(crate) const VERSION: u32 = 5;
 const INDEX: &str = ".dotzuki/compiled-scenes/index";
 const BODIES: &str = ".dotzuki/compiled-scenes/functions";
 

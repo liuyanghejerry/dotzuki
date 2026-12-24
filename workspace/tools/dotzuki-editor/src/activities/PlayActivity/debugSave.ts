@@ -719,3 +719,50 @@ export function verifyRunnerSaveRestoration(
   }
   return { ok: true }
 }
+
+/**
+ * Whether live Playtest Debug Drawer mutations are currently safe to execute.
+ * Mutations are rejected while loading, after a boot/hot-reload error, while
+ * save persistence is suspended to protect an un-restored save, while no live
+ * WASM runner exists, or while gameplay is in a transient state.
+ */
+export function canMutateLiveDebugState(opts: {
+  status: 'loading' | 'running' | 'error'
+  saveSuspended: boolean
+  hasRunner: boolean
+  debugTransient: boolean
+}): boolean {
+  return (
+    opts.status === 'running' &&
+    !opts.saveSuspended &&
+    opts.hasRunner &&
+    !opts.debugTransient
+  )
+}
+
+export type PartyStatField = 'level' | 'hp' | 'mp'
+
+/**
+ * Apply a single edited party stat (`level`, `hp`, or `mp`) onto a fresh
+ * `live` export without overwriting the member's other two fields (which may
+ * have changed in gameplay while the input was focused).
+ */
+export function applyPartyMemberFieldEdit(
+  live: DebugSaveState,
+  memberId: string,
+  field: PartyStatField,
+  rawValue: number,
+): boolean {
+  const hit = live.party.find(m => m.id === memberId)
+  if (!hit) return false
+  live.hasParty = true
+  if (field === 'level') {
+    hit.level = Math.max(1, Math.floor(Number(rawValue) || 1))
+    hit.levelExplicit = true
+  } else if (field === 'hp') {
+    hit.hp = Math.max(0, Math.floor(Number(rawValue) || 0))
+  } else {
+    hit.mp = Math.max(0, Math.floor(Number(rawValue) || 0))
+  }
+  return true
+}

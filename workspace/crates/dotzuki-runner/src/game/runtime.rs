@@ -750,7 +750,17 @@ impl RunnerGame {
     }
 
     fn player_location(&self) -> PlayerSave {
-        let (x, y) = self.actor.tile();
+        let (mut x, mut y) = self.actor.tile();
+        if self.actor.is_moving() {
+            let (dx, dy) = match self.actor.facing() {
+                Direction::Up => (0, -1),
+                Direction::Down => (0, 1),
+                Direction::Left => (-1, 0),
+                Direction::Right => (1, 0),
+            };
+            x -= dx;
+            y -= dy;
+        }
         PlayerSave {
             x,
             y,
@@ -802,6 +812,7 @@ impl RunnerGame {
     /// stable states (overworld, menu, whiteout, idle) always export.
     pub fn export_save(&self) -> Option<String> {
         if self.transition.is_some()
+            || self.actor.is_moving()
             || matches!(
                 self.mode,
                 Mode::Title(_)
@@ -986,16 +997,32 @@ impl RunnerGame {
         }
     }
 
-    /// True when `(scene, storyline)` carries an explicit `@trigger(...)`
-    /// route, meaning its activation is governed by trigger matching (`map`,
-    /// `on_enter`, `npc`, `coords`, `after`, `priority`) rather than an
-    /// unconditional implicit fallback.
+    /// Resolve the original declaring scene of `(scene, storyline)` across
+    /// `@import` inheritance so trigger gates attached to the declaring scene's
+    /// storyline remain enforced on importing scenes.
+    fn declaring_scene_for<'a>(&'a self, scene: &'a str, storyline: &str) -> &'a str {
+        let pairs = &self.project.report().imported_storylines;
+        pairs
+            .binary_search_by(|(imp, st, _)| {
+                imp.as_str()
+                    .cmp(scene)
+                    .then_with(|| st.as_str().cmp(storyline))
+            })
+            .ok()
+            .map_or(scene, |idx| pairs[idx].2.as_str())
+    }
+
+    /// True when `(scene, storyline)` (or the original scene it was `@import`ed
+    /// from) carries an explicit `@trigger(...)` route, meaning its activation
+    /// is governed by trigger matching (`map`, `on_enter`, `npc`, `coords`,
+    /// `after`, `priority`) rather than an unconditional implicit fallback.
     fn storyline_has_explicit_route(&self, map_id: &str, scene: &str, storyline: &str) -> bool {
+        let owner = self.declaring_scene_for(scene, storyline);
         self.project.routes().iter().any(|r| {
             r.storyline == storyline
                 && self
                     .resolve_route_scene(map_id, r)
-                    .is_some_and(|resolved| resolved == scene)
+                    .is_some_and(|resolved| resolved == owner)
         })
     }
 

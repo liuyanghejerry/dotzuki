@@ -160,21 +160,27 @@
         <div class="px-3 py-2 border-b border-border flex items-center gap-2 bg-surface-deep shrink-0">
           <button
             @click="applyDebugSaveLive"
-            :disabled="!debugSave || debugTransient"
+            :disabled="!debugSave || debugLocked"
             class="flex-1 px-2 py-1 text-xs rounded-control bg-accent text-white hover:bg-accent-strong disabled:opacity-40"
           >{{ $t('play.applyLive') }}</button>
           <button
             @click="hotReloadWithDebugSave"
-            :disabled="status !== 'running' || debugTransient"
+            :disabled="debugLocked"
             class="flex-1 px-2 py-1 text-xs rounded-control bg-raised hover:bg-overlay text-ink-secondary disabled:opacity-40"
           >⚡ {{ $t('play.hotReload') }}</button>
         </div>
 
         <div
-          v-if="debugTransient"
+          v-if="status !== 'running' || saveSuspended"
           class="mx-3 mt-2 px-2.5 py-1.5 rounded-control border border-warning-deep/40 bg-warning-surface text-warning-ink-strong text-tiny leading-snug shrink-0"
         >
-          Finish current dialogue, battle, or title screen to edit live state safely.
+          Resolve the boot error or wait for the runtime to finish loading before editing saved playtest progress.
+        </div>
+        <div
+          v-else-if="debugTransient"
+          class="mx-3 mt-2 px-2.5 py-1.5 rounded-control border border-warning-deep/40 bg-warning-surface text-warning-ink-strong text-tiny leading-snug shrink-0"
+        >
+          Finish current dialogue, step, battle, or title screen to edit live state safely.
         </div>
 
         <div v-if="!debugSave" class="p-4 text-xs text-ink-faint leading-relaxed">
@@ -182,7 +188,7 @@
         </div>
 
         <div v-else class="flex-1 overflow-y-auto p-3 text-xs">
-          <fieldset :disabled="debugTransient" class="space-y-4 disabled:opacity-50">
+          <fieldset :disabled="debugLocked" class="space-y-4 disabled:opacity-50">
           <!-- 1. Map & Position Warp -->
           <section class="space-y-1.5">
             <h3 class="text-micro font-semibold uppercase tracking-wider text-ink-muted">{{ $t('play.warpSection') }}</h3>
@@ -366,13 +372,13 @@
                 </div>
                 <div class="grid grid-cols-3 gap-1.5">
                   <label class="text-micro text-ink-faint">Lv
-                    <input type="number" min="1" max="100" v-model.number="m.level" @change="m.levelExplicit = true; updateDebugMemberStats(m, true)" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                    <input type="number" min="1" max="100" v-model.number="m.level" @change="m.levelExplicit = true; updateDebugMemberStat(m, 'level')" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
                   </label>
                   <label class="text-micro text-ink-faint">HP
-                    <input type="number" min="0" v-model.number="m.hp" @change="updateDebugMemberStats(m)" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                    <input type="number" min="0" v-model.number="m.hp" @change="updateDebugMemberStat(m, 'hp')" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
                   </label>
                   <label class="text-micro text-ink-faint">MP
-                    <input type="number" min="0" v-model.number="m.mp" @change="updateDebugMemberStats(m)" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                    <input type="number" min="0" v-model.number="m.mp" @change="updateDebugMemberStat(m, 'mp')" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
                   </label>
                 </div>
               </div>
@@ -633,6 +639,9 @@ async function boot(refreshBundle: boolean, keepSave: boolean, resumeImmediately
     if (debugOpen.value) refreshDebugSave()
     startLoop()
   } catch (e) {
+    if (keepSave && saveKey && localStorage.getItem(saveKey)) {
+      saveSuspended.value = true
+    }
     destroyRunner()
     status.value = 'error'
     errorMessage.value = (e as Error).message
@@ -686,6 +695,8 @@ import {
   cloneDebugSave,
   hasDebugSaveEdits,
   mergeDebugSaveEdits,
+  applyPartyMemberFieldEdit,
+  canMutateLiveDebugState,
   canRestoreSaveAgainstBundle,
   verifyRunnerSaveRestoration,
   computeBundlePartyMaxima,
@@ -693,12 +704,21 @@ import {
   extractBundleStartingInventory,
   type DebugPartyMember,
   type DebugSaveState,
+  type PartyStatField,
 } from './debugSave'
 
 const saveSuspended = ref(false)
 const debugOpen = ref(false)
 const debugDrawerEl = ref<HTMLElement | null>(null)
 const debugTransient = ref(false)
+const debugLocked = computed(() =>
+  !canMutateLiveDebugState({
+    status: status.value,
+    saveSuspended: saveSuspended.value,
+    hasRunner: status.value === 'running' && runner !== null,
+    debugTransient: debugTransient.value,
+  }),
+)
 const debugSave = ref<DebugSaveState | null>(null)
 const debugBaseline = ref<DebugSaveState | null>(null)
 const availableMaps = ref<string[]>([])
@@ -820,20 +840,27 @@ function toggleDebugDrawer() {
  * battle, title screen, warp) never import stale data.
  */
 function mutateLiveDebugSave(mutator: (live: DebugSaveState) => void): boolean {
-  const base = runner ? exportLiveDebugSave() : debugSave.value
+  if (
+    !canMutateLiveDebugState({
+      status: status.value,
+      saveSuspended: saveSuspended.value,
+      hasRunner: runner !== null && typeof runner.import_save === 'function',
+      debugTransient: false,
+    }) ||
+    !runner ||
+    typeof runner.import_save !== 'function'
+  ) {
+    return false
+  }
+  const base = exportLiveDebugSave()
   if (!base) return false
   mutator(base)
   const serialized = serializeDebugSave(base)
-  if (runner && typeof runner.import_save === 'function') {
-    try {
-      if (!runner.import_save(serialized)) return false
-    } catch {
-      return false
-    }
-  } else if (!canRestoreSaveAgainstBundle(serialized, bundleFiles).ok) {
+  try {
+    if (!runner.import_save(serialized)) return false
+  } catch {
     return false
   }
-  saveSuspended.value = false
   if (saveKey) localStorage.setItem(saveKey, serialized)
   setDebugSnapshot(base, false)
   return true
@@ -985,21 +1012,10 @@ function clearDebugMemberStatus(memberId: string) {
   })
 }
 
-function updateDebugMemberStats(edited: DebugPartyMember, markLevelExplicit = false) {
-  const lv = Math.max(1, Math.floor(Number(edited.level) || 1))
-  const hp = Math.max(0, Math.floor(Number(edited.hp) || 0))
-  const mp = Math.max(0, Math.floor(Number(edited.mp) || 0))
+function updateDebugMemberStat(edited: DebugPartyMember, field: PartyStatField) {
+  const rawValue = field === 'level' ? edited.level : field === 'hp' ? edited.hp : edited.mp
   mutateLiveDebugSave((live) => {
-    live.hasParty = true
-    const hit = live.party.find(m => m.id === edited.id)
-    if (hit) {
-      if (markLevelExplicit || edited.levelExplicit || lv !== hit.level) {
-        hit.levelExplicit = true
-      }
-      hit.level = lv
-      hit.hp = hp
-      hit.mp = mp
-    }
+    applyPartyMemberFieldEdit(live, edited.id, field, rawValue)
   })
 }
 

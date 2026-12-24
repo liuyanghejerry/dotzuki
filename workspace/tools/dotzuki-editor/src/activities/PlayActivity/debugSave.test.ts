@@ -5,6 +5,8 @@ import {
   cloneDebugSave,
   hasDebugSaveEdits,
   mergeDebugSaveEdits,
+  applyPartyMemberFieldEdit,
+  canMutateLiveDebugState,
   canRestoreSaveAgainstBundle,
   verifyRunnerSaveRestoration,
   computeBundlePartyMaxima,
@@ -441,5 +443,75 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
         false,
       ).ok,
     ).toBe(false)
+  })
+
+  it('canMutateLiveDebugState blocks mutations during loading, error, suspended saves, missing runner, and transient frames', () => {
+    expect(
+      canMutateLiveDebugState({
+        status: 'running',
+        saveSuspended: false,
+        hasRunner: true,
+        debugTransient: false,
+      }),
+    ).toBe(true)
+    expect(
+      canMutateLiveDebugState({
+        status: 'error',
+        saveSuspended: true,
+        hasRunner: false,
+        debugTransient: false,
+      }),
+    ).toBe(false)
+    expect(
+      canMutateLiveDebugState({
+        status: 'loading',
+        saveSuspended: false,
+        hasRunner: false,
+        debugTransient: false,
+      }),
+    ).toBe(false)
+    expect(
+      canMutateLiveDebugState({
+        status: 'running',
+        saveSuspended: true,
+        hasRunner: true,
+        debugTransient: false,
+      }),
+    ).toBe(false)
+    expect(
+      canMutateLiveDebugState({
+        status: 'running',
+        saveSuspended: false,
+        hasRunner: true,
+        debugTransient: true,
+      }),
+    ).toBe(false)
+  })
+
+  it('applyPartyMemberFieldEdit updates only the edited stat without rolling back concurrent live level/MP changes', () => {
+    const live = normalizeDebugSave(
+      {
+        version: 3,
+        map: 'Town',
+        player: { x: 2, y: 2, facing: 'down' },
+        party: [{ id: 'aria', level: 4, hp: 28, mp: 3, status: null }],
+      },
+      ['Town'],
+    )
+    expect(applyPartyMemberFieldEdit(live, 'aria', 'hp', 60)).toBe(true)
+    expect(live.party[0]!.hp).toBe(60)
+    expect(live.party[0]!.level).toBe(4)
+    expect(live.party[0]!.mp).toBe(3)
+
+    expect(applyPartyMemberFieldEdit(live, 'aria', 'mp', 19)).toBe(true)
+    expect(live.party[0]!.mp).toBe(19)
+    expect(live.party[0]!.level).toBe(4)
+    expect(live.party[0]!.hp).toBe(60)
+
+    expect(applyPartyMemberFieldEdit(live, 'aria', 'level', 1)).toBe(true)
+    expect(live.party[0]!.level).toBe(1)
+    expect(live.party[0]!.levelExplicit).toBe(true)
+    expect(live.party[0]!.hp).toBe(60)
+    expect(live.party[0]!.mp).toBe(19)
   })
 })

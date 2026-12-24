@@ -5037,3 +5037,183 @@ fn vertical_slice_recruiting_bryn_after_shrine_boss_preserves_completed_quest_st
         "recruiting Bryn after clearing Shrine Boss must NOT regress questTitle"
     );
 }
+
+#[test]
+fn imported_storyline_bodies_preserve_declaring_scene_trigger_gates_for_npc_and_main() {
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [
+                {
+                    "id": 1,
+                    "name": "Elder",
+                    "x": 3,
+                    "y": 2,
+                    "facing": "down",
+                    "talk": "shared_elder_secret"
+                }
+            ],
+            "warps": []
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/common.scene".into(),
+        br#"game_scene Common {
+  @storyline("main") {
+    @trigger(map = "Town", on_enter = true, after = "MAIN_UNLOCKED")
+    setFlag("IMPORTED_MAIN_RAN")
+    @say("Narrator") { "Imported main opened!" }
+  }
+
+  @storyline("shared_elder_secret") {
+    @trigger(map = "Town", npc = "Elder", after = "SECRET_UNLOCKED")
+    setFlag("IMPORTED_SECRET_RAN")
+    @say("Elder") { "Imported secret revealed!" }
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"/*
+@import "commented_out_missing.scene"
+*/
+@import "common.scene"
+
+game_scene Town {
+  @storyline("helper") {
+    setFlag("UNUSED")
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    // Test both direct source loading AND `.dzpk` precompiled pack loading!
+    let btree_files: std::collections::BTreeMap<String, Vec<u8>> =
+        files.clone().into_iter().collect();
+    let dzpk_bytes = dotzuki_runner::pack::encode_project_pack(&btree_files, serde_json::json!({}))
+        .expect("encode dzpk");
+    let pack_vfs: Arc<dyn dotzuki_runner::ProjectFiles> =
+        Arc::new(dotzuki_runner::PackFiles::from_bytes(dzpk_bytes).expect("decode dzpk"));
+    let src_vfs: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+
+    for (label, vfs) in [("source", src_vfs), ("dzpk", pack_vfs)] {
+        let proj = LoadedProject::load_with_files(vfs).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // 1. `Town` imported `Common::main` (which has `after = "MAIN_UNLOCKED"`), so the
+        //    implicit once-only `main` fallback must NOT fire on entry!
+        assert!(
+            !game.flag("IMPORTED_MAIN_RAN"),
+            "imported after-gated main must not fire early ({label})"
+        );
+        assert!(!game.flag("__played_main_Town"));
+
+        // 2. Talking to `Elder` (whose `talk` names imported `shared_elder_secret`) must NOT
+        //    bypass `Common::shared_elder_secret`'s `after = "SECRET_UNLOCKED"` trigger gate!
+        game.debug_place(3, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert!(
+            !game.flag("IMPORTED_SECRET_RAN"),
+            "imported after-gated NPC storyline must not fire before prerequisite ({label})"
+        );
+        assert_eq!(game.dialogue_text(), None);
+
+        // 3. Once `SECRET_UNLOCKED` is satisfied, talking to `Elder` activates the route!
+        let mut snap = dotzuki_runner::GameSave::from_json(&game.export_save().unwrap()).unwrap();
+        snap.flags.insert("SECRET_UNLOCKED".into(), true);
+        assert!(game.import_save(&snap.to_json()));
+        game.debug_place(3, 3, Direction::Up);
+        press_btn(&mut game, GbButton::A);
+        assert!(game.flag("IMPORTED_SECRET_RAN"), "({label})");
+        assert_eq!(
+            game.dialogue_text(),
+            Some("Elder: Imported secret revealed!")
+        );
+    }
+}
+
+#[test]
+fn mid_step_movement_is_transient_for_export_save_and_never_skips_coord_triggers() {
+    let tmp = TestDir::new("mid-step-coord-trigger");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("trap") {
+    @trigger(map = "Town", coords = [4, 3])
+    setFlag("STEPPED_ON_TRAP")
+    @say("Trap") { "Click!" }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let proj = LoadedProject::load_with_files(Arc::clone(&mem)).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Place stationary at (3, 3) facing Right (toward trap at (4, 3)).
+    game.debug_place(3, 3, Direction::Right);
+    assert!(
+        game.export_save().is_some(),
+        "stationary actor exports save"
+    );
+
+    // Advance 1 frame holding Right: step toward (4, 3) begins (`actor.is_moving() == true`),
+    // interpolation has NOT finished yet, and trap has NOT fired yet.
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    assert!(!game.flag("STEPPED_ON_TRAP"));
+    assert_eq!(
+        game.export_save(),
+        None,
+        "mid-step movement must be treated as transient so web/debug saves cannot skip arrival triggers"
+    );
+
+    // Even if the player opens the Start menu mid-step and saves to a native slot,
+    // `save_to_slot` must record the last completed origin tile (3, 3), NOT (4, 3)!
+    game.save_to_slot(0);
+    let disk_save = dotzuki_runner::GameSave::load_slot(&save_file, 0).unwrap();
+    assert_eq!((disk_save.player.x, disk_save.player.y), (3, 3));
+
+    // Reloading that slot and walking Right completes the step onto (4, 3) and fires `trap`!
+    let proj2 = LoadedProject::load_with_files(mem).unwrap();
+    let mut reloaded = RunnerGame::new(
+        proj2,
+        RunnerOptions {
+            headless: true,
+            save_file: Some(save_file),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    for _ in 0..10 {
+        step_frame(&mut reloaded, GbButton::Right.bit_mask());
+    }
+    assert!(
+        reloaded.flag("STEPPED_ON_TRAP"),
+        "completing the step after reloading mid-step save must trigger coords = [4, 3]"
+    );
+}
