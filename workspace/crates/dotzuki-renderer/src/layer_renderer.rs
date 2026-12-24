@@ -191,7 +191,6 @@ pub fn render_layers_with_cache_sized<F>(
 /// Workspace for compositing borrowed map layers over an existing RGBA frame.
 #[derive(Default)]
 pub struct LayerCompositor {
-    group: Option<FrameBuffer>,
     blend: Option<FrameBuffer>,
 }
 
@@ -250,16 +249,15 @@ impl LayerCompositor {
         if width == 0 || height == 0 {
             return;
         }
-        let visible = layers.filter(|l| l.visible);
-        let mut probe = visible.clone();
-        let Some(first) = probe.next() else {
-            return;
-        };
-        if probe.next().is_none() {
-            if first.opacity == 1.0 && matches!(first.blend_mode, BlendMode::Normal) {
+        // Composite every visible layer directly onto `fb` in bottom-to-top
+        // order so foreground blend layers (such as `Multiply` shadows above
+        // the player paired with an additional canopy layer) blend against the
+        // existing framebuffer rather than a cleared transparent scratch group.
+        for layer in layers.filter(|l| l.visible) {
+            if layer.opacity == 1.0 && matches!(layer.blend_mode, BlendMode::Normal) {
                 render_single_layer(
                     fb,
-                    first,
+                    layer,
                     camera.0,
                     camera.1,
                     width,
@@ -268,14 +266,14 @@ impl LayerCompositor {
                     tile_size,
                     &tile_color,
                     &mut None,
-                    false,
+                    true,
                 );
             } else {
                 let temp = scratch_buffer(&mut self.blend, width, height);
                 temp.clear(Rgba::TRANSPARENT);
                 render_single_layer(
                     temp,
-                    first,
+                    layer,
                     camera.0,
                     camera.1,
                     width,
@@ -286,33 +284,7 @@ impl LayerCompositor {
                     &mut None,
                     false,
                 );
-                composite_onto(fb, temp, first.opacity, first.blend_mode);
-            }
-            return;
-        }
-        let group = scratch_buffer(&mut self.group, width, height);
-        render_visible(
-            group,
-            visible,
-            camera.0,
-            camera.1,
-            width,
-            height,
-            origin,
-            tile_size,
-            tile_color,
-            None,
-            &mut self.blend,
-        );
-        for (dst, src) in fb
-            .data
-            .chunks_exact_mut(fb.width as usize * 4)
-            .zip(group.data.chunks_exact(width as usize * 4))
-        {
-            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                if s[3] != 0 {
-                    d.copy_from_slice(s);
-                }
+                composite_onto(fb, temp, layer.opacity, layer.blend_mode);
             }
         }
     }
@@ -675,8 +647,43 @@ mod tests {
             for opacity in [0.5, 1.0] {
                 top.opacity = opacity;
                 let layers = [bottom.clone(), top.clone()];
+
+                // 1. On a transparent destination, `compositor.draw` matches a
+                //    cropped window of `render_layers_sized` pixel-for-pixel.
                 let mut reference = make_fb(32, 24, Rgba::TRANSPARENT);
                 render_layers_sized(&mut reference, &layers, 5, -3, 32, 24, 8, color);
+                let mut transparent_region = make_fb(13, 9, Rgba::TRANSPARENT);
+                compositor.draw(
+                    &mut transparent_region,
+                    layers.iter(),
+                    (5, -3),
+                    (7, 4),
+                    (13, 9),
+                    8,
+                    color,
+                );
+                for y in 0..9 {
+                    for x in 0..13 {
+                        assert_eq!(
+                            transparent_region.get_pixel(x, y),
+                            reference.get_pixel(x + 7, y + 4)
+                        );
+                    }
+                }
+
+                // 2. On an existing non-transparent scene (`clear`), a cropped
+                //    window of `compositor.draw` matches full-frame `compositor.draw`
+                //    composited over the same scene!
+                let mut full_scene = make_fb(32, 24, clear);
+                compositor.draw(
+                    &mut full_scene,
+                    layers.iter(),
+                    (5, -3),
+                    (0, 0),
+                    (32, 24),
+                    8,
+                    color,
+                );
                 let mut region = make_fb(13, 9, clear);
                 compositor.draw(
                     &mut region,
@@ -689,11 +696,7 @@ mod tests {
                 );
                 for y in 0..9 {
                     for x in 0..13 {
-                        let pixel = reference.get_pixel(x + 7, y + 4).unwrap();
-                        assert_eq!(
-                            region.get_pixel(x, y),
-                            Some(if pixel.a == 0 { clear } else { pixel })
-                        );
+                        assert_eq!(region.get_pixel(x, y), full_scene.get_pixel(x + 7, y + 4));
                     }
                 }
             }
@@ -980,6 +983,60 @@ mod tests {
         assert_eq!(comp_fb.get_pixel(2, 2), Some(Rgba::rgb(200, 0, 0)));
         assert_eq!(comp_fb.get_pixel(10, 2), Some(Rgba::rgb(200, 160, 120)));
         assert_eq!(comp_fb.get_pixel(18, 2), Some(shaded));
+    }
+
+    #[test]
+    fn multi_layer_foreground_compositor_blends_against_existing_scene() {
+        // Foreground Multiply layer (tile 0 = red 255,0,0; tile 1 = transparent hole)
+        // plus a second empty foreground Normal layer above an existing scene `(120, 180, 240)`:
+        // adding the second empty foreground layer MUST NOT cause the Multiply layer to
+        // multiply against transparent black!
+        let mut mul_tm = Tilemap::new(2, 1);
+        mul_tm.set(
+            0,
+            0,
+            TilemapEntry {
+                tile_id: 1,
+                ..Default::default()
+            },
+        );
+        let mut fg_mul = MapLayer::new(mul_tm, 10);
+        fg_mul.blend_mode = BlendMode::Multiply;
+        fg_mul.opacity = 1.0;
+
+        let fg_empty_canopy = MapLayer::new(Tilemap::new(2, 1), 11);
+
+        let existing_scene = Rgba::rgb(120, 180, 240);
+        let mut fb_single = make_fb(16, 8, existing_scene);
+        let mut fb_multi = make_fb(16, 8, existing_scene);
+        let mut compositor = LayerCompositor::default();
+
+        compositor.draw(
+            &mut fb_single,
+            std::iter::once(&fg_mul),
+            (0, 0),
+            (0, 0),
+            (16, 8),
+            8,
+            test_tile_color,
+        );
+        let two_fg = [fg_mul, fg_empty_canopy];
+        compositor.draw(
+            &mut fb_multi,
+            two_fg.iter(),
+            (0, 0),
+            (0, 0),
+            (16, 8),
+            8,
+            test_tile_color,
+        );
+
+        // Tile 0: (255,0,0) * (120,180,240) / 255 = (120, 0, 0), NOT black (0, 0, 0)!
+        assert_eq!(fb_multi.get_pixel(2, 2), Some(Rgba::rgb(120, 0, 0)));
+        // Tile 1: transparent hole preserves existing scene (120, 180, 240)!
+        assert_eq!(fb_multi.get_pixel(10, 2), Some(existing_scene));
+        // Single-layer and two-layer foreground passes must agree on every pixel!
+        assert_eq!(fb_single.data, fb_multi.data);
     }
 
     // ------------------------------------------------------------------

@@ -1235,7 +1235,8 @@ fn discover_audio_tracks(manifest: &Manifest, root: &Path) -> (bool, HashSet<Str
                 walk_audio(base, &p, ids);
             } else if p.is_file() {
                 let file_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if file_name == "loops.json" || file_name.ends_with(".meta.json") {
+                let is_root_loops = p.parent() == Some(base) && file_name == "loops.json";
+                if is_root_loops || file_name.ends_with(".meta.json") {
                     continue;
                 }
                 let ext = p
@@ -2372,6 +2373,11 @@ mod tests {
                 "town.json",
                 r#"{"id":"TownTheme","kind":"music","channels":[]}"#,
             ),
+            (
+                "audio/music",
+                "loops.json",
+                r#"{"id":"NestedLoopsTheme","kind":"music","channels":[]}"#,
+            ),
             ("audio/music", "overworld.ogg", "OggS"),
             ("audio", "loops.json", r#"{"music/overworld": 1.5}"#),
         ] {
@@ -2416,6 +2422,11 @@ mod tests {
         assert!(
             combined.contains("'loops'"),
             "loops.json metadata file must never register as a playable track: {combined}"
+        );
+        let (_, discovered_audio) = discover_audio_tracks(&diags.manifest, &root);
+        assert!(
+            discovered_audio.contains("NestedLoopsTheme"),
+            "nested data/audio/music/loops.json must still be discovered as a valid track: {discovered_audio:?}"
         );
         assert!(
             combined.contains("MissingSfx"),

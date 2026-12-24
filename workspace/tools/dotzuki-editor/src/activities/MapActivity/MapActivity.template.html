@@ -560,16 +560,16 @@
                 <div class="text-micro text-ink-muted">{{ $t('map.zoneBounds', { n: selectedZoneIndex + 1 }) }}</div>
                 <div class="grid grid-cols-4 gap-1">
                   <label class="text-micro text-ink-faint">x
-                    <input type="number" min="0" v-model.number="selectedEncounterZone.x" @input="afterObjectEdit" class="w-full px-1 py-0.5 bg-raised border border-border-strong rounded-control text-ink-secondary" />
+                    <input type="number" step="1" v-model.number="selectedEncounterZone.x" @input="afterObjectEdit" class="w-full px-1 py-0.5 bg-raised border border-border-strong rounded-control text-ink-secondary" />
                   </label>
                   <label class="text-micro text-ink-faint">y
-                    <input type="number" min="0" v-model.number="selectedEncounterZone.y" @input="afterObjectEdit" class="w-full px-1 py-0.5 bg-raised border border-border-strong rounded-control text-ink-secondary" />
+                    <input type="number" step="1" v-model.number="selectedEncounterZone.y" @input="afterObjectEdit" class="w-full px-1 py-0.5 bg-raised border border-border-strong rounded-control text-ink-secondary" />
                   </label>
                   <label class="text-micro text-ink-faint">w
-                    <input type="number" min="1" v-model.number="selectedEncounterZone.w" @input="afterObjectEdit" class="w-full px-1 py-0.5 bg-raised border border-border-strong rounded-control text-ink-secondary" />
+                    <input type="number" min="1" step="1" v-model.number="selectedEncounterZone.w" @input="afterObjectEdit" class="w-full px-1 py-0.5 bg-raised border border-border-strong rounded-control text-ink-secondary" />
                   </label>
                   <label class="text-micro text-ink-faint">h
-                    <input type="number" min="1" v-model.number="selectedEncounterZone.h" @input="afterObjectEdit" class="w-full px-1 py-0.5 bg-raised border border-border-strong rounded-control text-ink-secondary" />
+                    <input type="number" min="1" step="1" v-model.number="selectedEncounterZone.h" @input="afterObjectEdit" class="w-full px-1 py-0.5 bg-raised border border-border-strong rounded-control text-ink-secondary" />
                   </label>
                 </div>
                 <div class="flex items-center justify-between pt-1">
@@ -597,6 +597,7 @@
                   <input
                     type="number"
                     min="1"
+                    step="1"
                     v-model.number="entry.weight"
                     :title="$t('map.weight')"
                     @input="store.markObjectsDirty()"

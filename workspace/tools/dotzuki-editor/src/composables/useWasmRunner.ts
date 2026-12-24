@@ -43,6 +43,8 @@ export interface WasmRunner {
   height(): number
   export_save(): string | undefined
   import_save(json: string): boolean
+  /** Present on runners that report whether constructor `saveJson` restored cleanly. */
+  boot_save_restored?(): boolean | undefined
   free(): void
 }
 

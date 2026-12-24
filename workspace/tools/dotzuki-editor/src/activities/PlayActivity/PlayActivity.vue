@@ -604,13 +604,12 @@ async function boot(refreshBundle: boolean, keepSave: boolean, resumeImmediately
       }
     }
     runner = await createRunner(bundleFiles!, save, selectedLanguage.value)
-    if (resumeImmediately && save && typeof runner.import_save === 'function') {
-      if (!runner.import_save(save)) {
-        saveSuspended.value = true
-        throw new Error(
-          'Failed to restore saved playtest progress into the updated bundle.\nSaved playtest progress has been preserved — resolve the project change and click Retry, or click Clear Save to start over.',
-        )
-      }
+    const restoreCheck = verifyRunnerSaveRestoration(runner, save, bundleFiles, resumeImmediately)
+    if (!restoreCheck.ok) {
+      saveSuspended.value = true
+      throw new Error(
+        `${restoreCheck.reason}\nSaved playtest progress has been preserved — resolve the project change and click Retry, or click Clear Save to start over.`,
+      )
     }
     saveSuspended.value = false
     canvasWidth.value = runner.width?.() || 320
@@ -688,6 +687,7 @@ import {
   hasDebugSaveEdits,
   mergeDebugSaveEdits,
   canRestoreSaveAgainstBundle,
+  verifyRunnerSaveRestoration,
   computeBundlePartyMaxima,
   discoverBundleMaps,
   extractBundleStartingInventory,

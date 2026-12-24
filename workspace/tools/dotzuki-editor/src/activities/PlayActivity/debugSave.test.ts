@@ -6,6 +6,7 @@ import {
   hasDebugSaveEdits,
   mergeDebugSaveEdits,
   canRestoreSaveAgainstBundle,
+  verifyRunnerSaveRestoration,
   computeBundlePartyMaxima,
   discoverBundleMaps,
   extractBundleStartingInventory,
@@ -401,5 +402,44 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
     mergeDebugSaveEdits(live, draft, baseline)
     const lowered = JSON.parse(serializeDebugSave(live))
     expect(lowered.party[0].level).toBe(1)
+  })
+
+  it('verifyRunnerSaveRestoration detects runtime save rejection on both new and legacy WASM runners', () => {
+    const nonTitleBundle = {
+      '.dotzuki-editor.json': b64({
+        name: 'NoTitleGame',
+        dataRoot: './data',
+        activities: [{ id: 'maps', type: 'map', enabled: true, config: { mapsDir: 'maps' } }],
+        game: { entryMap: 'Town', titleScreen: false },
+      }),
+      'data/maps/Town/map.tmx.json': b64({ width: 2, height: 2 }),
+      'data/maps/BrokenCave/map.tmx.json': b64({ width: 2, height: 2 }),
+    }
+    const save = JSON.stringify({ version: 3, map: 'BrokenCave', player: { x: 1, y: 1 } })
+
+    expect(
+      verifyRunnerSaveRestoration(
+        { boot_save_restored: () => false, import_save: () => false },
+        save,
+        nonTitleBundle,
+        false,
+      ).ok,
+    ).toBe(false)
+    expect(
+      verifyRunnerSaveRestoration(
+        { boot_save_restored: () => true, import_save: () => true },
+        save,
+        nonTitleBundle,
+        false,
+      ),
+    ).toEqual({ ok: true })
+    expect(
+      verifyRunnerSaveRestoration(
+        { import_save: () => false },
+        save,
+        nonTitleBundle,
+        false,
+      ).ok,
+    ).toBe(false)
   })
 })

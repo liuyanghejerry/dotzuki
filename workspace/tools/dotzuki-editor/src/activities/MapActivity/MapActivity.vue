@@ -1941,6 +1941,13 @@ function commitRenameLayer(i: number): void {
 
 // ── Save / undo / redo ──
 async function handleSave(): Promise<void> {
+  if (objectsEnabled.value) {
+    const err = store.validateObjects()
+    if (err) {
+      store.error = err
+      return
+    }
+  }
   await store.saveMap()
   if (objectsEnabled.value) await store.saveObjects()
 }

@@ -453,7 +453,7 @@ impl Mixer {
     pub fn stop_all(&mut self, fade_seconds: Option<f32>) {
         for v in &mut self.voices {
             match fade_seconds {
-                Some(s) if s > 0.0 => v.start_fade_out(s, self.sample_rate),
+                Some(s) if s > 0.0 && !v.paused => v.start_fade_out(s, self.sample_rate),
                 _ => v.finished = true,
             }
         }
@@ -1019,5 +1019,34 @@ mod tests {
             "frame 51 must continue at source frame 22 (0.022), got {}",
             out[51 * 2]
         );
+    }
+
+    #[test]
+    fn stop_all_with_fade_immediately_finishes_paused_voices() {
+        let mut mx = Mixer::new(44_100);
+        let paused_id = mx.play(
+            Box::new(TestSource {
+                remaining: 500,
+                value: 0.5,
+            }),
+            Bus::Bgm,
+            &PlayOptions::default(),
+        );
+        assert!(mx.set_voice_paused(paused_id, true));
+
+        // Stopping all voices with a fade must finish paused voices immediately
+        // rather than leaving them stalled on an unadvancing fade!
+        mx.stop_all(Some(0.5));
+        assert!(
+            !mx.voice_playing(paused_id),
+            "paused voice must be marked finished on stop_all(Some(fade))"
+        );
+        assert!(
+            !mx.set_voice_paused(paused_id, false),
+            "stopped paused voice must not be resumable"
+        );
+        let mut out = vec![0.0f32; 16 * 2];
+        mx.render_into(&mut out);
+        assert_eq!(mx.active_voices(), 0);
     }
 }

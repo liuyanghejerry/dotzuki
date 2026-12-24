@@ -666,3 +666,56 @@ export function canRestoreSaveAgainstBundle(
   }
   return { ok: true }
 }
+
+/**
+ * Verify that the booted WASM runner actually accepted `saveJson` before
+ * re-enabling `persistSave()`. Uses `runner.boot_save_restored()` when the WASM
+ * package exposes it, and falls back to `runner.import_save(saveJson)` on
+ * older WASM packages when `game.titleScreen` is disabled (or `resumeImmediately`
+ * was requested).
+ */
+export function verifyRunnerSaveRestoration(
+  runner: {
+    boot_save_restored?: () => boolean | undefined
+    import_save?: (json: string) => boolean
+  },
+  saveJson: string | null | undefined,
+  bundleFiles: Record<string, string> | null,
+  resumeImmediately: boolean,
+): { ok: true } | { ok: false; reason: string } {
+  if (!saveJson || !saveJson.trim()) return { ok: true }
+
+  if (resumeImmediately) {
+    if (typeof runner.import_save === 'function' && !runner.import_save(saveJson)) {
+      return {
+        ok: false,
+        reason: 'Failed to restore saved playtest progress into the updated bundle.',
+      }
+    }
+    return { ok: true }
+  }
+
+  if (typeof runner.boot_save_restored === 'function') {
+    if (runner.boot_save_restored() === false) {
+      return {
+        ok: false,
+        reason: 'The runtime rejected restoring the saved playtest state (for example, a damaged tileset or map asset).',
+      }
+    }
+    return { ok: true }
+  }
+
+  // Compatibility fallback for older prebuilt WASM packages lacking `boot_save_restored`:
+  // when `game.titleScreen` is not enabled, re-verify via `import_save(saveJson)`.
+  const manifest = bundleFiles ? decodeBase64Json(bundleFiles['.dotzuki-editor.json']) : null
+  const hasTitleScreen = Boolean(manifest?.game?.titleScreen)
+  if (!hasTitleScreen && typeof runner.import_save === 'function') {
+    if (!runner.import_save(saveJson)) {
+      return {
+        ok: false,
+        reason: 'The runtime rejected restoring the saved playtest state.',
+      }
+    }
+  }
+  return { ok: true }
+}

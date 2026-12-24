@@ -452,6 +452,10 @@ export const useMapActivity = defineStore('mapActivity', () => {
     }
   }
 
+  const MIN_I32 = -2147483648
+  const MAX_I32 = 2147483647
+  const MAX_U32 = 4294967295
+
   function normalizeEncounters(raw: any): MapEncountersDef | undefined {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
     const rate = Math.max(0, Math.min(255, Math.floor(Number(raw.rate ?? 0) || 0)))
@@ -460,14 +464,62 @@ export const useMapActivity = defineStore('mapActivity', () => {
           .filter((z: any) => z && typeof z === 'object' && !Array.isArray(z))
           .map((z: any) => ({
             ...z,
-            x: Math.max(0, Math.floor(Number(z.x) || 0)),
-            y: Math.max(0, Math.floor(Number(z.y) || 0)),
-            w: Math.max(1, Math.floor(Number(z.w ?? 1) || 1)),
-            h: Math.max(1, Math.floor(Number(z.h ?? 1) || 1)),
+            // Preserve signed i32 origins (e.g. partially cropped zones after a
+            // map resize) so reloading never shifts or expands zone coverage.
+            x: Math.max(MIN_I32, Math.min(MAX_I32, Math.trunc(Number(z.x) || 0))),
+            y: Math.max(MIN_I32, Math.min(MAX_I32, Math.trunc(Number(z.y) || 0))),
+            w: Math.max(1, Math.min(MAX_I32, Math.trunc(Number(z.w ?? 1) || 1))),
+            h: Math.max(1, Math.min(MAX_I32, Math.trunc(Number(z.h ?? 1) || 1))),
             table: Array.isArray(z.table) ? z.table : [],
           }))
       : []
     return { ...raw, rate, zones }
+  }
+
+  function isIntInRange(val: unknown, min: number, max: number): val is number {
+    return typeof val === 'number' && Number.isInteger(val) && val >= min && val <= max
+  }
+
+  /**
+   * Validate `objects.value` before persisting `objects.json` so cleared,
+   * fractional, negative, or out-of-range encounter numbers never write an
+   * unloadable sidecar to disk. Returns an error string on failure or `null`.
+   */
+  function validateObjects(): string | null {
+    const enc = objects.value?.encounters
+    if (!enc) return null
+    if (!isIntInRange(enc.rate, 0, 255)) {
+      return 'Encounter rate must be an integer between 0 and 255.'
+    }
+    if (!Array.isArray(enc.zones)) {
+      return 'Encounter zones must be an array.'
+    }
+    for (let zi = 0; zi < enc.zones.length; zi++) {
+      const z = enc.zones[zi] as any
+      const label = `Encounter zone #${zi + 1}`
+      if (!z || typeof z !== 'object') return `${label} is invalid.`
+      if (!isIntInRange(z.x, MIN_I32, MAX_I32) || !isIntInRange(z.y, MIN_I32, MAX_I32)) {
+        return `${label}: x and y must be valid 32-bit integers.`
+      }
+      if (!isIntInRange(z.w, 1, MAX_I32) || !isIntInRange(z.h, 1, MAX_I32)) {
+        return `${label}: width (w) and height (h) must be positive integers (>= 1).`
+      }
+      if (!Array.isArray(z.table)) {
+        return `${label}: encounter table must be an array.`
+      }
+      for (let ei = 0; ei < z.table.length; ei++) {
+        const entry = z.table[ei] as any
+        const entryLabel = `${label} entry #${ei + 1}`
+        if (!entry || typeof entry !== 'object') return `${entryLabel} is invalid.`
+        if (typeof entry.id !== 'string' || !entry.id.trim()) {
+          return `${entryLabel}: enemy/encounter ID cannot be empty.`
+        }
+        if (!isIntInRange(entry.weight, 1, MAX_U32)) {
+          return `${entryLabel}: weight must be a positive integer (1..${MAX_U32}).`
+        }
+      }
+    }
+    return null
   }
 
   // ── Entity sidecar (objects.json, with legacy map.json fallback) load / save / mutate ──
@@ -500,6 +552,11 @@ export const useMapActivity = defineStore('mapActivity', () => {
 
   async function saveObjects(): Promise<void> {
     if (!objects.value || !mapName.value) return
+    const validationErr = validateObjects()
+    if (validationErr) {
+      error.value = validationErr
+      return
+    }
     try {
       const resp = await fetch(`api/maps/${encodeURIComponent(mapName.value)}/objects.json`, {
         method: 'PUT',
@@ -562,13 +619,18 @@ export const useMapActivity = defineStore('mapActivity', () => {
   // ── Random encounter zones (`objects.encounters`) + `art.json` init ──
   function ensureEncounters(): MapEncountersDef {
     if (!objects.value) objects.value = { npcs: [], warps: [], signs: [] }
-    const normalized = normalizeEncounters(objects.value.encounters)
-    if (!normalized) {
+    const cur = objects.value.encounters as any
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) {
       objects.value.encounters = { rate: 16, zones: [] }
     } else {
-      objects.value.encounters = normalized
+      if (!Array.isArray(cur.zones)) cur.zones = []
+      for (const z of cur.zones) {
+        if (z && typeof z === 'object' && !Array.isArray(z.table)) {
+          z.table = []
+        }
+      }
     }
-    return objects.value.encounters
+    return objects.value.encounters!
   }
 
   function setEncounterRate(rate: number): void {
@@ -577,13 +639,13 @@ export const useMapActivity = defineStore('mapActivity', () => {
     objectsDirty.value = true
   }
 
-  function addEncounterZone(x: number, y: number, w = 4, h = 4): number {
+    function addEncounterZone(x: number, y: number, w = 4, h = 4): number {
     const enc = ensureEncounters()
     enc.zones.push({
-      x: Math.max(0, Math.floor(x)),
-      y: Math.max(0, Math.floor(y)),
-      w: Math.max(1, Math.floor(w)),
-      h: Math.max(1, Math.floor(h)),
+      x: Math.max(MIN_I32, Math.min(MAX_I32, Math.trunc(x))),
+      y: Math.max(MIN_I32, Math.min(MAX_I32, Math.trunc(y))),
+      w: Math.max(1, Math.min(MAX_I32, Math.trunc(w))),
+      h: Math.max(1, Math.min(MAX_I32, Math.trunc(h))),
       table: [],
     })
     objectsDirty.value = true
@@ -1109,6 +1171,7 @@ export const useMapActivity = defineStore('mapActivity', () => {
     objectsDirty,
     loadObjects,
     saveObjects,
+    validateObjects,
     markObjectsDirty,
     addNpc,
     addWarp,

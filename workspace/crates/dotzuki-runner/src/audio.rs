@@ -938,12 +938,12 @@ const MODERN_FADE_SECS: f32 = 1.2;
 /// file (same bar as the disk loader).
 fn load_library(files: &dyn ProjectFiles, prefix: &str) -> anyhow::Result<AudioLibrary> {
     let mut lib = AudioLibrary::new();
+    let root_loops = join_path(prefix, "loops.json");
     for path in files.list(prefix) {
         if path.rsplit('.').next() != Some("json") {
             continue;
         }
-        let file_name = path.rsplit('/').next().unwrap_or(&path);
-        if file_name == "loops.json" || file_name.ends_with(".meta.json") {
+        if path == root_loops || path.ends_with(".meta.json") {
             continue;
         }
         let bytes = files.read_bytes(&path)?;
@@ -1365,5 +1365,28 @@ mod tests {
             "JSON track played"
         );
         assert!(e.modern_music.is_none(), "file track not used");
+    }
+
+    #[test]
+    fn nested_loops_json_loads_as_track_while_root_loops_json_stays_metadata() {
+        use std::collections::HashMap;
+        let mut map = HashMap::new();
+        // Root `data/audio/loops.json` is loop-point metadata, NOT a TrackDef:
+        map.insert(
+            "data/audio/loops.json".to_string(),
+            br#"{"music/overworld": 2.25}"#.to_vec(),
+        );
+        // Nested `data/audio/music/loops.json` IS a valid TrackDef JSON track!
+        map.insert(
+            "data/audio/music/loops.json".to_string(),
+            THEME_JSON.as_bytes().to_vec(),
+        );
+        let files = MemoryFiles::from(map);
+        let audio = RunnerAudio::from_files(&files, "data", false);
+        assert!(
+            audio.has_track("theme"),
+            "nested data/audio/music/loops.json must load as a TrackDef track"
+        );
+        assert_eq!(audio.loop_points.get("music/overworld"), Some(&2.25));
     }
 }

@@ -693,4 +693,79 @@ describe('useMapActivity entity sidecar (objects.json) signs', () => {
     expect(ok).toBe(true)
     expect(sentBodies).toEqual([{ pixels_per_unit: 2 }])
   })
+
+  it('preserves negative cropped encounter zone coordinates across reload and blocks saving invalid encounter numbers', async () => {
+    const putBodies: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = String(input)
+      if (url.endsWith('/objects.json') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify({
+          npcs: [],
+          warps: [],
+          encounters: {
+            rate: 20,
+            // Partially cropped zone (`x = -2, w = 4` covers tiles x = 0..1 without expanding to 0..3!)
+            zones: [{ x: -2, y: -1, w: 4, h: 3, table: [{ id: 'slime', weight: 5 }] }],
+          },
+        }), { status: 200 })
+      }
+      if (url.endsWith('/objects.json') && init?.method === 'PUT') {
+        putBodies.push(String(init.body))
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+
+    const store = useMapActivity()
+    store.mapName = 'CroppedZoneMap'
+    await store.loadObjects('CroppedZoneMap')
+    expect(store.objects?.encounters?.zones[0]).toMatchObject({ x: -2, y: -1, w: 4, h: 3 })
+
+    // Mutating via `setEncounterRate` / `addEncounterZoneEntry` must ALSO preserve `x = -2, y = -1`!
+    store.setEncounterRate(25)
+    expect(store.objects?.encounters?.zones[0]).toMatchObject({ x: -2, y: -1, w: 4, h: 3 })
+
+    // 1. Cleared weight (`""`), fractional weight (`1.5`), or negative weight (`-1`) MUST block `saveObjects()`!
+    const entry = store.objects!.encounters!.zones[0]!.table[0] as any
+    entry.weight = ''
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(0)
+    expect(store.objectsDirty).toBe(true)
+    expect(store.error).toMatch(/weight must be a positive integer/)
+
+    entry.weight = 1.5
+    store.error = null
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(0)
+    expect(store.error).toMatch(/weight must be a positive integer/)
+
+    entry.weight = -2
+    store.error = null
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(0)
+    expect(store.error).toMatch(/weight must be a positive integer/)
+
+    // 2. Zero/fractional zone width also blocks `saveObjects()`
+    entry.weight = 5
+    ;(store.objects!.encounters!.zones[0] as any).w = 0
+    store.error = null
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(0)
+    expect(store.error).toMatch(/width \(w\) and height \(h\) must be positive integers/)
+
+    // 3. Restoring valid positive integer width saves cleanly with `x: -2, y: -1` preserved!
+    store.objects!.encounters!.zones[0]!.w = 4
+    store.error = null
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(1)
+    expect(store.objectsDirty).toBe(false)
+    const saved = JSON.parse(putBodies[0]!)
+    expect(saved.encounters.zones[0]).toEqual({
+      x: -2,
+      y: -1,
+      w: 4,
+      h: 3,
+      table: [{ id: 'slime', weight: 5 }],
+    })
+  })
 })

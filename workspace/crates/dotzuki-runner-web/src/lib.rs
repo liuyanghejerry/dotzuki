@@ -88,6 +88,10 @@ pub struct WasmRunner {
     /// Fractional-sample accumulator: each tick generates
     /// `SAMPLE_RATE / GB_FRAME_RATE` (≈738.4) audio frames.
     audio_frac: f32,
+    /// `Some(true)` if a non-empty boot `save_json` was restored/staged,
+    /// `Some(false)` if a non-empty boot `save_json` was rejected, or `None`
+    /// when no boot `save_json` was provided.
+    boot_save_restored: Option<bool>,
 }
 
 #[wasm_bindgen]
@@ -404,9 +408,9 @@ impl WasmRunner {
         };
         let mut game =
             RunnerGame::new(project, opts).map_err(|e| format!("game boot failed: {e:#}"))?;
-        if let Some(json) = save_json {
-            game.boot_external_save(json);
-        }
+        let boot_save_restored = save_json
+            .filter(|s| !s.trim().is_empty())
+            .map(|json| game.boot_external_save(json));
         let (sw, sh) = game.screen_size();
         let fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
         Ok(Self {
@@ -417,7 +421,18 @@ impl WasmRunner {
             fb,
             audio_buf: Vec::new(),
             audio_frac: 0.0,
+            boot_save_restored,
         })
+    }
+}
+
+#[wasm_bindgen]
+impl WasmRunner {
+    /// Whether a non-empty `save_json` passed to the constructor / `from_pack`
+    /// restored (or staged on the Title Screen) cleanly (`Some(true)`), failed
+    /// validation/map decode (`Some(false)`), or was omitted (`None`).
+    pub fn boot_save_restored(&self) -> Option<bool> {
+        self.boot_save_restored
     }
 }
 
@@ -548,5 +563,68 @@ mod tests {
         assert_eq!(runner.map_id().as_deref(), Some("Town"));
         assert_eq!(runner.game.player_tile(), (2, 3));
         assert!(runner.game.flag("WEB_SAVED"));
+        assert_eq!(runner.boot_save_restored(), Some(true));
+    }
+
+    #[test]
+    fn boot_save_restored_reports_false_when_saved_map_fails_to_decode() {
+        let mut files = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "SaveRestoreCheck",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } }
+                ],
+                "game": { "entryMap": "Town", "titleScreen": false }
+            }))
+            .unwrap(),
+        );
+        let tmx_bytes = serde_json::to_vec(&serde_json::json!({
+            "width": 2,
+            "height": 2,
+            "tilewidth": 16,
+            "tileheight": 16,
+            "layers": [
+                { "name": "ground", "width": 2, "height": 2, "data": [1, 1, 1, 1], "visible": true, "opacity": 1.0 }
+            ],
+            "tilesets": [{ "firstgid": 1, "name": "ts", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }]
+        }))
+        .unwrap();
+        files.insert("data/maps/Town/map.tmx.json".to_string(), tmx_bytes.clone());
+        files.insert("data/maps/BrokenCave/map.tmx.json".to_string(), tmx_bytes);
+        let mut img = image::RgbaImage::new(16, 16);
+        for px in img.pixels_mut() {
+            *px = image::Rgba([0x40, 0x90, 0x50, 0xFF]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        files.insert("data/maps/Town/tileset.png".to_string(), png.into_inner());
+        // `BrokenCave` has `map.tmx.json` (so file-listing prechecks see it),
+        // but its `tileset.png` is corrupt so `load_map("BrokenCave")` fails!
+        files.insert(
+            "data/maps/BrokenCave/tileset.png".to_string(),
+            b"not-a-valid-png".to_vec(),
+        );
+
+        let save_json = serde_json::json!({
+            "version": 3,
+            "map": "BrokenCave",
+            "player": { "x": 1, "y": 1, "facing": "down" },
+            "flags": { "PRECIOUS": true }
+        })
+        .to_string();
+
+        let runner =
+            WasmRunner::boot_with_files(Arc::new(MemoryFiles::new(files)), Some(&save_json), None)
+                .expect("entry map Town boots even when saved BrokenCave fails");
+        assert_eq!(
+            runner.boot_save_restored(),
+            Some(false),
+            "failed boot_external_save must surface boot_save_restored() == Some(false)"
+        );
     }
 }
