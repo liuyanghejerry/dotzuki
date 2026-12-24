@@ -269,6 +269,51 @@ impl Apu {
         (left, right)
     }
 
+    /// Mix channel outputs split into `((music_left, music_right), (sfx_left, sfx_right))`
+    /// according to `sfx_mask` (bits `0..4` select whether `ch1..ch4` currently
+    /// belong to an active SFX stream vs background music).
+    ///
+    /// When `music` and `sfx` gains are equal (`1.0`), `music + sfx` equals
+    /// [`mix_sample`](Self::mix_sample) identically.
+    pub fn mix_sample_split(&self, sfx_mask: u8) -> ((i16, i16), (i16, i16)) {
+        if !self.power {
+            return ((0, 0), (0, 0));
+        }
+        let samples = [
+            self.ch1.sample() as i16,
+            self.ch2.sample() as i16,
+            self.ch3.sample() as i16,
+            self.ch4.sample() as i16,
+        ];
+        let mut music_l: i16 = 0;
+        let mut music_r: i16 = 0;
+        let mut sfx_l: i16 = 0;
+        let mut sfx_r: i16 = 0;
+        for (i, &out) in samples.iter().enumerate() {
+            let is_sfx = (sfx_mask >> i) & 1 != 0;
+            if (self.nr51 >> (4 + i)) & 1 != 0 {
+                if is_sfx {
+                    sfx_l += out;
+                } else {
+                    music_l += out;
+                }
+            }
+            if (self.nr51 >> i) & 1 != 0 {
+                if is_sfx {
+                    sfx_r += out;
+                } else {
+                    music_r += out;
+                }
+            }
+        }
+        let left_vol = ((self.nr50 >> 4) & 0x07) as i16 + 1;
+        let right_vol = (self.nr50 & 0x07) as i16 + 1;
+        (
+            (music_l * left_vol, music_r * right_vol),
+            (sfx_l * left_vol, sfx_r * right_vol),
+        )
+    }
+
     /// Write to an APU register (address $FF10-$FF3F).
     pub fn write_register(&mut self, addr: u16, val: u8) {
         // If power is off, only NR52 and wave RAM writes are allowed

@@ -39,9 +39,10 @@ impl RunnerGame {
         } else {
             None
         };
-        let mut audio = RunnerAudio::from_files(
+        let mut audio = RunnerAudio::from_files_with_dir(
             project.files().as_ref(),
             project.data_root_rel(),
+            project.manifest().audio_dir_rel(),
             !opts.headless,
         );
         if opts.pcm_audio {
@@ -609,9 +610,25 @@ impl RunnerGame {
     }
 
     /// In-memory [`GameSave`] snapshot of the live persistent state (including
-    /// when a transient dialogue/battle/menu mode is currently active).
+    /// any pending flag mutations inside an actively suspended scene VM).
     pub fn snapshot_save(&self) -> GameSave {
-        self.current_save()
+        let mut save = self.current_save();
+        if let Some(vm) = self.active_scene_vm() {
+            vm.overlay_live_flags(&mut save.flags);
+        }
+        save
+    }
+
+    /// Whether the player actor is currently mid-step or a map warp transition is active.
+    pub fn is_player_moving(&self) -> bool {
+        self.actor.is_moving() || self.transition.is_some()
+    }
+
+    /// Default walk frames for 1 unobstructed tile on the current map (`tile_w / 2`).
+    pub fn current_tile_walk_frames(&self) -> u32 {
+        self.map
+            .as_ref()
+            .map_or(8, |m| (m.tile_size().0 / 2).max(1))
     }
 
     /// Roster-aware party details with level-grown and equipment-adjusted maxima.
@@ -1578,20 +1595,14 @@ impl RunnerGame {
                     .and_then(|b| b.music.clone())
             })
             .filter(|id| self.audio.has_track(id));
-        let has_victory = self
-            .project
-            .manifest()
-            .battle
-            .as_ref()
-            .and_then(|b| b.victory_music.as_deref())
-            .is_some_and(|id| self.audio.has_track(id));
-        if battle_track.is_none() && !has_victory {
+        // If only `victoryMusic` is configured (no battle track), keep the
+        // overworld BGM playing during combat and defer `push_bgm_state()`
+        // until victory narration actually begins.
+        let Some(track) = battle_track else {
             return false;
-        }
+        };
         self.audio.push_bgm_state();
-        if let Some(track) = battle_track {
-            self.audio.play_music(&track);
-        }
+        self.audio.play_music(&track);
         true
     }
 
@@ -2017,6 +2028,10 @@ impl RunnerGame {
                         .and_then(|b| b.victory_music.clone())
                     {
                         if self.audio.has_track(&v_id) {
+                            if !state.battle_bgm_pushed {
+                                self.audio.push_bgm_state();
+                                state.battle_bgm_pushed = true;
+                            }
                             self.audio.play_music(&v_id);
                         }
                     }
@@ -2753,6 +2768,11 @@ impl RunnerGame {
     /// The audio subsystem (test/debug introspection).
     pub fn audio(&self) -> &RunnerAudio {
         &self.audio
+    }
+
+    /// Mutable access to the audio subsystem (test/debug introspection).
+    pub fn audio_mut(&mut self) -> &mut RunnerAudio {
+        &mut self.audio
     }
 
     /// Pull `frames` stereo PCM frames (44100 Hz, interleaved L/R `f32`,

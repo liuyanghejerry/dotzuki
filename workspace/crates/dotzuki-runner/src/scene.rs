@@ -276,10 +276,15 @@ impl ScriptHost for RunnerHost {
         let Some((scene, files)) = &self.native_scene else {
             return Ok(None);
         };
-        let key = name
-            .strip_prefix("storyline_")
-            .map_or_else(|| format!("storyline_{name}"), |s| format!("storyline_{s}"));
-        let Some(body) = scene.functions.get(&key) else {
+        // Always probe `storyline_<authored_name>` first so an authored
+        // `@storyline("storyline_help")` resolves to `storyline_storyline_help`
+        // (matching JS codegen) instead of stripping the authored prefix.
+        let prefixed = format!("storyline_{name}");
+        let Some(body) = scene
+            .functions
+            .get(&prefixed)
+            .or_else(|| scene.functions.get(name))
+        else {
             return Ok(None);
         };
         let stmts = body
@@ -737,6 +742,20 @@ impl SceneVm {
             Self::Native(mut vm) => std::mem::take(&mut vm.host_mut().flags).into_changes(),
             #[cfg(feature = "script-boa")]
             Self::Boa(vm) => vm.into_flag_changes(),
+        }
+    }
+
+    pub(crate) fn overlay_live_flags(&self, out: &mut HashMap<String, bool>) {
+        match self {
+            Self::Native(vm) => {
+                for (k, v) in vm.host().flags.changes() {
+                    out.insert(k.clone(), *v);
+                }
+            }
+            #[cfg(feature = "script-boa")]
+            Self::Boa(vm) => {
+                out.extend(vm.get_all_flags());
+            }
         }
     }
 }

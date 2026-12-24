@@ -1973,3 +1973,181 @@ fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
     assert_eq!(healed[0].mp, 30, "20 base + 10 equipment mpBonus");
     assert_eq!(healed[0].status, None);
 }
+
+#[test]
+fn round7_split_apu_gains_victory_only_bgm_storyline_prefix_and_custom_audio_dir() {
+    // 1. Custom `audioDir: "bgm_custom"`, victory-only BGM (`battle.music` omitted,
+    //    `battle.victoryMusic` set), independent chiptune BGM vs SFX gain isolation,
+    //    and `@storyline("storyline_help")` subroutine prefix preservation!
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Round 7 Audio & Prefix",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } },
+                { "id": "audio", "type": "audio", "enabled": true, "config": { "audioDir": "bgm_custom" } },
+                {
+                    "id": "data",
+                    "type": "data",
+                    "enabled": true,
+                    "config": {
+                        "tables": [
+                            { "id": "heroes", "dir": "heroes", "fields": [] },
+                            { "id": "monsters", "dir": "monsters", "fields": [] },
+                            { "id": "spells", "dir": "spells", "fields": [] }
+                        ]
+                    }
+                }
+            ],
+            "game": { "entryMap": "Town" },
+            "battle": {
+                "party": { "table": "heroes" },
+                "enemies": { "table": "monsters" },
+                "skills": { "table": "spells" },
+                "victoryMusic": "fanfare"
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(6, 6, Some("town_bgm"), false),
+    );
+    files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("help") {
+    setFlag("CALLED_WRONG_SHORT_HELP")
+  }
+  @storyline("storyline_help") {
+    setFlag("CALLED_EXACT_STORYLINE_HELP")
+  }
+  @storyline("fight") {
+    @trigger(map = "Town", coords = [3, 3])
+    storyline_help()
+    startBattle("slime")
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/heroes/aria.json".into(),
+        br#"{"id":"aria","name":"Aria","hp":80,"atk":60,"def":10,"spd":25,"skills":["slash"]}"#
+            .to_vec(),
+    );
+    files.insert(
+        "data/monsters/slime.json".into(),
+        br#"{"id":"slime","name":"Slime","hp":15,"atk":5,"def":5,"spd":5,"skills":["slash"]}"#
+            .to_vec(),
+    );
+    files.insert(
+        "data/spells/slash.json".into(),
+        br#"{"id":"slash","name":"Slash","type":"attack","power":50}"#.to_vec(),
+    );
+    // Tracks live under custom `data/bgm_custom/` (pulse1 for BGM, pulse2 for SFX)!
+    files.insert(
+        "data/bgm_custom/town_bgm.json".into(),
+        chip_track("town_bgm", "music", 0, true),
+    );
+    files.insert(
+        "data/bgm_custom/fanfare.json".into(),
+        chip_track("fanfare", "music", 7, false),
+    );
+    files.insert(
+        "data/bgm_custom/ping.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "id": "ping",
+            "kind": "sfx",
+            "tempo": 240,
+            "channels": [
+                {
+                    "hw": "pulse2",
+                    "commands": [
+                        { "type": "note_type", "speed": 8, "param": 190 },
+                        { "type": "octave", "value": 5 },
+                        { "type": "note", "pitch": 4, "length": 8 },
+                        { "type": "sound_ret" }
+                    ]
+                }
+            ]
+        }))
+        .unwrap(),
+    );
+
+    let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            pcm_audio: true,
+            rng_script: Some(vec![10, 10, 1]),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Custom `audioDir` loaded `town_bgm`!
+    assert_eq!(game.audio().current_music_id(), Some("town_bgm"));
+
+    // Split chiptune APU gains: mute BGM (0.0) while SFX is 1.0 -> music alone
+    // renders complete silence, and triggering SFX on pulse2 renders ONLY the SFX
+    // without leaking muted pulse1 music!
+    game.audio_mut().set_bgm_volume(0.0);
+    game.audio_mut().set_sfx_volume(1.0);
+    step_frame(&mut game, 0);
+    let silent_bgm = game.render_audio(256);
+    assert!(
+        silent_bgm.iter().all(|s| s.abs() < 1e-6),
+        "muted BGM must render silence"
+    );
+    game.audio_mut().play_sound("ping");
+    step_frame(&mut game, 0);
+    let sfx_only = game.render_audio(256);
+    assert!(
+        sfx_only.iter().any(|s| s.abs() > 1e-4),
+        "SFX at volume 1.0 must remain audible while BGM is muted"
+    );
+    // Now mute SFX (0.0) mid-ping while BGM stays 0.0 -> both silent!
+    game.audio_mut().set_sfx_volume(0.0);
+    let both_muted = game.render_audio(256);
+    assert!(
+        both_muted.iter().all(|s| s.abs() < 1e-6),
+        "muting SFX must silence active SFX channel immediately"
+    );
+    game.audio_mut().set_bgm_volume(1.0);
+    game.audio_mut().set_sfx_volume(1.0);
+
+    // Step onto (3, 3): calls `storyline_help()` (must resolve to `storyline_storyline_help`,
+    // NOT `storyline_help` / `help`!) and enters battle with ONLY `victoryMusic` configured ->
+    // `town_bgm` MUST keep playing throughout the battle until victory narration!
+    game.debug_place(2, 3, Direction::Right);
+    for _ in 0..12 {
+        if game.battle().is_some() {
+            break;
+        }
+        step_frame(&mut game, GbButton::Right.bit_mask());
+    }
+    assert!(game.battle().is_some());
+    assert!(game.flag("CALLED_EXACT_STORYLINE_HELP"));
+    assert!(!game.flag("CALLED_WRONG_SHORT_HELP"));
+    assert_eq!(
+        game.audio().current_music_id(),
+        Some("town_bgm"),
+        "overworld BGM must continue playing during battle when battle.music is unset"
+    );
+
+    // Win the battle -> switches to `fanfare` during victory narration, then restores `town_bgm`!
+    press_btn(&mut game, GbButton::A); // Fight
+    press_btn(&mut game, GbButton::A); // Slash KOs Slime
+    assert!(game.battle().unwrap().is_victory_narration());
+    assert_eq!(game.audio().current_music_id(), Some("fanfare"));
+    while game.battle().is_some() {
+        press_btn(&mut game, GbButton::A);
+    }
+    assert_eq!(game.audio().current_music_id(), Some("town_bgm"));
+}

@@ -701,6 +701,9 @@ pub enum PlaytestStep {
     Press { mask: u16, settle_frames: u32 },
     /// Hold `mask` continuously for `frames` frames.
     Hold { mask: u16, frames: u32 },
+    /// Step `tiles` tiles in `mask` direction, counting actual actor tile steps
+    /// (adapting automatically to 16px, 24px, or 32px map tile sizes and walk/run speed).
+    Move { mask: u16, tiles: u32 },
     /// Advance `frames` frames, tapping `A` every `cadence` frames (default 15)
     /// to page through dialogue/choices automatically.
     AutoAdvance { frames: u32, cadence: u32 },
@@ -792,10 +795,7 @@ pub fn parse_playtest_steps(spec: &str) -> Result<Vec<PlaytestStep>> {
                 let tiles: u32 = parts[2]
                     .parse()
                     .with_context(|| format!("invalid tile count in '{token}'"))?;
-                out.push(PlaytestStep::Hold {
-                    mask,
-                    frames: tiles.saturating_mul(16),
-                });
+                out.push(PlaytestStep::Move { mask, tiles });
             }
             "auto_advance" | "auto" => {
                 if parts.len() < 2 || parts.len() > 3 {
@@ -1097,6 +1097,55 @@ pub fn run_playtest_with_frame(
                     frames_executed += 1;
                 }
                 // Release buttons cleanly at end of hold so a subsequent Press sees an edge.
+                input.set_from_bitmask(0);
+                input.begin_frame();
+            }
+            PlaytestStep::Move { mask, tiles } => {
+                for _ in 0..tiles {
+                    let prev_tile = game.player_tile();
+                    let prev_map = game.current_map_id().map(str::to_string);
+                    let attempt_frames = game.current_tile_walk_frames();
+
+                    input.set_from_bitmask(mask);
+                    game.update(&input);
+                    input.begin_frame();
+                    frames_executed += 1;
+
+                    if game.is_player_moving()
+                        || game.player_tile() != prev_tile
+                        || game.current_map_id().map(str::to_string) != prev_map
+                    {
+                        // Release directional input immediately once the 1-tile step
+                        // initiates so interpolation finishes on the exact target tile
+                        // without starting an extra step.
+                        let mut guard = 0u32;
+                        while game.is_player_moving() && guard < 64 {
+                            input.set_from_bitmask(0);
+                            game.update(&input);
+                            input.begin_frame();
+                            frames_executed += 1;
+                            guard += 1;
+                        }
+                    } else {
+                        for _ in 1..attempt_frames {
+                            input.set_from_bitmask(mask);
+                            game.update(&input);
+                            input.begin_frame();
+                            frames_executed += 1;
+                            if game.is_player_moving() || game.player_tile() != prev_tile {
+                                let mut guard = 0u32;
+                                while game.is_player_moving() && guard < 64 {
+                                    input.set_from_bitmask(0);
+                                    game.update(&input);
+                                    input.begin_frame();
+                                    frames_executed += 1;
+                                    guard += 1;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
                 input.set_from_bitmask(0);
                 input.begin_frame();
             }
@@ -1867,5 +1916,108 @@ game_scene Arena {
         )
         .unwrap();
         assert_eq!(override_rep.win_rate, 1.0);
+    }
+
+    #[test]
+    fn playtest_move_steps_exact_tile_count_and_reports_suspended_scene_flags() {
+        let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "Exact Tile Move & Mid-Scene Flag",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                    { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps" } }
+                ],
+                "game": { "entryMap": "Field" }
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Field/map.tmx.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "width": 10,
+                "height": 10,
+                "tilewidth": 16,
+                "tileheight": 16,
+                "layers": [
+                    { "name": "ground", "width": 10, "height": 10, "data": vec![1u32; 100], "visible": true },
+                    { "name": "collision", "width": 10, "height": 10, "data": vec![0u32; 100], "visible": false }
+                ],
+                "tilesets": [{ "firstgid": 1, "name": "ts", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }]
+            }))
+            .unwrap(),
+        );
+        // 16x16 single-tile PNG
+        let mut img = image::RgbaImage::new(16, 16);
+        for px in img.pixels_mut() {
+            *px = image::Rgba([0x40, 0xA0, 0x50, 0xFF]);
+        }
+        let mut png_cur = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut png_cur, image::ImageFormat::Png)
+            .unwrap();
+        files.insert("data/maps/Field/tileset.png".into(), png_cur.into_inner());
+        files.insert(
+            "data/maps/Field/script.scene".into(),
+            br#"game_scene Field {
+  @storyline("step_talk") {
+    @trigger(map = "Field", coords = [5, 4])
+    setFlag("SUSPENDED_FLAG_VISIBLE")
+    @speaker("Guide") { "Stopped on exact tile (5, 4)!" }
+  }
+}
+"#
+            .to_vec(),
+        );
+
+        let proj = LoadedProject::load_with_files(std::sync::Arc::new(
+            crate::vfs::MemoryFiles::new(files),
+        ))
+        .unwrap();
+        // Start at (2, 4), move Right 2 tiles -> must land at (4, 4) (NOT overshoot to (6, 4)!),
+        // then move Right 1 more tile onto (5, 4) -> triggers `step_talk`, suspending on dialogue
+        // with `SUSPENDED_FLAG_VISIBLE` immediately reported in `save_snapshot.flags`!
+        let (rep_two, _) = run_playtest_with_frame(
+            LoadedProject::load_with_files(std::sync::Arc::clone(proj.files())).unwrap(),
+            &PlaytestOptions {
+                steps: parse_playtest_steps("move:Right:2").unwrap(),
+                player_pos: Some((2, 4)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                rep_two.save_snapshot.player.x,
+                rep_two.save_snapshot.player.y
+            ),
+            (4, 4),
+            "move:Right:2 on 16px map must move exactly 2 tiles, not 4"
+        );
+
+        let (rep_three, _) = run_playtest_with_frame(
+            proj,
+            &PlaytestOptions {
+                steps: parse_playtest_steps("move:Right:3").unwrap(),
+                player_pos: Some((2, 4)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                rep_three.save_snapshot.player.x,
+                rep_three.save_snapshot.player.y
+            ),
+            (5, 4)
+        );
+        assert!(rep_three.save_snapshot.active_dialogue.is_some());
+        assert_eq!(
+            rep_three.save_snapshot.flags.get("SUSPENDED_FLAG_VISIBLE"),
+            Some(&true),
+            "suspended scene VM setFlag must be visible in playtest snapshot"
+        );
     }
 }

@@ -242,8 +242,15 @@ impl Voice {
             return (0.0, 0.0);
         }
         // Looping: fold the source position back to `loop_start_frame`.
+        // An out-of-range loop point at or beyond the end of the stream falls
+        // back to 0.0 (full-track loop) rather than creating a 1-frame loop.
         if self.eof && self.loop_audio && self.loop_len > 0.0 && self.frac >= self.loop_len {
-            let ls = (self.loop_start_frame as f64).min((self.loop_len - 1.0).max(0.0));
+            let raw_ls = self.loop_start_frame as f64;
+            let ls = if raw_ls >= 0.0 && raw_ls + 1.0 < self.loop_len {
+                raw_ls
+            } else {
+                0.0
+            };
             let span = (self.loop_len - ls).max(1.0);
             self.frac = ls + (self.frac - self.loop_len) % span;
             let ls_u64 = ls as u64;
@@ -882,6 +889,38 @@ mod tests {
             (out[1050 * 2] - 0.2).abs() < 1e-3,
             "explicit Some(0.0) override must loop back to intro (0.2), got {}",
             out[1050 * 2]
+        );
+    }
+
+    #[test]
+    fn out_of_range_loop_start_falls_back_to_full_track_loop() {
+        let mut mx = Mixer::new(1000);
+        mx.play(
+            Box::new(IntroLoopSource {
+                pos: 0,
+                intro: 300,
+                total: 1000,
+            }),
+            Bus::Bgm,
+            &PlayOptions {
+                loop_audio: true,
+                // 5.0s = frame 5000 >= total 1000 frames: must fall back to 0.0
+                // rather than clamping to a 1-frame loop at frame 999!
+                loop_start: Some(5.0),
+                ..PlayOptions::default()
+            },
+        );
+        let mut out = vec![0.0f32; 1450 * 2];
+        mx.render_into(&mut out);
+        assert!(
+            (out[1050 * 2] - 0.2).abs() < 1e-3,
+            "out-of-range loop_start must rewind to frame 0 (0.2), got {}",
+            out[1050 * 2]
+        );
+        assert!(
+            (out[1350 * 2] - 0.8).abs() < 1e-3,
+            "full-track fallback loop must progress back into body (0.8), got {}",
+            out[1350 * 2]
         );
     }
 }

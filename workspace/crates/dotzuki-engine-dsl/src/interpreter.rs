@@ -303,7 +303,8 @@ impl<H: ScriptHost> Interpreter<H> {
         let shared: alloc::rc::Rc<[StoryStmt]> = stmts.into();
         if let Some(short) = name.strip_prefix("storyline_") {
             self.functions
-                .insert(short.to_string(), alloc::rc::Rc::clone(&shared));
+                .entry(short.to_string())
+                .or_insert_with(|| alloc::rc::Rc::clone(&shared));
         }
         self.functions.insert(name, shared);
     }

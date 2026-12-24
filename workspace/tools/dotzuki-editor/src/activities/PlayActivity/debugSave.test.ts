@@ -3,6 +3,7 @@ import {
   normalizeDebugSave,
   serializeDebugSave,
   computeBundlePartyMaxima,
+  extractBundleStartingInventory,
 } from './debugSave'
 
 function b64(obj: unknown): string {
@@ -86,6 +87,39 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
     withBag.hasInventory = true
     const emptied = JSON.parse(serializeDebugSave(withBag))
     expect(emptied.inventory).toEqual({})
+
+    // When save has no explicit `inventory`, starting items from `battle.items.starting`
+    // are pre-populated: untouched edits keep `inventory` omitted, while adding an
+    // item materializes `{ ...starting, newItem }` without losing starting supplies!
+    const bundleWithStarting = {
+      '.dotzuki-editor.json': b64({
+        name: 'StartBag',
+        battle: { items: { table: 'items', starting: { potion: 3, herb: 2 } } },
+      }),
+    }
+    const starting = extractBundleStartingInventory(bundleWithStarting)
+    expect(starting).toEqual({ potion: 3, herb: 2 })
+    const unmaterialized = normalizeDebugSave(freshSave, ['Hometown'], starting)
+    expect(unmaterialized.inventory).toEqual([
+      { id: 'herb', count: 2 },
+      { id: 'potion', count: 3 },
+    ])
+    expect(unmaterialized.hasInventory).toBe(false)
+    expect('inventory' in JSON.parse(serializeDebugSave(unmaterialized))).toBe(false)
+
+    unmaterialized.hasInventory = true
+    unmaterialized.inventory.push({ id: 'antidote', count: 1 })
+    expect(JSON.parse(serializeDebugSave(unmaterialized)).inventory).toEqual({
+      herb: 2,
+      potion: 3,
+      antidote: 1,
+    })
+
+    // A genuinely empty saved inventory `{}` is NOT overwritten by starting items!
+    const explicitlyEmpty = normalizeDebugSave({ ...freshSave, inventory: {} }, ['Hometown'], starting)
+    expect(explicitlyEmpty.inventory).toEqual([])
+    expect(explicitlyEmpty.hasInventory).toBe(true)
+    expect(JSON.parse(serializeDebugSave(explicitlyEmpty)).inventory).toEqual({})
   })
 
   it('computes exact level-grown and equipment-adjusted maxima for Full Heal', () => {

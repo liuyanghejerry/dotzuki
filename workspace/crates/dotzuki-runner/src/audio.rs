@@ -53,7 +53,7 @@ use std::sync::{Arc, Mutex};
 use dotzuki_audio::apu::Apu;
 use dotzuki_audio::format::TrackDef;
 use dotzuki_audio::library::AudioLibrary;
-use dotzuki_audio::output::render_apu_stereo;
+use dotzuki_audio::output::render_apu_stereo_split;
 #[cfg(feature = "device-audio")]
 use dotzuki_audio::output::CpalOutput;
 use dotzuki_audio::sequencer::Sequencer;
@@ -160,19 +160,17 @@ struct Engine {
 /// callback and [`RunnerAudio::render_samples`] so both paths produce
 /// byte-identical audio.
 fn render_into(e: &mut Engine, data: &mut [f32]) {
-    render_apu_stereo(&mut e.apu, data, SAMPLE_RATE);
-    let has_sfx = (0..4).any(|ch| e.seq.is_sfx_channel_active(ch));
-    let apu_gain = match (e.seq.music_playing, has_sfx) {
-        (true, false) => e.bgm_volume,
-        (false, true) => e.sfx_volume,
-        (true, true) => e.bgm_volume.max(e.sfx_volume),
-        (false, false) => e.bgm_volume,
-    };
-    if (apu_gain - 1.0).abs() > f32::EPSILON {
-        for s in data.iter_mut() {
-            *s *= apu_gain;
-        }
-    }
+    let sfx_mask = (0..4).fold(0u8, |mask, ch| {
+        mask | (u8::from(e.seq.is_sfx_channel_active(ch)) << ch)
+    });
+    render_apu_stereo_split(
+        &mut e.apu,
+        sfx_mask,
+        e.bgm_volume,
+        e.sfx_volume,
+        data,
+        SAMPLE_RATE,
+    );
     #[cfg(feature = "modern-audio")]
     if let Some(modern) = &mut e.modern {
         e.mix_buf.resize(data.len(), 0.0);
@@ -331,8 +329,19 @@ impl RunnerAudio {
     /// unloadable library yields an empty library — silent mode, not an
     /// error.
     pub fn from_files(files: &dyn ProjectFiles, data_root_rel: &str, allow_device: bool) -> Self {
+        Self::from_files_with_dir(files, data_root_rel, "audio", allow_device)
+    }
+
+    /// VFS form of [`from_files`](Self::from_files) honoring a custom
+    /// `audio_dir_rel` under `data_root_rel` (from `manifest.audio_dir_rel()`).
+    pub fn from_files_with_dir(
+        files: &dyn ProjectFiles,
+        data_root_rel: &str,
+        audio_dir_rel: &str,
+        allow_device: bool,
+    ) -> Self {
         let clean_root = join_path("", data_root_rel);
-        let prefix = join_path(&clean_root, "audio");
+        let prefix = join_path(&clean_root, audio_dir_rel);
         let library = load_library(files, &prefix).unwrap_or_else(|e| {
             log::warn!("audio: failed to load {prefix}: {e:#}");
             AudioLibrary::new()

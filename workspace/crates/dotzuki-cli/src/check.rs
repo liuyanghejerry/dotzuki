@@ -1008,13 +1008,7 @@ fn validate_maps(
 /// 2. Modern audio files (`.wav`, `.ogg`, `.flac`, `.mp3`) keyed solely by
 ///    their extension-stripped `audio/`-relative POSIX path (e.g. `music/town`).
 fn discover_audio_tracks(manifest: &Manifest, root: &Path) -> (bool, HashSet<String>) {
-    let audio_rel = manifest
-        .activities
-        .iter()
-        .find(|a| a.kind == "audio")
-        .and_then(|a| a.config.get("audioDir"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("audio");
+    let audio_rel = manifest.audio_dir_rel();
     let audio_dir = resolve_rel_path(root, &manifest.data_root, audio_rel);
     let mut ids = HashSet::new();
     if !audio_dir.is_dir() {

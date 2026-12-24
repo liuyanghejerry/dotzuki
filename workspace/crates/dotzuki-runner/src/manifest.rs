@@ -514,6 +514,19 @@ impl Manifest {
     pub fn data_table(&self, table_id: &str) -> Option<TableDef> {
         self.data_tables().into_iter().find(|t| t.id == table_id)
     }
+
+    /// Relative directory under `dataRoot` holding audio tracks (`activities`
+    /// entry with `type == "audio"` → `config.audioDir`, default `"audio"`).
+    pub fn audio_dir_rel(&self) -> &str {
+        self.activities
+            .iter()
+            .find(|a| a.kind == "audio")
+            .and_then(|a| a.config.get("audioDir"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("audio")
+    }
 }
 
 impl Manifest {

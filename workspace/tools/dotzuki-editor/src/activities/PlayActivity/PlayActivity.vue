@@ -131,6 +131,7 @@
       <!-- Collapsible Playtest Debug & Inspector Drawer -->
       <aside
         v-if="debugOpen"
+        ref="debugDrawerEl"
         data-testid="play-debug-drawer"
         class="w-80 shrink-0 border-l border-border bg-surface flex flex-col overflow-hidden"
       >
@@ -152,7 +153,7 @@
         <div class="px-3 py-2 border-b border-border flex items-center gap-2 bg-surface-deep shrink-0">
           <button
             @click="applyDebugSaveLive"
-            :disabled="!debugSave"
+            :disabled="!debugSave || debugTransient"
             class="flex-1 px-2 py-1 text-xs rounded-control bg-accent text-white hover:bg-accent-strong disabled:opacity-40"
           >{{ $t('play.applyLive') }}</button>
           <button
@@ -161,11 +162,19 @@
           >⚡ {{ $t('play.hotReload') }}</button>
         </div>
 
+        <div
+          v-if="debugTransient"
+          class="mx-3 mt-2 px-2.5 py-1.5 rounded-control border border-warning-deep/40 bg-warning-surface text-warning-ink-strong text-tiny leading-snug shrink-0"
+        >
+          Finish current dialogue, battle, or title screen to edit live state safely.
+        </div>
+
         <div v-if="!debugSave" class="p-4 text-xs text-ink-faint leading-relaxed">
           {{ $t('play.noSaveYet') }}
         </div>
 
-        <div v-else class="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
+        <div v-else class="flex-1 overflow-y-auto p-3 text-xs">
+          <fieldset :disabled="debugTransient" class="space-y-4 disabled:opacity-50">
           <!-- 1. Map & Position Warp -->
           <section class="space-y-1.5">
             <h3 class="text-micro font-semibold uppercase tracking-wider text-ink-muted">{{ $t('play.warpSection') }}</h3>
@@ -173,24 +182,24 @@
               <label class="block text-micro text-ink-faint">
                 {{ $t('play.warpMap') }}
                 <select
-                  v-model="debugSave.map"
+                  v-model="warpTarget.map"
                   class="w-full mt-0.5 px-1.5 py-1 bg-inset border border-border rounded-control text-xs text-ink font-mono"
                 >
-                  <option v-if="debugSave.map && !availableMaps.includes(debugSave.map)" :value="debugSave.map">
-                    {{ debugSave.map }}
+                  <option v-if="warpTarget.map && !availableMaps.includes(warpTarget.map)" :value="warpTarget.map">
+                    {{ warpTarget.map }}
                   </option>
                   <option v-for="m in availableMaps" :key="m" :value="m">{{ m }}</option>
                 </select>
               </label>
               <div class="grid grid-cols-3 gap-1.5">
                 <label class="text-micro text-ink-faint">x
-                  <input type="number" v-model.number="debugSave.player.x" class="w-full mt-0.5 px-1.5 py-0.5 bg-inset border border-border rounded-control text-xs text-ink font-mono" />
+                  <input type="number" v-model.number="warpTarget.x" class="w-full mt-0.5 px-1.5 py-0.5 bg-inset border border-border rounded-control text-xs text-ink font-mono" />
                 </label>
                 <label class="text-micro text-ink-faint">y
-                  <input type="number" v-model.number="debugSave.player.y" class="w-full mt-0.5 px-1.5 py-0.5 bg-inset border border-border rounded-control text-xs text-ink font-mono" />
+                  <input type="number" v-model.number="warpTarget.y" class="w-full mt-0.5 px-1.5 py-0.5 bg-inset border border-border rounded-control text-xs text-ink font-mono" />
                 </label>
                 <label class="text-micro text-ink-faint">dir
-                  <select v-model="debugSave.player.facing" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-xs text-ink">
+                  <select v-model="warpTarget.facing" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-xs text-ink">
                     <option value="down">down</option>
                     <option value="up">up</option>
                     <option value="left">left</option>
@@ -226,10 +235,10 @@
                 class="flex items-center justify-between gap-2 py-0.5"
               >
                 <label class="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
-                  <input type="checkbox" v-model="debugSave.flags[fk]" @change="applyDebugSaveLive" />
+                  <input type="checkbox" :checked="debugSave.flags[fk]" @change="toggleDebugFlag(fk, ($event.target as HTMLInputElement).checked)" />
                   <span class="font-mono text-tiny text-ink-body truncate">{{ fk }}</span>
                 </label>
-                <button @click="delete debugSave.flags[fk]; applyDebugSaveLive()" class="text-ink-disabled hover:text-danger-ink">×</button>
+                <button @click="deleteDebugFlag(fk)" class="text-ink-disabled hover:text-danger-ink">×</button>
               </div>
             </div>
           </section>
@@ -265,7 +274,7 @@
                   @change="updateVarValue(vk, ($event.target as HTMLInputElement).value)"
                   class="flex-1 min-w-0 px-1.5 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono"
                 />
-                <button @click="delete debugSave.vars[vk]; applyDebugSaveLive()" class="text-ink-disabled hover:text-danger-ink">×</button>
+                <button @click="deleteDebugVar(vk)" class="text-ink-disabled hover:text-danger-ink">×</button>
               </div>
             </div>
           </section>
@@ -280,7 +289,7 @@
                   type="number"
                   min="0"
                   v-model.number="debugSave.money"
-                  @change="applyDebugSaveLive"
+                  @change="updateDebugMoney(debugSave.money)"
                   class="w-24 px-1.5 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink text-right font-mono"
                 />
               </label>
@@ -311,10 +320,10 @@
                   type="number"
                   min="1"
                   v-model.number="item.count"
-                  @change="applyDebugSaveLive"
+                  @change="updateDebugItemCount(item.id, item.count)"
                   class="w-14 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink text-right font-mono"
                 />
-                <button @click="debugSave.inventory.splice(ii, 1); debugSave.hasInventory = true; applyDebugSaveLive()" class="text-ink-disabled hover:text-danger-ink">×</button>
+                <button @click="removeDebugItem(item.id)" class="text-ink-disabled hover:text-danger-ink">×</button>
               </div>
             </div>
           </section>
@@ -342,24 +351,25 @@
                   <span class="font-mono font-semibold text-tiny text-ink">{{ m.id }}</span>
                   <button
                     v-if="m.status"
-                    @click="m.status = null; applyDebugSaveLive()"
+                    @click="clearDebugMemberStatus(m.id)"
                     class="px-1.5 py-0.5 text-micro rounded-pill bg-warning-surface text-warning-ink-strong"
                   >{{ m.status }} ×</button>
                 </div>
                 <div class="grid grid-cols-3 gap-1.5">
                   <label class="text-micro text-ink-faint">Lv
-                    <input type="number" min="1" max="100" v-model.number="m.level" @change="applyDebugSaveLive" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                    <input type="number" min="1" max="100" v-model.number="m.level" @change="updateDebugMemberStats(m)" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
                   </label>
                   <label class="text-micro text-ink-faint">HP
-                    <input type="number" min="0" v-model.number="m.hp" @change="applyDebugSaveLive" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                    <input type="number" min="0" v-model.number="m.hp" @change="updateDebugMemberStats(m)" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
                   </label>
                   <label class="text-micro text-ink-faint">MP
-                    <input type="number" min="0" v-model.number="m.mp" @change="applyDebugSaveLive" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
+                    <input type="number" min="0" v-model.number="m.mp" @change="updateDebugMemberStats(m)" class="w-full mt-0.5 px-1 py-0.5 bg-inset border border-border rounded-control text-tiny text-ink font-mono" />
                   </label>
                 </div>
               </div>
             </div>
           </section>
+          </fieldset>
         </div>
       </aside>
     </div>
@@ -512,6 +522,10 @@ function frame(now: number) {
     )
   }
   preview.value?.frame()
+  if (debugOpen.value) {
+    debugPollCounter = (debugPollCounter + 1) % 20
+    if (debugPollCounter === 0) syncLiveDebugView()
+  }
 }
 
 function startLoop() {
@@ -627,12 +641,20 @@ import {
   normalizeDebugSave as parseDebugSave,
   serializeDebugSave,
   computeBundlePartyMaxima,
+  extractBundleStartingInventory,
+  type DebugPartyMember,
   type DebugSaveState,
 } from './debugSave'
 
 const debugOpen = ref(false)
+const debugDrawerEl = ref<HTMLElement | null>(null)
+const debugTransient = ref(false)
 const debugSave = ref<DebugSaveState | null>(null)
 const availableMaps = ref<string[]>([])
+const warpTarget = ref({ map: 'StartTown', x: 0, y: 0, facing: 'down' })
+let lastSyncedPositionKey = ''
+let debugPollCounter = 0
+
 const newFlagKey = ref('')
 const newVarKey = ref('')
 const newVarVal = ref('')
@@ -650,22 +672,84 @@ function discoverBundleMaps(files: Record<string, string> | null): string[] {
 }
 
 function normalizeDebugSave(raw: any): DebugSaveState {
-  return parseDebugSave(raw, availableMaps.value)
+  const starting = extractBundleStartingInventory(bundleFiles)
+  return parseDebugSave(raw, availableMaps.value, starting)
+}
+
+function syncWarpTargetFrom(state: DebugSaveState, force = false) {
+  const posKey = `${state.map}:${state.player.x},${state.player.y},${state.player.facing}`
+  if (force || posKey !== lastSyncedPositionKey) {
+    lastSyncedPositionKey = posKey
+    warpTarget.value = {
+      map: state.map,
+      x: state.player.x,
+      y: state.player.y,
+      facing: state.player.facing,
+    }
+  }
+}
+
+/** Export a fresh stable save directly from the running WasmRunner (never stale localStorage!). */
+function exportLiveDebugSave(): DebugSaveState | null {
+  availableMaps.value = discoverBundleMaps(bundleFiles)
+  if (!runner) return null
+  try {
+    const rawJson = runner.export_save()
+    if (!rawJson) {
+      debugTransient.value = true
+      return null
+    }
+    debugTransient.value = false
+    return normalizeDebugSave(JSON.parse(rawJson))
+  } catch {
+    debugTransient.value = true
+    return null
+  }
+}
+
+function isFocusedInsideDrawer(): boolean {
+  if (typeof document === 'undefined' || !debugDrawerEl.value) return false
+  const active = document.activeElement
+  return !!active && debugDrawerEl.value.contains(active) && (
+    active.tagName === 'INPUT' || active.tagName === 'SELECT' || active.tagName === 'TEXTAREA'
+  )
+}
+
+function syncLiveDebugView() {
+  if (!runner) return
+  if (isFocusedInsideDrawer()) return
+  const live = exportLiveDebugSave()
+  if (live) {
+    debugSave.value = live
+    syncWarpTargetFrom(live, false)
+  }
 }
 
 function refreshDebugSave() {
   availableMaps.value = discoverBundleMaps(bundleFiles)
-  let rawJson: string | null | undefined = null
-  try { rawJson = runner?.export_save() } catch { /* fallback to localStorage */ }
-  if (!rawJson && saveKey) rawJson = localStorage.getItem(saveKey)
-  if (!rawJson) {
+  if (runner) {
+    const live = exportLiveDebugSave()
+    if (live) {
+      debugSave.value = live
+      syncWarpTargetFrom(live, true)
+    } else if (!debugSave.value && bundleFiles) {
+      debugSave.value = normalizeDebugSave({})
+      syncWarpTargetFrom(debugSave.value, true)
+    }
+    return
+  }
+  debugTransient.value = false
+  const stored = saveKey ? localStorage.getItem(saveKey) : null
+  if (!stored) {
     if (bundleFiles) {
       debugSave.value = normalizeDebugSave({})
+      syncWarpTargetFrom(debugSave.value, true)
     }
     return
   }
   try {
-    debugSave.value = normalizeDebugSave(JSON.parse(rawJson))
+    debugSave.value = normalizeDebugSave(JSON.parse(stored))
+    syncWarpTargetFrom(debugSave.value, true)
   } catch {
     /* ignore malformed save */
   }
@@ -676,103 +760,206 @@ function toggleDebugDrawer() {
   if (debugOpen.value) refreshDebugSave()
 }
 
-function applyDebugSaveLive(): boolean {
-  if (!debugSave.value) return false
-  const serialized = serializeDebugSave(debugSave.value)
+/**
+ * Apply a focused delta against a FRESH `runner.export_save()` snapshot so
+ * player movement, play time, and world state earned while the drawer was open
+ * are never rolled back to an older snapshot, and transient states (dialogue,
+ * battle, title screen, warp) never import stale data.
+ */
+function mutateLiveDebugSave(mutator: (live: DebugSaveState) => void): boolean {
+  const base = runner ? exportLiveDebugSave() : debugSave.value
+  if (!base) return false
+  mutator(base)
+  const serialized = serializeDebugSave(base)
   if (runner && typeof runner.import_save === 'function') {
     try {
-      const ok = runner.import_save(serialized)
-      if (!ok) return false
+      if (!runner.import_save(serialized)) return false
     } catch {
       return false
     }
   }
   if (saveKey) localStorage.setItem(saveKey, serialized)
+  debugSave.value = base
+  syncWarpTargetFrom(base, false)
   return true
 }
 
+function applyDebugSaveLive(): boolean {
+  const ui = debugSave.value
+  if (!ui) return false
+  return mutateLiveDebugSave((live) => {
+    live.flags = { ...ui.flags }
+    live.vars = { ...ui.vars }
+    live.money = Math.max(0, Math.floor(Number(ui.money) || 0))
+    if (ui.hasInventory) {
+      live.hasInventory = true
+      live.inventory = ui.inventory.map(i => ({ ...i }))
+    }
+    if (ui.hasParty && ui.party.length > 0) {
+      live.hasParty = true
+      for (const edited of ui.party) {
+        const hit = live.party.find(p => p.id === edited.id)
+        if (hit) {
+          hit.level = edited.level
+          hit.hp = edited.hp
+          hit.mp = edited.mp
+          hit.status = edited.status ?? null
+        }
+      }
+    }
+  })
+}
+
 function warpAndReload() {
-  if (!debugSave.value) return
-  debugSave.value.hasMap = true
-  const serialized = serializeDebugSave(debugSave.value)
-  if (runner && typeof runner.import_save === 'function') {
-    try {
-      if (!runner.import_save(serialized)) return
-    } catch { /* fall through to reboot */ }
-  }
-  if (saveKey) localStorage.setItem(saveKey, serialized)
+  const target = warpTarget.value
+  const ok = mutateLiveDebugSave((live) => {
+    live.hasMap = true
+    live.map = target.map
+    live.player = {
+      x: Math.floor(Number(target.x) || 0),
+      y: Math.floor(Number(target.y) || 0),
+      facing: target.facing || 'down',
+    }
+  })
+  if (!ok) return
   void boot(false, true)
 }
 
 function hotReloadWithDebugSave() {
-  if (debugSave.value && saveKey) {
-    localStorage.setItem(saveKey, serializeDebugSave(debugSave.value))
-  } else {
-    persistSave()
-  }
+  persistSave()
   void boot(true, true)
 }
 
+function toggleDebugFlag(key: string, val: boolean) {
+  mutateLiveDebugSave((live) => {
+    live.flags[key] = val
+  })
+}
+
+function deleteDebugFlag(key: string) {
+  mutateLiveDebugSave((live) => {
+    delete live.flags[key]
+  })
+}
+
 function addDebugFlag() {
-  if (!debugSave.value || !newFlagKey.value.trim()) return
-  debugSave.value.flags[newFlagKey.value.trim()] = true
-  newFlagKey.value = ''
-  applyDebugSaveLive()
+  const key = newFlagKey.value.trim()
+  if (!key) return
+  if (mutateLiveDebugSave((live) => { live.flags[key] = true })) {
+    newFlagKey.value = ''
+  }
 }
 
 function setDebugVar() {
-  if (!debugSave.value || !newVarKey.value.trim()) return
+  const key = newVarKey.value.trim()
+  if (!key) return
   const raw = newVarVal.value.trim()
   const num = Number(raw)
-  debugSave.value.vars[newVarKey.value.trim()] = raw !== '' && Number.isFinite(num) ? num : raw
-  newVarKey.value = ''
-  newVarVal.value = ''
-  applyDebugSaveLive()
+  const parsedVal = raw !== '' && Number.isFinite(num) ? num : raw
+  if (mutateLiveDebugSave((live) => { live.vars[key] = parsedVal })) {
+    newVarKey.value = ''
+    newVarVal.value = ''
+  }
 }
 
 function updateVarValue(key: string, val: string) {
-  if (!debugSave.value) return
   const trimmed = val.trim()
   const num = Number(trimmed)
-  debugSave.value.vars[key] = trimmed !== '' && Number.isFinite(num) ? num : val
-  applyDebugSaveLive()
+  const parsedVal = trimmed !== '' && Number.isFinite(num) ? num : val
+  mutateLiveDebugSave((live) => {
+    live.vars[key] = parsedVal
+  })
+}
+
+function deleteDebugVar(key: string) {
+  mutateLiveDebugSave((live) => {
+    delete live.vars[key]
+  })
+}
+
+function updateDebugMoney(amount: number) {
+  const clean = Math.max(0, Math.floor(Number(amount) || 0))
+  mutateLiveDebugSave((live) => {
+    live.money = clean
+  })
 }
 
 function addDebugItem() {
-  if (!debugSave.value || !newItemId.value.trim()) return
   const id = newItemId.value.trim()
+  if (!id) return
   const qty = Math.max(1, Math.floor(Number(newItemQty.value) || 1))
-  debugSave.value.hasInventory = true
-  const existing = debugSave.value.inventory.find(i => i.id === id)
-  if (existing) existing.count += qty
-  else debugSave.value.inventory.push({ id, count: qty })
-  newItemId.value = ''
-  newItemQty.value = 1
-  applyDebugSaveLive()
+  const ok = mutateLiveDebugSave((live) => {
+    live.hasInventory = true
+    const existing = live.inventory.find(i => i.id === id)
+    if (existing) existing.count += qty
+    else live.inventory.push({ id, count: qty })
+  })
+  if (ok) {
+    newItemId.value = ''
+    newItemQty.value = 1
+  }
+}
+
+function updateDebugItemCount(id: string, count: number) {
+  const qty = Math.max(1, Math.floor(Number(count) || 1))
+  mutateLiveDebugSave((live) => {
+    live.hasInventory = true
+    const hit = live.inventory.find(i => i.id === id)
+    if (hit) hit.count = qty
+  })
+}
+
+function removeDebugItem(id: string) {
+  mutateLiveDebugSave((live) => {
+    live.hasInventory = true
+    live.inventory = live.inventory.filter(i => i.id !== id)
+  })
+}
+
+function clearDebugMemberStatus(memberId: string) {
+  mutateLiveDebugSave((live) => {
+    live.hasParty = true
+    const hit = live.party.find(m => m.id === memberId)
+    if (hit) hit.status = null
+  })
+}
+
+function updateDebugMemberStats(edited: DebugPartyMember) {
+  const lv = Math.max(1, Math.floor(Number(edited.level) || 1))
+  const hp = Math.max(0, Math.floor(Number(edited.hp) || 0))
+  const mp = Math.max(0, Math.floor(Number(edited.mp) || 0))
+  mutateLiveDebugSave((live) => {
+    live.hasParty = true
+    const hit = live.party.find(m => m.id === edited.id)
+    if (hit) {
+      hit.level = lv
+      hit.hp = hp
+      hit.mp = mp
+    }
+  })
 }
 
 function fullHealDebugParty() {
-  if (!debugSave.value) return
-  debugSave.value.hasParty = true
   const anyRunner = runner as any
   if (anyRunner && typeof anyRunner.heal_party === 'function') {
-    if (!applyDebugSaveLive()) return
+    if (!exportLiveDebugSave()) return
     anyRunner.heal_party()
     persistSave()
     refreshDebugSave()
     return
   }
-  const maxima = computeBundlePartyMaxima(bundleFiles, debugSave.value.party)
-  for (const m of debugSave.value.party) {
-    const cap = maxima.get(m.id)
-    if (cap) {
-      m.hp = cap.maxHp
-      m.mp = cap.maxMp
+  mutateLiveDebugSave((live) => {
+    live.hasParty = true
+    const maxima = computeBundlePartyMaxima(bundleFiles, live.party)
+    for (const m of live.party) {
+      const cap = maxima.get(m.id)
+      if (cap) {
+        m.hp = cap.maxHp
+        m.mp = cap.maxMp
+      }
+      m.status = null
     }
-    m.status = null
-  }
-  applyDebugSaveLive()
-  refreshDebugSave()
+  })
 }
 
 /**

@@ -38,7 +38,11 @@ export interface DebugSaveState {
 }
 
 /** Parse a `GameSave` JSON object into editable `DebugSaveState` while preserving all unknown/nested fields. */
-export function normalizeDebugSave(rawInput: unknown, fallbackMaps: string[] = []): DebugSaveState {
+export function normalizeDebugSave(
+  rawInput: unknown,
+  fallbackMaps: string[] = [],
+  startingInventory?: Record<string, number> | null,
+): DebugSaveState {
   const raw = (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput))
     ? (rawInput as Record<string, any>)
     : {}
@@ -62,6 +66,15 @@ export function normalizeDebugSave(rawInput: unknown, fallbackMaps: string[] = [
     inventory = raw.inventory
       .map((i: any) => ({ id: String(i?.id ?? ''), count: Math.max(0, Math.floor(Number(i?.count) || 0)) }))
       .filter((i: DebugInventoryItem) => i.id.length > 0 && i.count > 0)
+  } else if (startingInventory && typeof startingInventory === 'object') {
+    // Inventory has not yet been materialized into the save: pre-seed the UI list
+    // from `manifest.battle.items.starting` while keeping `hasInventory = false`
+    // so untouched saves still omit `inventory`, while adding/editing an item
+    // preserves all starting supplies!
+    inventory = Object.entries(startingInventory)
+      .map(([id, cnt]) => ({ id: String(id), count: Math.max(0, Math.floor(Number(cnt) || 0)) }))
+      .filter(i => i.id.length > 0 && i.count > 0)
+      .sort((a, b) => a.id.localeCompare(b.id))
   }
 
   const hasParty = Array.isArray(raw.party)
@@ -148,7 +161,7 @@ export function serializeDebugSave(state: DebugSaveState): string {
     delete out.vars
   }
 
-  if (state.hasInventory || state.inventory.length > 0) {
+  if (state.hasInventory) {
     const invMap: Record<string, number> = {}
     for (const item of state.inventory) {
       const id = item.id.trim()
@@ -210,6 +223,22 @@ function joinPosix(a: string, b: string): string {
   if (!ca) return cb
   if (!cb) return ca
   return `${ca}/${cb}`
+}
+
+/** Extract `battle.items.starting` counts from a base64 project bundle (`bundleFiles`). */
+export function extractBundleStartingInventory(
+  bundleFiles: Record<string, string> | null,
+): Record<string, number> | null {
+  if (!bundleFiles) return null
+  const manifest = decodeBase64Json(bundleFiles['.dotzuki-editor.json'])
+  const starting = manifest?.battle?.items?.starting
+  if (!starting || typeof starting !== 'object' || Array.isArray(starting)) return null
+  const out: Record<string, number> = {}
+  for (const [id, rawCount] of Object.entries(starting)) {
+    const cnt = Math.floor(Number(rawCount) || 0)
+    if (id && cnt > 0) out[id] = cnt
+  }
+  return out
 }
 
 /**

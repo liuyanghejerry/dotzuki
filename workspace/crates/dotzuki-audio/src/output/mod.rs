@@ -77,6 +77,30 @@ pub fn render_apu_stereo(apu: &mut Apu, out: &mut [f32], sample_rate: u32) {
     }
 }
 
+/// Fill `out` (interleaved L/R) with stereo samples from `apu`, applying
+/// independent `music_gain` and `sfx_gain` to non-SFX vs SFX hardware channels
+/// selected by `sfx_mask` (bits `0..4` for `ch1..ch4`).
+pub fn render_apu_stereo_split(
+    apu: &mut Apu,
+    sfx_mask: u8,
+    music_gain: f32,
+    sfx_gain: f32,
+    out: &mut [f32],
+    sample_rate: u32,
+) {
+    if (music_gain - 1.0).abs() <= f32::EPSILON && (sfx_gain - 1.0).abs() <= f32::EPSILON {
+        render_apu_stereo(apu, out, sample_rate);
+        return;
+    }
+    let cycles_per_sample = CPU_CLOCK_HZ / sample_rate;
+    for frame in out.chunks_mut(2) {
+        apu.tick_n(cycles_per_sample);
+        let ((ml, mr), (sl, sr)) = apu.mix_sample_split(sfx_mask);
+        frame[0] = (ml as f32 * music_gain + sl as f32 * sfx_gain) / MAX_AMPLITUDE;
+        frame[1] = (mr as f32 * music_gain + sr as f32 * sfx_gain) / MAX_AMPLITUDE;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
