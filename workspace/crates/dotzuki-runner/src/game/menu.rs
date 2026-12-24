@@ -86,6 +86,9 @@ pub enum MenuView {
     BagTarget { item: String },
     /// Picking one of the 3 save slots (Left/Right toggles Save/Load).
     SaveSlots { mode: SaveSlotMode },
+    /// Explicit confirmation before overwriting an incompatible save file from
+    /// [`MenuView::SaveSlots`] (cursor defaults to `0` = `Cancel`).
+    ConfirmOverwriteSave { slot: usize },
     /// Viewing and unequipping one party member's equipment slots.
     Equip { member_idx: usize },
     /// A one-line message ("Game saved.", "It won't have any effect.", …);
@@ -196,6 +199,9 @@ struct Labels {
     close: &'static str,
     saved: &'static str,
     empty_slot: &'static str,
+    incompatible_save: &'static str,
+    incompatible_slot: &'static str,
+    overwrite_prompt: &'static str,
     save_slot_prompt: &'static str,
     load_slot_prompt: &'static str,
     no_effect: &'static str,
@@ -224,6 +230,9 @@ const LABELS_EN: Labels = Labels {
     close: "Close",
     saved: "Game saved.",
     empty_slot: "That slot is empty.",
+    incompatible_save: "(incompatible save)",
+    incompatible_slot: "That save is incompatible.",
+    overwrite_prompt: "Overwrite incompatible save?",
     save_slot_prompt: "Save slot (L/R: Load)",
     load_slot_prompt: "Load slot (L/R: Save)",
     no_effect: "It won't have any effect.",
@@ -252,6 +261,9 @@ const LABELS_ZH: Labels = Labels {
     close: "关闭",
     saved: "已保存。",
     empty_slot: "该槽位为空。",
+    incompatible_save: "（不兼容存档）",
+    incompatible_slot: "该存档不兼容。",
+    overwrite_prompt: "覆盖不兼容存档？",
     save_slot_prompt: "选择存档位（左右切换读档）",
     load_slot_prompt: "选择读档位（左右切换存档）",
     no_effect: "没有任何效果。",
@@ -1204,12 +1216,24 @@ impl RunnerGame {
                     move_cursor(input, &mut state.cursor, crate::save::SAVE_SLOTS);
                     if confirmed {
                         let slot = state.cursor % crate::save::SAVE_SLOTS;
+                        let slots = self.save_slots();
+                        let is_incompatible = slots
+                            .get(slot)
+                            .is_some_and(|s| !s.occupied && s.file_exists);
                         match mode {
                             SaveSlotMode::Save => {
-                                self.save_to_slot(slot);
-                                MenuView::Note {
-                                    text: l.saved.to_string(),
-                                    back: NoteBack::Root,
+                                if is_incompatible {
+                                    // Default cursor to `Cancel` (0) so double-tapping never
+                                    // silently destroys an incompatible save file.
+                                    state.cursor = 0;
+                                    self.retained.invalidate();
+                                    MenuView::ConfirmOverwriteSave { slot }
+                                } else {
+                                    self.save_to_slot(slot);
+                                    MenuView::Note {
+                                        text: l.saved.to_string(),
+                                        back: NoteBack::Root,
+                                    }
                                 }
                             }
                             SaveSlotMode::Load => {
@@ -1217,8 +1241,13 @@ impl RunnerGame {
                                     self.mode = Mode::Overworld;
                                     return;
                                 }
+                                let msg = if is_incompatible {
+                                    l.incompatible_slot
+                                } else {
+                                    l.empty_slot
+                                };
                                 MenuView::Note {
-                                    text: l.empty_slot.to_string(),
+                                    text: msg.to_string(),
                                     back: NoteBack::SaveSlots(mode),
                                 }
                             }
@@ -1226,6 +1255,34 @@ impl RunnerGame {
                     } else {
                         MenuView::SaveSlots { mode }
                     }
+                }
+            }
+            MenuView::ConfirmOverwriteSave { slot } => {
+                move_cursor(input, &mut state.cursor, 2);
+                if cancelled {
+                    state.cursor = slot % crate::save::SAVE_SLOTS;
+                    self.retained.invalidate();
+                    MenuView::SaveSlots {
+                        mode: SaveSlotMode::Save,
+                    }
+                } else if confirmed {
+                    if state.cursor % 2 == 1 {
+                        self.save_to_slot(slot);
+                        state.cursor = 0;
+                        self.retained.invalidate();
+                        MenuView::Note {
+                            text: l.saved.to_string(),
+                            back: NoteBack::Root,
+                        }
+                    } else {
+                        state.cursor = slot % crate::save::SAVE_SLOTS;
+                        self.retained.invalidate();
+                        MenuView::SaveSlots {
+                            mode: SaveSlotMode::Save,
+                        }
+                    }
+                } else {
+                    MenuView::ConfirmOverwriteSave { slot }
                 }
             }
             MenuView::Note { text, back } => {
@@ -1490,7 +1547,11 @@ impl RunnerGame {
                 .map(|meta| {
                     let n = meta.slot + 1;
                     if !meta.occupied {
-                        return format!("{n}: {}", l.empty);
+                        return if meta.file_exists {
+                            format!("{n}: {}", l.incompatible_save)
+                        } else {
+                            format!("{n}: {}", l.empty)
+                        };
                     }
                     let map = meta.map.as_deref().unwrap_or("-");
                     let time = crate::save::format_play_time(meta.play_time_secs);
@@ -1500,6 +1561,14 @@ impl RunnerGame {
                     }
                 })
                 .collect(),
+            MenuView::ConfirmOverwriteSave { slot } => {
+                let n = slot + 1;
+                if self.lang == "zh" {
+                    vec!["取消".to_string(), format!("覆盖槽位 {n}")]
+                } else {
+                    vec!["Cancel".to_string(), format!("Overwrite Slot {n}")]
+                }
+            }
             MenuView::Note { text, .. } => vec![text.clone()],
         }
     }
@@ -1516,6 +1585,7 @@ impl RunnerGame {
                     mode: SaveSlotMode::Save,
                 } => l.save_slot_prompt.into(),
                 MenuView::SaveSlots { .. } => l.load_slot_prompt.into(),
+                MenuView::ConfirmOverwriteSave { .. } => l.overwrite_prompt.into(),
                 MenuView::Equip { member_idx } => party_info_with_roster(
                     &self.project,
                     self.party_state.as_deref(),
@@ -1569,7 +1639,8 @@ impl RunnerGame {
             | MenuView::Bag
             | MenuView::BagTarget { .. }
             | MenuView::Equip { .. }
-            | MenuView::SaveSlots { .. } => {
+            | MenuView::SaveSlots { .. }
+            | MenuView::ConfirmOverwriteSave { .. } => {
                 let prompt = match state.view {
                     MenuView::Bag | MenuView::BagTarget { .. } => {
                         self.draw_money(fb);
@@ -1586,6 +1657,14 @@ impl RunnerGame {
                             text(fb, header, 16, 12, Rgba::rgb(0xF0, 0xF0, 0xF0));
                         }
                         (!self.touch_ui).then_some(prompt)
+                    }
+                    MenuView::ConfirmOverwriteSave { .. } => {
+                        if self.touch_ui {
+                            super::touch::draw_header(fb, l.overwrite_prompt);
+                        } else {
+                            text(fb, l.save, 16, 12, Rgba::rgb(0xF0, 0xF0, 0xF0));
+                        }
+                        (!self.touch_ui).then_some(l.overwrite_prompt)
                     }
                     MenuView::Equip { member_idx } if self.touch_ui => {
                         let members = party_info_with_roster(

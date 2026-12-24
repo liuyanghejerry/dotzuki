@@ -284,7 +284,10 @@ fn compile_dsl_file_opt_with_components(
                     routes.push(RouteEntry {
                         scene: Some(name.clone()),
                         map: trigger.map.clone(),
-                        npc: trigger.npc.clone(),
+                        npc: trigger
+                            .npc
+                            .clone()
+                            .or_else(|| trigger.npc_id.map(|id| id.to_string())),
                         on_enter: trigger.on_enter,
                         coords: trigger.coords.clone(),
                         storyline: storyline.name.clone(),
@@ -687,7 +690,13 @@ fn strip_scene_imports(source: &str) -> (Vec<String>, String) {
     for line in source.split_inclusive('\n') {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("@import") {
-            let rest = rest.trim();
+            let rest = rest
+                .split("//")
+                .next()
+                .unwrap_or(rest)
+                .trim()
+                .trim_end_matches(';')
+                .trim();
             if let Some(inner) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
                 imports.push(inner.to_string());
                 if line.ends_with('\n') {
@@ -701,24 +710,21 @@ fn strip_scene_imports(source: &str) -> (Vec<String>, String) {
     (imports, out)
 }
 
-/// Resolve an `@import "rel"` path relative to `importer_path` against `sources`.
-fn resolve_import_path<'a>(
-    importer_path: &str,
-    import_rel: &str,
-    sources: &std::collections::HashMap<&'a str, &'a str>,
-) -> Option<&'a str> {
-    let importer_norm = importer_path.replace('\\', "/");
-    let base_dir = importer_norm
-        .rsplit_once('/')
-        .map(|(dir, _)| dir)
-        .unwrap_or("");
-    let mut parts: Vec<&str> = if base_dir.is_empty() {
-        Vec::new()
+/// Normalize a virtual or filesystem scene path into a canonical forward-slash
+/// key (preserving leading `/` or Windows drive prefix) so `@import` resolution
+/// matches deterministically without scanning unrelated directories.
+fn canonicalize_source_path(path: &str) -> String {
+    let norm = path.replace('\\', "/");
+    let (prefix, rest) = if let Some(stripped) = norm.strip_prefix('/') {
+        ("/", stripped)
+    } else if norm.as_bytes().get(1) == Some(&b':') {
+        let (drive, after_colon) = norm.split_at(2);
+        (drive, after_colon.trim_start_matches('/'))
     } else {
-        base_dir.split('/').collect()
+        ("", norm.as_str())
     };
-    let import_norm = import_rel.replace('\\', "/");
-    for seg in import_norm.split('/') {
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in rest.split('/') {
         match seg {
             "" | "." => {}
             ".." => {
@@ -727,26 +733,72 @@ fn resolve_import_path<'a>(
             other => parts.push(other),
         }
     }
-    let joined = parts.join("/");
-    if let Some((&k, _)) = sources.get_key_value(joined.as_str()) {
-        return Some(k);
+    match prefix {
+        "" => parts.join("/"),
+        "/" => format!("/{}", parts.join("/")),
+        drive => {
+            if parts.is_empty() {
+                format!("{drive}/")
+            } else {
+                format!("{drive}/{}", parts.join("/"))
+            }
+        }
     }
-    let suffix = format!(
-        "/{}",
-        import_rel.trim_start_matches("./").replace('\\', "/")
-    );
-    sources
-        .keys()
-        .copied()
-        .find(|k| k.replace('\\', "/") == joined || k.replace('\\', "/").ends_with(&suffix))
 }
 
-fn parse_scene_with_imports(
+/// Resolve an `@import "rel"` path strictly relative to `importer_path` against
+/// deterministically ordered `sources`, rejecting missing targets, absolute
+/// paths, or `..` segments that escape above the root directory.
+fn resolve_import_path<'a>(
+    importer_path: &str,
+    import_rel: &str,
+    sources: &std::collections::BTreeMap<String, (&'a str, &'a str)>,
+) -> Option<(String, &'a str, &'a str)> {
+    let rel_norm = import_rel.trim().replace('\\', "/");
+    if rel_norm.is_empty() || rel_norm.starts_with('/') || rel_norm.as_bytes().get(1) == Some(&b':')
+    {
+        return None;
+    }
+    let importer_canon = canonicalize_source_path(importer_path);
+    let (prefix, rest) = if let Some(stripped) = importer_canon.strip_prefix('/') {
+        ("/", stripped)
+    } else if importer_canon.as_bytes().get(1) == Some(&b':') {
+        let (drive, after_colon) = importer_canon.split_at(2);
+        (drive, after_colon.trim_start_matches('/'))
+    } else {
+        ("", importer_canon.as_str())
+    };
+    let base_dir = rest.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+    let mut parts: Vec<&str> = if base_dir.is_empty() {
+        Vec::new()
+    } else {
+        base_dir.split('/').collect()
+    };
+    for seg in rel_norm.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let joined = match prefix {
+        "" => parts.join("/"),
+        "/" => format!("/{}", parts.join("/")),
+        drive => format!("{drive}/{}", parts.join("/")),
+    };
+    let &(orig_path, src) = sources.get(&joined)?;
+    Some((joined, orig_path, src))
+}
+
+fn parse_single_scene(
     source: &str,
     file_path: &str,
-    sources: &std::collections::HashMap<&str, &str>,
-    visiting: &mut std::collections::HashSet<String>,
-) -> Result<ast::GameScene, String> {
+) -> Result<(Vec<String>, ast::GameScene), String> {
     let (imports, stripped) = strip_scene_imports(source);
     let tokens = lexer::Lexer::new(&stripped, file_path)
         .tokenize()
@@ -767,71 +819,138 @@ fn parse_scene_with_imports(
         return Err(msgs.join("; "));
     }
     let doc = doc.ok_or_else(|| "parser returned no document".to_string())?;
-    let ast::Document::Scene(mut scene) = doc else {
+    let ast::Document::Scene(scene) = doc else {
         return Err(format!("expected game_scene in {file_path}"));
     };
+    Ok((imports, scene))
+}
+
+fn collect_imported_scenes<'a>(
+    importer_path: &str,
+    imports: &[String],
+    sources: &std::collections::BTreeMap<String, (&'a str, &'a str)>,
+    visiting: &mut std::collections::HashSet<String>,
+    visited: &mut std::collections::HashSet<String>,
+    collected: &mut Vec<(String, ast::GameScene)>,
+) -> Result<(), String> {
+    for rel in imports {
+        let (target_key, target_path, target_src) =
+            resolve_import_path(importer_path, rel, sources)
+                .ok_or_else(|| format!("@import \"{rel}\" not found (from {importer_path})"))?;
+        if visiting.contains(&target_key) {
+            return Err(format!("circular @import \"{rel}\" (from {importer_path})"));
+        }
+        if visited.contains(&target_key) {
+            continue;
+        }
+        let (child_imports, child_scene) = parse_single_scene(target_src, target_path)?;
+        visiting.insert(target_key.clone());
+        collect_imported_scenes(
+            target_path,
+            &child_imports,
+            sources,
+            visiting,
+            visited,
+            collected,
+        )?;
+        visiting.remove(&target_key);
+        visited.insert(target_key);
+        collected.push((target_path.to_string(), child_scene));
+    }
+    Ok(())
+}
+
+fn parse_scene_with_imports(
+    source: &str,
+    file_path: &str,
+    sources: &std::collections::BTreeMap<String, (&str, &str)>,
+) -> Result<ast::GameScene, String> {
+    let (imports, mut scene) = parse_single_scene(source, file_path)?;
     if imports.is_empty() {
         return Ok(scene);
     }
-    visiting.insert(file_path.to_string());
-    let mut imported_vars: Vec<ast::VariableDecl> = Vec::new();
-    let mut imported_stories: Vec<ast::Storyline> = Vec::new();
-    for rel in imports {
-        let target_path = resolve_import_path(file_path, &rel, sources)
-            .ok_or_else(|| format!("@import \"{rel}\" not found (from {file_path})"))?;
-        if visiting.contains(target_path) {
-            return Err(format!("circular @import \"{rel}\" (from {file_path})"));
-        }
-        let target_src = sources[target_path];
-        let imported = parse_scene_with_imports(target_src, target_path, sources, visiting)?;
-        if let Some(vars) = imported.variables {
-            imported_vars.extend(vars.decls);
-        }
-        imported_stories.extend(imported.storylines);
-    }
-    visiting.remove(file_path);
+    let root_key = canonicalize_source_path(file_path);
+    let mut visiting = std::collections::HashSet::new();
+    let mut visited = std::collections::HashSet::new();
+    let mut collected: Vec<(String, ast::GameScene)> = Vec::new();
+    visiting.insert(root_key);
+    collect_imported_scenes(
+        file_path,
+        &imports,
+        sources,
+        &mut visiting,
+        &mut visited,
+        &mut collected,
+    )?;
 
-    if !imported_vars.is_empty() {
-        let existing: std::collections::HashSet<String> = scene
-            .variables
-            .as_ref()
-            .map(|v| v.decls.iter().map(|d| d.name.clone()).collect())
-            .unwrap_or_default();
-        let mut merged: Vec<ast::VariableDecl> = imported_vars
-            .into_iter()
-            .filter(|d| !existing.contains(&d.name))
-            .collect();
-        if let Some(mut local) = scene.variables.take() {
-            merged.extend(local.decls);
-            local.decls = merged;
-            scene.variables = Some(local);
-        } else {
-            scene.variables = Some(ast::VariablesBlock {
-                decls: merged,
-                span: scene.span.clone(),
-            });
+    let local_vars: std::collections::HashSet<String> = scene
+        .variables
+        .as_ref()
+        .map(|v| v.decls.iter().map(|d| d.name.clone()).collect())
+        .unwrap_or_default();
+    let local_stories: std::collections::HashSet<String> =
+        scene.storylines.iter().map(|s| s.name.clone()).collect();
+
+    let mut imported_var_origins: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut merged_vars: Vec<ast::VariableDecl> = Vec::new();
+    let mut imported_story_origins: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut merged_stories: Vec<ast::Storyline> = Vec::new();
+
+    for (origin_path, mut imported) in collected {
+        if let Some(vars) = imported.variables.take() {
+            for decl in vars.decls {
+                if let Some(prev_origin) = imported_var_origins.get(&decl.name) {
+                    return Err(format!(
+                        "conflicting @import variable '{}' defined in both {} and {} (imported by {})",
+                        decl.name, prev_origin, origin_path, file_path
+                    ));
+                }
+                imported_var_origins.insert(decl.name.clone(), origin_path.clone());
+                if !local_vars.contains(&decl.name) {
+                    merged_vars.push(decl);
+                }
+            }
         }
-    }
-    if !imported_stories.is_empty() {
-        let existing: std::collections::HashSet<String> =
-            scene.storylines.iter().map(|s| s.name.clone()).collect();
-        for mut story in imported_stories {
-            if !existing.contains(&story.name) {
+        for mut story in imported.storylines {
+            if let Some(prev_origin) = imported_story_origins.get(&story.name) {
+                return Err(format!(
+                    "conflicting @import storyline '{}' defined in both {} and {} (imported by {})",
+                    story.name, prev_origin, origin_path, file_path
+                ));
+            }
+            imported_story_origins.insert(story.name.clone(), origin_path.clone());
+            if !local_stories.contains(&story.name) {
                 // Trigger routes belong exclusively to the scene that locally
                 // declared the storyline; importing scenes inherit only the
                 // callable storyline body for subroutine calls.
                 story.triggers.clear();
-                scene.storylines.push(story);
+                merged_stories.push(story);
             }
         }
     }
+
+    if !merged_vars.is_empty() {
+        if let Some(mut local) = scene.variables.take() {
+            merged_vars.extend(local.decls);
+            local.decls = merged_vars;
+            scene.variables = Some(local);
+        } else {
+            scene.variables = Some(ast::VariablesBlock {
+                decls: merged_vars,
+                span: scene.span.clone(),
+            });
+        }
+    }
+    scene.storylines.extend(merged_stories);
     Ok(scene)
 }
 
 fn compile_scene_with_imports(
     source: &str,
     file_path: &str,
-    sources: &std::collections::HashMap<&str, &str>,
+    sources: &std::collections::BTreeMap<String, (&str, &str)>,
     out_dir: Option<&Path>,
     component_prelude: &[ast::ComponentDecl],
     on_scene: &mut impl FnMut(ast::GameScene),
@@ -846,8 +965,7 @@ fn compile_scene_with_imports(
             on_scene,
         );
     }
-    let mut visiting = std::collections::HashSet::new();
-    let scene = parse_scene_with_imports(source, file_path, sources, &mut visiting)?;
+    let scene = parse_scene_with_imports(source, file_path, sources)?;
     let name = scene.name.clone();
     let mut sm = sourcemap::SourceMapBuilder::new(file_path, &format!("{}.js", name));
     let mut js = String::new();
@@ -889,7 +1007,10 @@ fn compile_scene_with_imports(
             routes.push(RouteEntry {
                 scene: Some(name.clone()),
                 map: trigger.map.clone(),
-                npc: trigger.npc.clone(),
+                npc: trigger
+                    .npc
+                    .clone()
+                    .or_else(|| trigger.npc_id.map(|id| id.to_string())),
                 on_enter: trigger.on_enter,
                 coords: trigger.coords.clone(),
                 storyline: storyline.name.clone(),
@@ -977,12 +1098,13 @@ pub fn compile_files_with_scene_asts(
         }
     }
 
-    // Pre-pass: index raw `.scene` sources by path so `@import "rel.scene"`
-    // directives can merge shared `@variables` and `@storylines` across files.
-    let scene_sources: std::collections::HashMap<&str, &str> = files
+    // Pre-pass: index raw `.scene` sources by canonicalized path in a
+    // deterministic map so `@import "rel.scene"` directives resolve strictly
+    // relative to the importing file.
+    let scene_sources: std::collections::BTreeMap<String, (&str, &str)> = files
         .iter()
         .filter(|(ext, _, _)| ext == "scene")
-        .map(|(_, p, c)| (p.as_str(), c.as_str()))
+        .map(|(_, p, c)| (canonicalize_source_path(p), (p.as_str(), c.as_str())))
         .collect();
 
     for (ext, path_str, content) in &files {
@@ -2293,5 +2415,298 @@ game_scene ArenaImporter {
             .find(|s| s.name == "trap_tile")
             .expect("imported storyline body retained");
         assert!(imported_trap.triggers.is_empty());
+    }
+
+    #[test]
+    fn import_resolution_is_strictly_relative_and_never_steals_other_dirs_common_scene() {
+        let town_common = r#"
+game_scene TownCommon {
+  @storyline("town_helper") { setFlag("TOWN") }
+}
+"#;
+        let forest_common = r#"
+game_scene ForestCommon {
+  @storyline("forest_helper") { setFlag("FOREST") }
+}
+"#;
+        // `maps/Cave/script.scene` asks for sibling `"common.scene"`, which does NOT exist
+        // under `maps/Cave/`. It must fail deterministically rather than grabbing `Town` or `Forest`!
+        let cave_missing = r#"
+@import "common.scene"
+game_scene Cave {
+  @storyline("enter") { town_helper() }
+}
+"#;
+        let files = vec![
+            (
+                "scene".to_string(),
+                "maps/Town/common.scene".to_string(),
+                town_common.to_string(),
+            ),
+            (
+                "scene".to_string(),
+                "maps/Forest/common.scene".to_string(),
+                forest_common.to_string(),
+            ),
+            (
+                "scene".to_string(),
+                "maps/Cave/script.scene".to_string(),
+                cave_missing.to_string(),
+            ),
+        ];
+        let report = compile_files(&files, None);
+        assert_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
+        assert!(
+            report.diagnostics[0]
+                .contains("@import \"common.scene\" not found (from maps/Cave/script.scene)"),
+            "expected missing relative import error, got: {:?}",
+            report.diagnostics
+        );
+
+        // Explicit `../Forest/common.scene` resolves cleanly, while escaping above root is rejected.
+        let valid_parent_rel = r#"
+@import "../Forest/common.scene" // relative parent traversal
+game_scene CaveValid {
+  @storyline("enter") { forest_helper() }
+}
+"#;
+        let escape_root = r#"
+@import "../../../outside.scene"
+game_scene CaveEscape {
+  @storyline("enter") { setFlag("X") }
+}
+"#;
+        let report2 = compile_files(
+            &[
+                (
+                    "scene".to_string(),
+                    "maps/Forest/common.scene".to_string(),
+                    forest_common.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Cave/valid.scene".to_string(),
+                    valid_parent_rel.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Cave/escape.scene".to_string(),
+                    escape_root.to_string(),
+                ),
+            ],
+            None,
+        );
+        assert!(
+            report2.scenes.iter().any(|(n, _, _)| n == "CaveValid"),
+            "explicit ../Forest/common.scene must compile: {:?}",
+            report2.diagnostics
+        );
+        assert_eq!(report2.diagnostics.len(), 1, "{:?}", report2.diagnostics);
+        assert!(report2.diagnostics[0].contains("../../../outside.scene"));
+    }
+
+    #[test]
+    fn diamond_imports_deduplicate_shared_variables_and_storylines_while_detecting_conflicts() {
+        let common = r#"
+game_scene Common {
+  @variables {
+    greeting = "Moonlight"
+  }
+  @storyline("shared_bless") {
+    setFlag("BLESSED")
+  }
+}
+"#;
+        let branch_a = r#"
+@import "common.scene"
+game_scene BranchA {
+  @variables {
+    tagA = "A"
+  }
+  @storyline("step_a") {
+    shared_bless()
+  }
+}
+"#;
+        let branch_b = r#"
+@import "common.scene"
+game_scene BranchB {
+  @variables {
+    tagB = "B"
+  }
+  @storyline("step_b") {
+    shared_bless()
+  }
+}
+"#;
+        let diamond_root = r#"
+@import "a.scene"
+@import "b.scene"
+game_scene DiamondRoot {
+  @storyline("run_both") {
+    step_a()
+    step_b()
+    @say("") { "{greeting} {tagA}/{tagB}" }
+  }
+}
+"#;
+        let mut asts = Vec::new();
+        let report = compile_files_with_scene_asts(
+            &[
+                (
+                    "scene".to_string(),
+                    "maps/Town/common.scene".to_string(),
+                    common.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/a.scene".to_string(),
+                    branch_a.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/b.scene".to_string(),
+                    branch_b.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/main.scene".to_string(),
+                    diamond_root.to_string(),
+                ),
+            ],
+            None,
+            |s| asts.push(s),
+        );
+        assert!(
+            report.diagnostics.is_empty(),
+            "diamond @import must compile without errors: {:?}",
+            report.diagnostics
+        );
+        let (_, root_js, _) = report
+            .scenes
+            .iter()
+            .find(|(n, _, _)| n == "DiamondRoot")
+            .expect("DiamondRoot compiled");
+        assert_eq!(
+            root_js.matches("let greeting =").count(),
+            1,
+            "shared diamond variable must be emitted once in JS:\n{root_js}"
+        );
+        assert_eq!(
+            root_js
+                .matches("async function storyline_shared_bless")
+                .count(),
+            1,
+            "shared diamond storyline must be emitted once in JS:\n{root_js}"
+        );
+        let root_ast = asts
+            .iter()
+            .find(|s| s.name == "DiamondRoot")
+            .expect("DiamondRoot AST");
+        assert_eq!(
+            root_ast
+                .variables
+                .as_ref()
+                .unwrap()
+                .decls
+                .iter()
+                .filter(|d| d.name == "greeting")
+                .count(),
+            1
+        );
+        assert_eq!(
+            root_ast
+                .storylines
+                .iter()
+                .filter(|s| s.name == "shared_bless")
+                .count(),
+            1
+        );
+
+        // Conflicting variable names across two distinct imported files must fail compilation.
+        let conflict_b_var = r#"
+game_scene ConflictB {
+  @variables {
+    tagA = "conflicting"
+  }
+}
+"#;
+        let var_conflict_report = compile_files(
+            &[
+                (
+                    "scene".to_string(),
+                    "maps/Town/common.scene".to_string(),
+                    common.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/a.scene".to_string(),
+                    branch_a.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/b.scene".to_string(),
+                    conflict_b_var.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/main.scene".to_string(),
+                    "@import \"a.scene\"\n@import \"b.scene\"\ngame_scene Root { @storyline(\"s\") { setFlag(\"X\") } }\n"
+                        .to_string(),
+                ),
+            ],
+            None,
+        );
+        assert!(
+            var_conflict_report
+                .diagnostics
+                .iter()
+                .any(|d| d.contains("conflicting @import variable 'tagA'")),
+            "expected variable conflict diagnostic, got: {:?}",
+            var_conflict_report.diagnostics
+        );
+
+        // Conflicting storyline names across two distinct imported files must also fail compilation.
+        let conflict_b_story = r#"
+game_scene ConflictBStory {
+  @storyline("step_a") {
+    setFlag("CONFLICT")
+  }
+}
+"#;
+        let story_conflict_report = compile_files(
+            &[
+                (
+                    "scene".to_string(),
+                    "maps/Town/common.scene".to_string(),
+                    common.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/a.scene".to_string(),
+                    branch_a.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/b.scene".to_string(),
+                    conflict_b_story.to_string(),
+                ),
+                (
+                    "scene".to_string(),
+                    "maps/Town/main.scene".to_string(),
+                    "@import \"a.scene\"\n@import \"b.scene\"\ngame_scene Root { @storyline(\"s\") { step_a() } }\n"
+                        .to_string(),
+                ),
+            ],
+            None,
+        );
+        assert!(
+            story_conflict_report
+                .diagnostics
+                .iter()
+                .any(|d| d.contains("conflicting @import storyline 'step_a'")),
+            "expected storyline conflict diagnostic, got: {:?}",
+            story_conflict_report.diagnostics
+        );
     }
 }

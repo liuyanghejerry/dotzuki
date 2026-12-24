@@ -318,7 +318,10 @@ impl RunnerGame {
             Mode::Choice(s) => make(s.options.clone(), s.cursor, false, true),
             Mode::Menu(s) => {
                 let enabled = match s.view {
-                    MenuView::Root | MenuView::SaveSlots { .. } | MenuView::Equip { .. } => true,
+                    MenuView::Root
+                    | MenuView::SaveSlots { .. }
+                    | MenuView::ConfirmOverwriteSave { .. }
+                    | MenuView::Equip { .. } => true,
                     MenuView::Party => false,
                     MenuView::Bag => has_items(),
                     MenuView::BagTarget { .. } => !self.active_party_ids().is_empty(),

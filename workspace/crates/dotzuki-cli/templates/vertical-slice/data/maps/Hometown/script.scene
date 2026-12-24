@@ -50,8 +50,10 @@ game_scene Hometown {
                 } @else {
                     joinParty("bryn", 2)
                     giveItem("iron_sword", 1)
-                    setVar("questStep", 2)
-                    setVar("questTitle", "Explore Clearing")
+                    @if (!getFlag("CLEARED_SHRINE_BOSS")) {
+                        setVar("questStep", 2)
+                        setVar("questTitle", "Explore Clearing")
+                    }
                     showScene("QuestHud")
                     @speaker("Bryn", portrait = "bryn") {
                         @t("Bryn joined the party and brought an Iron Sword!", "布林加入了队伍，并带来了铁剑！")
@@ -62,7 +64,9 @@ game_scene Hometown {
                 openShop(["potion", "ether", "antidote", "phoenix_feather", "iron_sword", "oak_shield", "moon_charm"])
             }
             @option(@t("Shrine Boss Trial", "挑战神殿首领")) {
-                setVar("questTitle", "Defeat Shrine Boss")
+                @if (!getFlag("CLEARED_SHRINE_BOSS")) {
+                    setVar("questTitle", "Defeat Shrine Boss")
+                }
                 result = startBattle("shrine_boss")
                 @if (result == "win") {
                     setFlag("CLEARED_SHRINE_BOSS")

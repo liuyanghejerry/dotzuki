@@ -4647,3 +4647,393 @@ fn dialogue_only_boa_throwing_entry_scene_fails_new_game_preflight_and_preserves
         "staged Continue save must remain intact after failed Boa New Game preflight: {slots:?}"
     );
 }
+
+#[test]
+fn ingame_save_menu_flags_incompatible_saves_and_requires_explicit_overwrite_confirmation() {
+    let tmp = TestDir::new("menu-incompatible-save");
+    let save_file = tmp.path().join(".dotzuki-save.json");
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("boot") {
+    @trigger(map = "Town", on_enter = true)
+    @say("") { "Ready" }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    // Seed Slot 2 (`slot = 1`) on disk with a save referencing a deleted map `"RemovedCave"`.
+    let stale = dotzuki_runner::GameSave {
+        version: 3,
+        map: Some("RemovedCave".into()),
+        player: dotzuki_runner::PlayerSave {
+            x: 2,
+            y: 3,
+            facing: "down".into(),
+            level: 0,
+        },
+        heal_point: None,
+        flags: HashMap::from([("RECOVERABLE_PROGRESS".into(), true)]),
+        lang: Some("en".into()),
+        party: None,
+        inventory: None,
+        money: Some(777),
+        party_roster: None,
+        object_states: HashMap::new(),
+        vars: HashMap::new(),
+        mounted_ui: Vec::new(),
+        completed_storylines: Default::default(),
+        play_time_secs: 42,
+    };
+    stale.write_slot(&save_file, 1).unwrap();
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let proj = LoadedProject::load_with_files(mem).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            write_saves: true,
+            save_file: Some(save_file.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    dismiss_all_text(&mut game);
+
+    // Save current valid progress to Slot 1 (`slot = 0`).
+    game.save_to_slot(0);
+    let slots = game.save_slots();
+    assert!(slots[0].occupied && slots[0].file_exists);
+    assert!(!slots[1].occupied && slots[1].file_exists);
+    assert!(!slots[2].occupied && !slots[2].file_exists);
+
+    // Open Start menu -> `Save` (row 2).
+    press_btn(&mut game, GbButton::Start);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A);
+
+    let lines = game.menu_lines().expect("in-game save slot picker");
+    assert!(lines[0].contains("Town"), "slot 1 occupied: {lines:?}");
+    assert_eq!(
+        lines[1], "2: (incompatible save)",
+        "unresumable on-disk save must NOT appear as empty: {lines:?}"
+    );
+    assert_eq!(lines[2], "3: (empty)", "genuinely empty slot: {lines:?}");
+
+    // Move Down to Slot 2 (`incompatible save`) and press A:
+    // Must open `ConfirmOverwriteSave` defaulting to `Cancel` (row 0), NOT overwrite!
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(
+        game.menu_lines().expect("overwrite confirmation"),
+        vec!["Cancel".to_string(), "Overwrite Slot 2".to_string()]
+    );
+    let preserved =
+        dotzuki_runner::GameSave::load_slot(&save_file, 1).expect("slot 2 file still exists");
+    assert_eq!(preserved.map.as_deref(), Some("RemovedCave"));
+    assert_eq!(preserved.money, Some(777));
+
+    // Pressing A on default `Cancel` returns to `SaveSlots` without touching Slot 2!
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(
+        game.menu_lines().expect("back to slot picker")[1],
+        "2: (incompatible save)"
+    );
+    let preserved2 = dotzuki_runner::GameSave::load_slot(&save_file, 1)
+        .expect("slot 2 still preserved after Cancel");
+    assert_eq!(preserved2.map.as_deref(), Some("RemovedCave"));
+
+    // Toggle to `Load` mode (`Right`) and press A on incompatible Slot 2 -> reports incompatible!
+    press_btn(&mut game, GbButton::Right);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(
+        game.menu_lines().expect("incompatible load note"),
+        vec!["That save is incompatible.".to_string()]
+    );
+    press_btn(&mut game, GbButton::A); // dismiss note -> back to SaveSlots(Load)
+
+    // Switch back to `Save` (`Left`), move to Slot 2, press A -> move Down to `Overwrite Slot 2` -> A!
+    press_btn(&mut game, GbButton::Left);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(
+        game.menu_lines().expect("saved note"),
+        vec!["Game saved.".to_string()]
+    );
+    let updated = dotzuki_runner::GameSave::load_slot(&save_file, 1)
+        .expect("slot 2 overwritten after confirmation");
+    assert_eq!(updated.map.as_deref(), Some("Town"));
+    assert!(game.save_slots()[1].occupied);
+}
+
+#[test]
+fn routed_main_on_enter_and_npc_talk_respect_after_and_priority_gates() {
+    let mut files = build_wild_test_files();
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [
+                {
+                    "id": 1,
+                    "name": "Elder",
+                    "x": 3,
+                    "y": 2,
+                    "facing": "down",
+                    "talk": "elder_late"
+                },
+                {
+                    "id": 2,
+                    "name": "Sage",
+                    "x": 1,
+                    "y": 2,
+                    "facing": "down",
+                    "talk": "sage_intro"
+                }
+            ],
+            "warps": []
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @storyline("main") {
+    @trigger(map = "Town", on_enter = true, after = "MAIN_READY")
+    setFlag("MAIN_RAN")
+    @say("Narrator") { "Unlocked main entry!" }
+  }
+
+  @storyline("elder_late") {
+    @trigger(map = "Town", npc = "Elder", after = "QUEST_STARTED")
+    setFlag("ELDER_LATE_RAN")
+    @say("Elder") { "The shrine awaits." }
+  }
+
+  @storyline("sage_intro") {
+    @trigger(map = "Town", npc = "Sage")
+    setFlag("QUEST_STARTED")
+    @say("Sage") { "Begin the trial." }
+  }
+
+  @storyline("sage_followup") {
+    @trigger(map = "Town", npc = "Sage", after = "sage_intro")
+    setFlag("MAIN_READY")
+    @say("Sage") { "You are ready now." }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let proj = LoadedProject::load_with_files(mem).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // 1. On initial map entry, `main` has `@trigger(on_enter = true, after = "MAIN_READY")`,
+    //    so it MUST NOT fire via the unconditional once-only `main` fallback!
+    assert!(!game.flag("MAIN_RAN"), "gated main must not fire early");
+    assert!(
+        !game.flag("__played_main_Town"),
+        "gated main must not burn __played_main_Town fallback flag"
+    );
+    assert_eq!(game.dialogue_text(), None);
+
+    // 2. Talking to `Elder` (at (3, 2)) while `QUEST_STARTED` is false must NOT bypass
+    //    `after = "QUEST_STARTED"` via Step 1 (`npc.talk = "elder_late"`), must NOT run
+    //    `main`, and must NOT display the raw symbol `"elder_late"` as literal prose!
+    game.debug_place(3, 3, Direction::Up);
+    press_btn(&mut game, GbButton::A);
+    assert!(!game.flag("ELDER_LATE_RAN"));
+    assert!(!game.flag("MAIN_RAN"));
+    assert_eq!(game.dialogue_text(), None);
+
+    // 3. Talking to `Sage` (at (1, 2)):
+    //    - 1st interaction runs `sage_intro` (sets `QUEST_STARTED`).
+    //    - 2nd interaction advances to `sage_followup` (`after = "sage_intro"`, sets `MAIN_READY`)
+    //      instead of being permanently shadowed by `npc.talk = "sage_intro"`!
+    game.debug_place(1, 3, Direction::Up);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.dialogue_text(), Some("Sage: Begin the trial."));
+    dismiss_all_text(&mut game);
+    assert!(game.flag("QUEST_STARTED"));
+
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.dialogue_text(), Some("Sage: You are ready now."));
+    dismiss_all_text(&mut game);
+    assert!(game.flag("MAIN_READY"));
+
+    // 4. Now that `QUEST_STARTED` is true, talking to `Elder` unlocks `elder_late`!
+    game.debug_place(3, 3, Direction::Up);
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.dialogue_text(), Some("Elder: The shrine awaits."));
+    assert!(game.flag("ELDER_LATE_RAN"));
+}
+
+#[test]
+fn diamond_scene_imports_execute_identically_in_native_and_boa() {
+    for force_boa in [false, true] {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/common.scene".into(),
+            br#"game_scene Common {
+  @variables {
+    realm = "Moonvale"
+  }
+  @storyline("bless_hero") {
+    setFlag("COMMON_BLESSED")
+  }
+}
+"#
+            .to_vec(),
+        );
+        files.insert(
+            "data/maps/Town/branch_a.scene".into(),
+            br#"@import "common.scene"
+game_scene BranchA {
+  @variables {
+    crestA = "Sun"
+  }
+  @storyline("invoke_a") {
+    bless_hero()
+    setFlag("RAN_A")
+  }
+}
+"#
+            .to_vec(),
+        );
+        files.insert(
+            "data/maps/Town/branch_b.scene".into(),
+            br#"@import "common.scene"
+game_scene BranchB {
+  @variables {
+    crestB = "Star"
+  }
+  @storyline("invoke_b") {
+    bless_hero()
+    setFlag("RAN_B")
+  }
+}
+"#
+            .to_vec(),
+        );
+        let boa_block = if force_boa {
+            "  @storyline(\"_force_boa\") {\n    @run {}\n  }\n"
+        } else {
+            ""
+        };
+        let script = format!(
+            r#"@import "branch_a.scene"
+@import "branch_b.scene"
+game_scene Town {{
+{boa_block}  @storyline("entry") {{
+    @trigger(map = "Town", on_enter = true)
+    invoke_a()
+    invoke_b()
+    @say("Guide") {{ "{{realm}}: {{crestA}} & {{crestB}}" }}
+  }}
+}}
+"#
+        );
+        files.insert("data/maps/Town/script.scene".into(), script.into_bytes());
+
+        let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+        let proj = LoadedProject::load_with_files(mem).unwrap();
+        let game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert!(
+            game.flag("COMMON_BLESSED") && game.flag("RAN_A") && game.flag("RAN_B"),
+            "diamond @import subroutines must execute cleanly (force_boa={force_boa})"
+        );
+        assert_eq!(
+            game.dialogue_text(),
+            Some("Guide: Moonvale: Sun & Star"),
+            "diamond @import variables must evaluate without duplicate-let errors (force_boa={force_boa})"
+        );
+    }
+}
+
+#[test]
+fn vertical_slice_recruiting_bryn_after_shrine_boss_preserves_completed_quest_state() {
+    let vs_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/vertical-slice");
+    let project = LoadedProject::load(&vs_root).expect("load examples/vertical-slice");
+    let mut game = RunnerGame::new(
+        project,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Start New Game from Title Screen and finish intro dialogue.
+    press_btn(&mut game, GbButton::A);
+    for _ in 0..35 {
+        if game.dialogue_text().is_some() {
+            break;
+        }
+        step_frame(&mut game, 0);
+    }
+    dismiss_all_text(&mut game);
+    assert_eq!(
+        game.var("questStep"),
+        Some(&dotzuki_runner::save::SaveVar::Number(1.0))
+    );
+
+    // Simulate clearing the Shrine Boss BEFORE recruiting Bryn (either via the Guide's
+    // "Shrine Boss Trial" or at the Clearing Shrine pedestal).
+    let mut snapshot =
+        dotzuki_runner::GameSave::from_json(&game.export_save().expect("active save")).unwrap();
+    snapshot.flags.insert("CLEARED_SHRINE_BOSS".into(), true);
+    snapshot.vars.insert(
+        "questStep".into(),
+        dotzuki_runner::save::SaveVar::Number(3.0),
+    );
+    snapshot.vars.insert(
+        "questTitle".into(),
+        dotzuki_runner::save::SaveVar::Text("Moonvale Hero!".into()),
+    );
+    assert!(game.import_save(&snapshot.to_json()));
+
+    // Now talk to the Guide at (11, 6) and select Option 0 ("Recruit Bryn").
+    game.debug_place(11, 7, Direction::Up);
+    press_btn(&mut game, GbButton::A);
+    dismiss_all_text(&mut game);
+
+    assert!(
+        game.party_state().unwrap().iter().any(|m| m.id == "bryn"),
+        "Bryn must still join the party when recruited after Shrine Boss"
+    );
+    assert_eq!(
+        game.var("questStep"),
+        Some(&dotzuki_runner::save::SaveVar::Number(3.0)),
+        "recruiting Bryn after clearing Shrine Boss must NOT regress questStep to 2"
+    );
+    assert_eq!(
+        game.var("questTitle"),
+        Some(&dotzuki_runner::save::SaveVar::Text(
+            "Moonvale Hero!".into()
+        )),
+        "recruiting Bryn after clearing Shrine Boss must NOT regress questTitle"
+    );
+}

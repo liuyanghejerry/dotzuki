@@ -976,13 +976,27 @@ impl RunnerGame {
             return;
         }
         let played_flag = format!("__played_main_{map_id}");
-        if !self.flags.get(&played_flag).copied().unwrap_or(false)
+        if !self.storyline_has_explicit_route(&map_id, &scene, "main")
+            && !self.flags.get(&played_flag).copied().unwrap_or(false)
             && scene_has_fn(&self.project, &scene, "main")
         {
             // Set before playing so a failing scene can't retrigger every entry.
             Rc::make_mut(&mut self.flags).insert(played_flag, true);
             self.activate(&scene, "main");
         }
+    }
+
+    /// True when `(scene, storyline)` carries an explicit `@trigger(...)`
+    /// route, meaning its activation is governed by trigger matching (`map`,
+    /// `on_enter`, `npc`, `coords`, `after`, `priority`) rather than an
+    /// unconditional implicit fallback.
+    fn storyline_has_explicit_route(&self, map_id: &str, scene: &str, storyline: &str) -> bool {
+        self.project.routes().iter().any(|r| {
+            r.storyline == storyline
+                && self
+                    .resolve_route_scene(map_id, r)
+                    .is_some_and(|resolved| resolved == scene)
+        })
     }
 
     /// The compiled scene belonging to a map: the scene whose source file is
@@ -2781,18 +2795,21 @@ impl RunnerGame {
             )
         };
 
-        // 1. The talk field names a storyline.
-        if !talk.is_empty() {
-            if let Some(scene) = self.scene_with_storyline(&map_id, &talk) {
-                if self.activate(&scene, &talk) {
-                    return;
-                }
-            }
-        }
+        let npc_id_str = npc_id.to_string();
+        let npc_has_any_route = self.project.routes().iter().any(|r| {
+            r.map == map_id
+                && !r.on_enter
+                && r.npc
+                    .as_deref()
+                    .is_some_and(|n| (!npc_name.is_empty() && n == npc_name) || n == npc_id_str)
+        });
 
-        // 2. A route whose npc matches this NPC (name, or id as a string),
-        //    ordered by descending `priority`, then `after`-chain depth, then
-        //    compile order, activating the route's declaring scene.
+        // 1. Eligible `@trigger(map = ..., npc = ...)` routes matching this NPC
+        //    (name, or id as a string), ordered by descending `priority`, then
+        //    `after`-chain depth, then compile order, activating the route's
+        //    declaring scene. Evaluating explicit routes before `npc.talk`
+        //    ensures `after` prerequisites and `priority` ordering cannot be
+        //    bypassed or shadowed when `npc.talk` also names a routed storyline.
         let mut npc_routes: Vec<(usize, i32, usize, String, String)> = self
             .project
             .routes()
@@ -2802,9 +2819,9 @@ impl RunnerGame {
                 r.map == map_id
                     && !r.on_enter
                     && self.is_after_satisfied(r.after.as_deref())
-                    && r.npc.as_deref().is_some_and(|n| {
-                        (!npc_name.is_empty() && n == npc_name) || n == npc_id.to_string()
-                    })
+                    && r.npc
+                        .as_deref()
+                        .is_some_and(|n| (!npc_name.is_empty() && n == npc_name) || n == npc_id_str)
             })
             .filter_map(|(idx, r)| {
                 self.resolve_route_scene(&map_id, r).map(|scene| {
@@ -2829,15 +2846,38 @@ impl RunnerGame {
             }
         }
 
-        // 3. The map scene's main storyline.
-        if let Some(scene) = self.scene_for_map(&map_id) {
-            if scene_has_fn(&self.project, &scene, "main") && self.activate(&scene, "main") {
+        // 2. The talk field names an unrouted storyline handler. If that
+        //    storyline carries an explicit `@trigger(...)`, its prerequisites
+        //    govern when it may run so Step 2 never bypasses an unmet `after`.
+        let talk_scene = (!talk.is_empty())
+            .then(|| self.scene_with_storyline(&map_id, &talk))
+            .flatten();
+        let talk_names_storyline = talk_scene.is_some();
+        if let Some(scene) = talk_scene {
+            if !self.storyline_has_explicit_route(&map_id, &scene, &talk)
+                && self.activate(&scene, &talk)
+            {
                 return;
             }
         }
 
-        // 4. The talk field is plain text — show it as a one-off line.
-        if !talk.is_empty() {
+        // 3. The map scene's unrouted `main` storyline (only when this NPC does
+        //    not own locked `@trigger(npc = ...)` routes or a locked storyline
+        //    reference).
+        if !npc_has_any_route && !talk_names_storyline {
+            if let Some(scene) = self.scene_for_map(&map_id) {
+                if !self.storyline_has_explicit_route(&map_id, &scene, "main")
+                    && scene_has_fn(&self.project, &scene, "main")
+                    && self.activate(&scene, "main")
+                {
+                    return;
+                }
+            }
+        }
+
+        // 4. The talk field is plain dialogue prose (not a storyline symbol) —
+        //    show it as a one-off line.
+        if !talk.is_empty() && !talk_names_storyline {
             self.last_text = talk.clone();
             self.mode = Mode::Text(TextState {
                 engine: None,
