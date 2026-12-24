@@ -512,9 +512,454 @@ export function parseRulesRon(src: string): ParsedRuleset {
   }
 }
 
+const VALID_SELECTORS = new Set(['Target', 'Foe', 'Host', 'Source'])
+const VALID_FRACTION_OF = new Set(['MaxHp', 'CurHp', 'LastDamage'])
+const VALID_HOOK_HOLDERS = new Set(['Attacker', 'Defender'])
+
+const MIN_I64 = -9223372036854775808n
+const MAX_I64 = 9223372036854775807n
+
+function isRonIntInRange(raw: string | undefined, min: bigint, max: bigint): boolean {
+  if (!raw) return false
+  const t = raw.trim()
+  if (!/^-?\d+$/.test(t)) return false
+  try {
+    const n = BigInt(t)
+    return n >= min && n <= max
+  } catch {
+    return false
+  }
+}
+
+function isCustomEventName(ev: string): boolean {
+  const m = /^Custom\(\s*(\d+)\s*\)$/.exec(ev)
+  if (!m) return false
+  return isRonIntInRange(m[1], 0n, 65535n)
+}
+
+interface RulesVocabCtx {
+  typeSet: Set<string>
+  statSet: Set<string>
+  resSet: Set<string>
+  statusSet: Set<string>
+}
+
+function unwrapNamedOrUnnamedParen(
+  raw: string,
+  expectedName: string,
+  allowUnnamed: boolean,
+): { ok: true; body: string } | { ok: false } {
+  const t = raw.trim()
+  const re = allowUnnamed
+    ? new RegExp(`^(?:${expectedName}\\s*)?\\(([\\s\\S]*)\\)$`)
+    : new RegExp(`^${expectedName}\\s*\\(([\\s\\S]*)\\)$`)
+  const m = re.exec(t)
+  if (!m) return { ok: false }
+  const open = t.indexOf('(')
+  if (open < 0 || findBalancedEnd(t, open) !== t.length - 1) return { ok: false }
+  return { ok: true, body: m[1]! }
+}
+
+function validateRonPredicate(raw: string, ctx: RulesVocabCtx, where: string, diags: string[]): void {
+  const t = raw.trim()
+  if (t === 'MoveTypeIsDefenderType' || t === 'TargetHasAnyStatus' || t === 'LevelGE') {
+    return
+  }
+  const callM = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t)
+  if (!callM || findBalancedEnd(t, t.indexOf('(')) !== t.length - 1) {
+    diags.push(`${where}: invalid Predicate \`${t.slice(0, 40)}\``)
+    return
+  }
+  const name = callM[1]!
+  const inner = callM[2]!.trim()
+  switch (name) {
+    case 'HasType': {
+      const s = parseRonStringLiteral(inner)
+      if (s === null) diags.push(`${where}: HasType(...) expects a string literal`)
+      else if (!ctx.typeSet.has(s)) diags.push(`${where}: HasType references unknown type "${s}"`)
+      return
+    }
+    case 'StatIs': {
+      const s = parseRonStringLiteral(inner)
+      if (s === null) diags.push(`${where}: StatIs(...) expects a string literal`)
+      else if (!ctx.statSet.has(s)) diags.push(`${where}: StatIs references unknown stat "${s}"`)
+      return
+    }
+    case 'HasVolatile': {
+      if (parseRonStringLiteral(inner) === null) {
+        diags.push(`${where}: HasVolatile(...) expects a string literal`)
+      }
+      return
+    }
+    case 'TargetHasStatus':
+    case 'SourceHasStatus': {
+      const s = parseRonStringLiteral(inner)
+      if (s === null) diags.push(`${where}: ${name}(...) expects a string literal`)
+      else if (!ctx.statusSet.has(s)) {
+        diags.push(`${where}: ${name} references unknown Status effect "${s}"`)
+      }
+      return
+    }
+    case 'RelayIntLt': {
+      if (!isRonIntInRange(inner, MIN_I64, MAX_I64)) {
+        diags.push(`${where}: RelayIntLt(...) expects an i64 integer`)
+      }
+      return
+    }
+    case 'Not': {
+      validateRonPredicate(inner, ctx, `${where} -> Not`, diags)
+      return
+    }
+    case 'SelfHpBelow': {
+      const pf = parseStructFields(inner)
+      for (const bad of pf.malformed) diags.push(`${where}: SelfHpBelow malformed field \`${bad.slice(0, 32)}\``)
+      for (const k of pf.fields.keys()) {
+        if (k !== 'num' && k !== 'den') diags.push(`${where}: SelfHpBelow unknown field \`${k}\``)
+      }
+      if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) {
+        diags.push(`${where}: SelfHpBelow requires u32 \`num\``)
+      }
+      if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) {
+        diags.push(`${where}: SelfHpBelow requires u32 \`den\``)
+      }
+      return
+    }
+    case 'CounterGE':
+    case 'CounterEQ': {
+      const pf = parseStructFields(inner)
+      for (const bad of pf.malformed) diags.push(`${where}: ${name} malformed field \`${bad.slice(0, 32)}\``)
+      for (const k of pf.fields.keys()) {
+        if (k !== 'key' && k !== 'value') diags.push(`${where}: ${name} unknown field \`${k}\``)
+      }
+      if (parseRonStringLiteral(pf.fields.get('key')) === null) {
+        diags.push(`${where}: ${name} requires string \`key\``)
+      }
+      if (!isRonIntInRange(pf.fields.get('value'), -2147483648n, 2147483647n)) {
+        diags.push(`${where}: ${name} requires i32 \`value\``)
+      }
+      return
+    }
+    default:
+      diags.push(`${where}: unknown Predicate \`${name}\``)
+  }
+}
+
+function validateRonPredicateList(raw: string, ctx: RulesVocabCtx, where: string, diags: string[]): void {
+  const t = raw.trim()
+  if (!t.startsWith('[') || findBalancedEnd(t, 0) !== t.length - 1) {
+    diags.push(`${where} must be a list of predicates \`[...]\``)
+    return
+  }
+  for (const item of splitTopLevelItems(t.slice(1, -1))) {
+    validateRonPredicate(item, ctx, where, diags)
+  }
+}
+
+function validateRonAmountSpec(raw: string, where: string, diags: string[]): void {
+  const t = raw.trim()
+  const callM = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t)
+  if (!callM || findBalancedEnd(t, t.indexOf('(')) !== t.length - 1) {
+    diags.push(`${where}: invalid AmountSpec \`${t.slice(0, 40)}\``)
+    return
+  }
+  const name = callM[1]!
+  const inner = callM[2]!.trim()
+  if (name === 'Const') {
+    if (!isRonIntInRange(inner, 0n, 65535n)) {
+      diags.push(`${where}: AmountSpec::Const expects a u16 integer`)
+    }
+  } else if (name === 'RngMask') {
+    const pf = parseStructFields(inner)
+    for (const bad of pf.malformed) diags.push(`${where}: RngMask malformed field \`${bad.slice(0, 32)}\``)
+    for (const k of pf.fields.keys()) {
+      if (k !== 'mask' && k !== 'plus') diags.push(`${where}: RngMask unknown field \`${k}\``)
+    }
+    if (!isRonIntInRange(pf.fields.get('mask'), 0n, 255n)) diags.push(`${where}: RngMask requires u8 \`mask\``)
+    if (!isRonIntInRange(pf.fields.get('plus'), 0n, 255n)) diags.push(`${where}: RngMask requires u8 \`plus\``)
+  } else if (name === 'RngRange') {
+    const pf = parseStructFields(inner)
+    for (const bad of pf.malformed) diags.push(`${where}: RngRange malformed field \`${bad.slice(0, 32)}\``)
+    for (const k of pf.fields.keys()) {
+      if (k !== 'lo' && k !== 'hi') diags.push(`${where}: RngRange unknown field \`${k}\``)
+    }
+    if (!isRonIntInRange(pf.fields.get('lo'), 0n, 65535n)) diags.push(`${where}: RngRange requires u16 \`lo\``)
+    if (!isRonIntInRange(pf.fields.get('hi'), 0n, 65535n)) diags.push(`${where}: RngRange requires u16 \`hi\``)
+  } else {
+    diags.push(`${where}: unknown AmountSpec variant \`${name}\``)
+  }
+}
+
+function validateRonDamageValue(raw: string, where: string, diags: string[]): void {
+  const t = raw.trim()
+  if (t === 'UserLevel') return
+  const callM = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t)
+  if (!callM || findBalancedEnd(t, t.indexOf('(')) !== t.length - 1) {
+    diags.push(`${where}: invalid DamageValue \`${t.slice(0, 40)}\``)
+    return
+  }
+  const name = callM[1]!
+  const inner = callM[2]!.trim()
+  if (name === 'Const') {
+    if (!isRonIntInRange(inner, 0n, 65535n)) {
+      diags.push(`${where}: DamageValue::Const expects a u16 integer`)
+    }
+  } else if (name === 'RngScaledLevel') {
+    const pf = parseStructFields(inner)
+    for (const bad of pf.malformed) diags.push(`${where}: RngScaledLevel malformed field \`${bad.slice(0, 32)}\``)
+    for (const k of pf.fields.keys()) {
+      if (k !== 'num' && k !== 'den') diags.push(`${where}: RngScaledLevel unknown field \`${k}\``)
+    }
+    if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) diags.push(`${where}: RngScaledLevel requires u32 \`num\``)
+    if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) diags.push(`${where}: RngScaledLevel requires u32 \`den\``)
+  } else {
+    diags.push(`${where}: unknown DamageValue variant \`${name}\``)
+  }
+}
+
+function validateRonOpList(raw: string, ctx: RulesVocabCtx, where: string, diags: string[]): void {
+  const t = raw.trim()
+  if (!t.startsWith('[') || findBalancedEnd(t, 0) !== t.length - 1) {
+    diags.push(`${where} must be a list of ops \`[...]\``)
+    return
+  }
+  for (const item of splitTopLevelItems(t.slice(1, -1))) {
+    validateRonOp(item, ctx, where, diags)
+  }
+}
+
+function validateRonOp(raw: string, ctx: RulesVocabCtx, where: string, diags: string[]): void {
+  const t = raw.trim()
+  if (t === 'DealMoveDamage' || t === 'ApplyTypeChart') {
+    return
+  }
+  const callM = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t)
+  if (!callM || findBalancedEnd(t, t.indexOf('(')) !== t.length - 1) {
+    if (VALID_OPS.has(t)) {
+      diags.push(`${where}: op \`${t}\` requires arguments \`${t}(...)\``)
+    } else if (/^[A-Za-z_]\w*$/.test(t)) {
+      diags.push(`${where}: unknown hook op "${t}"`)
+    } else {
+      diags.push(`${where}: invalid hook op \`${t.slice(0, 40)}\``)
+    }
+    return
+  }
+  const opName = callM[1]!
+  const inner = callM[2]!.trim()
+  if (!VALID_OPS.has(opName)) {
+    diags.push(`${where}: unknown hook op "${opName}"`)
+    return
+  }
+  if (opName === 'DealMoveDamage' || opName === 'ApplyTypeChart') {
+    diags.push(`${where}: unit op \`${opName}\` takes no arguments`)
+    return
+  }
+  if (opName === 'SetRelay' || opName === 'AddRelay') {
+    if (!isRonIntInRange(inner, MIN_I64, MAX_I64)) {
+      diags.push(`${where}: \`${opName}(...)\` expects a single i64 integer`)
+    }
+    return
+  }
+
+  const pf = parseStructFields(inner)
+  const opCtx = `${where} -> ${opName}`
+  for (const bad of pf.malformed) {
+    diags.push(`${opCtx}: malformed field \`${bad.slice(0, 40)}\``)
+  }
+  const checkAllowed = (allowed: readonly string[]) => {
+    const set = new Set(allowed)
+    for (const k of pf.fields.keys()) {
+      if (!set.has(k)) diags.push(`${opCtx}: unknown field \`${k}\``)
+    }
+  }
+  const reqSelector = (field: string) => {
+    const v = pf.fields.get(field)
+    if (!v || !VALID_SELECTORS.has(v)) {
+      diags.push(`${opCtx}: \`${field}\` must be Target, Foe, Host, or Source`)
+    }
+  }
+
+  switch (opName) {
+    case 'DamageFraction':
+    case 'HealFraction': {
+      checkAllowed(['num', 'den', 'of', 'target', 'unless'])
+      if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`num\``)
+      if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`den\``)
+      reqSelector('target')
+      const ofVal = pf.fields.get('of')
+      if (ofVal !== undefined && !VALID_FRACTION_OF.has(ofVal)) {
+        diags.push(`${opCtx}: \`of\` must be MaxHp, CurHp, or LastDamage`)
+      }
+      const unlessVal = pf.fields.get('unless')
+      if (unlessVal !== undefined) {
+        const opt = unwrapRonOption(unlessVal)
+        if (!opt.isNone) validateRonPredicate(opt.inner, ctx, `${opCtx}.unless`, diags)
+      }
+      return
+    }
+    case 'InflictStatus': {
+      checkAllowed(['status', 'target', 'amount'])
+      const st = parseRonStringLiteral(pf.fields.get('status'))
+      if (st === null) diags.push(`${opCtx}: requires string \`status\``)
+      else if (!ctx.statusSet.has(st)) {
+        diags.push(`${opCtx}: unknown status "${st}" (declare an Effect(id: "${st}", kind: Status, ...))`)
+      }
+      reqSelector('target')
+      const amt = pf.fields.get('amount')
+      if (amt !== undefined) validateRonAmountSpec(amt, `${opCtx}.amount`, diags)
+      return
+    }
+    case 'InflictVolatile': {
+      checkAllowed(['kind', 'target', 'amount'])
+      if (parseRonStringLiteral(pf.fields.get('kind')) === null) {
+        diags.push(`${opCtx}: requires string \`kind\``)
+      }
+      reqSelector('target')
+      const amt = pf.fields.get('amount')
+      if (amt !== undefined) validateRonAmountSpec(amt, `${opCtx}.amount`, diags)
+      return
+    }
+    case 'Boost':
+    case 'QueueTryBoost': {
+      checkAllowed(['stat', 'stages', 'target'])
+      const st = parseRonStringLiteral(pf.fields.get('stat'))
+      if (st === null) diags.push(`${opCtx}: requires string \`stat\``)
+      else if (!ctx.statSet.has(st)) {
+        diags.push(`Boost references unknown stat "${st}" (not in stats: [${[...ctx.statSet].join(', ')}])`)
+      }
+      if (!isRonIntInRange(pf.fields.get('stages'), -128n, 127n)) {
+        diags.push(`${opCtx}: requires i8 \`stages\` (-128..127)`)
+      }
+      reqSelector('target')
+      return
+    }
+    case 'ScaleRelay': {
+      checkAllowed(['num', 'den', 'when'])
+      if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`num\``)
+      if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`den\``)
+      const w = pf.fields.get('when')
+      if (w !== undefined) validateRonPredicateList(w, ctx, `${opCtx}.when`, diags)
+      return
+    }
+    case 'ClampRelay': {
+      checkAllowed(['lo', 'hi'])
+      if (!isRonIntInRange(pf.fields.get('lo'), MIN_I64, MAX_I64)) diags.push(`${opCtx}: requires i64 \`lo\``)
+      if (!isRonIntInRange(pf.fields.get('hi'), MIN_I64, MAX_I64)) diags.push(`${opCtx}: requires i64 \`hi\``)
+      return
+    }
+    case 'VetoIf': {
+      checkAllowed(['cond', 'silent'])
+      const cond = pf.fields.get('cond')
+      if (!cond) diags.push(`${opCtx}: requires \`cond\``)
+      else validateRonPredicate(cond, ctx, `${opCtx}.cond`, diags)
+      const silent = pf.fields.get('silent')
+      if (silent !== undefined && silent !== 'true' && silent !== 'false') {
+        diags.push(`${opCtx}: \`silent\` must be true or false`)
+      }
+      return
+    }
+    case 'PayResource': {
+      checkAllowed(['resource', 'amount', 'target'])
+      const r = parseRonStringLiteral(pf.fields.get('resource'))
+      if (r === null) diags.push(`${opCtx}: requires string \`resource\``)
+      else if (!ctx.resSet.has(r)) {
+        diags.push(`resource "${r}" is not declared in resources: [${[...ctx.resSet].join(', ')}]`)
+      }
+      if (!isRonIntInRange(pf.fields.get('amount'), 0n, 65535n)) {
+        diags.push(`${opCtx}: requires u16 \`amount\``)
+      }
+      reqSelector('target')
+      return
+    }
+    case 'SetHp': {
+      checkAllowed(['target', 'value', 'when'])
+      reqSelector('target')
+      if (!isRonIntInRange(pf.fields.get('value'), 0n, 65535n)) {
+        diags.push(`${opCtx}: requires u16 \`value\``)
+      }
+      const w = pf.fields.get('when')
+      if (w !== undefined) validateRonPredicateList(w, ctx, `${opCtx}.when`, diags)
+      return
+    }
+    case 'SetDamage': {
+      checkAllowed(['value', 'of'])
+      const val = pf.fields.get('value')
+      if (!val) diags.push(`${opCtx}: requires \`value\``)
+      else validateRonDamageValue(val, `${opCtx}.value`, diags)
+      const ofVal = pf.fields.get('of')
+      if (ofVal !== undefined && !VALID_SELECTORS.has(ofVal)) {
+        diags.push(`${opCtx}: \`of\` must be Target, Foe, Host, or Source`)
+      }
+      return
+    }
+    case 'DamageCurrentHpFraction': {
+      checkAllowed(['num', 'den', 'target'])
+      if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`num\``)
+      if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`den\``)
+      reqSelector('target')
+      return
+    }
+    case 'RepeatHits': {
+      checkAllowed(['count', 'target', 'final_hit'])
+      const count = pf.fields.get('count')
+      if (!count) {
+        diags.push(`${opCtx}: requires \`count\``)
+      } else if (count !== 'TwoToFive') {
+        const fm = /^Fixed\s*\(([\s\S]*)\)$/.exec(count)
+        if (!fm || findBalancedEnd(count, count.indexOf('(')) !== count.length - 1 || !isRonIntInRange(fm[1], 0n, 255n)) {
+          diags.push(`${opCtx}: \`count\` must be Fixed(u8) or TwoToFive`)
+        }
+      }
+      reqSelector('target')
+      const fh = pf.fields.get('final_hit')
+      if (fh !== undefined && fh !== 'None') {
+        const onFinal = unwrapNamedOrUnnamedParen(fh, 'OnFinal', false)
+        if (!onFinal.ok) {
+          diags.push(`${opCtx}: \`final_hit\` must be None or OnFinal(chance: [num, den], ops: [...])`)
+        } else {
+          const ff = parseStructFields(onFinal.body)
+          for (const bad of ff.malformed) diags.push(`${opCtx}.final_hit: malformed field \`${bad.slice(0, 32)}\``)
+          for (const k of ff.fields.keys()) {
+            if (k !== 'chance' && k !== 'ops') diags.push(`${opCtx}.final_hit: unknown field \`${k}\``)
+          }
+          const ch = parseRonRational(ff.fields.get('chance'))
+          if (!ch || ch[1] <= 0) diags.push(`${opCtx}.final_hit: \`chance\` must be [num, den] with den > 0`)
+          const opsVal = ff.fields.get('ops')
+          if (!opsVal) diags.push(`${opCtx}.final_hit: requires \`ops: [...]\``)
+          else validateRonOpList(opsVal, ctx, `${opCtx}.final_hit.ops`, diags)
+        }
+      }
+      return
+    }
+    case 'RemoveStatus': {
+      checkAllowed(['target'])
+      reqSelector('target')
+      return
+    }
+    case 'SetCounter': {
+      checkAllowed(['target', 'key', 'value'])
+      reqSelector('target')
+      if (parseRonStringLiteral(pf.fields.get('key')) === null) diags.push(`${opCtx}: requires string \`key\``)
+      if (!isRonIntInRange(pf.fields.get('value'), -2147483648n, 2147483647n)) {
+        diags.push(`${opCtx}: requires i32 \`value\``)
+      }
+      return
+    }
+    case 'AddCounter': {
+      checkAllowed(['target', 'key', 'delta'])
+      reqSelector('target')
+      if (parseRonStringLiteral(pf.fields.get('key')) === null) diags.push(`${opCtx}: requires string \`key\``)
+      if (!isRonIntInRange(pf.fields.get('delta'), -2147483648n, 2147483647n)) {
+        diags.push(`${opCtx}: requires i32 \`delta\``)
+      }
+      return
+    }
+  }
+}
+
 /**
  * Deterministically validate a `rules.ron` buffer against delimiter balance and
- * the `dotzuki-rules` closed vocabulary (types, stats, resources, events, kinds, ops).
+ * the `dotzuki-rules` closed vocabulary (types, stats, resources, events, kinds,
+ * nested Cost/Hook records, predicates, and ops).
  */
 export function validateRulesRonText(src: string): string[] {
   const diags: string[] = []
@@ -592,42 +1037,6 @@ export function validateRulesRonText(src: string): string[] {
   }
   if (diags.length > 0) return diags
 
-  // Validate Effect(...) entries inside `effects: [...]`
-  const ALLOWED_EFFECT_FIELDS = new Set(['id', 'kind', 'category', 'power', 'type', 'accuracy', 'cost', 'hooks'])
-  const effectsRaw = topParsed.fields.get('effects')
-  if (effectsRaw) {
-    for (const entry of splitTopLevelItems(effectsRaw.slice(1, -1))) {
-      const em = /^Effect\s*\(([\s\S]*)\)$/.exec(entry)
-      if (!em || findBalancedEnd(entry, entry.indexOf('(')) !== entry.length - 1) {
-        diags.push(`effects: expected \`Effect(...)\`, got \`${entry.slice(0, 40)}\``)
-        continue
-      }
-      const ef = parseStructFields(em[1]!)
-      for (const bad of ef.malformed) {
-        diags.push(`Effect: malformed field \`${bad.slice(0, 40)}\``)
-      }
-      for (const [ek, ev] of ef.fields.entries()) {
-        if (!ALLOWED_EFFECT_FIELDS.has(ek)) {
-          diags.push(`Effect: unknown field \`${ek}\``)
-        } else if (ek === 'id') {
-          if (parseRonStringLiteral(ev) === null) diags.push('Effect.`id` must be a string literal')
-        } else if (ek === 'category' || ek === 'type') {
-          const opt = unwrapRonOption(ev)
-          if (!opt.isNone && parseRonStringLiteral(opt.inner) === null) {
-            diags.push(`Effect.\`${ek}\` must be a string literal or Some("...") / None`)
-          }
-        } else if (ek === 'power' || ek === 'accuracy') {
-          const opt = unwrapRonOption(ev)
-          if (!opt.isNone && !/^\d+$/.test(opt.inner)) {
-            diags.push(`Effect.\`${ek}\` must be an unsigned integer or Some(n) / None`)
-          }
-        } else if ((ek === 'hooks' || ek === 'cost') && (!ev.startsWith('[') || findBalancedEnd(ev, 0) !== ev.length - 1)) {
-          diags.push(`Effect.\`${ek}\` must be a list \`[...]\``)
-        }
-      }
-    }
-  }
-
   const parsed = parseRulesRon(src)
   if (parsed.unparsed_type_chart_entries && parsed.unparsed_type_chart_entries > 0) {
     diags.push(`type_chart contains ${parsed.unparsed_type_chart_entries} malformed entry(ies); expected \`(atk: "...", def: "...", mult: [num, den])\``)
@@ -649,74 +1058,175 @@ export function validateRulesRonText(src: string): string[] {
     }
   }
 
-  // 3. Validate Effect kinds, Hook events, Boost stats, PayResource resources, and Op names
-  for (const eff of parsed.effects) {
-    if (!eff.id) diags.push('Effect record is missing a non-empty `id`')
-    if (!VALID_KINDS.has(eff.kind)) {
-      diags.push(`Effect "${eff.id}": unknown kind "${eff.kind}" (expected Move, Status, Ability, Item, or Weather)`)
-    }
-    if (eff.type && typeSet.size > 0 && !typeSet.has(eff.type)) {
-      diags.push(`Effect "${eff.id}": move type "${eff.type}" is not in types: [${parsed.types.join(', ')}]`)
-    }
-    for (const ev of eff.hookEvents) {
-      if (!VALID_EVENTS.has(ev) && !/^Custom\(\s*\d+\s*\)$/.test(ev)) {
-        diags.push(`Effect "${eff.id}": unknown Hook event "${ev}"`)
-      }
-    }
+  // First pass over `effects: [...]`: collect declared `kind: Status` record ids
+  // so forward-referenced status effects resolve regardless of declaration order.
+  const statusSet = new Set<string>()
+  const effectsRaw = topParsed.fields.get('effects')
+  const effectEntries = effectsRaw ? splitTopLevelItems(effectsRaw.slice(1, -1)) : []
+  for (const entry of effectEntries) {
+    const unwrapped = unwrapNamedOrUnnamedParen(entry, 'Effect', true)
+    if (!unwrapped.ok) continue
+    const ef = parseStructFields(unwrapped.body)
+    const id = parseRonStringLiteral(ef.fields.get('id'))
+    const kind = ef.fields.get('kind')
+    if (id && kind === 'Status') statusSet.add(id)
   }
 
-  // Check Boost(stat: "...") references against `stats`
-  for (const m of clean.matchAll(/\b(?:Boost|QueueTryBoost)\s*\([^(]*?\bstat\s*:\s*"([^"]+)"/g)) {
-    const st = m[1]!
-    if (!statSet.has(st)) {
-      diags.push(`Boost references unknown stat "${st}" (not in stats: [${parsed.stats.join(', ')}])`)
+  const vocabCtx: RulesVocabCtx = { typeSet, statSet, resSet, statusSet }
+
+  // 3. Validate Effect(...), Cost(...), Hook(...), and Op records strictly
+  const ALLOWED_EFFECT_FIELDS = new Set(['id', 'kind', 'category', 'power', 'type', 'accuracy', 'cost', 'hooks'])
+  const ALLOWED_COST_FIELDS = new Set(['resource', 'amount'])
+  const ALLOWED_HOOK_FIELDS = new Set(['holder', 'on', 'order', 'priority', 'chance', 'do'])
+
+  for (const entry of effectEntries) {
+    const unwrapped = unwrapNamedOrUnnamedParen(entry, 'Effect', true)
+    if (!unwrapped.ok) {
+      diags.push(`effects: expected \`Effect(...)\`, got \`${entry.slice(0, 40)}\``)
+      continue
     }
-  }
-  // Check PayResource / Cost(resource: "...") against `resources`
-  for (const m of clean.matchAll(/\b(?:PayResource|Cost)\s*\([^(]*?\bresource\s*:\s*"([^"]+)"/g)) {
-    const r = m[1]!
-    if (!resSet.has(r)) {
-      diags.push(`resource "${r}" is not declared in resources: [${parsed.resources.join(', ')}]`)
+    const ef = parseStructFields(unwrapped.body)
+    for (const bad of ef.malformed) {
+      diags.push(`Effect: malformed field \`${bad.slice(0, 40)}\``)
     }
-  }
-  // Check `do: [ OpName ... ]` op identifiers
-  for (const m of clean.matchAll(/\bdo\s*:\s*\[/g)) {
-    const open = m.index! + m[0].length - 1
-    const close = findBalancedEnd(clean, open)
-    if (close < 0) continue
-    const block = clean.slice(open + 1, close)
-    // Scan top-level op identifiers in `do: [...]`
-    let d = 0
-    let s = false
-    let token = ''
-    const checkTok = (tok: string) => {
-      if (!tok) return
-      if (!VALID_OPS.has(tok)) {
-        diags.push(`unknown hook op "${tok}" in do: [...]`)
+    for (const ek of ef.fields.keys()) {
+      if (!ALLOWED_EFFECT_FIELDS.has(ek)) {
+        diags.push(`Effect: unknown field \`${ek}\``)
       }
     }
-    for (let i = 0; i < block.length; i++) {
-      const ch = block[i]!
-      if (s) {
-        if (ch === '\\') i++
-        else if (ch === '"') s = false
-        continue
-      }
-      if (ch === '"') { s = true; continue }
-      if (ch === '(' || ch === '[' || ch === '{') {
-        if (d === 0 && token) { checkTok(token); token = '' }
-        d++
-      } else if (ch === ')' || ch === ']' || ch === '}') {
-        d--
-      } else if (d === 0) {
-        if (/[A-Za-z_0-9]/.test(ch)) {
-          token += ch
-        } else {
-          if (token) { checkTok(token); token = '' }
+
+    const effId = parseRonStringLiteral(ef.fields.get('id'))
+    if (!ef.fields.has('id') || effId === null || effId.length === 0) {
+      diags.push('Effect record requires a non-empty string literal `id`')
+    }
+    const effLabel = effId ? `Effect "${effId}"` : 'Effect'
+
+    const effKind = ef.fields.get('kind')
+    if (!effKind) {
+      diags.push(`${effLabel}: missing required field \`kind\``)
+    } else if (!VALID_KINDS.has(effKind)) {
+      diags.push(`${effLabel}: unknown kind "${effKind}" (expected Move, Status, Ability, Item, or Weather)`)
+    }
+
+    for (const strOptKey of ['category', 'type'] as const) {
+      const rawVal = ef.fields.get(strOptKey)
+      if (rawVal === undefined) continue
+      const opt = unwrapRonOption(rawVal)
+      if (!opt.isNone) {
+        const parsedStr = parseRonStringLiteral(opt.inner)
+        if (parsedStr === null) {
+          diags.push(`${effLabel}.\`${strOptKey}\` must be a string literal or Some("...") / None`)
+        } else if (strOptKey === 'type' && !typeSet.has(parsedStr)) {
+          diags.push(`${effLabel}: move type "${parsedStr}" is not in types: [${parsed.types.join(', ')}]`)
         }
       }
     }
-    if (d === 0 && token) checkTok(token)
+
+    for (const numOptKey of ['power', 'accuracy'] as const) {
+      const rawVal = ef.fields.get(numOptKey)
+      if (rawVal === undefined) continue
+      const opt = unwrapRonOption(rawVal)
+      if (!opt.isNone && !isRonIntInRange(opt.inner, 0n, 4294967295n)) {
+        diags.push(`${effLabel}.\`${numOptKey}\` must be a u32 integer or Some(n) / None`)
+      }
+    }
+
+    const costRaw = ef.fields.get('cost')
+    if (costRaw !== undefined) {
+      if (!costRaw.startsWith('[') || findBalancedEnd(costRaw, 0) !== costRaw.length - 1) {
+        diags.push(`${effLabel}.\`cost\` must be a list \`[...]\``)
+      } else {
+        for (const costItem of splitTopLevelItems(costRaw.slice(1, -1))) {
+          const cu = unwrapNamedOrUnnamedParen(costItem, 'Cost', true)
+          if (!cu.ok) {
+            diags.push(`${effLabel}.cost: expected \`Cost(resource: "...", amount: n)\`, got \`${costItem.slice(0, 40)}\``)
+            continue
+          }
+          const cf = parseStructFields(cu.body)
+          for (const bad of cf.malformed) {
+            diags.push(`${effLabel}.cost: malformed field \`${bad.slice(0, 40)}\``)
+          }
+          for (const ck of cf.fields.keys()) {
+            if (!ALLOWED_COST_FIELDS.has(ck)) {
+              diags.push(`${effLabel}.cost: unknown field \`${ck}\``)
+            }
+          }
+          const resName = parseRonStringLiteral(cf.fields.get('resource'))
+          if (!cf.fields.has('resource') || resName === null) {
+            diags.push(`${effLabel}.cost: Cost(...) requires string literal \`resource\``)
+          } else if (!resSet.has(resName)) {
+            diags.push(`${effLabel}.cost: resource "${resName}" is not declared in resources: [${parsed.resources.join(', ')}]`)
+          }
+          if (!cf.fields.has('amount') || !isRonIntInRange(cf.fields.get('amount'), 0n, 65535n)) {
+            diags.push(`${effLabel}.cost: Cost(...) requires u16 integer \`amount\``)
+          }
+        }
+      }
+    }
+
+    const hooksRaw = ef.fields.get('hooks')
+    if (hooksRaw !== undefined) {
+      if (!hooksRaw.startsWith('[') || findBalancedEnd(hooksRaw, 0) !== hooksRaw.length - 1) {
+        diags.push(`${effLabel}.\`hooks\` must be a list \`[...]\``)
+      } else {
+        let hookIdx = 0
+        for (const hookItem of splitTopLevelItems(hooksRaw.slice(1, -1))) {
+          const hookWhere = `${effLabel}.hooks[${hookIdx++}]`
+          const hu = unwrapNamedOrUnnamedParen(hookItem, 'Hook', true)
+          if (!hu.ok) {
+            diags.push(`${hookWhere}: expected \`Hook(...)\`, got \`${hookItem.slice(0, 40)}\``)
+            continue
+          }
+          const hf = parseStructFields(hu.body)
+          for (const bad of hf.malformed) {
+            diags.push(`${hookWhere}: malformed field \`${bad.slice(0, 40)}\``)
+          }
+          for (const hk of hf.fields.keys()) {
+            if (!ALLOWED_HOOK_FIELDS.has(hk)) {
+              diags.push(`${hookWhere}: unknown field \`${hk}\``)
+            }
+          }
+
+          const onStr = parseRonStringLiteral(hf.fields.get('on'))
+          if (!hf.fields.has('on') || onStr === null) {
+            diags.push(`${hookWhere}: Hook(...) requires string literal \`on\` event`)
+          } else if (!VALID_EVENTS.has(onStr) && !isCustomEventName(onStr)) {
+            diags.push(`${hookWhere}: unknown Hook event "${onStr}"`)
+          }
+
+          const holderVal = hf.fields.get('holder')
+          if (holderVal !== undefined && !VALID_HOOK_HOLDERS.has(holderVal)) {
+            diags.push(`${hookWhere}: \`holder\` must be Attacker or Defender`)
+          }
+
+          const orderVal = hf.fields.get('order')
+          if (orderVal !== undefined && !isRonIntInRange(orderVal, 0n, 4294967295n)) {
+            diags.push(`${hookWhere}: \`order\` must be a u32 integer`)
+          }
+
+          const prioVal = hf.fields.get('priority')
+          if (prioVal !== undefined && !isRonIntInRange(prioVal, -2147483648n, 2147483647n)) {
+            diags.push(`${hookWhere}: \`priority\` must be an i32 integer`)
+          }
+
+          const chanceVal = hf.fields.get('chance')
+          if (chanceVal !== undefined) {
+            const opt = unwrapRonOption(chanceVal)
+            if (!opt.isNone) {
+              const rat = parseRonRational(opt.inner)
+              if (!rat || rat[1] <= 0) {
+                diags.push(`${hookWhere}: \`chance\` must be \`[num, den]\` with den > 0 (or None)`)
+              }
+            }
+          }
+
+          const doVal = hf.fields.get('do')
+          if (doVal !== undefined) {
+            validateRonOpList(doVal, vocabCtx, `${hookWhere}.do`, diags)
+          }
+        }
+      }
+    }
   }
 
   return diags

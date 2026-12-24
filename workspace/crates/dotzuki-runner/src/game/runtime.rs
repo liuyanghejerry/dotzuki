@@ -265,6 +265,13 @@ impl RunnerGame {
     /// Load `map_id` as the first map, spawning at its centre.
     fn boot_map(&mut self, map_id: &str) -> Result<()> {
         let map = self.project.load_map(map_id)?;
+        self.install_boot_map(map);
+        Ok(())
+    }
+
+    /// Install an already-validated [`RuntimeMap`] as the booted entry map.
+    pub(crate) fn install_boot_map(&mut self, map: RuntimeMap) {
+        let map_id = map.id().to_string();
         self.stop_music_if_unscored(Some(&map));
         let spawn = find_spawn_with_states(&map, &self.object_states);
         let tile = map.tile_size().0 as i32;
@@ -280,7 +287,6 @@ impl RunnerGame {
         self.center_camera();
         self.camera.update(0.0);
         log::info!("loaded map {map_id} @ ({},{})", spawn.0, spawn.1);
-        Ok(())
     }
 
     /// Switch to another map, placing the player at `spawn` facing `facing`.
@@ -393,6 +399,7 @@ impl RunnerGame {
                     mp: m.mp,
                     status: m.status,
                     level: m.level,
+                    level_explicit: m.level_explicit,
                     exp: m.exp,
                     equipment: m.equipment,
                 })
@@ -634,6 +641,7 @@ impl RunnerGame {
                         mp: m.mp,
                         status: m.status,
                         level: m.level,
+                        level_explicit: m.level_explicit,
                         exp: m.exp,
                         equipment: m.equipment,
                     })
@@ -754,6 +762,7 @@ impl RunnerGame {
                         mp: m.mp,
                         status: m.status.clone(),
                         level: m.level,
+                        level_explicit: m.level_explicit,
                         exp: m.exp,
                         equipment: m.equipment.clone(),
                     })
@@ -1001,6 +1010,37 @@ impl RunnerGame {
             .map(|(name, _, _)| name)
             .find(|name| scene_has_fn(&self.project, name, storyline))
             .cloned()
+    }
+
+    /// Verify that a dialogue-only project's entry scene and `main` storyline
+    /// can be started cleanly before clearing any existing save on New Game.
+    pub(crate) fn preflight_dialogue_new_game(&self, start_money: u32) -> Result<(), String> {
+        let scene = self.project.entry_scene_name().map_err(|e| {
+            log::error!("title New Game failed to resolve entry scene: {e:#}");
+            format!("{e:#}")
+        })?;
+        let empty_flags = Rc::default();
+        let query = SceneQueryState {
+            money: start_money,
+            inventory: Rc::clone(&self.default_inventory),
+            party_ids: Rc::clone(&self.default_party_ids),
+            vars: Rc::clone(&self.empty_vars),
+            link_connected: self.link_room.is_some(),
+        };
+        SceneVm::start_with_state(
+            &self.project,
+            scene,
+            "main",
+            &empty_flags,
+            &self.lang,
+            (0, 0),
+            query,
+        )
+        .map(|_| ())
+        .map_err(|e| {
+            log::error!("title New Game failed to start {scene}::main: {e}");
+            e
+        })
     }
 
     /// Activate a fresh scene with the current flags, language, player tile,

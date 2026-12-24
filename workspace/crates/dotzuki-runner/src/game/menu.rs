@@ -540,7 +540,7 @@ pub fn party_info_with_roster(
         let level = resolve_combatant_level(
             &rec,
             battle.levels.as_ref().map(|l| l.level_field.as_str()),
-            cur.map(|m| m.level),
+            cur.and_then(|m| m.effective_saved_level(battle.levels.is_some())),
             None,
         );
         let (exp, exp_to_next) = match &battle.levels {
@@ -738,6 +738,12 @@ impl RunnerGame {
     /// Level/exp seed from the records (the `levelField`, default 1 / 0).
     pub(crate) fn ensure_party_state(&mut self) {
         if self.party_state.is_none() {
+            let has_levels = self
+                .project
+                .manifest()
+                .battle
+                .as_ref()
+                .is_some_and(|b| b.levels.is_some());
             let members = party_info_with_roster(&self.project, None, self.active_party_roster());
             if !members.is_empty() {
                 self.party_state = Some(
@@ -749,6 +755,7 @@ impl RunnerGame {
                             mp: m.max_mp,
                             status: None,
                             level: m.level,
+                            level_explicit: has_levels,
                             exp: m.exp,
                             equipment: m.equipment,
                         })
@@ -794,6 +801,7 @@ impl RunnerGame {
         if let Some(existing) = party.iter_mut().find(|m| m.id == id) {
             if level_override > 0 {
                 existing.level = level_override;
+                existing.level_explicit = true;
             }
             return true;
         }
@@ -820,6 +828,7 @@ impl RunnerGame {
             mp: max_mp,
             status: None,
             level: level.max(1),
+            level_explicit: level_override > 0 || levels.is_some(),
             exp: 0,
             equipment: std::collections::HashMap::new(),
         });

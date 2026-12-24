@@ -41,6 +41,7 @@ fn combatant(
         defense: def,
         speed: spd,
         level: 1,
+        level_explicit: false,
         base: BaseStats {
             max_hp: hp,
             max_mp: mp,

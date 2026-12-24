@@ -4165,3 +4165,304 @@ fn round20_failed_storyline_blocks_after_on_enter_depth_oversized_party_scroll_a
     let vis_up2 = game.visible_menu_lines().unwrap();
     assert!(vis_up2[0].starts_with("Aria Lv 1"));
 }
+
+#[test]
+fn title_new_game_boot_failure_preserves_title_and_continue_save() {
+    // Project whose `entryMap` ("MissingStart") does NOT exist, while `"Town"`
+    // DOES exist and holds a valid external save staged behind `Continue`!
+    let mut files = build_wild_test_files();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "BrokenEntryGuard",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "scenes", "extension": ".scene" } }
+            ],
+            "game": {
+                "entryMap": "MissingStart",
+                "titleScreen": true
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/scenes/Main.scene".into(),
+        br#"game_scene Main {
+  @storyline("main") {
+    @say("") { "Town loaded" }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let proj = LoadedProject::load_with_files(mem).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    game.enable_touch_panel();
+    assert!(game.in_title_screen());
+
+    let valid_save = serde_json::json!({
+        "version": 3,
+        "map": "Town",
+        "player": { "x": 3, "y": 3, "facing": "down" },
+        "flags": { "HAS_PROGRESS": true }
+    })
+    .to_string();
+    assert!(game.boot_external_save(&valid_save));
+    assert!(game.in_title_screen());
+    assert_eq!(game.export_save(), None);
+
+    // Move cursor Up from `Continue` (1) to `New Game` (0), press A -> ConfirmOverwrite,
+    // move Down to `Overwrite` (1), and press A to confirm New Game!
+    press_btn(&mut game, GbButton::Up);
+    press_btn(&mut game, GbButton::A);
+    press_btn(&mut game, GbButton::Down);
+    press_btn(&mut game, GbButton::A);
+
+    // Because `MissingStart` failed to load:
+    // 1. Title Screen MUST stay active (not `Mode::Idle`), so `export_save()` is `None`
+    //    and periodic host persistence cannot clobber the valid save!
+    assert!(
+        game.in_title_screen(),
+        "failed New Game boot must keep Title Screen active"
+    );
+    assert_eq!(
+        game.export_save(),
+        None,
+        "failed New Game boot must never expose a map-less export_save() snapshot"
+    );
+    let p_note: serde_json::Value =
+        serde_json::from_str(game.touch_panel(0).expect("title error note panel")).unwrap();
+    assert_eq!(p_note["panel"]["advance"], true);
+    assert!(
+        p_note["panel"]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Cannot start new game"),
+        "expected advanceable error note on Title Screen, got: {p_note}"
+    );
+
+    // 2. Dismiss the error note (`A`), then press `A` on `Continue` — the staged
+    //    external save MUST still be intact and resume onto `"Town"` with `HAS_PROGRESS`!
+    press_btn(&mut game, GbButton::A);
+    assert!(game.in_title_screen());
+    press_btn(&mut game, GbButton::A);
+    assert!(!game.in_title_screen());
+    assert_eq!(game.current_map_id(), Some("Town"));
+    assert!(game.flag("HAS_PROGRESS"));
+}
+
+#[test]
+fn explicit_level_one_recruitment_override_survives_menu_battle_and_save_reload() {
+    // Project WITHOUT `battle.levels`, where `"veteran"` is authored at `"level": 5`
+    // with a Lv5 learnset skill `"mega-blast"`, but recruited via `joinParty("veteran", 1)`.
+    let mut files = build_wild_test_files();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "LevelOneOverride",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "scenes", "extension": ".scene" } },
+                {
+                    "id": "data",
+                    "type": "data",
+                    "enabled": true,
+                    "config": {
+                        "tables": [
+                            { "id": "party", "dir": "party" },
+                            { "id": "enemies", "dir": "enemies" },
+                            { "id": "skills", "dir": "skills" }
+                        ]
+                    }
+                }
+            ],
+            "game": { "entryMap": "Town" },
+            "battle": {
+                "party": { "table": "party", "starting": ["aria"] },
+                "enemies": { "table": "enemies" },
+                "skills": { "table": "skills", "field": "skills" },
+                "stats": { "hp": "hp", "attack": "atk", "defense": "def", "speed": "spd" },
+                "resource": "mp"
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/skills/slash.json".into(),
+        br#"{"id":"slash","name":"Slash","power":40,"accuracy":100}"#.to_vec(),
+    );
+    files.insert(
+        "data/skills/mega-blast.json".into(),
+        br#"{"id":"mega-blast","name":"Mega Blast","power":120,"accuracy":100}"#.to_vec(),
+    );
+    files.insert(
+        "data/party/aria.json".into(),
+        br#"{"id":"aria","name":"Aria","hp":50,"mp":10,"atk":30,"def":12,"spd":20,"level":1,"skills":["slash"]}"#.to_vec(),
+    );
+    files.insert(
+        "data/party/veteran.json".into(),
+        br#"{"id":"veteran","name":"Veteran","hp":60,"mp":15,"atk":35,"def":15,"spd":18,"level":5,"skills":["slash"],"learnset":[{"level":5,"skill":"mega-blast"}]}"#.to_vec(),
+    );
+    files.insert(
+        "data/enemies/slime.json".into(),
+        br#"{"id":"slime","name":"Slime","hp":10,"mp":0,"atk":4,"def":2,"spd":3}"#.to_vec(),
+    );
+    files.insert(
+        "data/scenes/Main.scene".into(),
+        br#"game_scene Main {
+  @storyline("recruit_lv1") {
+    @trigger(map="Town", npc="Recruiter")
+    joinParty("veteran", 1)
+    startBattle("slime")
+  }
+}
+"#
+        .to_vec(),
+    );
+    files.insert(
+        "data/maps/Town/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [{ "id": 1, "name": "Recruiter", "x": 3, "y": 2 }]
+        }))
+        .unwrap(),
+    );
+
+    let mem: Arc<dyn dotzuki_runner::ProjectFiles> = Arc::new(MemoryFiles::new(files));
+    let proj = LoadedProject::load_with_files(Arc::clone(&mem)).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+
+    // Face Up toward Recruiter at (3, 2) and press A -> recruits Veteran at Lv 1 & runs battle!
+    press_btn(&mut game, GbButton::Up);
+    press_btn(&mut game, GbButton::A);
+    assert!(game.battle().is_some());
+    for _ in 0..80 {
+        if game.battle().is_none() {
+            break;
+        }
+        press_btn(&mut game, GbButton::A);
+    }
+    assert!(game.battle().is_none());
+
+    // Open `MenuView::Party` and verify Veteran stayed Lv 1 (NOT reverted to Lv 5 / Mega Blast)!
+    assert_eq!(
+        game.party_state()
+            .and_then(|s| s.iter().find(|m| m.id == "veteran"))
+            .map(|m| (m.level, m.level_explicit)),
+        Some((1, true))
+    );
+    press_btn(&mut game, GbButton::Start);
+    press_btn(&mut game, GbButton::A);
+    let lines_before_save = game.menu_lines().unwrap();
+    assert!(
+        lines_before_save
+            .iter()
+            .any(|l| l.starts_with("Veteran HP 60/60")),
+        "Veteran must appear in MenuView::Party, got: {lines_before_save:?}"
+    );
+    assert!(
+        !lines_before_save.iter().any(|l| l.contains("Mega Blast")),
+        "Lv 5 learnset skill Mega Blast must NOT unlock for Lv 1 Veteran: {lines_before_save:?}"
+    );
+    press_btn(&mut game, GbButton::B);
+    press_btn(&mut game, GbButton::B);
+
+    // Export save, reload into a fresh RunnerGame, and verify Lv 1 persists across save/reload AND a second battle!
+    let saved_json = game.export_save().expect("stable overworld save");
+    assert!(
+        saved_json.contains("\"level\": 1") || saved_json.contains("\"level\":1"),
+        "explicit Lv 1 recruitment override must serialize `level: 1` in save JSON: {saved_json}"
+    );
+    let proj2 = LoadedProject::load_with_files(Arc::clone(&mem)).unwrap();
+    let mut game2 = RunnerGame::new(
+        proj2,
+        RunnerOptions {
+            headless: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(game2.import_save(&saved_json));
+    press_btn(&mut game2, GbButton::Start);
+    press_btn(&mut game2, GbButton::A);
+    let lines_after_reload = game2.menu_lines().unwrap();
+    assert!(
+        lines_after_reload
+            .iter()
+            .any(|l| l.starts_with("Veteran HP 60/60")),
+        "Veteran must appear after save/reload: {lines_after_reload:?}"
+    );
+    assert!(
+        !lines_after_reload.iter().any(|l| l.contains("Mega Blast")),
+        "Lv 5 learnset skill Mega Blast must remain locked after reload: {lines_after_reload:?}"
+    );
+    press_btn(&mut game2, GbButton::B);
+    press_btn(&mut game2, GbButton::B);
+    // Enter a follow-up battle after reload and assert Veteran's live Combatant level is 1 (not 5)!
+    press_btn(&mut game2, GbButton::Up);
+    press_btn(&mut game2, GbButton::A);
+    assert_eq!(
+        game2
+            .battle()
+            .and_then(|b| b.party().iter().find(|c| c.id == "veteran"))
+            .map(|c| c.level),
+        Some(1),
+        "reloaded Battle combatant for Veteran must remain Lv 1"
+    );
+
+    // Meanwhile, a legacy v2 save that OMITTED `"level"` for Veteran MUST still
+    // resolve Veteran from `veteran.json` (`"level": 5` -> unlocks Mega Blast)!
+    let legacy_v2_save = serde_json::json!({
+        "version": 2,
+        "map": "Town",
+        "player": { "x": 3, "y": 3, "facing": "down" },
+        "partyRoster": ["aria", "veteran"],
+        "party": [
+            { "id": "aria", "hp": 50, "mp": 10 },
+            { "id": "veteran", "hp": 60, "mp": 15 }
+        ]
+    })
+    .to_string();
+    let proj3 = LoadedProject::load_with_files(mem).unwrap();
+    let mut game3 = RunnerGame::new(
+        proj3,
+        RunnerOptions {
+            headless: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(game3.import_save(&legacy_v2_save));
+    press_btn(&mut game3, GbButton::Start);
+    press_btn(&mut game3, GbButton::A);
+    let legacy_lines = game3.menu_lines().unwrap();
+    assert!(
+        legacy_lines
+            .iter()
+            .any(|l| l.starts_with("Veteran HP 60/60"))
+            && legacy_lines.iter().any(|l| l.contains("Mega Blast")),
+        "legacy save without `level` key must still resolve record level 5 + Mega Blast: {legacy_lines:?}"
+    );
+}

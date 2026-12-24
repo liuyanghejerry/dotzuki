@@ -733,6 +733,9 @@ pub struct Combatant {
     /// and the `LevelGE` predicate). With a `levels` block it also drives
     /// the stat-growth multiplier and level-ups; the v1 formula ignores it.
     pub level: u8,
+    /// Whether `level` was explicitly assigned/persisted (preserving e.g.
+    /// `joinParty(id, 1)` across battles even without a `battle.levels` block).
+    pub level_explicit: bool,
     /// Raw record stats (pre-growth), for the level-up recompute.
     pub base: BaseStats,
     /// EXP progress toward the next level (v2-c; persists on party members).
@@ -867,10 +870,24 @@ pub struct PartyMemberState {
     pub status: Option<String>,
     /// Current level (v2-c; 1 when levels are off or the save predates them).
     pub level: u8,
+    /// `true` when `level` came from an explicit assignment (`joinParty(id, lv)`,
+    /// battle progression, or a save carrying `"level"`), distinguishing an
+    /// explicit level-1 override from a legacy save that omitted `"level"`.
+    pub level_explicit: bool,
     /// EXP progress toward the next level (v2-c).
     pub exp: u32,
     /// Equipped item ids keyed by slot id (`slot` → `item_id`).
     pub equipment: HashMap<String, String>,
+}
+
+impl PartyMemberState {
+    /// Effective saved level to pass to [`resolve_combatant_level`], or `None`
+    /// when `level == 1` came from a legacy save without an explicit `"level"`
+    /// field on a project that has no `battle.levels` growth block.
+    #[inline]
+    pub fn effective_saved_level(&self, has_levels_block: bool) -> Option<u8> {
+        (has_levels_block || self.level_explicit || self.level > 1).then_some(self.level)
+    }
 }
 
 /// Stat deltas and optional passive `rules.ron` effect granted by an equippable item.
@@ -990,16 +1007,10 @@ pub fn resolve_combatant_level(
     }
     let field = levels_level_field.unwrap_or("level");
     let record_level = get_num(record, field).unwrap_or(1).clamp(1, 255) as u8;
-    match levels_level_field {
-        Some(_) => saved_level
-            .filter(|&lv| lv > 0)
-            .unwrap_or(record_level)
-            .max(1),
-        None => match saved_level {
-            Some(lv) if lv > 1 => lv,
-            _ => record_level.max(1),
-        },
-    }
+    saved_level
+        .filter(|&lv| lv > 0)
+        .unwrap_or(record_level)
+        .max(1)
 }
 
 /// Parse a combatant record's `learnset` field into ordered `(level, skill_id)`
@@ -1589,13 +1600,17 @@ impl BattleSetup {
         for id in ids.iter() {
             let state = party_state.and_then(|states| states.iter().find(|s| &s.id == id));
             let level_override = party_level_overrides.and_then(|m| m.get(id).copied());
+            let saved_level = state.and_then(|s| s.effective_saved_level(self.levels.is_some()));
             let mut c = self.load_combatant_with_side_and_level(
                 &self.party_dir,
                 id,
                 true,
-                state.map(|s| s.level),
+                saved_level,
                 level_override,
             )?;
+            c.level_explicit = self.levels.is_some()
+                || state.is_some_and(|s| s.level_explicit)
+                || level_override.is_some_and(|lv| lv > 0);
             if let Some(state) = state {
                 // v2-c: effective level + grown stats + learnset skills were
                 // already resolved above before unlocking; sync persistent EXP.
@@ -1893,6 +1908,7 @@ impl BattleSetup {
             defense: grown(base.defense),
             speed: grown(base.speed),
             level,
+            level_explicit: false,
             base,
             exp: 0,
             exp_reward,

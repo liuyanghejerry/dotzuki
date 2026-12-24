@@ -274,6 +274,7 @@ fn build_level_overrides(
                 mp: u32::MAX,
                 status: None,
                 level,
+                level_explicit: true,
                 exp: 0,
                 equipment: c.equipment.clone(),
             }

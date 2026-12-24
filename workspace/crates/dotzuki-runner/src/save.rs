@@ -251,6 +251,7 @@ fn is_ground_level(v: &u8) -> bool {
 /// (the version stays 3: a save without them simply defaults to level 1 /
 /// 0 EXP, and older tooling ignores unknown keys).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "PartyMemberSaveWire", into = "PartyMemberSaveWire")]
 pub struct PartyMemberSave {
     /// Party record id.
     pub id: String,
@@ -259,25 +260,65 @@ pub struct PartyMemberSave {
     /// Current MP (resource pool).
     pub mp: u32,
     /// The persistent status record id, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// Current level (`battle.levels`); absent ⇒ 1.
-    #[serde(default = "default_level", skip_serializing_if = "is_default_level")]
+    /// Current level (`battle.levels` or explicit recruitment override); absent ⇒ 1.
     pub level: u8,
+    /// `true` when `"level"` was explicitly present in the save JSON or
+    /// explicitly assigned at runtime (distinguishing `joinParty(id, 1)` from
+    /// legacy saves that omitted `"level"`).
+    pub level_explicit: bool,
     /// EXP progress toward the next level; absent ⇒ 0.
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub exp: u32,
     /// Equipped item ids by slot (`slot` → `item_id`).
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub equipment: HashMap<String, String>,
 }
 
-fn default_level() -> u8 {
-    1
+#[derive(Serialize, Deserialize)]
+struct PartyMemberSaveWire {
+    id: String,
+    hp: u32,
+    mp: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Option<u8>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    exp: u32,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    equipment: HashMap<String, String>,
 }
-fn is_default_level(v: &u8) -> bool {
-    *v == 1
+
+impl From<PartyMemberSaveWire> for PartyMemberSave {
+    fn from(w: PartyMemberSaveWire) -> Self {
+        let level_explicit = w.level.is_some();
+        Self {
+            id: w.id,
+            hp: w.hp,
+            mp: w.mp,
+            status: w.status,
+            level: w.level.unwrap_or(1).max(1),
+            level_explicit,
+            exp: w.exp,
+            equipment: w.equipment,
+        }
+    }
 }
+
+impl From<PartyMemberSave> for PartyMemberSaveWire {
+    fn from(s: PartyMemberSave) -> Self {
+        let emit_level = s.level != 1 || s.level_explicit;
+        Self {
+            id: s.id,
+            hp: s.hp,
+            mp: s.mp,
+            status: s.status,
+            level: emit_level.then_some(s.level.max(1)),
+            exp: s.exp,
+            equipment: s.equipment,
+        }
+    }
+}
+
 fn is_zero(v: &u32) -> bool {
     *v == 0
 }
@@ -551,6 +592,7 @@ mod tests {
                 mp: 20,
                 status: Some("poison".to_string()),
                 level: 1,
+                level_explicit: false,
                 exp: 0,
                 equipment: HashMap::new(),
             },
@@ -560,6 +602,7 @@ mod tests {
                 mp: 55,
                 status: None,
                 level: 1,
+                level_explicit: false,
                 exp: 0,
                 equipment: HashMap::new(),
             },
@@ -656,6 +699,7 @@ mod tests {
             mp: 21,
             status: None,
             level: 2,
+            level_explicit: true,
             exp: 3,
             equipment: HashMap::new(),
         }]);

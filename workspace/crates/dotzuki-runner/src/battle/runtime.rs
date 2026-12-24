@@ -578,6 +578,7 @@ impl Battle {
                 mp: c.mp,
                 status: c.status.clone(),
                 level: c.level,
+                level_explicit: c.level_explicit,
                 exp: c.exp,
                 equipment: c.equipment.clone(),
             })

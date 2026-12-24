@@ -9,7 +9,7 @@ import path from 'path'
 import { registerRules } from './rules'
 import { registerMapArt } from './mapArt'
 import { registerSprites } from './sprites'
-import { parseRulesRon, updateTypeChartInRon } from '../../rulesEngine'
+import { parseRulesRon, updateTypeChartInRon, validateRulesRonText } from '../../rulesEngine'
 import { scaffoldProject } from '../../scaffold'
 import { encodePNG, decodePNG, newImg } from '../../spriteSheet/image'
 import { convertToRunnerWalkSheet, WALK_CELL_H, WALK_CELL_W } from '../../walkSheet'
@@ -424,5 +424,80 @@ Ruleset(
     // Invalid escape sequence in `types` or `type_chart` refuses matrix rewrite instead of mangling!
     const brokenEscape = ronWithEscapes.replace('"\\u{706b}"', '"\\q"')
     expect(() => updateTypeChartInRon(brokenEscape, ['Fire'], [])).toThrow(/unparseable/)
+  })
+
+  it('validateRulesRonText fallback strictly validates nested Hook(...), Cost(...), Predicate, and Op schemas', () => {
+    // 1. Valid rulesets (including scaffolded dotzuki rules.ron and vertical-slice hooks) pass with zero diagnostics
+    scaffoldProject(root(), { name: 'FallbackValid', templateId: 'dotzuki' })
+    const scaffoldedRon = fs.readFileSync(path.join(root(), 'data/rules.ron'), 'utf-8')
+    expect(validateRulesRonText(scaffoldedRon)).toEqual([])
+
+    const richValidRon = `Ruleset(
+      stats: ["hp", "atk", "def", "spd"],
+      types: ["Fire", "Rock"],
+      resources: ["mp"],
+      type_chart: [(atk: "Fire", def: "Rock", mult: [1, 2])],
+      effects: [
+        Effect(
+          id: "ember",
+          kind: Move,
+          type: "Fire",
+          cost: [Cost(resource: "mp", amount: 4)],
+          hooks: [
+            Hook(holder: Attacker, on: "DamagingHit", order: 10, priority: 0, chance: [30, 100], do: [
+              ApplyTypeChart,
+              InflictStatus(status: "burn", target: Target, amount: Const(3)),
+            ]),
+            Hook(on: "ModifyDamage", do: [
+              ScaleRelay(num: 3, den: 2, when: [Not(HasType("Rock")), SelfHpBelow(num: 1, den: 2)]),
+            ]),
+          ],
+        ),
+        Effect(id: "burn", kind: Status, hooks: [
+          Hook(on: "Residual", do: [
+            DamageFraction(num: 1, den: 8, of: MaxHp, target: Target, unless: HasType("Fire")),
+          ]),
+        ]),
+      ],
+    )`
+    expect(validateRulesRonText(richValidRon)).toEqual([])
+
+    // 2. Malformed nested Hook/Cost/Op records MUST be rejected in pure-TS fallback mode
+    const badCases: Array<[string, string, RegExp]> = [
+      [
+        'Hook missing required `on` field',
+        'Ruleset(effects: [Effect(id: "x", kind: Move, hooks: [Hook()])])',
+        /requires string literal `on` event/,
+      ],
+      [
+        'Hook with unknown field',
+        'Ruleset(effects: [Effect(id: "x", kind: Move, hooks: [Hook(on: "Residual", bogus: 1)])])',
+        /unknown field `bogus`/,
+      ],
+      [
+        'Hook with zero-denominator chance',
+        'Ruleset(effects: [Effect(id: "x", kind: Move, hooks: [Hook(on: "Residual", chance: [1, 0])])])',
+        /`chance` must be `\[num, den\]` with den > 0/,
+      ],
+      [
+        'Cost missing amount or undeclared resource',
+        'Ruleset(resources: ["mp"], effects: [Effect(id: "x", kind: Move, cost: [Cost(resource: "mp")])])',
+        /requires u16 integer `amount`/,
+      ],
+      [
+        'Op missing required fields inside do: [...]',
+        'Ruleset(stats: ["atk"], effects: [Effect(id: "x", kind: Move, hooks: [Hook(on: "BeforeMove", do: [Boost(stat: "atk")])])])',
+        /requires i8 `stages`/,
+      ],
+      [
+        'InflictStatus referencing undeclared Status effect',
+        'Ruleset(effects: [Effect(id: "x", kind: Move, hooks: [Hook(on: "DamagingHit", do: [InflictStatus(status: "ghost-curse", target: Target)])])])',
+        /unknown status "ghost-curse"/,
+      ],
+    ]
+    for (const [label, src, expected] of badCases) {
+      const diags = validateRulesRonText(src)
+      expect(diags.join('\n'), `expected fallback validator to reject: ${label}`).toMatch(expected)
+    }
   })
 })

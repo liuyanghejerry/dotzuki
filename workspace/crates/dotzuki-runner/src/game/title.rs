@@ -325,9 +325,11 @@ impl RunnerGame {
                                 // Default cursor to `Cancel` (0) so double-tapping never
                                 // overwrites the staged external save without moving Down first.
                                 state.cursor = 0;
-                            } else {
-                                self.boot_new_game_from_title(0);
+                            } else if self.boot_new_game_from_title(0).is_ok() {
+                                self.play_sfx_cue("confirm");
                                 return;
+                            } else {
+                                self.fail_new_game_on_title(&mut state);
                             }
                         } else {
                             // Only auto-select a slot when NO file exists on disk for it;
@@ -338,13 +340,17 @@ impl RunnerGame {
                                 .iter()
                                 .position(|s| !s.occupied && !s.file_exists)
                             {
-                                self.boot_new_game_from_title(empty_slot);
-                                return;
+                                if self.boot_new_game_from_title(empty_slot).is_ok() {
+                                    self.play_sfx_cue("confirm");
+                                    return;
+                                }
+                                self.fail_new_game_on_title(&mut state);
+                            } else {
+                                // Every save slot is occupied: ask which slot to overwrite
+                                // (with a follow-up confirmation) before enabling autosaves.
+                                state.view = TitleSubView::NewGameOverwriteSlots;
+                                state.cursor = 0;
                             }
-                            // Every save slot is occupied: ask which slot to overwrite
-                            // (with a follow-up confirmation) before enabling autosaves.
-                            state.view = TitleSubView::NewGameOverwriteSlots;
-                            state.cursor = 0;
                         }
                     } else if can_continue && pick == 1 {
                         if self.external_saves {
@@ -402,19 +408,22 @@ impl RunnerGame {
                     }
                 } else if confirmed {
                     if state.cursor % 2 == 1 {
-                        self.play_sfx_cue("confirm");
-                        self.boot_new_game_from_title(slot);
-                        return;
-                    }
-                    self.play_sfx_cue("cancel");
-                    if self.external_saves {
-                        state.view = TitleSubView::Root;
-                        state.cursor = usize::from(
-                            state.allow_continue && state.slots.iter().any(|s| s.occupied),
-                        );
+                        if self.boot_new_game_from_title(slot).is_ok() {
+                            self.play_sfx_cue("confirm");
+                            return;
+                        }
+                        self.fail_new_game_on_title(&mut state);
                     } else {
-                        state.view = TitleSubView::NewGameOverwriteSlots;
-                        state.cursor = slot;
+                        self.play_sfx_cue("cancel");
+                        if self.external_saves {
+                            state.view = TitleSubView::Root;
+                            state.cursor = usize::from(
+                                state.allow_continue && state.slots.iter().any(|s| s.occupied),
+                            );
+                        } else {
+                            state.view = TitleSubView::NewGameOverwriteSlots;
+                            state.cursor = slot;
+                        }
                     }
                 }
             }
@@ -510,7 +519,51 @@ impl RunnerGame {
         self.mode = Mode::Title(Box::new(state));
     }
 
-    pub(crate) fn boot_new_game_from_title(&mut self, slot: usize) {
+    fn fail_new_game_on_title(&mut self, state: &mut TitleState) {
+        self.play_sfx_cue("cancel");
+        state.slots = self.save_slots();
+        state.view = TitleSubView::Root;
+        state.cursor = usize::from(state.allow_continue && state.slots.iter().any(|s| s.occupied));
+        state.note = Some(if self.lang == "zh" {
+            "无法启动新游戏：入口地图加载失败。".to_string()
+        } else {
+            "Cannot start new game: entry failed to load.".to_string()
+        });
+    }
+
+    pub(crate) fn boot_new_game_from_title(&mut self, slot: usize) -> Result<(), String> {
+        let start_money = self
+            .project
+            .manifest()
+            .shop
+            .as_ref()
+            .map(|s| s.start_money)
+            .unwrap_or(DEFAULT_START_MONEY);
+        // Validate and preload the destination map (or entry scene for genuinely
+        // map-less dialogue projects) BEFORE clearing `external_save` or any live
+        // progress so a broken entry map leaves the Title Screen and `Continue`
+        // save completely intact.
+        let has_configured_entry_map = self
+            .project
+            .manifest()
+            .game
+            .as_ref()
+            .and_then(|g| g.entry_map.as_deref())
+            .is_some_and(|s| !s.trim().is_empty());
+        let preflight = if has_configured_entry_map || !self.project.map_ids().is_empty() {
+            let map_id = self.project.entry_map().map_err(|e| {
+                log::error!("title New Game failed to resolve entry map: {e:#}");
+                format!("{e:#}")
+            })?;
+            let map = self.project.load_map(&map_id).map_err(|e| {
+                log::error!("title New Game failed to load '{map_id}': {e:#}");
+                format!("{e:#}")
+            })?;
+            Ok(Some(map))
+        } else {
+            self.preflight_dialogue_new_game(start_money).map(|_| None)
+        }?;
+
         self.audio.clear_bgm_stack();
         self.external_save = None;
         self.external_save_present = false;
@@ -537,37 +590,24 @@ impl RunnerGame {
         self.play_time_base_secs = 0;
         self.frame_count = 0;
         self.active_save_slot = slot % crate::save::SAVE_SLOTS;
-        self.money = self
-            .project
-            .manifest()
-            .shop
-            .as_ref()
-            .map(|s| s.start_money)
-            .unwrap_or(DEFAULT_START_MONEY);
+        self.money = start_money;
 
-        if self.project.map_ids().is_empty() {
-            self.audio.stop_music();
-            if let Ok(scene) = self.project.entry_scene_name().map(str::to_string) {
-                if !self.activate(&scene, "main") {
-                    self.mode = Mode::Idle;
-                }
-            } else {
-                self.mode = Mode::Idle;
-            }
-            return;
-        }
-        if let Ok(map_id) = self.project.entry_map() {
-            if let Err(e) = self.boot_map(&map_id) {
-                log::error!("title New Game failed to load '{map_id}': {e:#}");
-                self.audio.stop_music();
-                self.mode = Mode::Idle;
-                return;
-            }
+        if let Some(map) = preflight {
+            self.install_boot_map(map);
             self.mode = Mode::Overworld;
             self.dispatch_opening();
         } else {
             self.audio.stop_music();
+            let scene = self
+                .project
+                .entry_scene_name()
+                .expect("preflighted entry scene")
+                .to_string();
+            if !self.activate(&scene, "main") {
+                self.mode = Mode::Idle;
+            }
         }
+        Ok(())
     }
 
     pub(crate) fn draw_title(&self, fb: &mut FrameBuffer, state: &TitleState) {

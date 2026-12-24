@@ -922,13 +922,22 @@ fn validate_maps(
             // in the editor until traced/authored unless `entryMap` points at them.
             continue;
         }
-        let tmx_val: serde_json::Value = match fs::read_to_string(&tmx_path)
-            .and_then(|t| serde_json::from_str(&t).map_err(std::io::Error::other))
-        {
-            Ok(v) => v,
+        let tmx_text = match fs::read_to_string(&tmx_path) {
+            Ok(t) => t,
             Err(e) => {
                 diags.push(format!(
-                    "map '{}': failed to parse {}: {e}",
+                    "map '{}': failed to read {}: {e}",
+                    map_id,
+                    tmx_path.display()
+                ));
+                continue;
+            }
+        };
+        let tmx = match dotzuki_runner::parse_tmx(&tmx_text) {
+            Ok(t) => t,
+            Err(e) => {
+                diags.push(format!(
+                    "map '{}': invalid TMX schema in {}: {e}",
                     map_id,
                     tmx_path.display()
                 ));
@@ -936,26 +945,24 @@ fn validate_maps(
             }
         };
 
-        let width = tmx_val.get("width").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-        let height = tmx_val.get("height").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-        if width <= 0 || height <= 0 {
+        if tmx.width == 0
+            || tmx.height == 0
+            || tmx.width > u16::MAX as u32
+            || tmx.height > u16::MAX as u32
+        {
             diags.push(format!(
                 "map '{}' ({}): invalid dimensions {}x{}",
                 map_id,
                 tmx_path.display(),
-                width,
-                height
+                tmx.width,
+                tmx.height
             ));
             continue;
         }
-        let tile_w = tmx_val
-            .get("tilewidth")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as u32;
-        let tile_h = tmx_val
-            .get("tileheight")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as u32;
+        let width = tmx.width as i32;
+        let height = tmx.height as i32;
+        let tile_w = tmx.tile_width;
+        let tile_h = tmx.tile_height;
         if tile_w == 0 || tile_h == 0 {
             diags.push(format!(
                 "map '{}' ({}): invalid or missing tilewidth/tileheight ({}x{})",
@@ -1008,29 +1015,24 @@ fn validate_maps(
 
         let cells = (width as usize) * (height as usize);
         let mut collision_l0 = vec![false; cells];
-        if let Some(layers) = tmx_val.get("layers").and_then(|v| v.as_array()) {
-            for layer in layers {
-                let lname = layer
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("<unnamed>");
-                if let Some(data) = layer.get("data").and_then(|v| v.as_array()) {
-                    if data.len() != cells {
-                        diags.push(format!(
-                            "map '{}' layer '{}': expected {} cells ({}x{}), got {}",
-                            map_id,
-                            lname,
-                            cells,
-                            width,
-                            height,
-                            data.len()
-                        ));
-                    }
-                    if lname == "collision" {
-                        for (i, cell) in data.iter().enumerate().take(cells) {
-                            collision_l0[i] = cell.as_u64().unwrap_or(0) != 0;
-                        }
-                    }
+        for layer in &tmx.layers {
+            let lname = layer.name.as_str();
+            if layer.width != tmx.width || layer.height != tmx.height || layer.data.len() != cells {
+                diags.push(format!(
+                    "map '{}' layer '{}': expected {}x{} ({} cells), got {}x{} ({} cells)",
+                    map_id,
+                    lname,
+                    tmx.width,
+                    tmx.height,
+                    cells,
+                    layer.width,
+                    layer.height,
+                    layer.data.len()
+                ));
+            }
+            if lname == "collision" {
+                for (i, &gid) in layer.data.iter().enumerate().take(cells) {
+                    collision_l0[i] = gid != 0;
                 }
             }
         }
@@ -2199,8 +2201,11 @@ mod tests {
         let town_tmx = serde_json::json!({
             "width": 4, "height": 4, "tilewidth": 16, "tileheight": 16,
             "layers": [
-                { "name": "ground", "data": vec![1; 16] },
-                { "name": "collision", "data": vec![0; 16] }
+                { "name": "ground", "width": 4, "height": 4, "data": vec![1; 16] },
+                { "name": "collision", "width": 4, "height": 4, "data": vec![0; 16] }
+            ],
+            "tilesets": [
+                { "firstgid": 1, "name": "tileset", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }
             ]
         });
         // Cave has a solid tile at (1, 1) (index 5).
@@ -2209,8 +2214,11 @@ mod tests {
         let cave_tmx = serde_json::json!({
             "width": 4, "height": 4, "tilewidth": 16, "tileheight": 16,
             "layers": [
-                { "name": "ground", "data": vec![1; 16] },
-                { "name": "collision", "data": cave_col }
+                { "name": "ground", "width": 4, "height": 4, "data": vec![1; 16] },
+                { "name": "collision", "width": 4, "height": 4, "data": cave_col }
+            ],
+            "tilesets": [
+                { "firstgid": 1, "name": "tileset", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }
             ]
         });
         fs::write(
@@ -2500,7 +2508,7 @@ mod tests {
         .unwrap();
         fs::write(
             ns_root.join("data/maps/RectMap/map.tmx.json"),
-            r#"{"width":2,"height":2,"tilewidth":16,"tileheight":8,"layers":[{"name":"Ground","type":"tilelayer","width":2,"height":2,"data":[1,1,1,1]}],"tilesets":[{"firstgid":1,"name":"tileset"}]}"#,
+            r#"{"width":2,"height":2,"tilewidth":16,"tileheight":8,"layers":[{"name":"Ground","type":"tilelayer","width":2,"height":2,"data":[1,1,1,1]}],"tilesets":[{"firstgid":1,"name":"tileset","tilewidth":16,"tileheight":8,"tilecount":1}]}"#,
         )
         .unwrap();
         let mut png_bytes = Vec::new();
@@ -2521,5 +2529,56 @@ mod tests {
             "expected non-square tile dimension diagnostic, got: {:?}",
             ns_diags.map_diags
         );
+
+        // Layers missing `data`, missing `width`/`height`, or carrying a non-array
+        // `data` value must also fail `dotzuki check` against the runtime TMX schema!
+        for (case_name, bad_tmx) in [
+            (
+                "missing-data",
+                r#"{"width":2,"height":2,"tilewidth":16,"tileheight":16,"layers":[{"name":"Ground","width":2,"height":2}],"tilesets":[{"firstgid":1,"name":"tileset","tilewidth":16,"tileheight":16,"tilecount":1}]}"#,
+            ),
+            (
+                "string-data",
+                r#"{"width":2,"height":2,"tilewidth":16,"tileheight":16,"layers":[{"name":"Ground","width":2,"height":2,"data":"not-an-array"}],"tilesets":[{"firstgid":1,"name":"tileset","tilewidth":16,"tileheight":16,"tilecount":1}]}"#,
+            ),
+            (
+                "missing-layer-dims",
+                r#"{"width":2,"height":2,"tilewidth":16,"tileheight":16,"layers":[{"name":"Ground","data":[1,1,1,1]}],"tilesets":[{"firstgid":1,"name":"tileset","tilewidth":16,"tileheight":16,"tilecount":1}]}"#,
+            ),
+        ] {
+            let bad_dir = tempfile::tempdir().unwrap();
+            let bad_root = bad_dir.path();
+            fs::create_dir_all(bad_root.join("data/maps/BrokenLayer")).unwrap();
+            fs::create_dir_all(bad_root.join("assets/scenes")).unwrap();
+            fs::write(
+                bad_root.join(".dotzuki-editor.json"),
+                r#"{"name":"SchemaCheck","dataRoot":"./data","activities":[{"id":"maps","type":"map","enabled":true,"config":{"mapsDir":"maps"}}],"game":{"entryMap":"BrokenLayer","scenesDir":"assets/scenes"}}"#,
+            )
+            .unwrap();
+            fs::write(
+                bad_root.join("assets/scenes/main.scene"),
+                "game_scene Main { @storyline(\"main\") { @say(\"\") { \"hi\" } } }\n",
+            )
+            .unwrap();
+            fs::write(bad_root.join("data/maps/BrokenLayer/map.tmx.json"), bad_tmx).unwrap();
+            let mut sq_png = Vec::new();
+            {
+                let mut enc = png::Encoder::new(&mut sq_png, 16, 16);
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                let mut writer = enc.write_header().unwrap();
+                writer.write_image_data(&vec![255u8; 16 * 16 * 4]).unwrap();
+            }
+            fs::write(bad_root.join("data/maps/BrokenLayer/tileset.png"), sq_png).unwrap();
+            let bad_diags = diagnose_with_options(bad_root, false).unwrap();
+            assert!(
+                bad_diags
+                    .map_diags
+                    .iter()
+                    .any(|d| d.contains("BrokenLayer") && d.contains("invalid TMX schema")),
+                "case `{case_name}` must fail TMX schema check, got: {:?}",
+                bad_diags.map_diags
+            );
+        }
     }
 }
