@@ -7039,8 +7039,12 @@ fn round37_onload_with_routed_same_named_storyline_stationary_npc_save_clash_and
 
         let mut files = build_wild_test_files();
         files.insert(
-            "data/enemies/rare_bat.json".into(),
-            br#"{"id":"rare_bat","name":"RareBat","hp":20,"atk":6,"def":4,"spd":5,"mp":0,"skills":["tackle"]}"#
+            "data/maps/Town/script.scene".into(),
+            b"game_scene Town {\n  @storylines {}\n}\n".to_vec(),
+        );
+        files.insert(
+            "data/monsters/rare_bat.json".into(),
+            br#"{"id":"rare_bat","name":"RareBat","hp":20,"atk":6,"def":4,"spd":5,"mp":0,"exp":10,"skills":["slash"]}"#
                 .to_vec(),
         );
         files.insert(
@@ -7137,4 +7141,103 @@ fn round37_onload_with_routed_same_named_storyline_stationary_npc_save_clash_and
             "rare_bat"
         );
     }
+}
+
+#[test]
+fn round38_root_relative_map_discovery_ignores_non_map_dirs_and_deduplicates_overlapping_dsl_roots()
+{
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "RootRelativeProject",
+            "dataRoot": ".",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "." } },
+                { "id": "story", "type": "story", "enabled": true, "config": { "scenesDir": "." } }
+            ],
+            "game": {
+                "scenesDir": "."
+            },
+            "shop": {
+                "currency": "G",
+                "startMoney": 100
+            }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "assets/scenes/helper.scene".into(),
+        b"game_scene Helper {\n  @storyline(\"noop\") { setFlag(\"HELPER_LOADED\") }\n}\n".to_vec(),
+    );
+    files.insert("Town/map.tmx.json".into(), simple_tmx(6, 6, None, false));
+    files.insert("Town/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "Town/script.scene".into(),
+        b"game_scene Town {\n  @storyline(\"welcome_bonus\") {\n    @trigger(map = \"Town\", on_enter = true)\n    giveMoney(50)\n  }\n}\n"
+            .to_vec(),
+    );
+
+    let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    assert_eq!(
+        proj.map_ids(),
+        vec!["Town".to_string()],
+        "root-relative map_ids() must ignore non-map subdirectories like assets/"
+    );
+    assert_eq!(
+        proj.routes().len(),
+        1,
+        "overlapping DSL directories must deduplicate Town/script.scene routes"
+    );
+
+    let game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(game.current_map_id(), Some("Town"));
+    assert_eq!(
+        game.snapshot_save().money,
+        Some(150),
+        "on_enter route must execute once (100 + 50 = 150), not twice"
+    );
+
+    let mut mapless_files = HashMap::new();
+    mapless_files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "RootRelativeDialogueOnly",
+            "dataRoot": ".",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "." } }
+            ],
+            "game": {
+                "scenesDir": "assets/scenes"
+            }
+        }))
+        .unwrap(),
+    );
+    mapless_files.insert(
+        "assets/scenes/main.scene".into(),
+        b"game_scene Main {\n  @storylines {\n    @say(\"Narrator\") { \"Hello mapless root!\" }\n  }\n}\n"
+            .to_vec(),
+    );
+    let mapless_proj =
+        LoadedProject::load_with_files(Arc::new(MemoryFiles::new(mapless_files))).unwrap();
+    assert!(mapless_proj.map_ids().is_empty());
+    let mapless_game = RunnerGame::new(
+        mapless_proj,
+        RunnerOptions {
+            headless: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        mapless_game.dialogue_text(),
+        Some("Narrator: Hello mapless root!")
+    );
 }

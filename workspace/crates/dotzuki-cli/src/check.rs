@@ -394,14 +394,22 @@ pub(crate) fn validate_record_value(
 
     for field in &schema.fields {
         // The record ID may come from the filename stem when `id` is omitted in
-        // hand-authored records, so only enforce `required` on `id_field` if
-        // present and null/wrong-typed, while strictly enforcing all other
-        // required fields.
+        // hand-authored records (`None`), whereas an explicit `null` on a
+        // required field or on `id_field` violates the record schema.
+        let is_id_field = field.key == schema.id_field;
         match obj.get(&field.key) {
-            None | Some(serde_json::Value::Null) => {
-                if field.required && field.key != schema.id_field {
+            None => {
+                if field.required && !is_id_field {
                     errors.push(format!(
                         "data table '{}' record {}: missing required field '{}'",
+                        schema.id, record_label, field.key
+                    ));
+                }
+            }
+            Some(serde_json::Value::Null) => {
+                if field.required || is_id_field {
+                    errors.push(format!(
+                        "data table '{}' record {}: required field '{}' cannot be null",
                         schema.id, record_label, field.key
                     ));
                 }
@@ -410,7 +418,8 @@ pub(crate) fn validate_record_value(
                 if let Some(ft) = field.field_type.as_deref() {
                     let type_ok = match ft {
                         "string" => v.is_string(),
-                        "number" | "int" | "integer" | "float" => v.is_number(),
+                        "int" | "integer" => is_integral_json_number(v),
+                        "number" | "float" => v.is_number(),
                         "boolean" | "bool" => v.is_boolean(),
                         "array" | "list" | "multiselect" => v.is_array(),
                         "object" => v.is_object(),
@@ -419,13 +428,14 @@ pub(crate) fn validate_record_value(
                         _ => true,
                     };
                     if !type_ok {
+                        let got = if matches!(ft, "int" | "integer") && v.is_number() {
+                            "fractional number"
+                        } else {
+                            json_type_name(v)
+                        };
                         errors.push(format!(
                             "data table '{}' record {}: field '{}' expected type '{}', got {}",
-                            schema.id,
-                            record_label,
-                            field.key,
-                            ft,
-                            json_type_name(v)
+                            schema.id, record_label, field.key, ft, got
                         ));
                     } else if ft == "select" && !field.options.is_empty() {
                         if let Some(s) = v.as_str() {
@@ -441,6 +451,17 @@ pub(crate) fn validate_record_value(
             }
         }
     }
+}
+
+fn is_integral_json_number(v: &serde_json::Value) -> bool {
+    let Some(n) = v.as_number() else {
+        return false;
+    };
+    if n.is_i64() || n.is_u64() {
+        return true;
+    }
+    n.as_f64()
+        .is_some_and(|f| f.is_finite() && f.fract() == 0.0)
 }
 
 fn json_type_name(v: &serde_json::Value) -> &'static str {
@@ -1541,6 +1562,22 @@ fn validate_scene_references(
                     }
                 }
                 "warpTo" => {
+                    let check_u8_coord = |arg: Option<&Expression>,
+                                          axis: &str,
+                                          diags: &mut Vec<String>|
+                     -> Option<u8> {
+                        let val = static_numeric_literal(arg?)?;
+                        if val.is_finite() && val.fract() == 0.0 && (0.0..=255.0).contains(&val) {
+                            Some(val as u8)
+                        } else {
+                            diags.push(format!(
+                                    "{loc}: warpTo {axis} coordinate {val} must be an integer in 0..=255"
+                                ));
+                            None
+                        }
+                    };
+                    let ux = check_u8_coord(call.args.get(1), "x", diags);
+                    let uy = check_u8_coord(call.args.get(2), "y", diags);
                     let Some(Expression::StringLit(dest_map)) = call.args.first() else {
                         continue;
                     };
@@ -1550,13 +1587,8 @@ fn validate_scene_references(
                                 "{loc}: warpTo(\"{dest_map}\", ...) targets nonexistent map '{dest_map}'"
                             )),
                             Some(m) => {
-                                if let (
-                                    Some(Expression::NumberLit(x)),
-                                    Some(Expression::NumberLit(y)),
-                                ) = (call.args.get(1), call.args.get(2))
-                                {
-                                    let (ix, iy) = (*x as i32, *y as i32);
-                                    if !m.in_bounds(ix, iy) {
+                                if let (Some(ix), Some(iy)) = (ux, uy) {
+                                    if !m.in_bounds(i32::from(ix), i32::from(iy)) {
                                         diags.push(format!(
                                             "{loc}: warpTo(\"{dest_map}\", {ix}, {iy}) is outside destination bounds {}x{}",
                                             m.width, m.height
@@ -1570,6 +1602,17 @@ fn validate_scene_references(
                 _ => {}
             }
         }
+    }
+}
+
+fn static_numeric_literal(expr: &Expression) -> Option<f64> {
+    match expr {
+        Expression::NumberLit(n) => Some(*n),
+        Expression::UnaryOp {
+            op: dotzuki_engine_dsl::ast::UnaryOp::Neg,
+            operand,
+        } => static_numeric_literal(operand).map(|v| -v),
+        _ => None,
     }
 }
 
@@ -2259,6 +2302,63 @@ mod tests {
                 .any(|d| d.contains("battle.items.starting") && d.contains("missing_potion")),
             "{all:?}"
         );
+
+        // Explicit `"id": null` and fractional values on `"int"` / `"integer"`
+        // schema fields MUST be rejected!
+        let int_schema = RichTableSchema {
+            id: "stats_test".into(),
+            dir: "heroes".into(),
+            id_field: "id".into(),
+            fields: vec![
+                RichFieldSchema {
+                    key: "id".into(),
+                    field_type: Some("string".into()),
+                    required: true,
+                    options: vec![],
+                },
+                RichFieldSchema {
+                    key: "level".into(),
+                    field_type: Some("int".into()),
+                    required: true,
+                    options: vec![],
+                },
+            ],
+        };
+        let mut rec_errs = Vec::new();
+        let mut rec_warns = Vec::new();
+        validate_record_value(
+            &int_schema,
+            "hero1",
+            &serde_json::json!({ "id": null, "level": 1.5 }),
+            &mut rec_errs,
+            &mut rec_warns,
+        );
+        assert!(
+            rec_errs
+                .iter()
+                .any(|e| e.contains("required field 'id' cannot be null")),
+            "explicit null id must fail validation: {rec_errs:?}"
+        );
+        assert!(
+            rec_errs
+                .iter()
+                .any(|e| e.contains("field 'level' expected type 'int', got fractional number")),
+            "fractional number on int field must fail validation: {rec_errs:?}"
+        );
+
+        // Whereas omitted `"id"` (filename fallback) + integral `"level": 3` passes cleanly:
+        rec_errs.clear();
+        validate_record_value(
+            &int_schema,
+            "hero2",
+            &serde_json::json!({ "level": 3 }),
+            &mut rec_errs,
+            &mut rec_warns,
+        );
+        assert!(
+            rec_errs.is_empty(),
+            "omitted id + integral int field must pass: {rec_errs:?}"
+        );
     }
 
     #[test]
@@ -2561,6 +2661,50 @@ mod tests {
                 .any(|d| d.contains("overflows 32-bit tile coordinate bounds")),
             "x + w > i32::MAX encounter zone must emit overflow diagnostic without panicking: {:?}",
             overflow_diags.map_diags
+        );
+
+        // `warpTo` with fractional (`1.5`), negative (`-(2)` / `-1`), or `> 255` (`300`)
+        // coordinates must fail static validation even on an in-bounds map!
+        let large_tmx = serde_json::json!({
+            "width": 400, "height": 400, "tilewidth": 16, "tileheight": 16,
+            "layers": [
+                { "name": "ground", "width": 400, "height": 400, "data": vec![1; 400 * 400] },
+                { "name": "collision", "width": 400, "height": 400, "data": vec![0; 400 * 400] }
+            ],
+            "tilesets": [
+                { "firstgid": 1, "name": "tileset", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }
+            ]
+        });
+        fs::write(
+            map_dir.join("map.tmx.json"),
+            serde_json::to_string(&large_tmx).unwrap(),
+        )
+        .unwrap();
+        fs::write(map_dir.join("objects.json"), r#"{"npcs":[]}"#).unwrap();
+        fs::write(
+            root.join("assets/scenes/warp_bad.scene"),
+            "game_scene WarpBad {\n  @storylines {\n    warpTo(\"Town\", 1.5, 2)\n    warpTo(\"Town\", -(2), 300)\n  }\n}\n",
+        )
+        .unwrap();
+        let warp_diags = diagnose(&root).unwrap();
+        let warp_all: Vec<&String> = warp_diags.all().collect();
+        assert!(
+            warp_all
+                .iter()
+                .any(|d| d.contains("warpTo x coordinate 1.5 must be an integer in 0..=255")),
+            "fractional warpTo x must be rejected: {warp_all:?}"
+        );
+        assert!(
+            warp_all
+                .iter()
+                .any(|d| d.contains("warpTo x coordinate -2 must be an integer in 0..=255")),
+            "negative unary-op warpTo x must be rejected: {warp_all:?}"
+        );
+        assert!(
+            warp_all
+                .iter()
+                .any(|d| d.contains("warpTo y coordinate 300 must be an integer in 0..=255")),
+            "out-of-u8-range warpTo y must be rejected even on 400x400 map: {warp_all:?}"
         );
 
         // When `game.entryMap` is explicitly configured to a backdrop-only map

@@ -301,15 +301,16 @@ impl LoadedProject {
             .list(&maps_rel)
             .iter()
             .filter_map(|p| {
-                // Only files INSIDE a subdirectory name a map (a direct file
-                // under the maps dir is not a map).
+                // Only direct child directories containing `map.tmx.json` name
+                // playable maps (matching `dotzuki check` and ignoring non-map
+                // directories like `assets/` under root-relative layouts).
                 let rest = if prefix.is_empty() {
                     p.as_str()
                 } else {
                     p.strip_prefix(&prefix)?
                 };
-                rest.contains('/')
-                    .then(|| rest.split('/').next().unwrap().to_string())
+                let map_id = rest.strip_suffix("/map.tmx.json")?;
+                (!map_id.is_empty() && !map_id.contains('/')).then(|| map_id.to_string())
             })
             .collect();
         ids.sort();
@@ -451,6 +452,7 @@ pub(crate) fn compile_project_dsl(
 ) {
     let mut dsl_files: Vec<(String, String, String)> = Vec::new();
     let mut read_errors: Vec<String> = Vec::new();
+    let mut seen_paths = std::collections::HashSet::new();
     for dir in manifest.dsl_dirs_rel() {
         for path in files.list(&dir) {
             // Mirror the disk scanner: skip hidden files/dirs, node_modules
@@ -463,6 +465,9 @@ pub(crate) fn compile_project_dsl(
             }
             let ext = path.rsplit('.').next().unwrap_or("");
             if !DSL_EXTENSIONS.contains(&ext) {
+                continue;
+            }
+            if !seen_paths.insert(path.clone()) {
                 continue;
             }
             match files.read(&path) {
