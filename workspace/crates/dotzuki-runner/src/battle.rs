@@ -1194,6 +1194,12 @@ pub struct BattleSetup {
     /// EXP/level growth (v2-c): `None` when the manifest has no `levels`
     /// block (v1 behavior — no EXP, stats never grow).
     levels: Option<LevelsSetup>,
+    /// When `true` (headless Monte Carlo simulation), skip combatant sprite PNG
+    /// file reads and decoding entirely.
+    skip_sprites: bool,
+    /// Per-(dir, id, is_party) decoded sprite cache across multiple battles on
+    /// the same [`BattleSetup`].
+    sprite_cache: std::sync::Mutex<HashMap<(String, String, bool), Option<BattleSprite>>>,
 }
 
 /// The resolved levels half of a [`BattleSetup`] (v2-c).
@@ -1454,7 +1460,17 @@ impl BattleSetup {
             known_effect_ids,
             items,
             levels: section.levels.as_ref().map(LevelsSetup::from_manifest),
+            skip_sprites: false,
+            sprite_cache: std::sync::Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Resolve the manifest's `battle` section in headless simulation mode,
+    /// skipping presentation-only combatant sprite PNG reads and decoding.
+    pub fn from_project_headless(project: &LoadedProject) -> Result<Self> {
+        let mut setup = Self::from_project(project)?;
+        setup.skip_sprites = true;
+        Ok(setup)
     }
 
     /// Build a battle with a FRESH party state (every member at full HP/MP,
@@ -1831,7 +1847,7 @@ impl BattleSetup {
             .and_then(|l| get_num(&record, &l.exp_field))
             .unwrap_or(0);
         let learnset = self.load_learnset(&record);
-        let sprite = self.load_battle_sprite(id, &record, is_party);
+        let sprite = self.load_battle_sprite(dir, id, &record, is_party);
         let base_skills = self.load_authored_skills(&record);
         let synthetic_basic = base_skills.is_empty();
         let skills = if synthetic_basic {
@@ -1886,10 +1902,24 @@ impl BattleSetup {
 
     fn load_battle_sprite(
         &self,
+        dir: &str,
         id: &str,
         record: &serde_json::Value,
         is_party: bool,
     ) -> Option<BattleSprite> {
+        if self.skip_sprites {
+            return None;
+        }
+        let cache_key = (dir.to_string(), id.to_string(), is_party);
+        if let Some(cached) = self
+            .sprite_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&cache_key)
+            .cloned()
+        {
+            return cached;
+        }
         let explicit_frames = get_num(record, "battleFrames").filter(|&n| n >= 1);
         let slug = id.replace('-', "_");
         let mut candidates: Vec<String> = Vec::new();
@@ -1930,18 +1960,26 @@ impl BattleSetup {
             }
         }
         let mut seen = HashSet::new();
+        let mut decoded = None;
         for path in candidates {
             if !seen.insert(path.clone()) {
                 continue;
             }
             if let Ok(bytes) = self.files.read_bytes(&path) {
                 match BattleSprite::from_png_bytes(&bytes, explicit_frames) {
-                    Ok(sprite) => return Some(sprite),
+                    Ok(sprite) => {
+                        decoded = Some(sprite);
+                        break;
+                    }
                     Err(e) => log::warn!("invalid battle sprite '{path}': {e:#}"),
                 }
             }
         }
-        None
+        self.sprite_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(cache_key, decoded.clone());
+        decoded
     }
 
     fn push_sprite_candidates(&self, out: &mut Vec<String>, raw: &str, is_portrait_field: bool) {

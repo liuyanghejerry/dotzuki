@@ -6,7 +6,7 @@
         <div class="flex items-center gap-2">
           <span class="text-sm font-semibold text-ink-body">⚔ {{ $t('data.rulesTitle') }}</span>
           <span class="text-xs font-mono text-ink-faint">{{ rulesPath }}</span>
-          <span v-if="dirty" class="text-micro px-1.5 py-0.5 rounded-control bg-warning-surface text-warning-ink font-medium">
+          <span v-if="hasUnsavedWork" class="text-micro px-1.5 py-0.5 rounded-control bg-warning-surface text-warning-ink font-medium">
             {{ $t('script.unsaved') }}
           </span>
         </div>
@@ -35,7 +35,7 @@
 
       <button
         @click="saveRules"
-        :disabled="saving || diagnostics.length > 0 || (!dirty && exists)"
+        :disabled="!isCurrentProjectLoaded || saving || diagnostics.length > 0 || !hasUnsavedWork"
         data-testid="rules-save"
         class="px-3.5 py-1 text-xs font-medium rounded-control bg-accent text-white hover:bg-accent-strong disabled:opacity-40"
       >{{ saving ? $t('data.saving') : $t('data.save') }}</button>
@@ -84,12 +84,13 @@
             <form @submit.prevent="addType" class="flex items-center gap-1.5">
               <input
                 v-model="newTypeName"
+                :disabled="!isCurrentProjectLoaded"
                 :placeholder="$t('data.newTypePlaceholder')"
-                class="w-32 px-2 py-1 text-xs bg-inset border border-border rounded-control text-ink placeholder-ink-faint focus:outline-none focus:border-accent-strong"
+                class="w-32 px-2 py-1 text-xs bg-inset border border-border rounded-control text-ink placeholder-ink-faint focus:outline-none focus:border-accent-strong disabled:opacity-50"
               />
               <button
                 type="submit"
-                :disabled="!newTypeName.trim()"
+                :disabled="!isCurrentProjectLoaded || !newTypeName.trim()"
                 class="px-2.5 py-1 text-xs rounded-control bg-raised hover:bg-overlay text-ink-secondary disabled:opacity-40"
               >＋ {{ $t('data.addType') }}</button>
             </form>
@@ -179,7 +180,7 @@
             </label>
             <button
               type="submit"
-              :disabled="simulating || !simEncounter.trim()"
+              :disabled="!isCurrentProjectLoaded || simulating || !simEncounter.trim()"
               data-testid="run-battle-sim"
               class="px-3 py-1 text-xs font-medium rounded-control bg-accent text-white hover:bg-accent-strong disabled:opacity-40"
             >{{ simulating ? $t('data.simRunning') : $t('data.simRunBtn') }}</button>
@@ -238,286 +239,34 @@
   </div>
 </template>
 
-<script lang="ts">
-interface CachedRulesDraft {
-  rulesPath: string
-  exists: boolean
-  content: string
-  savedContent: string
-  parsed: any
-  diagnostics: string[]
-  parsedInSync: boolean
-}
-// Persist unsaved rules.ron drafts across activity navigation (keyed by project root).
-const rulesDraftCache = new Map<string, CachedRulesDraft>()
-</script>
-
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
 import { lightCodeTheme } from '@/composables/codeTheme'
 import { ronLanguage, ronFold } from '@/composables/useRonMode'
-import { useProjectStore } from '@/stores/project'
-
-interface TypeEdge {
-  atk: string
-  def: string
-  mult: [number, number]
-}
+import { useBattleRulesEditor } from './useBattleRulesEditor'
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), {
   active: true,
 })
 
-const project = useProjectStore()
-
-const rulesPath = ref('data/rules.ron')
-const exists = ref(false)
-const content = ref('')
-const savedContent = ref('')
-const saving = ref(false)
-const errorMsg = ref('')
-
-const stats = ref<string[]>([])
-const types = ref<string[]>([])
-const resources = ref<string[]>([])
-const edges = ref<TypeEdge[]>([])
-const effectsCount = ref(0)
-const diagnostics = ref<string[]>([])
-
-const newTypeName = ref('')
-
-// Deep check state
-const checkingProject = ref(false)
-const projectCheckReport = ref<any | null>(null)
-const flattenedCheckMessages = computed<string[]>(() => {
-  const r = projectCheckReport.value
-  if (!r) return []
-  return [
-    ...(r.dsl_diagnostics ?? []),
-    ...(r.battle_diagnostics ?? []),
-    ...(r.data_diagnostics ?? []),
-    ...(r.map_diagnostics ?? []),
-    ...(r.scene_diagnostics ?? []),
-    ...(r.warnings ?? []).map((w: string) => `warn: ${w}`),
-  ].slice(0, 20)
-})
-
-// Simulator state
-const encounterCandidates = ref<string[]>([])
-const simEncounter = ref('')
-const simRuns = ref(200)
-const simulating = ref(false)
-const simError = ref('')
-const simReport = ref<any | null>(null)
-
-const dirty = computed(() => content.value !== savedContent.value)
-
 const editorContainer = ref<HTMLElement | null>(null)
 let cmView: EditorView | null = null
-let validateTimer: ReturnType<typeof setTimeout> | null = null
-let docRevision = 0
-let parsedRevision = 0
-let loadGeneration = 0
 let applyingExternalDoc = false
-let chartSyncChain: Promise<void> = Promise.resolve()
 
-function cacheKey(): string {
-  return `${project.projectRoot}::${project.config?.name ?? '__default__'}`
-}
-
-function snapshotToCache(targetKey = cacheKey()) {
-  if (targetKey !== cacheKey()) return
-  rulesDraftCache.set(targetKey, {
-    rulesPath: rulesPath.value,
-    exists: exists.value,
-    content: content.value,
-    savedContent: savedContent.value,
-    parsed: {
-      stats: stats.value,
-      types: types.value,
-      resources: types.value ? resources.value : [],
-      type_chart: edges.value,
-      effects: new Array(effectsCount.value).fill({}),
-    },
-    diagnostics: diagnostics.value,
-    parsedInSync: parsedRevision === docRevision,
-  })
-}
-
-function applyParsed(parsed: any, diags?: string[], rev = docRevision, targetKey = cacheKey()) {
-  if (targetKey !== cacheKey()) return
-  if (parsed) {
-    stats.value = Array.isArray(parsed.stats) ? parsed.stats : []
-    types.value = Array.isArray(parsed.types) ? parsed.types : []
-    resources.value = Array.isArray(parsed.resources) ? parsed.resources : []
-    edges.value = Array.isArray(parsed.type_chart) ? parsed.type_chart : []
-    effectsCount.value = Array.isArray(parsed.effects) ? parsed.effects.length : 0
-    parsedRevision = rev
-  }
-  if (Array.isArray(diags)) diagnostics.value = diags
-  snapshotToCache(targetKey)
-}
-
-function getMult(atk: string, def: string): [number, number] {
-  const hit = edges.value.find(e => e.atk === atk && e.def === def)
-  return hit ? hit.mult : [1, 1]
-}
-
-function formatMult(mult: [number, number]): string {
-  const [n, d] = mult
-  if (n === 0) return '0×'
-  if (n === d) return '1×'
-  if (n === 1 && d === 2) return '½×'
-  if (d === 1) return `${n}×`
-  return `${n}/${d}×`
-}
-
-function cellBadgeClass(mult: [number, number]): string {
-  const [n, d] = mult
-  if (n === 0) return 'bg-danger-surface border-danger-deep/40 text-danger-ink-strong font-semibold'
-  if (n > d) return 'bg-success-surface border-success-deep/40 text-success-ink-strong font-semibold'
-  if (n < d) return 'bg-warning-surface border-warning-deep/40 text-warning-ink-strong font-semibold'
-  return 'bg-canvas border-border text-ink-faint hover:border-border-strong'
-}
-
-async function validateNow(): Promise<boolean> {
-  if (validateTimer) {
-    clearTimeout(validateTimer)
-    validateTimer = null
-  }
-  const reqGen = loadGeneration
-  const reqKey = cacheKey()
-  const reqRev = docRevision
-  const reqContent = content.value
-  try {
-    const resp = await fetch('api/rules/validate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: reqContent }),
-    })
-    if (!resp.ok || reqGen !== loadGeneration || reqKey !== cacheKey() || reqRev !== docRevision) {
-      return false
-    }
-    const body = await resp.json()
-    if (reqGen !== loadGeneration || reqKey !== cacheKey() || reqRev !== docRevision) {
-      return false
-    }
-    applyParsed(body.parsed, body.diagnostics, reqRev, reqKey)
-    return body.ok !== false && (!Array.isArray(body.diagnostics) || body.diagnostics.length === 0)
-  } catch {
-    return false
-  }
-}
-
-function enqueueChartMutation(
-  computeNext: () => { nextTypes: string[]; nextEdges: TypeEdge[] } | null,
-): Promise<void> {
-  chartSyncChain = chartSyncChain.then(async () => {
-    errorMsg.value = ''
-    // Ensure `types` and `edges` reflect any pending manual CodeMirror edits
-    // before computing the next matrix mutation, so stale debounced state
-    // can never revert in-flight text edits.
-    if (parsedRevision !== docRevision) {
-      const ok = await validateNow()
-      if (!ok || parsedRevision !== docRevision) {
-        if (diagnostics.value.length > 0) {
-          errorMsg.value = 'Fix RON validation errors before editing the Type Matrix.'
-        }
-        return
-      }
-    }
-    if (diagnostics.value.length > 0) {
-      errorMsg.value = 'Fix RON validation errors before editing the Type Matrix.'
-      return
-    }
-    const baseRev = docRevision
-    const baseContent = content.value
-    const mutation = computeNext()
-    if (!mutation) return
-    try {
-      const resp = await fetch('api/rules/update-chart', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          content: baseContent,
-          types: mutation.nextTypes,
-          type_chart: mutation.nextEdges,
-        }),
-      })
-      const body = await resp.json()
-      if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to update type chart')
-      // Guard against overwriting keystrokes made while the request was in flight.
-      if (docRevision !== baseRev || content.value !== baseContent) {
-        scheduleValidate()
-        return
-      }
-      docRevision++
-      content.value = body.content
-      setEditorDoc(body.content)
-      applyParsed(body.parsed, body.diagnostics, docRevision)
-    } catch (e) {
-      errorMsg.value = (e as Error).message
-    }
-  })
-  return chartSyncChain
-}
-
-async function cycleMultiplier(atk: string, def: string) {
-  await enqueueChartMutation(() => {
-    const [n, d] = getMult(atk, def)
-    let next: [number, number]
-    if (n === d) next = [2, 1]
-    else if (n === 2 && d === 1) next = [1, 2]
-    else if (n === 1 && d === 2) next = [0, 1]
-    else next = [1, 1]
-
-    const filtered = edges.value.filter(e => !(e.atk === atk && e.def === def))
-    if (!(next[0] === 1 && next[1] === 1)) {
-      filtered.push({ atk, def, mult: next })
-    }
-    return { nextTypes: types.value, nextEdges: filtered }
-  })
-}
-
-async function addType() {
-  const nm = newTypeName.value.trim()
-  newTypeName.value = ''
-  if (!nm) return
-  await enqueueChartMutation(() => {
-    if (types.value.includes(nm)) return null
-    return { nextTypes: [...types.value, nm], nextEdges: edges.value }
-  })
-}
-
-async function removeType(target: string) {
-  await enqueueChartMutation(() => {
-    const nextTypes = types.value.filter(t => t !== target)
-    const nextEdges = edges.value.filter(e => e.atk !== target && e.def !== target)
-    return { nextTypes, nextEdges }
-  })
-}
-
-function scheduleValidate() {
-  if (validateTimer) clearTimeout(validateTimer)
-  validateTimer = setTimeout(() => {
-    validateTimer = null
-    void validateNow()
-  }, 250)
+function destroyEditor() {
+  cmView?.destroy()
+  cmView = null
 }
 
 function createEditor(doc: string) {
-  cmView?.destroy()
-  cmView = null
+  destroyEditor()
   if (!editorContainer.value) return
   const updateListener = EditorView.updateListener.of((u) => {
     if (u.docChanged && !applyingExternalDoc) {
-      docRevision++
-      content.value = u.state.doc.toString()
-      snapshotToCache()
-      scheduleValidate()
+      onEditorUserInput(u.state.doc.toString())
     }
   })
   cmView = new EditorView({
@@ -551,224 +300,52 @@ function setEditorDoc(text: string) {
   }
 }
 
-async function loadRules(forceDisk = false) {
-  const reqGen = ++loadGeneration
-  const reqKey = cacheKey()
-  errorMsg.value = ''
-  if (validateTimer) {
-    clearTimeout(validateTimer)
-    validateTimer = null
-  }
-  const cached = !forceDisk ? rulesDraftCache.get(reqKey) : undefined
-  if (cached && cached.content !== cached.savedContent) {
-    docRevision++
-    rulesPath.value = cached.rulesPath
-    exists.value = cached.exists
-    content.value = cached.content
-    savedContent.value = cached.savedContent
-    stats.value = Array.isArray(cached.parsed?.stats) ? cached.parsed.stats : []
-    types.value = Array.isArray(cached.parsed?.types) ? cached.parsed.types : []
-    resources.value = Array.isArray(cached.parsed?.resources) ? cached.parsed.resources : []
-    edges.value = Array.isArray(cached.parsed?.type_chart) ? cached.parsed.type_chart : []
-    effectsCount.value = Array.isArray(cached.parsed?.effects) ? cached.parsed.effects.length : 0
-    diagnostics.value = Array.isArray(cached.diagnostics) ? cached.diagnostics : []
-    // Only mark the cached matrix as current when it was already validated
-    // against `cached.content`; if the user left mid-debounce, keep
-    // `parsedRevision !== docRevision` so `enqueueChartMutation` awaits
-    // fresh `validateNow()` before applying any Type Matrix edit.
-    parsedRevision = cached.parsedInSync ? docRevision : -1
-    await nextTick()
-    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
-    createEditor(content.value)
-    if (!cached.parsedInSync) {
-      void validateNow()
-    }
-    return
-  }
-  try {
-    const resp = await fetch('api/rules')
-    const body = await resp.json()
-    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
-    if (!resp.ok) throw new Error(body.error ?? 'Failed to load rules.ron')
-    docRevision++
-    rulesPath.value = body.path ?? 'data/rules.ron'
-    exists.value = !!body.exists
-    content.value = body.content ?? ''
-    savedContent.value = exists.value ? content.value : ''
-    applyParsed(body.parsed, body.diagnostics, docRevision, reqKey)
-    await nextTick()
-    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
-    createEditor(content.value)
-  } catch (e) {
-    if (reqGen === loadGeneration && reqKey === cacheKey()) {
-      errorMsg.value = (e as Error).message
-    }
-  }
-}
-
-async function saveRules(): Promise<boolean> {
-  if (saving.value) return false
-  saving.value = true
-  errorMsg.value = ''
-  const reqGen = loadGeneration
-  const reqKey = cacheKey()
-  try {
-    // Wait for any in-flight Type Matrix mutations and pending debounced
-    // validation to settle before snapshotting `content.value`, so Save /
-    // Ctrl+S right after clicking a multiplier cell persists the updated chart.
-    await chartSyncChain
-    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return false
-    if (!dirty.value && exists.value) return true
-    if (parsedRevision !== docRevision) {
-      await validateNow()
-    }
-    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return false
-    if (diagnostics.value.length > 0) {
-      errorMsg.value = `Fix rules.ron errors before saving: ${diagnostics.value[0]}`
-      return false
-    }
-    const savingSnapshot = content.value
-    const resp = await fetch('api/rules', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: savingSnapshot }),
-    })
-    const body = await resp.json()
-    if (reqGen !== loadGeneration || reqKey !== cacheKey()) return false
-    if (!resp.ok || !body.ok) {
-      if (Array.isArray(body.diagnostics)) diagnostics.value = body.diagnostics
-      throw new Error(body.error ?? 'Failed to save rules.ron')
-    }
-    exists.value = true
-    savedContent.value = savingSnapshot
-    if (content.value === savingSnapshot) {
-      applyParsed(body.parsed, [], docRevision, reqKey)
-    } else {
-      snapshotToCache(reqKey)
-    }
-    return content.value === savingSnapshot
-  } catch (e) {
-    if (reqGen === loadGeneration && reqKey === cacheKey()) {
-      errorMsg.value = (e as Error).message
-    }
-    return false
-  } finally {
-    saving.value = false
-  }
-}
-
-async function runDeepCheck() {
-  if (checkingProject.value) return
-  checkingProject.value = true
-  try {
-    const resp = await fetch('api/studio/check', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    })
-    projectCheckReport.value = await resp.json()
-  } catch (e) {
-    errorMsg.value = (e as Error).message
-  } finally {
-    checkingProject.value = false
-  }
-}
-
-async function loadEncounterCandidates() {
-  const reqGen = loadGeneration
-  const reqKey = cacheKey()
-  const battle = project.config?.battle
-  const dataAct = project.config?.activities.find(a => a.type === 'data')
-  const declared = new Set(((dataAct?.config as { tables?: Array<{ id: string }> } | undefined)?.tables ?? []).map(t => t.id))
-  const tablesToRead = [
-    battle?.encounters?.table,
-    battle?.enemies?.table,
-    'encounters',
-    'enemies',
-    'monsters',
-  ].filter((x): x is string => typeof x === 'string' && declared.has(x))
-  const ids = new Set<string>()
-  for (const tid of [...new Set(tablesToRead)]) {
-    try {
-      const resp = await fetch(`api/data/list/${encodeURIComponent(tid)}`)
-      if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
-      if (!resp.ok) continue
-      const rows = (await resp.json()) as Array<Record<string, unknown>>
-      if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
-      for (const r of rows) {
-        if (!r || r._error) continue
-        // `dotzuki-runner`'s `RecordStore` addresses encounter and enemy records
-        // by filename stem (`_file` without `.json`), regardless of custom `idField`
-        // or omitted/divergent `id` values inside the JSON body.
-        const fileStem =
-          typeof r._file === 'string' && r._file.endsWith('.json')
-            ? r._file.slice(0, -5)
-            : ''
-        const candidate = fileStem || (typeof r.id === 'string' ? r.id : '')
-        if (candidate) ids.add(candidate)
-      }
-    } catch { /* ignore */ }
-  }
-  if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
-  encounterCandidates.value = [...ids]
-  if ((!simEncounter.value || !ids.has(simEncounter.value)) && encounterCandidates.value.length > 0) {
-    simEncounter.value = encounterCandidates.value[0]!
-  }
-}
-
-async function runSimulation() {
-  if (!simEncounter.value.trim() || simulating.value) return
-  if (saving.value) {
-    simError.value = 'Wait for the current rules.ron save to complete before simulating.'
-    return
-  }
-  simulating.value = true
-  simError.value = ''
-  try {
-    await chartSyncChain
-    if (dirty.value || !exists.value) {
-      if (diagnostics.value.length > 0) {
-        throw new Error(`Fix rules.ron errors before simulating: ${diagnostics.value[0]}`)
-      }
-      const saved = await saveRules()
-      if (!saved || dirty.value) {
-        throw new Error(errorMsg.value || 'Save rules.ron cleanly before running simulation.')
-      }
-    }
-    const resp = await fetch('api/studio/simulate-battle', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        encounter: simEncounter.value.trim(),
-        runs: Math.max(10, Math.min(2000, Number(simRuns.value) || 200)),
-      }),
-    })
-    const body = await resp.json()
-    if (!resp.ok) throw new Error(body.error ?? 'Battle simulation failed')
-    simReport.value = body
-  } catch (e) {
-    simError.value = (e as Error).message
-  } finally {
-    simulating.value = false
-  }
-}
-
-watch(() => [project.projectRoot, project.config?.name], () => {
-  projectCheckReport.value = null
-  simReport.value = null
-  simError.value = ''
-  void loadRules()
-  void loadEncounterCandidates()
+const {
+  rulesPath,
+  saving,
+  isCurrentProjectLoaded,
+  hasUnsavedWork,
+  errorMsg,
+  stats,
+  types,
+  resources,
+  effectsCount,
+  diagnostics,
+  newTypeName,
+  checkingProject,
+  projectCheckReport,
+  flattenedCheckMessages,
+  encounterCandidates,
+  simEncounter,
+  simRuns,
+  simulating,
+  simError,
+  simReport,
+  getMult,
+  formatMult,
+  cellBadgeClass,
+  onEditorUserInput,
+  cycleMultiplier,
+  addType,
+  removeType,
+  loadRules,
+  saveRules,
+  runDeepCheck,
+  loadEncounterCandidates,
+  runSimulation,
+  handleKeydown,
+  dispose,
+} = useBattleRulesEditor({
+  getActive: () => props.active,
+  syncEditorDoc: (doc, mode) => {
+    if (mode === 'destroy') destroyEditor()
+    else if (mode === 'create') createEditor(doc)
+    else setEditorDoc(doc)
+  },
 })
 
 function onKeydown(e: KeyboardEvent) {
-  if (!props.active) return
-  if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S')) {
-    e.preventDefault()
-    if (dirty.value || !exists.value) {
-      void saveRules()
-    }
-  }
+  handleKeydown(e)
 }
 
 onMounted(() => {
@@ -779,8 +356,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
-  if (validateTimer) clearTimeout(validateTimer)
-  cmView?.destroy()
-  cmView = null
+  dispose()
+  destroyEditor()
 })
 </script>

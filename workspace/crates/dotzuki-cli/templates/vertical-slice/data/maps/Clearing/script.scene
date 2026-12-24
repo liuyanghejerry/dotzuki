@@ -1,6 +1,7 @@
 game_scene Clearing {
     @storyline("clearing_enter") {
         @trigger(map = "Clearing", on_enter = true)
+        showScene("QuestHud")
         @if (!getFlag("CLEARING_VISITED")) {
             setFlag("CLEARING_VISITED")
             @say("Aria", portrait = "aria") {

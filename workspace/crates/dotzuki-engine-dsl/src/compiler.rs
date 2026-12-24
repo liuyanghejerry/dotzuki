@@ -2142,6 +2142,37 @@ game_scene Subroutines {
             "compile_scene_to_js must not emit host method call for sibling storyline:\n{js}"
         );
 
+        // Local or module variables named `storyline_<callee>` must NOT shadow
+        // generated `storyline_<callee>()` subroutine calls in JS/Boa!
+        let shadow_src = "\
+game_scene NoShadow {
+  @variables {
+    storyline_shared = 10
+  }
+  @storyline(\"shared\") {
+    setFlag(\"SHARED_RAN\")
+  }
+  @storyline(\"help\") {
+    setFlag(\"HELP_RAN\")
+  }
+  @storyline(\"main\") {
+    storyline_help = 1
+    help()
+    shared()
+    @say(\"\") { \"{storyline_help}:{storyline_shared}\" }
+  }
+}";
+        let shadow_js =
+            compile_scene_to_js(shadow_src, "NoShadow.scene").expect("shadow scene compiles");
+        assert!(
+            shadow_js.contains("let $v_storyline_shared = 10;")
+                && shadow_js.contains("let $v_storyline_help = 1;")
+                && shadow_js.contains("export async function storyline_help()")
+                && shadow_js.contains("await storyline_help();")
+                && shadow_js.contains("await storyline_shared();"),
+            "colliding variable bindings must be mangled away from generated storyline_* functions:\n{shadow_js}"
+        );
+
         let invalid_sync = "\
 game_scene BadSingle {
   @storyline(\"helper\") {

@@ -6,6 +6,7 @@
 // Mapping rules are defined in `docs/DSL_MAPPING.md` entries 1-4.
 
 use crate::ast::*;
+use crate::codegen::js_variables::js_var_ident;
 use crate::sourcemap::SourceMapBuilder;
 
 /// Convert an AST `SourceSpan` into the sourcemap-layer `SourceSpan`.
@@ -100,7 +101,7 @@ fn compile_expression_with_storylines(
                 "false".to_string()
             }
         }
-        Expression::Variable(name) => name.clone(),
+        Expression::Variable(name) => js_var_ident(name).into_owned(),
         Expression::ArrayLit(elements) => {
             let parts: Vec<String> = elements
                 .iter()
@@ -188,7 +189,7 @@ fn emit_js_text(raw: &str, scope: &crate::hash::HashSet<String>) -> String {
                 if !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
                     if scope.contains(key) {
                         tpl.push_str("${");
-                        tpl.push_str(key);
+                        tpl.push_str(&js_var_ident(key));
                         tpl.push('}');
                     } else {
                         tpl.push_str(&format!(
@@ -589,7 +590,9 @@ fn compile_each(
 
     out.push_str(&format!(
         "{}for (const {} of {}) {{\n",
-        pad, item_var, source_js
+        pad,
+        js_var_ident(item_var),
+        source_js
     ));
     *line += 1;
 
@@ -629,7 +632,7 @@ fn compile_assign(
         }
         other => compile_expression_with_storylines(other, storylines),
     };
-    let js = format!("{}{} = {};\n", pad, name, val_js);
+    let js = format!("{}{} = {};\n", pad, js_var_ident(name), val_js);
     *line += 1;
     js
 }
@@ -739,9 +742,19 @@ fn compile_named_block(
         if let StoryStmt::Assign { name, value, .. } = stmt {
             let val_js = compile_expression_with_storylines(value, storylines);
             if module_vars.contains(name) {
-                out.push_str(&format!("{}{} = {};\n", indent(1), name, val_js));
+                out.push_str(&format!(
+                    "{}{} = {};\n",
+                    indent(1),
+                    js_var_ident(name),
+                    val_js
+                ));
             } else {
-                out.push_str(&format!("{}let {} = {};\n", indent(1), name, val_js));
+                out.push_str(&format!(
+                    "{}let {} = {};\n",
+                    indent(1),
+                    js_var_ident(name),
+                    val_js
+                ));
                 declared.push(name.clone());
             }
             line += 1;
@@ -752,7 +765,7 @@ fn compile_named_block(
     collect_assign_names(&block.statements, &mut extra);
     for name in extra {
         if !declared.contains(&name) && !module_vars.contains(&name) {
-            out.push_str(&format!("{}let {};\n", indent(1), name));
+            out.push_str(&format!("{}let {};\n", indent(1), js_var_ident(&name)));
             line += 1;
             declared.push(name);
         }

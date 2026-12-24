@@ -13,6 +13,8 @@ game_scene Hometown {
                 @t("Welcome to {townName}, {heroName}!", "欢迎来到{townName}，{heroName}！")
                 @t("Speak with me to recruit Bryn, gear up, or head east to the Whispering Clearing.", "来找我招募布林、补充装备，或者向东前往低语林地。")
             }
+        } @else {
+            showScene("QuestHud")
         }
     }
 

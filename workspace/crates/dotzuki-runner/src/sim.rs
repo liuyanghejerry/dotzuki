@@ -395,7 +395,7 @@ pub fn simulate_battle(
     opts: &BattleSimOptions,
 ) -> Result<BattleSimReport> {
     verify_battle_target_exists(project, &opts.encounter_id)?;
-    let setup = BattleSetup::from_project(project)?;
+    let setup = BattleSetup::from_project_headless(project)?;
     let chart = load_project_chart(project);
     let runs = opts.runs.max(1);
     let max_turns = opts.max_turns.max(1);
@@ -2431,5 +2431,108 @@ game_scene Arena {
         .unwrap();
         assert_eq!(big_rep.runs, 5);
         assert!(dotzuki_rules::take_trace().is_none());
+
+        // 3. Headless Monte Carlo `simulate_battle` must perform ZERO `.png`
+        //    sprite reads across all runs!
+        struct CountingPngFiles {
+            inner: crate::vfs::MemoryFiles,
+            png_reads: std::sync::atomic::AtomicUsize,
+        }
+        impl crate::vfs::ProjectFiles for CountingPngFiles {
+            fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+                if path.to_ascii_lowercase().ends_with(".png") {
+                    self.png_reads
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                self.inner.read(path)
+            }
+            fn read_bytes(&self, path: &str) -> anyhow::Result<std::borrow::Cow<'_, [u8]>> {
+                if path.to_ascii_lowercase().ends_with(".png") {
+                    self.png_reads
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                self.inner.read_bytes(path)
+            }
+            fn list(&self, prefix: &str) -> Vec<String> {
+                self.inner.list(prefix)
+            }
+            fn exists(&self, path: &str) -> bool {
+                self.inner.exists(path)
+            }
+        }
+
+        let mut sprite_files = HashMap::new();
+        sprite_files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "HeadlessNoSpriteReads",
+                "dataRoot": "./data",
+                "gfxRoot": "./gfx",
+                "activities": [{
+                    "id": "data",
+                    "type": "data",
+                    "enabled": true,
+                    "config": {
+                        "tables": [
+                            { "id": "heroes", "dir": "heroes", "fields": [] },
+                            { "id": "monsters", "dir": "monsters", "fields": [] },
+                            { "id": "spells", "dir": "spells", "fields": [] }
+                        ]
+                    }
+                }],
+                "battle": {
+                    "party": { "table": "heroes" },
+                    "enemies": { "table": "monsters" },
+                    "skills": { "table": "spells" }
+                }
+            }))
+            .unwrap(),
+        );
+        sprite_files.insert(
+            "data/heroes/titan.json".into(),
+            br#"{"id":"titan","name":"Titan","hp":80,"attack":25,"defense":10,"speed":20,"battleSprite":"battle/titan.png","skills":["smash"]}"#.to_vec(),
+        );
+        sprite_files.insert(
+            "data/monsters/colossus.json".into(),
+            br#"{"id":"colossus","name":"Colossus","hp":40,"attack":12,"defense":8,"speed":10,"battleSprite":"battle/colossus.png","skills":["smash"]}"#.to_vec(),
+        );
+        sprite_files.insert(
+            "data/spells/smash.json".into(),
+            br#"{"id":"smash","name":"Smash","type":"attack","power":20,"accuracy":100}"#.to_vec(),
+        );
+        // Deliberately store non-PNG sentinel bytes at the sprite paths so any
+        // read attempt would both increment `png_reads` and log/fail decoding.
+        sprite_files.insert("gfx/battle/titan.png".into(), b"NOT_A_PNG".to_vec());
+        sprite_files.insert("gfx/battle/colossus.png".into(), b"NOT_A_PNG".to_vec());
+
+        let counter = std::sync::Arc::new(CountingPngFiles {
+            inner: crate::vfs::MemoryFiles::new(sprite_files),
+            png_reads: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let counted_proj = LoadedProject::load_with_files(
+            std::sync::Arc::clone(&counter) as std::sync::Arc<dyn crate::vfs::ProjectFiles>
+        )
+        .unwrap();
+        counter
+            .png_reads
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+
+        let sim_rep = simulate_battle(
+            &counted_proj,
+            &BattleSimOptions {
+                encounter_id: "colossus".into(),
+                runs: 25,
+                max_turns: 20,
+                party_level: Some(3),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(sim_rep.runs, 25);
+        assert_eq!(
+            counter.png_reads.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "simulate_battle must skip all combatant sprite PNG reads across Monte Carlo runs"
+        );
     }
 }

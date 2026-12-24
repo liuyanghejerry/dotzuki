@@ -1,0 +1,270 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { nextTick } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useProjectStore } from '@/stores/project'
+import {
+  resetBattleRulesDraftCacheForTests,
+  useBattleRulesEditor,
+} from './useBattleRulesEditor'
+
+interface RecordedCall {
+  url: string
+  method: string
+  body?: string
+}
+
+const SAMPLE_RON_A = `(
+  stats: ["hp", "atk", "def", "spd"],
+  types: ["Fire", "Grass"],
+  resources: ["mp"],
+  type_chart: [],
+  effects: [],
+)`
+
+const SAMPLE_PARSED_A = {
+  stats: ['hp', 'atk', 'def', 'spd'],
+  types: ['Fire', 'Grass'],
+  resources: ['mp'],
+  type_chart: [],
+  effects: [],
+}
+
+describe('useBattleRulesEditor project-switch isolation & pending matrix Ctrl+S', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    resetBattleRulesDraftCacheForTests()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('clears previous draft immediately on project switch and blocks cross-project save while loading or on load failure', async () => {
+    const calls: RecordedCall[] = []
+    const editorEvents: Array<{ doc: string; mode: string }> = []
+    let resolveProjectBGet!: (resp: Response) => void
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: any, init?: any) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        calls.push({ url, method, body: init?.body })
+
+        if (url === 'api/rules' && method === 'GET') {
+          const project = useProjectStore()
+          if (project.projectRoot === '/proj-a') {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  path: 'data/rules.ron',
+                  exists: true,
+                  content: SAMPLE_RON_A,
+                  parsed: SAMPLE_PARSED_A,
+                  diagnostics: [],
+                }),
+                { status: 200 },
+              ),
+            )
+          }
+          // Project B GET stays pending until we explicitly resolve/fail it!
+          return new Promise<Response>(resolve => {
+            resolveProjectBGet = resolve
+          })
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true }), { status: 200 }),
+        )
+      }),
+    )
+
+    const project = useProjectStore()
+    project.projectRoot = '/proj-a'
+    project.config = { name: 'Alpha', dataRoot: 'data', activities: [] } as any
+
+    const rules = useBattleRulesEditor({
+      getActive: () => true,
+      syncEditorDoc: (doc, mode) => editorEvents.push({ doc, mode }),
+    })
+
+    await rules.loadRules()
+    expect(rules.isCurrentProjectLoaded.value).toBe(true)
+    expect(rules.content.value).toBe(SAMPLE_RON_A)
+
+    // Make an unsaved edit in Project A
+    const dirtyDraftA = `${SAMPLE_RON_A}\n// Project A unsaved draft`
+    rules.onEditorUserInput(dirtyDraftA)
+    expect(rules.dirty.value).toBe(true)
+    expect(rules.hasUnsavedWork.value).toBe(true)
+
+    // Switch to Project B: watcher fires `loadRules()`, whose GET is still in flight.
+    project.projectRoot = '/proj-b'
+    project.config = { name: 'Beta', dataRoot: 'data', activities: [] } as any
+    await nextTick()
+
+    // Stale Project A content MUST already be cleared and editor destroyed while Project B loads!
+    expect(rules.loadingRules.value).toBe(true)
+    expect(rules.isCurrentProjectLoaded.value).toBe(false)
+    expect(rules.content.value).toBe('')
+    expect(rules.hasUnsavedWork.value).toBe(false)
+    expect(editorEvents.at(-1)).toEqual({ doc: '', mode: 'destroy' })
+
+    // Attempting `saveRules()` or `Ctrl+S` during the in-flight GET window MUST NOT send PUT!
+    const savedDuringLoad = await rules.saveRules()
+    expect(savedDuringLoad).toBe(false)
+    let prevented = false
+    rules.handleKeydown({
+      ctrlKey: true,
+      metaKey: false,
+      key: 's',
+      preventDefault: () => {
+        prevented = true
+      },
+    })
+    expect(prevented).toBe(true)
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(0)
+
+    // Fail Project B's GET (500): editor and save MUST remain locked indefinitely!
+    resolveProjectBGet(
+      new Response(JSON.stringify({ error: 'Disk read error on Beta' }), {
+        status: 500,
+      }),
+    )
+    await new Promise(r => setTimeout(r, 10))
+    expect(rules.loadingRules.value).toBe(false)
+    expect(rules.isCurrentProjectLoaded.value).toBe(false)
+    expect(rules.content.value).toBe('')
+    expect(rules.errorMsg.value).toContain('Disk read error on Beta')
+
+    // User typing callback or Save after failed GET must still do nothing.
+    rules.onEditorUserInput('// forged edit while unloaded')
+    expect(rules.content.value).toBe('')
+    expect(await rules.saveRules()).toBe(false)
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(0)
+
+    // Switching back to Project A restores Project A's cached unsaved draft intact!
+    project.projectRoot = '/proj-a'
+    project.config = { name: 'Alpha', dataRoot: 'data', activities: [] } as any
+    await nextTick()
+    await nextTick()
+    expect(rules.isCurrentProjectLoaded.value).toBe(true)
+    expect(rules.content.value).toBe(dirtyDraftA)
+    expect(rules.dirty.value).toBe(true)
+
+    rules.dispose()
+  })
+
+  it('saves pending Type Matrix mutation on the first Ctrl+S before /api/rules/update-chart resolves', async () => {
+    const calls: RecordedCall[] = []
+    let resolveChartUpdate!: (resp: Response) => void
+    const updatedRon = SAMPLE_RON_A.replace(
+      'type_chart: []',
+      'type_chart: [(atk: "Fire", def: "Grass", mult: (2, 1))]',
+    )
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: any, init?: any) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        calls.push({ url, method, body: init?.body })
+
+        if (url === 'api/rules' && method === 'GET') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                path: 'data/rules.ron',
+                exists: true,
+                content: SAMPLE_RON_A,
+                parsed: SAMPLE_PARSED_A,
+                diagnostics: [],
+              }),
+              { status: 200 },
+            ),
+          )
+        }
+        if (url === 'api/rules/update-chart' && method === 'POST') {
+          return new Promise<Response>(resolve => {
+            resolveChartUpdate = resolve
+          })
+        }
+        if (url === 'api/rules' && method === 'PUT') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ok: true,
+                parsed: {
+                  ...SAMPLE_PARSED_A,
+                  type_chart: [{ atk: 'Fire', def: 'Grass', mult: [2, 1] }],
+                },
+              }),
+              { status: 200 },
+            ),
+          )
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      }),
+    )
+
+    const project = useProjectStore()
+    project.projectRoot = '/proj-a'
+    project.config = { name: 'Alpha', dataRoot: 'data', activities: [] } as any
+
+    const rules = useBattleRulesEditor({ getActive: () => true })
+    await rules.loadRules()
+
+    // Clean existing file: dirty is false, hasUnsavedWork is false.
+    expect(rules.exists.value).toBe(true)
+    expect(rules.dirty.value).toBe(false)
+    expect(rules.hasUnsavedWork.value).toBe(false)
+
+    // Click a multiplier cell: `/api/rules/update-chart` is now in flight, so
+    // `dirty` is STILL false, while `pendingChartMutations` is 1!
+    const clickPromise = rules.cycleMultiplier('Fire', 'Grass')
+    expect(rules.dirty.value).toBe(false)
+    expect(rules.pendingChartMutations.value).toBe(1)
+    expect(rules.hasUnsavedWork.value).toBe(true)
+
+    // Immediately press Ctrl+S BEFORE `/api/rules/update-chart` returns!
+    let prevented = false
+    rules.handleKeydown({
+      ctrlKey: true,
+      metaKey: false,
+      key: 's',
+      preventDefault: () => {
+        prevented = true
+      },
+    })
+    expect(prevented).toBe(true)
+    expect(rules.saving.value).toBe(true)
+
+    // Now resolve the in-flight `/api/rules/update-chart` response.
+    await nextTick()
+    resolveChartUpdate(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          content: updatedRon,
+          parsed: {
+            ...SAMPLE_PARSED_A,
+            type_chart: [{ atk: 'Fire', def: 'Grass', mult: [2, 1] }],
+          },
+          diagnostics: [],
+        }),
+        { status: 200 },
+      ),
+    )
+
+    await clickPromise
+    await new Promise(r => setTimeout(r, 10))
+
+    // The first Ctrl+S MUST have awaited `chartSyncChain` and persisted `updatedRon` via PUT!
+    const putCalls = calls.filter(c => c.url === 'api/rules' && c.method === 'PUT')
+    expect(putCalls).toHaveLength(1)
+    expect(JSON.parse(putCalls[0]!.body!).content).toBe(updatedRon)
+    expect(rules.dirty.value).toBe(false)
+    expect(rules.hasUnsavedWork.value).toBe(false)
+
+    rules.dispose()
+  })
+})

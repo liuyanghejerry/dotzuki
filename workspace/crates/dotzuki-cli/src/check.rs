@@ -622,7 +622,7 @@ fn validate_data_records_and_fks(
         }
     }
 
-    // 2. Combatants (party & enemies) -> skills foreign key.
+    // 2. Combatants (party & enemies) -> starting skills & learnset foreign keys.
     if let Some(skill_t) = skills_table {
         if index.has_dir(skill_t) || strict {
             for combatant_t in [party_table, enemies_table].into_iter().flatten() {
@@ -650,6 +650,31 @@ fn validate_data_records_and_fks(
                                         path.display(),
                                         skills_field
                                     )),
+                                }
+                            }
+                        }
+
+                        if let Some(ls) = val.get("learnset") {
+                            validate_combatant_learnset_structure(
+                                combatant_t,
+                                cid,
+                                path,
+                                ls,
+                                diags,
+                            );
+                            for (req_lv, skill_id) in
+                                dotzuki_runner::battle::parse_learnset_entries(val)
+                            {
+                                if !index.contains(skill_t, &skill_id) {
+                                    diags.push(format!(
+                                        "{} record '{}' ({}) learnset (level {}) references nonexistent skill id '{}' in table '{}'",
+                                        combatant_t,
+                                        cid,
+                                        path.display(),
+                                        req_lv,
+                                        skill_id,
+                                        skill_t
+                                    ));
                                 }
                             }
                         }
@@ -692,6 +717,122 @@ fn validate_data_records_and_fks(
     }
 
     index
+}
+
+fn validate_combatant_learnset_structure(
+    combatant_t: &str,
+    cid: &str,
+    path: &Path,
+    ls: &serde_json::Value,
+    diags: &mut Vec<String>,
+) {
+    match ls {
+        serde_json::Value::Null => {}
+        serde_json::Value::Array(arr) => {
+            for entry in arr {
+                let Some(obj) = entry.as_object() else {
+                    diags.push(format!(
+                        "{} record '{}' ({}): 'learnset' array entries must be objects",
+                        combatant_t,
+                        cid,
+                        path.display()
+                    ));
+                    continue;
+                };
+                if !obj
+                    .get("level")
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|lv| lv >= 1)
+                {
+                    diags.push(format!(
+                        "{} record '{}' ({}): 'learnset' entry must have a positive integer 'level'",
+                        combatant_t,
+                        cid,
+                        path.display()
+                    ));
+                }
+                if let Some(sk) = obj.get("skill") {
+                    if sk.as_str().map(str::trim).unwrap_or("").is_empty() {
+                        diags.push(format!(
+                            "{} record '{}' ({}): 'learnset' entry 'skill' must be a non-empty string id",
+                            combatant_t,
+                            cid,
+                            path.display()
+                        ));
+                    }
+                }
+                if let Some(sks) = obj.get("skills") {
+                    match sks.as_array() {
+                        Some(list) => {
+                            if list
+                                .iter()
+                                .any(|v| v.as_str().map(str::trim).unwrap_or("").is_empty())
+                            {
+                                diags.push(format!(
+                                    "{} record '{}' ({}): 'learnset' entry 'skills' must contain non-empty string ids",
+                                    combatant_t,
+                                    cid,
+                                    path.display()
+                                ));
+                            }
+                        }
+                        None => diags.push(format!(
+                            "{} record '{}' ({}): 'learnset' entry 'skills' must be an array of string ids",
+                            combatant_t,
+                            cid,
+                            path.display()
+                        )),
+                    }
+                }
+                if !obj.contains_key("skill") && !obj.contains_key("skills") {
+                    diags.push(format!(
+                        "{} record '{}' ({}): 'learnset' entry must define 'skill' or 'skills'",
+                        combatant_t,
+                        cid,
+                        path.display()
+                    ));
+                }
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                if k.trim().parse::<u32>().map_or(true, |lv| lv == 0) {
+                    diags.push(format!(
+                        "{} record '{}' ({}): 'learnset' key '{}' must be a positive integer level",
+                        combatant_t,
+                        cid,
+                        path.display(),
+                        k
+                    ));
+                }
+                let valid_val = match v {
+                    serde_json::Value::String(s) => !s.trim().is_empty(),
+                    serde_json::Value::Array(list) => {
+                        !list.is_empty()
+                            && list
+                                .iter()
+                                .all(|x| !x.as_str().map(str::trim).unwrap_or("").is_empty())
+                    }
+                    _ => false,
+                };
+                if !valid_val {
+                    diags.push(format!(
+                        "{} record '{}' ({}): 'learnset' value for level '{}' must be a non-empty skill id or array of skill ids",
+                        combatant_t,
+                        cid,
+                        path.display(),
+                        k
+                    ));
+                }
+            }
+        }
+        _ => diags.push(format!(
+            "{} record '{}' ({}): 'learnset' must be an array or object",
+            combatant_t,
+            cid,
+            path.display()
+        )),
+    }
 }
 
 // ── Map integrity checks (warps, bounds, collision, encounters, sprites) ────
@@ -2279,6 +2420,57 @@ mod tests {
                 .any(|d| d.contains("game.entryMap 'BackdropTown'")),
             "expected game.entryMap diagnostic when only backdrop source.png exists: {:?}",
             bd_diags.map_diags
+        );
+
+        // Combatant `learnset` skill references MUST be validated for both
+        // array (`[{"level": 3, "skill": "..."}]`) and object (`{"4": ["..."]}`) formats!
+        let ls_tmp = TestDir::new("learnset-fk-check");
+        let ls_root = ls_tmp.0.join("proj");
+        fs::create_dir_all(ls_root.join("data/heroes")).unwrap();
+        fs::create_dir_all(ls_root.join("data/monsters")).unwrap();
+        fs::create_dir_all(ls_root.join("data/spells")).unwrap();
+        fs::create_dir_all(ls_root.join("assets/scenes")).unwrap();
+        fs::write(
+            ls_root.join(".dotzuki-editor.json"),
+            r#"{"name":"LearnsetCheck","dataRoot":"./data","activities":[{"id":"data","type":"data","enabled":true,"config":{"tables":[{"id":"heroes","dir":"heroes","fields":[]},{"id":"monsters","dir":"monsters","fields":[]},{"id":"spells","dir":"spells","fields":[]}]}}],"game":{"scenesDir":"assets/scenes"},"battle":{"party":{"table":"heroes"},"enemies":{"table":"monsters"},"skills":{"table":"spells"}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            ls_root.join("assets/scenes/main.scene"),
+            "game_scene Main { @storyline(\"main\") { @say(\"\") { \"hi\" } } }\n",
+        )
+        .unwrap();
+        fs::write(
+            ls_root.join("data/spells/slash.json"),
+            r#"{"id":"slash","name":"Slash","power":20}"#,
+        )
+        .unwrap();
+        fs::write(
+            ls_root.join("data/heroes/aria.json"),
+            r#"{"id":"aria","name":"Aria","skills":["slash"],"learnset":[{"level":3,"skill":"ghost_move"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            ls_root.join("data/monsters/imp.json"),
+            r#"{"id":"imp","name":"Imp","skills":["slash"],"learnset":{"4":["phantom_bolt"]}}"#,
+        )
+        .unwrap();
+        let ls_diags = diagnose_with_options(&ls_root, true).unwrap();
+        assert!(
+            ls_diags
+                .data_diags
+                .iter()
+                .any(|d| d.contains("ghost_move") && d.contains("aria")),
+            "expected missing array-format learnset skill diagnostic, got: {:?}",
+            ls_diags.data_diags
+        );
+        assert!(
+            ls_diags
+                .data_diags
+                .iter()
+                .any(|d| d.contains("phantom_bolt") && d.contains("imp")),
+            "expected missing object-format learnset skill diagnostic, got: {:?}",
+            ls_diags.data_diags
         );
     }
 }

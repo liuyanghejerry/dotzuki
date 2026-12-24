@@ -12,11 +12,12 @@ use dotzuki_renderer::layout_engine::types::{
 use dotzuki_ui::FrameBufferPainter;
 
 use super::RunnerGame;
-use crate::save::SaveVar;
+use crate::save::{MountedUiSave, SaveVar};
 
 /// One currently mounted `.gui` overlay screen.
 pub(crate) struct MountedUiScreen {
     pub name: String,
+    pub inline_layout_json: Option<String>,
     pub layout: ScreenLayout,
     pub responsive: dotzuki_renderer::responsive::Document,
     pub data: serde_json::Map<String, serde_json::Value>,
@@ -45,9 +46,12 @@ impl RunnerGame {
     /// Mount (or replace) a compiled `.gui` layout by name, or from an inline
     /// layout JSON string when `layout_json` is `Some`.
     pub(crate) fn show_ui_screen(&mut self, scene_name: &str, layout_json: Option<&str>) {
-        let json = match layout_json {
-            Some(j) if !j.trim().is_empty() => j,
-            _ => match self.project.ui_layout_json(scene_name) {
+        let inline_layout_json = layout_json
+            .filter(|j| !j.trim().is_empty())
+            .map(str::to_string);
+        let json = match inline_layout_json.as_deref() {
+            Some(j) => j,
+            None => match self.project.ui_layout_json(scene_name) {
                 Some(j) => j,
                 None => {
                     log::warn!("showScene('{scene_name}'): no compiled .gui layout with that name");
@@ -72,10 +76,38 @@ impl RunnerGame {
         self.mounted_ui.retain(|s| s.name != scene_name);
         self.mounted_ui.push(MountedUiScreen {
             name: scene_name.to_string(),
+            inline_layout_json,
             layout,
             responsive,
             data: serde_json::Map::new(),
         });
+        self.retained.invalidate();
+        self.invalidate_overlay();
+    }
+
+    /// Snapshot currently mounted `.gui` screens for save serialization.
+    pub(crate) fn export_mounted_ui(&self) -> Vec<MountedUiSave> {
+        self.mounted_ui
+            .iter()
+            .map(|s| MountedUiSave {
+                name: s.name.clone(),
+                layout_json: s.inline_layout_json.clone(),
+                data: s.data.clone(),
+            })
+            .collect()
+    }
+
+    /// Restore persisted `.gui` overlay screens from a save snapshot.
+    pub(crate) fn restore_mounted_ui(&mut self, saved: &[MountedUiSave]) {
+        self.mounted_ui.clear();
+        for entry in saved {
+            self.show_ui_screen(&entry.name, entry.layout_json.as_deref());
+            if !entry.data.is_empty() {
+                if let Some(screen) = self.mounted_ui.iter_mut().find(|s| s.name == entry.name) {
+                    screen.data = entry.data.clone();
+                }
+            }
+        }
         self.retained.invalidate();
         self.invalidate_overlay();
     }

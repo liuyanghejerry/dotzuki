@@ -294,6 +294,24 @@ pub struct HealPoint {
     pub player: PlayerSave,
 }
 
+/// Persisted snapshot of one mounted `.gui` overlay screen (`showScene` / `updateUI`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MountedUiSave {
+    /// Screen name passed to `showScene`.
+    pub name: String,
+    /// Optional inline layout JSON when mounted with custom inline JSON rather
+    /// than a project `.gui` screen layout.
+    #[serde(
+        default,
+        rename = "layoutJson",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub layout_json: Option<String>,
+    /// Merged key-value data bindings applied via `updateUI`.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub data: serde_json::Map<String, serde_json::Value>,
+}
+
 /// A `dotzuki run` save file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameSave {
@@ -342,6 +360,10 @@ pub struct GameSave {
     /// Persistent typed cross-scene variables (`Number` or `Text`).
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub vars: HashMap<String, SaveVar>,
+    /// Currently mounted `.gui` overlay screens (`showScene` / `updateUI`),
+    /// ordered bottom to top so persistent HUDs survive save/continue.
+    #[serde(default, rename = "mountedUi", skip_serializing_if = "Vec::is_empty")]
+    pub mounted_ui: Vec<MountedUiSave>,
     /// Total play time in seconds at save time.
     #[serde(default, rename = "playTimeSecs", skip_serializing_if = "is_zero")]
     pub play_time_secs: u32,
@@ -507,6 +529,7 @@ mod tests {
             party_roster: None,
             object_states: HashMap::new(),
             vars: HashMap::new(),
+            mounted_ui: Vec::new(),
             play_time_secs: 0,
             heal_point: None,
         }

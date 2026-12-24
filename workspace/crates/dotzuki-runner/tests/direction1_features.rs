@@ -1506,6 +1506,7 @@ game_scene RainTown {
         party_roster: None,
         object_states: HashMap::new(),
         vars: HashMap::new(),
+        mounted_ui: Vec::new(),
         play_time_secs: 42,
     };
     existing_slot0.write_slot(&save_file, 0).unwrap();
@@ -1868,6 +1869,7 @@ fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
         party_roster: None,
         object_states: HashMap::new(),
         vars: HashMap::new(),
+        mounted_ui: Vec::new(),
         play_time_secs: 99,
     };
     slot0.write_slot(&fresh_save_path, 0).unwrap();
@@ -2445,6 +2447,7 @@ fn round9_title_continue_32px_tile_size_and_portrait_inline_precedence() {
         party_roster: None,
         object_states: HashMap::new(),
         vars: HashMap::new(),
+        mounted_ui: Vec::new(),
         play_time_secs: 10,
     };
     saved.write_slot(&save_path, 0).unwrap();
@@ -2892,4 +2895,235 @@ fn round11_coord_trigger_declaring_scene_and_priority_plus_import_save_weather_t
         restored_corner, baseline_corner,
         "import_save must clear previous session's scripted ambient tint"
     );
+}
+
+#[test]
+fn round14_persisted_mounted_ui_vertical_slice_quest_hud_and_boa_storyline_var_no_shadow() {
+    // 1. Verify `examples/vertical-slice` retains `QuestHud` across save + continue
+    //    (both `export_save` -> `import_save` AND disk `save_to_slot` -> `load_from_slot`
+    //    AND booting a fresh `RunnerGame` via Title Screen `Continue`), even after
+    //    recruiting Bryn when `hometown_intro`'s one-time intro flag is already set!
+    let vs_root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/vertical-slice");
+    let vs_save = std::env::temp_dir().join(format!(
+        "dotzuki-round14-vs-hud-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&vs_save);
+
+    let vs_proj = LoadedProject::load(&vs_root).unwrap();
+    let mut vs_game = RunnerGame::new(
+        vs_proj,
+        RunnerOptions {
+            headless: true,
+            fresh: true,
+            write_saves: true,
+            save_file: Some(vs_save.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    // Dismiss Title Screen (`New Game`), let `showEmotionBubble("player", "!")`
+    // finish into Guide's dialogue, and advance through Hometown intro dialogue.
+    press_btn(&mut vs_game, GbButton::A);
+    for _ in 0..35 {
+        if vs_game.dialogue_text().is_some() {
+            break;
+        }
+        step_frame(&mut vs_game, 0);
+    }
+    assert!(vs_game.dialogue_text().is_some());
+    dismiss_all_text(&mut vs_game);
+    assert!(vs_game.dialogue_text().is_none());
+    assert_eq!(vs_game.mounted_ui_names(), vec!["QuestHud"]);
+
+    // Save to slot 0 and export JSON, then boot a brand-new `RunnerGame` and
+    // choose `Continue` from the Title Screen (`load_from_slot(0)`).
+    vs_game.save_to_slot(0);
+    let exported_vs = vs_game.export_save().expect("overworld save export");
+    assert!(
+        exported_vs.contains("\"mountedUi\""),
+        "exported save JSON must persist mountedUi overlays, got:\n{exported_vs}"
+    );
+
+    let vs_proj2 = LoadedProject::load(&vs_root).unwrap();
+    let mut vs_continued = RunnerGame::new(
+        vs_proj2,
+        RunnerOptions {
+            headless: true,
+            write_saves: false,
+            save_file: Some(vs_save.clone()),
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    // Title Screen defaults cursor to `Continue` when Slot 0 is occupied;
+    // first A opens the 3-slot picker on Slot 1, second A loads Slot 1!
+    press_btn(&mut vs_continued, GbButton::A);
+    press_btn(&mut vs_continued, GbButton::A);
+    assert!(vs_continued.export_save().is_some());
+    assert_eq!(
+        vs_continued.mounted_ui_names(),
+        vec!["QuestHud"],
+        "continuing vertical-slice from Title Screen must keep QuestHud mounted"
+    );
+
+    // Also verify `import_save` (`resume_from`) restores `QuestHud` even after `hideScene("")`!
+    let vs_proj3 = LoadedProject::load(&vs_root).unwrap();
+    let mut vs_imported = RunnerGame::new(
+        vs_proj3,
+        RunnerOptions {
+            headless: true,
+            fresh: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(vs_imported.mounted_ui_names().is_empty());
+    assert!(vs_imported.import_save(&exported_vs));
+    assert_eq!(
+        vs_imported.mounted_ui_names(),
+        vec!["QuestHud"],
+        "import_save (resume_from) must restore persisted QuestHud overlay"
+    );
+    let _ = std::fs::remove_file(&vs_save);
+
+    // 2. Verify Native AND Boa parity when local/module variables share names
+    //    with generated `storyline_<name>` functions (`storyline_help = 1; help()`).
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "NoShadowParity",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } }
+            ],
+            "game": { "entryMap": "Town" }
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(5, 5, None, false),
+    );
+    files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+    files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @variables {
+    storyline_modsub = 7
+  }
+  @storyline("modsub") {
+    setFlag("MODSUB_CALLED")
+  }
+  @storyline("help") {
+    setFlag("HELP_CALLED")
+  }
+  @storyline("boot") {
+    @trigger(map = "Town", on_enter = true)
+    // `delay("0")` forces Boa execution when `script-boa` is enabled instead of
+    // confining execution to the native AST interpreter!
+    delay("0")
+    storyline_help = 1
+    help()
+    modsub()
+    @say("") { "vals={storyline_help},{storyline_modsub}" }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            headless: true,
+            fresh: true,
+            write_saves: false,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    // Tick past `delay("0")` so `help()`, `modsub()`, and `@say` execute!
+    for _ in 0..8 {
+        if game.dialogue_text().is_some() {
+            break;
+        }
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.dialogue_text(), Some("vals=1,7"));
+    dismiss_all_text(&mut game);
+    assert!(
+        game.flag("HELP_CALLED"),
+        "`storyline_help = 1` followed by `help()` must invoke @storyline(\"help\") without shadowing"
+    );
+    assert!(
+        game.flag("MODSUB_CALLED"),
+        "`@variables {{ storyline_modsub = 7 }}` followed by `modsub()` must invoke @storyline(\"modsub\")"
+    );
+
+    // Also run the exact same scene WITHOUT `delay("0")` so the Native AST
+    // interpreter backend executes identically!
+    let mut native_files = HashMap::new();
+    native_files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "NoShadowParityNative",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } }
+            ],
+            "game": { "entryMap": "Town" }
+        }))
+        .unwrap(),
+    );
+    native_files.insert(
+        "data/maps/Town/map.tmx.json".into(),
+        simple_tmx(5, 5, None, false),
+    );
+    native_files.insert("data/maps/Town/tileset.png".into(), flat_tileset_png());
+    native_files.insert(
+        "data/maps/Town/script.scene".into(),
+        br#"game_scene Town {
+  @variables {
+    storyline_modsub = 7
+  }
+  @storyline("modsub") {
+    setFlag("MODSUB_CALLED")
+  }
+  @storyline("help") {
+    setFlag("HELP_CALLED")
+  }
+  @storyline("boot") {
+    @trigger(map = "Town", on_enter = true)
+    storyline_help = 1
+    help()
+    modsub()
+    @say("") { "vals={storyline_help},{storyline_modsub}" }
+  }
+}
+"#
+        .to_vec(),
+    );
+    let native_proj =
+        LoadedProject::load_with_files(Arc::new(MemoryFiles::new(native_files))).unwrap();
+    let mut native_game = RunnerGame::new(
+        native_proj,
+        RunnerOptions {
+            headless: true,
+            fresh: true,
+            write_saves: false,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(native_game.dialogue_text(), Some("vals=1,7"));
+    dismiss_all_text(&mut native_game);
+    assert!(native_game.flag("HELP_CALLED"));
+    assert!(native_game.flag("MODSUB_CALLED"));
 }

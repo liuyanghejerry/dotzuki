@@ -395,9 +395,9 @@ impl RunnerGame {
                 .map(|s| s.start_money)
                 .unwrap_or(DEFAULT_START_MONEY)
         });
+        self.restore_mounted_ui(&save.mounted_ui);
         let Some(map) = saved_map else {
             log::info!("save: restored state (dialogue-only project)");
-            self.mounted_ui.clear();
             self.pending_scenes.clear();
             self.opening_dispatch_pending = false;
             if let Ok(scene) = self.project.entry_scene_name().map(str::to_string) {
@@ -607,7 +607,7 @@ impl RunnerGame {
                     .map(|s| s.start_money)
                     .unwrap_or(DEFAULT_START_MONEY)
             });
-            self.mounted_ui.clear();
+            self.restore_mounted_ui(&save.mounted_ui);
             self.pending_scenes.clear();
             self.opening_dispatch_pending = false;
             self.pending_whiteout = false;
@@ -715,6 +715,7 @@ impl RunnerGame {
             party_roster: self.party_roster.clone(),
             object_states: self.object_states.clone(),
             vars: self.vars.clone(),
+            mounted_ui: self.export_mounted_ui(),
             play_time_secs: self.play_time_secs(),
         }
     }
