@@ -132,6 +132,8 @@ impl RunnerGame {
             pending_scenes: Vec::new(),
             opening_dispatch_pending: false,
             active_scene: None,
+            active_storyline: None,
+            completed_storylines: std::collections::BTreeSet::new(),
             last_text: String::new(),
             flash: 0,
             frame_count: 0,
@@ -163,6 +165,8 @@ impl RunnerGame {
         if let Some(seed) = &seed {
             Rc::make_mut(&mut game.flags).extend(seed.flags.clone());
             game.vars.extend(seed.vars.clone());
+            game.completed_storylines
+                .extend(seed.completed_storylines.clone());
         }
 
         // Optional boot Title Screen (`game.titleScreen: true`), unless an
@@ -368,6 +372,9 @@ impl RunnerGame {
         self.scripted_ambient_tint = None;
         self.flags = Rc::new(save.flags);
         self.vars = save.vars;
+        self.completed_storylines = save.completed_storylines;
+        self.active_scene = None;
+        self.active_storyline = None;
         self.play_time_base_secs = save.play_time_secs;
         self.frame_count = 0;
         self.heal_point = save.heal_point;
@@ -607,6 +614,9 @@ impl RunnerGame {
             self.active_save_slot = slot;
             self.flags = Rc::new(save.flags);
             self.vars = save.vars;
+            self.completed_storylines = save.completed_storylines;
+            self.active_scene = None;
+            self.active_storyline = None;
             self.play_time_base_secs = save.play_time_secs;
             self.frame_count = 0;
             self.heal_point = save.heal_point;
@@ -744,6 +754,7 @@ impl RunnerGame {
             object_states: self.object_states.clone(),
             vars: self.vars.clone(),
             mounted_ui: self.export_mounted_ui(),
+            completed_storylines: self.completed_storylines.clone(),
             play_time_secs: self.play_time_secs(),
         }
     }
@@ -1010,25 +1021,56 @@ impl RunnerGame {
             Ok((engine, cmd)) => {
                 log::info!("activate {scene}::{storyline}");
                 self.active_scene = Some(scene.to_owned());
+                self.active_storyline = Some(storyline.to_owned());
                 self.pump(engine, cmd, true);
                 true
             }
             Err(err) => {
                 log::warn!("run {scene}::{storyline}: {err}");
+                self.active_storyline = None;
                 false
             }
         }
     }
 
+    /// Check whether a route's optional `after` prerequisite is satisfied:
+    /// true when no `after` is set, when the named storyline has completed, or
+    /// when a persistent story flag of that name is set.
+    pub(crate) fn is_after_satisfied(&self, after: Option<&str>) -> bool {
+        after.is_none_or(|prereq| self.completed_storylines.contains(prereq) || self.flag(prereq))
+    }
+
+    /// Compute the `after`-chain depth of a route (`0` when `after` is `None`,
+    /// `1 + depth(parent)` across compiled storyline routes with cycle guard)
+    /// so later links in an `after` chain supersede earlier links at equal
+    /// `priority`.
+    pub(crate) fn after_chain_depth(&self, after: Option<&str>) -> usize {
+        let routes = self.project.routes();
+        let max_steps = routes.len().saturating_add(1);
+        let mut depth = 0usize;
+        let mut cur = after;
+        while let Some(target) = cur {
+            depth += 1;
+            if depth >= max_steps {
+                break;
+            }
+            cur = routes
+                .iter()
+                .find(|r| r.storyline == target)
+                .and_then(|r| r.after.as_deref());
+        }
+        depth
+    }
+
     /// Pop the next highest-priority eligible `on_enter` storyline (whose
-    /// optional `after` flag prerequisite is currently satisfied) and activate
-    /// it. Clears remaining unsatisfied entries and returns `false` once none
-    /// can fire.
+    /// optional `after` storyline/flag prerequisite is currently satisfied) and
+    /// activate it. Clears remaining unsatisfied entries and returns `false`
+    /// once none can fire.
     fn pop_pending_scene(&mut self) -> bool {
         while let Some(pos) = self
             .pending_scenes
             .iter()
-            .position(|p| p.after.as_deref().is_none_or(|f| self.flag(f)))
+            .position(|p| self.is_after_satisfied(p.after.as_deref()))
         {
             let next = self.pending_scenes.remove(pos);
             if self.activate(&next.scene, &next.storyline) {
@@ -1857,6 +1899,9 @@ impl RunnerGame {
         if !changes.is_empty() {
             Rc::make_mut(&mut self.flags).extend(changes);
         }
+        if let Some(done) = self.active_storyline.take() {
+            self.completed_storylines.insert(done);
+        }
         self.active_scene = None;
         self.mode = if self.map.is_some() {
             Mode::Overworld
@@ -2428,7 +2473,7 @@ impl RunnerGame {
             return false;
         };
         let map_id = map.id().to_string();
-        let mut candidates: Vec<(usize, i32, String, String)> = self
+        let mut candidates: Vec<(usize, i32, usize, String, String)> = self
             .project
             .routes()
             .iter()
@@ -2437,15 +2482,26 @@ impl RunnerGame {
                 r.map == map_id
                     && !r.on_enter
                     && r.coords.contains(&(cx, cy))
-                    && r.after.as_deref().is_none_or(|f| self.flag(f))
+                    && self.is_after_satisfied(r.after.as_deref())
             })
             .filter_map(|(idx, r)| {
-                self.resolve_route_scene(&map_id, r)
-                    .map(|scene| (idx, r.priority.unwrap_or(0), scene, r.storyline.clone()))
+                self.resolve_route_scene(&map_id, r).map(|scene| {
+                    (
+                        idx,
+                        r.priority.unwrap_or(0),
+                        self.after_chain_depth(r.after.as_deref()),
+                        scene,
+                        r.storyline.clone(),
+                    )
+                })
             })
             .collect();
-        candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        for (_, _, scene, storyline) in candidates {
+        candidates.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        for (_, _, _, scene, storyline) in candidates {
             if self.activate(&scene, &storyline) {
                 return true;
             }
@@ -2623,9 +2679,9 @@ impl RunnerGame {
         }
 
         // 2. A route whose npc matches this NPC (name, or id as a string),
-        //    ordered by descending `priority` (ties broken by compile order)
-        //    and activating the route's declaring scene.
-        let mut npc_routes: Vec<(usize, i32, String, String)> = self
+        //    ordered by descending `priority`, then `after`-chain depth, then
+        //    compile order, activating the route's declaring scene.
+        let mut npc_routes: Vec<(usize, i32, usize, String, String)> = self
             .project
             .routes()
             .iter()
@@ -2633,18 +2689,29 @@ impl RunnerGame {
             .filter(|(_, r)| {
                 r.map == map_id
                     && !r.on_enter
-                    && r.after.as_deref().is_none_or(|f| self.flag(f))
+                    && self.is_after_satisfied(r.after.as_deref())
                     && r.npc.as_deref().is_some_and(|n| {
                         (!npc_name.is_empty() && n == npc_name) || n == npc_id.to_string()
                     })
             })
             .filter_map(|(idx, r)| {
-                self.resolve_route_scene(&map_id, r)
-                    .map(|scene| (idx, r.priority.unwrap_or(0), scene, r.storyline.clone()))
+                self.resolve_route_scene(&map_id, r).map(|scene| {
+                    (
+                        idx,
+                        r.priority.unwrap_or(0),
+                        self.after_chain_depth(r.after.as_deref()),
+                        scene,
+                        r.storyline.clone(),
+                    )
+                })
             })
             .collect();
-        npc_routes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        for (_, _, scene, storyline) in npc_routes {
+        npc_routes.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        for (_, _, _, scene, storyline) in npc_routes {
             if self.activate(&scene, &storyline) {
                 return;
             }

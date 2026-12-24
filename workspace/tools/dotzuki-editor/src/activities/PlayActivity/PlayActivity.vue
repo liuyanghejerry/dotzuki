@@ -117,10 +117,17 @@
 
         <div v-if="status === 'error'" class="max-w-xl text-center">
           <p class="text-sm text-danger-ink whitespace-pre-wrap">{{ errorMessage }}</p>
-          <button
-            @click="restart"
-            class="mt-3 px-3 py-1 text-sm rounded-control bg-accent hover:bg-accent-strong"
-          >{{ $t('play.retry') }}</button>
+          <div class="mt-3 flex items-center justify-center gap-2">
+            <button
+              @click="restart"
+              class="px-3 py-1 text-sm rounded-control bg-accent text-white hover:bg-accent-strong"
+            >{{ $t('play.retry') }}</button>
+            <button
+              v-if="saveSuspended"
+              @click="clearSave"
+              class="px-3 py-1 text-sm rounded-control bg-raised hover:bg-overlay text-ink-secondary"
+            >{{ $t('play.clearSave') }}</button>
+          </div>
         </div>
 
         <div v-if="status === 'loading'" class="text-sm text-ink-faint">{{ $t('play.loading') }}</div>
@@ -543,7 +550,7 @@ function stopLoop() {
 }
 
 function persistSave() {
-  if (!runner || !saveKey) return
+  if (!runner || !saveKey || saveSuspended.value) return
   try {
     const save = runner.export_save()
     if (save) localStorage.setItem(saveKey, save)
@@ -577,6 +584,9 @@ async function boot(refreshBundle: boolean, keepSave: boolean, resumeImmediately
   clearKeys()
   status.value = 'loading'
   errorMessage.value = ''
+  if (!keepSave) {
+    saveSuspended.value = false
+  }
   try {
     if (refreshBundle || !bundleFiles) {
       const bundle = await loadBundle()
@@ -584,10 +594,25 @@ async function boot(refreshBundle: boolean, keepSave: boolean, resumeImmediately
       saveKey = `dotzuki-play-save:${bundle.projectRoot}`
     }
     const save = keepSave && saveKey ? localStorage.getItem(saveKey) : null
+    if (save) {
+      const precheck = canRestoreSaveAgainstBundle(save, bundleFiles)
+      if (!precheck.ok) {
+        saveSuspended.value = true
+        throw new Error(
+          `${precheck.reason}\nSaved playtest progress has been preserved — restore the missing map and click Retry, or click Clear Save to start over.`,
+        )
+      }
+    }
     runner = await createRunner(bundleFiles!, save, selectedLanguage.value)
     if (resumeImmediately && save && typeof runner.import_save === 'function') {
-      runner.import_save(save)
+      if (!runner.import_save(save)) {
+        saveSuspended.value = true
+        throw new Error(
+          'Failed to restore saved playtest progress into the updated bundle.\nSaved playtest progress has been preserved — resolve the project change and click Retry, or click Clear Save to start over.',
+        )
+      }
     }
+    saveSuspended.value = false
     canvasWidth.value = runner.width?.() || 320
     canvasHeight.value = runner.height?.() || 240
     // Older runner pkgs predate take_audio() — skip audio silently (warn once).
@@ -622,6 +647,7 @@ function restart() {
 
 /** Toolbar: clear save — drop the localStorage save and boot a clean runner. */
 function clearSave() {
+  saveSuspended.value = false
   if (saveKey) localStorage.removeItem(saveKey)
   void boot(false, false)
 }
@@ -661,6 +687,7 @@ import {
   cloneDebugSave,
   hasDebugSaveEdits,
   mergeDebugSaveEdits,
+  canRestoreSaveAgainstBundle,
   computeBundlePartyMaxima,
   discoverBundleMaps,
   extractBundleStartingInventory,
@@ -668,6 +695,7 @@ import {
   type DebugSaveState,
 } from './debugSave'
 
+const saveSuspended = ref(false)
 const debugOpen = ref(false)
 const debugDrawerEl = ref<HTMLElement | null>(null)
 const debugTransient = ref(false)
@@ -802,7 +830,10 @@ function mutateLiveDebugSave(mutator: (live: DebugSaveState) => void): boolean {
     } catch {
       return false
     }
+  } else if (!canRestoreSaveAgainstBundle(serialized, bundleFiles).ok) {
+    return false
   }
+  saveSuspended.value = false
   if (saveKey) localStorage.setItem(saveKey, serialized)
   setDebugSnapshot(base, false)
   return true

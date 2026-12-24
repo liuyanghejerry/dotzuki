@@ -482,8 +482,8 @@ wrong kind is ignored, and unknown keys are ignored (parser.rs:882-959).
 | `hidden` / `defaultHidden` | bool | NPC `defaultHidden` (config_gen.rs:40-42) |
 | `no_talk` / `noTalk` | bool | omits the NPC talk handler (config_gen.rs:31-33) |
 | `on_enter` / `onEnter` | bool | `onEnter` route flag (compiler.rs:271-279) |
-| `after` | string (storyline name) | `after` field on the route; two same-(map, npc) storylines with no `after` chain warn as a conflict (conflict.rs:26-33). The runtime sequencing `after` implies happens in the consuming game <!-- not verified against runtime --> |
-| `priority` | number | stored on the AST (ast.rs:176); no compiler output reads it (compiler.rs:25-34; config_gen.rs:18-99) |
+| `after` | string (storyline or flag name) | `after` prerequisite on the route (`compiler.rs`:271-279); two same-(`map`, `npc`) storylines without an `after` chain warn as a conflict (`conflict.rs`:26-33). `dotzuki-runner` unlocks the route once the named storyline completes (persisted in `GameSave::completed_storylines`) or the named story flag is set, and prefers later links in an `after` chain at equal `priority` |
+| `priority` | number | `priority` field on the route (`ast.rs`:176; `compiler.rs`:271-279). `dotzuki-runner` dispatches `on_enter`, `npc`, and `coord`/`coords` routes in descending `priority` order (default `0`), breaking ties by `after`-chain depth and compilation order |
 
 ```dsl
 game_scene ProfLab {

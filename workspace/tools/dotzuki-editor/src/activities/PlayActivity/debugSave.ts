@@ -560,3 +560,51 @@ export function discoverBundleMaps(
   }
   return [...maps].sort()
 }
+
+const MAX_SUPPORTED_SAVE_VERSION = 3
+
+/**
+ * Pre-validate whether a persisted `GameSave` JSON string can be restored
+ * against `bundleFiles` (matching `RunnerGame::parse_valid_save` /
+ * `resume_from`), so a map rename/deletion during hot-reload or reboot suspends
+ * save overwriting instead of replacing the player's progress with a fresh boot.
+ */
+export function canRestoreSaveAgainstBundle(
+  saveJson: string | null | undefined,
+  bundleFiles: Record<string, string> | null,
+): { ok: true } | { ok: false; reason: string } {
+  if (!saveJson) return { ok: true }
+  let parsed: any
+  try {
+    parsed = JSON.parse(saveJson)
+  } catch {
+    return { ok: false, reason: 'Saved playtest progress is not valid JSON.' }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, reason: 'Saved playtest progress must be a JSON object.' }
+  }
+  if (typeof parsed.version !== 'number' || !Number.isInteger(parsed.version) || parsed.version > MAX_SUPPORTED_SAVE_VERSION) {
+    return {
+      ok: false,
+      reason: `Saved playtest progress uses unsupported save format version "${String(parsed.version)}".`,
+    }
+  }
+  if (bundleFiles) {
+    const maps = discoverBundleMaps(bundleFiles)
+    if (maps.length > 0) {
+      if (typeof parsed.map !== 'string' || !parsed.map.trim()) {
+        return {
+          ok: false,
+          reason: 'Saved playtest progress has no map name for this map-based project.',
+        }
+      }
+      if (!maps.includes(parsed.map)) {
+        return {
+          ok: false,
+          reason: `Saved map "${parsed.map}" no longer exists in the project.`,
+        }
+      }
+    }
+  }
+  return { ok: true }
+}

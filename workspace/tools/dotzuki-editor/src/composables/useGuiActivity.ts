@@ -1,6 +1,19 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
+/** Derive a valid PascalCase `screen <Name>` identifier from a `.gui` filename. */
+export function deriveGuiScreenIdentifier(fileName: string): string {
+  const stem = fileName
+    .replace(/^.*[\\/]/, '')
+    .replace(/\.(gui|theme|style)$/i, '')
+  const parts = stem.split(/[^A-Za-z0-9]+/).filter(Boolean)
+  if (parts.length === 0) return 'Main'
+  const pascal = parts
+    .map(p => p.charAt(0).toUpperCase() + p.slice(1))
+    .join('')
+  return /^[0-9]/.test(pascal) ? `Screen${pascal}` : pascal
+}
+
 /** Pinia store backing the UI-layout (`.gui`) activity — shared between the
  *  sidebar (file list) and the main editor. Mirrors `useScriptActivity` but
  *  talks to the `/api/gui` endpoints (resolved server-side against `guiRoot`). */
@@ -91,11 +104,12 @@ export const useGuiActivity = defineStore('guiActivity', () => {
     let name = rawName.trim().replace(/^\/+/, '')
     if (!name) return false
     if (!/\.(gui|theme|style)$/i.test(name)) name += '.gui'
+    const screenId = deriveGuiScreenIdentifier(name)
     const starter = name.endsWith('.theme')
       ? '@theme default {\n  bg_color = "#10141c"\n  ink = "#f8fafc"\n  cursor_color = "#38bdf8"\n}'
       : name.endsWith('.style')
         ? '@style card {\n  padding = 6\n}'
-        : 'screen Main {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n'
+        : `screen ${screenId} {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n`
     saving.value = true
     error.value = null
     try {

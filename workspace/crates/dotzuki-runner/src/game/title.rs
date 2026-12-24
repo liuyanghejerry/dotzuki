@@ -514,6 +514,9 @@ impl RunnerGame {
         self.audio.clear_bgm_stack();
         self.external_save = None;
         self.external_save_present = false;
+        self.active_scene = None;
+        self.active_storyline = None;
+        self.completed_storylines.clear();
         self.flags = std::rc::Rc::default();
         self.vars.clear();
         self.party_state = None;

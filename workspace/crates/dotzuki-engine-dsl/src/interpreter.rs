@@ -281,6 +281,8 @@ pub struct Interpreter<H: ScriptHost> {
     module_vars: HashMap<String, Value>,
     #[serde(skip)]
     functions: HashMap<String, alloc::rc::Rc<[StoryStmt]>>,
+    #[serde(skip)]
+    export_aliases: HashMap<String, alloc::rc::Rc<[StoryStmt]>>,
 }
 
 impl<H: ScriptHost> Interpreter<H> {
@@ -293,6 +295,7 @@ impl<H: ScriptHost> Interpreter<H> {
             pending_command: None,
             module_vars: HashMap::default(),
             functions: HashMap::default(),
+            export_aliases: HashMap::default(),
         }
     }
 
@@ -301,17 +304,28 @@ impl<H: ScriptHost> Interpreter<H> {
     pub fn register_function(&mut self, name: impl Into<String>, stmts: Vec<StoryStmt>) {
         let name = name.into();
         let shared: alloc::rc::Rc<[StoryStmt]> = stmts.into();
-        if let Some(short) = name.strip_prefix("storyline_") {
+        if let Some(authored) = name.strip_prefix("storyline_") {
+            // Store authored names in `self.functions` and generated
+            // `storyline_<authored>` export names separately in
+            // `self.export_aliases` so `storyline_help` (the export for
+            // `@storyline("help")`) never shadows `@storyline("storyline_help")`.
             self.functions
-                .entry(short.to_string())
-                .or_insert_with(|| alloc::rc::Rc::clone(&shared));
+                .insert(authored.to_string(), alloc::rc::Rc::clone(&shared));
+            self.export_aliases.insert(name, shared);
+        } else {
+            self.functions.insert(name, shared);
         }
-        self.functions.insert(name, shared);
     }
 
-    /// Resolve a subroutine storyline body from `self.functions` or lazily from `self.host`.
+    /// Resolve a subroutine storyline body from `self.functions`, generated
+    /// `self.export_aliases`, or lazily from `self.host`.
     fn lookup_subroutine(&mut self, name: &str) -> Result<Option<Frame>, String> {
-        if let Some(stmts) = self.functions.get(name).cloned() {
+        if let Some(stmts) = self
+            .functions
+            .get(name)
+            .or_else(|| self.export_aliases.get(name))
+            .cloned()
+        {
             return Ok(Some(self.build_function_frame(&stmts)));
         }
         let resolved = self
@@ -324,6 +338,7 @@ impl<H: ScriptHost> Interpreter<H> {
     /// Clear all registered subroutine storylines.
     pub fn clear_functions(&mut self) {
         self.functions.clear();
+        self.export_aliases.clear();
     }
 
     pub fn host(&self) -> &H {
@@ -1806,5 +1821,60 @@ mod tests {
             }
         );
         assert!(interp.signal_done(CommandResult::Void).unwrap().is_none());
+    }
+
+    #[test]
+    fn register_function_keeps_authored_storyline_prefix_distinct_from_export_alias() {
+        for help_first in [true, false] {
+            let mut interp = Interpreter::new(FakeHost::new());
+            let help_body = vec![StoryStmt::Speaker {
+                name: Expression::StringLit("Sys".into()),
+                portrait: None,
+                texts: vec!["ran help".into()],
+                span: span(),
+            }];
+            let prefixed_body = vec![StoryStmt::Speaker {
+                name: Expression::StringLit("Sys".into()),
+                portrait: None,
+                texts: vec!["ran storyline_help".into()],
+                span: span(),
+            }];
+            if help_first {
+                interp.register_function("storyline_help", help_body);
+                interp.register_function("storyline_storyline_help", prefixed_body);
+            } else {
+                interp.register_function("storyline_storyline_help", prefixed_body);
+                interp.register_function("storyline_help", help_body);
+            }
+
+            let caller = vec![
+                StoryStmt::Command {
+                    name: "help".into(),
+                    args: vec![],
+                    span: span(),
+                },
+                StoryStmt::Command {
+                    name: "storyline_help".into(),
+                    args: vec![],
+                    span: span(),
+                },
+            ];
+            interp.load_scene_function(&caller, &[]).unwrap();
+            assert_eq!(
+                interp.tick().unwrap(),
+                Some(ScriptCommand::ShowText {
+                    text: "Sys: ran help".into()
+                }),
+                "order help_first={help_first}"
+            );
+            assert_eq!(
+                interp.signal_done(CommandResult::Void).unwrap(),
+                Some(ScriptCommand::ShowText {
+                    text: "Sys: ran storyline_help".into()
+                }),
+                "order help_first={help_first}"
+            );
+            assert!(interp.signal_done(CommandResult::Void).unwrap().is_none());
+        }
     }
 }

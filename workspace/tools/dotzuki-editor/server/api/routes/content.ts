@@ -317,13 +317,19 @@ export function registerContent(server: any) {
       if (dstAbs === base || !inside(base, dstAbs) || !inside(physicalPath(base), physicalPath(dstAbs))) {
         return sendError(res, 'Access denied', 403)
       }
+      const stem = name.replace(/^.*[\\/]/, '').replace(/\.(gui|theme|style)$/i, '')
+      const parts = stem.split(/[^A-Za-z0-9]+/).filter(Boolean)
+      const rawScreenId = parts.length > 0
+        ? parts.map(p => p.charAt(0).toUpperCase() + p.slice(1)).join('')
+        : 'Main'
+      const screenId = /^[0-9]/.test(rawScreenId) ? `Screen${rawScreenId}` : rawScreenId
       const starter = typeof payload.body === 'string'
         ? payload.body
         : name.endsWith('.theme')
           ? '@theme default {\n  bg_color = "#10141c"\n  ink = "#f8fafc"\n  cursor_color = "#38bdf8"\n}'
           : name.endsWith('.style')
             ? '@style card {\n  padding = 6\n}'
-            : 'screen Main {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n'
+            : `screen ${screenId} {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n`
       fs.mkdirSync(path.dirname(dstAbs), { recursive: true })
       try {
         fs.writeFileSync(dstAbs, starter, { encoding: 'utf-8', flag: 'wx' })

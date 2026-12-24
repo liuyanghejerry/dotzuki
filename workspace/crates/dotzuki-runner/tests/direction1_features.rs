@@ -1514,6 +1514,7 @@ game_scene RainTown {
         object_states: HashMap::new(),
         vars: HashMap::new(),
         mounted_ui: Vec::new(),
+        completed_storylines: Default::default(),
         play_time_secs: 42,
     };
     existing_slot0.write_slot(&save_file, 0).unwrap();
@@ -1877,6 +1878,7 @@ fn round3_npc_reservation_dialogue_only_continue_and_compact_battle_hud() {
         object_states: HashMap::new(),
         vars: HashMap::new(),
         mounted_ui: Vec::new(),
+        completed_storylines: Default::default(),
         play_time_secs: 99,
     };
     slot0.write_slot(&fresh_save_path, 0).unwrap();
@@ -2455,6 +2457,7 @@ fn round9_title_continue_32px_tile_size_and_portrait_inline_precedence() {
         object_states: HashMap::new(),
         vars: HashMap::new(),
         mounted_ui: Vec::new(),
+        completed_storylines: Default::default(),
         play_time_secs: 10,
     };
     saved.write_slot(&save_path, 0).unwrap();
@@ -3654,4 +3657,182 @@ fn round17_regressions_menu_learnset_without_levels_block_and_mid_battle_import_
         0,
         "mid-battle import_save onto unscored map must stop both battle and suspended voices"
     );
+}
+
+#[test]
+fn round19_storyline_after_chains_and_above_player_single_layer_additive_blend() {
+    // 1. Storyline-name `after` prerequisites (with NO manual `setFlag`) across
+    //    `on_enter`, multi-stage NPC conversations, `coords`, AND save/reload,
+    //    PLUS single-layer above-player (`z = "above"` / `level = 1`) Additive blend!
+    let mut files = HashMap::new();
+    files.insert(
+        ".dotzuki-editor.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "name": "Round19Parity",
+            "dataRoot": "./data",
+            "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "scripts", "type": "script", "enabled": true, "config": { "scriptsDir": "maps", "extension": ".scene" } }
+            ],
+            "game": { "entryMap": "Lab", "screenWidth": 128, "screenHeight": 96 }
+        }))
+        .unwrap(),
+    );
+    // 2-tile 16×32 tileset:
+    // GID 1 (tile 0): dark blue ground (20, 40, 80)
+    // GID 2 (tile 1): warm red-gold light (100, 50, 0)
+    files.insert(
+        "data/maps/Lab/tileset.png".into(),
+        png_bytes(16, 32, |_x, y| {
+            if y < 16 {
+                [20, 40, 80, 255]
+            } else {
+                [100, 50, 0, 255]
+            }
+        }),
+    );
+    let mut sun_data = vec![0u32; 8 * 6];
+    sun_data[0] = 2; // Tile (0,0) has GID 2 (light); tile (1,0) is empty (GID 0)
+    let lab_tmx = serde_json::json!({
+        "width": 8,
+        "height": 6,
+        "tilewidth": 16,
+        "tileheight": 16,
+        "layers": [
+            {
+                "name": "Ground",
+                "type": "tilelayer",
+                "width": 8,
+                "height": 6,
+                "visible": true,
+                "data": vec![1u32; 8 * 6]
+            },
+            {
+                "name": "Sunbeams",
+                "type": "tilelayer",
+                "width": 8,
+                "height": 6,
+                "visible": true,
+                "opacity": 1.0,
+                "properties": [
+                    { "name": "level", "type": "int", "value": 1 },
+                    { "name": "blend", "type": "string", "value": "additive" }
+                ],
+                "data": sun_data
+            }
+        ],
+        "tilesets": [{ "firstgid": 1, "name": "tileset", "tilewidth": 16, "tileheight": 16, "tilecount": 2, "columns": 1 }]
+    });
+    files.insert(
+        "data/maps/Lab/map.tmx.json".into(),
+        serde_json::to_vec(&lab_tmx).unwrap(),
+    );
+    files.insert(
+        "data/maps/Lab/objects.json".into(),
+        serde_json::to_vec(&serde_json::json!({
+            "npcs": [{ "id": 1, "name": "Prof", "x": 4, "y": 4, "facing": "up" }]
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "data/maps/Lab/script.scene".into(),
+        br#"game_scene Lab {
+  @storyline("intro_followup") {
+    @trigger(map = "Lab", on_enter = true, after = "intro")
+    setVar("enterOrder", getStrVar("enterOrder") + "->followup")
+  }
+  @storyline("intro") {
+    @trigger(map = "Lab", on_enter = true)
+    setVar("enterOrder", "intro")
+  }
+  @storyline("prof_ask") {
+    @trigger(map = "Lab", npc = "Prof")
+    @speaker("Prof") { "Stage 1" }
+  }
+  @storyline("prof_return") {
+    @trigger(map = "Lab", npc = "Prof", after = "prof_ask")
+    @speaker("Prof") { "Stage 2" }
+  }
+  @storyline("prof_epilogue") {
+    @trigger(map = "Lab", npc = "Prof", after = "prof_return")
+    @speaker("Prof") { "Stage 3" }
+  }
+  @storyline("exit_guard") {
+    @trigger(map = "Lab", coords = [[3, 3]], after = "prof_return")
+    @speaker("Prof") { "Coord unlocked!" }
+  }
+}
+"#
+        .to_vec(),
+    );
+
+    let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+    let mut game = RunnerGame::new(
+        proj,
+        RunnerOptions {
+            lang: "en".into(),
+            headless: true,
+            fresh: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    step_frame(&mut game, 0);
+
+    // 1. `intro` completed on entry and unlocked `intro_followup` via `after = "intro"` (no setFlag)!
+    assert_eq!(
+        game.var("enterOrder").and_then(|v| v.as_text()),
+        Some("intro->followup")
+    );
+
+    // 2. Above-player single-layer (`level = 1`) Additive blend adds (100, 50, 0) onto
+    //    underlying ground (20, 40, 80) -> (120, 90, 80) at tile (0,0), while leaving
+    //    unlit tile (1,0) at (20, 40, 80)!
+    let mut fb = FrameBuffer::new(RenderConfig::new(128, 96), Rgba::BLACK);
+    game.draw(&mut fb);
+    assert_eq!(fb.get_pixel(2, 2), Some(Rgba::rgb(120, 90, 80)));
+    assert_eq!(fb.get_pixel(18, 2), Some(Rgba::rgb(20, 40, 80)));
+
+    // 3. Before `prof_return` completes, stepping left onto coord (3, 3) does NOT fire `exit_guard`.
+    //    (Player spawned on 8x6 at (4, 3) facing down; Prof is at (4, 4)).
+    step_frame(&mut game, GbButton::Left.bit_mask());
+    for _ in 0..8 {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.dialogue_text(), None);
+    // Walk 1 tile right back to (4, 3) and face down toward Prof at (4, 4).
+    step_frame(&mut game, GbButton::Right.bit_mask());
+    for _ in 0..8 {
+        step_frame(&mut game, 0);
+    }
+    press_btn(&mut game, GbButton::Down);
+
+    // 4. Talk #1 to Prof -> "Stage 1" (`prof_ask`); Talk #2 -> "Stage 2" (`prof_return`);
+    //    export & re-import save -> Talk #3 -> "Stage 3" (`prof_epilogue`)!
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.dialogue_text(), Some("Prof: Stage 1"));
+    dismiss_all_text(&mut game);
+
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.dialogue_text(), Some("Prof: Stage 2"));
+    dismiss_all_text(&mut game);
+
+    let snap = game.export_save().expect("save exported");
+    assert!(
+        snap.contains("completedStorylines"),
+        "expected completedStorylines in save JSON: {snap}"
+    );
+    assert!(game.import_save(&snap));
+
+    press_btn(&mut game, GbButton::A);
+    assert_eq!(game.dialogue_text(), Some("Prof: Stage 3"));
+    dismiss_all_text(&mut game);
+
+    // 5. Now stepping 1 tile left onto (3, 3) triggers `exit_guard` (`after = "prof_return"`)!
+    step_frame(&mut game, GbButton::Left.bit_mask());
+    for _ in 0..8 {
+        step_frame(&mut game, 0);
+    }
+    assert_eq!(game.dialogue_text(), Some("Prof: Coord unlocked!"));
 }

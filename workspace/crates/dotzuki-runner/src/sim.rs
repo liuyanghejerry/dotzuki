@@ -1043,6 +1043,7 @@ pub fn run_playtest_with_frame(
         flags: opts.initial_flags.clone(),
         vars: opts.initial_vars.clone(),
         player_pos: opts.player_pos,
+        completed_storylines: Default::default(),
     });
 
     let rng_script = opts.seed.map(|s| {
@@ -1135,6 +1136,16 @@ pub fn run_playtest_with_frame(
             }
             PlaytestStep::Move { mask, tiles } => {
                 for _ in 0..tiles {
+                    // Settle any already-interpolating step (e.g. from a preceding
+                    // `hold:Right:1`) before counting or initiating a new `Move` tile.
+                    let mut settle_guard = 0u32;
+                    while game.is_player_moving() && settle_guard < 64 {
+                        input.set_from_bitmask(0);
+                        game.update(&input);
+                        input.begin_frame();
+                        frames_executed += 1;
+                        settle_guard += 1;
+                    }
                     let prev_tile = game.player_tile();
                     let prev_map = game.current_map_id().map(str::to_string);
                     let attempt_frames = game.current_tile_walk_frames();
@@ -2533,6 +2544,58 @@ game_scene Arena {
             counter.png_reads.load(std::sync::atomic::Ordering::SeqCst),
             0,
             "simulate_battle must skip all combatant sprite PNG reads across Monte Carlo runs"
+        );
+    }
+
+    #[test]
+    fn playtest_move_settles_in_progress_interpolation_before_initiating_new_tile() {
+        let mut files = std::collections::HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            br#"{"name":"MoveSettle","dataRoot":"./data","activities":[{"id":"maps","type":"map","enabled":true,"config":{"mapsDir":"maps"}}],"game":{"entryMap":"Field"}}"#
+                .to_vec(),
+        );
+        files.insert(
+            "data/maps/Field/map.tmx.json".into(),
+            br#"{"width":8,"height":8,"tilewidth":16,"tileheight":16,"layers":[{"name":"Ground","type":"tilelayer","width":8,"height":8,"data":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]}],"tilesets":[{"firstgid":1,"name":"tileset","tilewidth":16,"tileheight":16,"tilecount":1}]}"#
+                .to_vec(),
+        );
+        let png_bytes =
+            include_bytes!("../../../examples/vertical-slice/data/maps/Clearing/tileset.png")
+                .to_vec();
+        files.insert("data/maps/Field/tileset.png".into(), png_bytes);
+        let mem: std::sync::Arc<dyn crate::vfs::ProjectFiles> =
+            std::sync::Arc::new(crate::vfs::MemoryFiles::new(files));
+
+        let baseline = run_playtest(
+            LoadedProject::load_with_files(std::sync::Arc::clone(&mem)).unwrap(),
+            &PlaytestOptions {
+                steps: parse_playtest_steps("wait:1").unwrap(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let (sx, sy) = (
+            baseline.save_snapshot.player.x,
+            baseline.save_snapshot.player.y,
+        );
+
+        // `hold:Right:1` begins moving right (1/8 of a 16px tile); `move:Down:1`
+        // must let that rightward step finish on `(sx + 1, sy)` and then complete
+        // a full downward step onto `(sx + 1, sy + 1)`.
+        let moved = run_playtest(
+            LoadedProject::load_with_files(mem).unwrap(),
+            &PlaytestOptions {
+                steps: parse_playtest_steps("hold:Right:1,move:Down:1").unwrap(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (moved.save_snapshot.player.x, moved.save_snapshot.player.y),
+            (sx + 1, sy + 1),
+            "expected player to settle rightward step then move 1 tile down, got {:?}",
+            moved.save_snapshot.player
         );
     }
 }

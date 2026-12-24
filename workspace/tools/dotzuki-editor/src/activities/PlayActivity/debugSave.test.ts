@@ -5,6 +5,7 @@ import {
   cloneDebugSave,
   hasDebugSaveEdits,
   mergeDebugSaveEdits,
+  canRestoreSaveAgainstBundle,
   computeBundlePartyMaxima,
   discoverBundleMaps,
   extractBundleStartingInventory,
@@ -259,5 +260,50 @@ describe('PlayActivity Debug Drawer save round-trip & party maxima', () => {
     expect(merged.party[0].level).toBe(3)
     expect(merged.party[0].status).toBe('poison')
     expect(merged.party[1]).toEqual({ id: 'bryn', hp: 72, mp: 8, level: 2, exp: 25 })
+  })
+
+  it('canRestoreSaveAgainstBundle detects renamed/deleted maps, newer versions, and corrupt JSON before overwriting progress', () => {
+    const bundleFiles: Record<string, string> = {
+      '.dotzuki-editor.json': b64({
+        name: 'RestoreGuard',
+        dataRoot: './data',
+        activities: [{ id: 'maps', type: 'map', enabled: true, config: { mapsDir: 'maps' } }],
+      }),
+      'data/maps/Town/map.tmx.json': b64({ width: 4, height: 4 }),
+      'data/maps/Cave/map.tmx.json': b64({ width: 4, height: 4 }),
+    }
+
+    expect(
+      canRestoreSaveAgainstBundle(
+        JSON.stringify({ version: 3, map: 'Town', player: { x: 1, y: 2 } }),
+        bundleFiles,
+      ),
+    ).toEqual({ ok: true })
+
+    const missingMap = canRestoreSaveAgainstBundle(
+      JSON.stringify({ version: 3, map: 'RenamedForest', player: { x: 1, y: 2 } }),
+      bundleFiles,
+    )
+    expect(missingMap.ok).toBe(false)
+    if (!missingMap.ok) expect(missingMap.reason).toContain('RenamedForest')
+
+    expect(
+      canRestoreSaveAgainstBundle(
+        JSON.stringify({ version: 99, map: 'Town', player: { x: 0, y: 0 } }),
+        bundleFiles,
+      ).ok,
+    ).toBe(false)
+    expect(canRestoreSaveAgainstBundle('{not-json', bundleFiles).ok).toBe(false)
+
+    // Dialogue-only bundle (0 maps) allows `map: null`
+    const maplessBundle = {
+      '.dotzuki-editor.json': b64({ name: 'VisualNovel', dataRoot: './data', activities: [] }),
+    }
+    expect(
+      canRestoreSaveAgainstBundle(
+        JSON.stringify({ version: 3, map: null, player: { x: 0, y: 0 }, flags: { SEEN: true } }),
+        maplessBundle,
+      ),
+    ).toEqual({ ok: true })
   })
 })

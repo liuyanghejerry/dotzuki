@@ -845,10 +845,14 @@ export function updateTypeChartInRon(
 function runCliJson(cli: string, args: string[], cwd: string, timeoutMs = 60_000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(cli, args, { cwd })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', d => { stdout += d.toString() })
-    child.stderr.on('data', d => { stderr += d.toString() })
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
+    child.stdout.on('data', (d: Buffer | string) => {
+      stdoutChunks.push(Buffer.isBuffer(d) ? d : Buffer.from(d, 'utf-8'))
+    })
+    child.stderr.on('data', (d: Buffer | string) => {
+      stderrChunks.push(Buffer.isBuffer(d) ? d : Buffer.from(d, 'utf-8'))
+    })
     child.on('error', reject)
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
@@ -856,7 +860,9 @@ function runCliJson(cli: string, args: string[], cwd: string, timeoutMs = 60_000
     }, timeoutMs)
     child.on('close', code => {
       clearTimeout(timer)
-      resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() })
+      const stdout = Buffer.concat(stdoutChunks).toString('utf-8').trim()
+      const stderr = Buffer.concat(stderrChunks).toString('utf-8').trim()
+      resolve({ code: code ?? 1, stdout, stderr })
     })
   })
 }

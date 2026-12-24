@@ -14,7 +14,7 @@
 //! unreadable, corrupt or version-mismatched file logs a warning and
 //! returns `None`, and the game boots fresh.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
@@ -360,6 +360,14 @@ pub struct GameSave {
     /// ordered bottom to top so persistent HUDs survive save/continue.
     #[serde(default, rename = "mountedUi", skip_serializing_if = "Vec::is_empty")]
     pub mounted_ui: Vec<MountedUiSave>,
+    /// Storylines that have already run to completion, used to satisfy
+    /// `@trigger(..., after = "<storyline>")` prerequisites across sessions.
+    #[serde(
+        default,
+        rename = "completedStorylines",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    pub completed_storylines: BTreeSet<String>,
     /// Total play time in seconds at save time.
     #[serde(default, rename = "playTimeSecs", skip_serializing_if = "is_zero")]
     pub play_time_secs: u32,
@@ -526,6 +534,7 @@ mod tests {
             object_states: HashMap::new(),
             vars: HashMap::new(),
             mounted_ui: Vec::new(),
+            completed_storylines: BTreeSet::new(),
             play_time_secs: 0,
             heal_point: None,
         }

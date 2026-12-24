@@ -434,8 +434,8 @@ game_scene StartTown {
 | `hidden` / `defaultHidden` | 布尔值 | NPC `defaultHidden`（config_gen.rs:40-42） |
 | `no_talk` / `noTalk` | 布尔值 | 省略 NPC talk 处理器（config_gen.rs:31-33） |
 | `on_enter` / `onEnter` | 布尔值 | `onEnter` 路由标志（compiler.rs:271-279） |
-| `after` | 字符串（剧情线名字） | 路由上的 `after` 字段；两条位于同一（map, npc）且没有 `after` 链的剧情线会产生冲突警告（conflict.rs:26-33）。`after` 所隐含的运行时顺序由消费方游戏实现 <!-- not verified against runtime --> |
-| `priority` | 数字 | 存储在 AST 上（ast.rs:176）；没有任何编译输出读取它（compiler.rs:25-34；config_gen.rs:18-99） |
+| `after` | 字符串（剧情线名或标记名） | 路由上的 `after` 前置条件（`compiler.rs`:271-279）；两条位于同一（`map`, `npc`）且没有 `after` 链的剧情线会产生冲突警告（`conflict.rs`:26-33）。`dotzuki-runner` 在具名剧情线执行完毕（持久化于 `GameSave::completed_storylines`）或同名剧情标记为真时解锁该路由，并在相同 `priority` 下优先匹配 `after` 链中更靠后的阶段 |
+| `priority` | 数字 | 路由上的 `priority` 字段（`ast.rs`:176；`compiler.rs`:271-279）。`dotzuki-runner` 按 `priority` 降序（默认为 `0`）派发 `on_enter`、`npc` 与 `coord`/`coords` 路由，优先级相同时按 `after` 链深度与编译顺序决胜 |
 
 ```dsl
 game_scene ProfLab {

@@ -129,9 +129,11 @@ export function registerExport(server: any) {
 function runCli(cli, args, cwd, timeout) {
   return new Promise((resolve, reject) => {
     const child = spawn(cli, args, { cwd })
+    child.stdout.setEncoding('utf-8')
+    child.stderr.setEncoding('utf-8')
     let log = ''
     const onData = (chunk) => {
-      log += chunk.toString()
+      log += chunk
       if (log.length > 64 * 1024) log = log.slice(-64 * 1024) // keep the tail
     }
     child.stdout.on('data', onData)

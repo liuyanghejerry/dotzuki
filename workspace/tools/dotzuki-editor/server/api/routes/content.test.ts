@@ -391,13 +391,21 @@ describe('route hardening', () => {
     expect(dupScene.status).toBe(409)
     expect(fs.readFileSync(path.join(root(), 'data/maps/NewScene.scene'), 'utf-8')).toContain('// user edited')
 
-    // 3. `/api/gui-create` creates new layout once and returns 409 on existing destination
+    // 3. `/api/gui-create` creates new layout once with a distinct filename-derived screen identifier and returns 409 on existing destination
     const createdGui = await call(
       server.routes,
       '/api/gui-create',
       mockReq('POST', { name: 'hud.gui' }, '/api/gui-create'),
     )
     expect(createdGui.status).toBe(200)
+    expect(fs.readFileSync(path.join(root(), 'assets/ui/hud.gui'), 'utf-8')).toContain('screen Hud {')
+    const secondGui = await call(
+      server.routes,
+      '/api/gui-create',
+      mockReq('POST', { name: 'shop_menu.gui' }, '/api/gui-create'),
+    )
+    expect(secondGui.status).toBe(200)
+    expect(fs.readFileSync(path.join(root(), 'assets/ui/shop_menu.gui'), 'utf-8')).toContain('screen ShopMenu {')
     fs.writeFileSync(path.join(root(), 'assets/ui/hud.gui'), 'screen Custom {}\n')
     const dupGui = await call(
       server.routes,

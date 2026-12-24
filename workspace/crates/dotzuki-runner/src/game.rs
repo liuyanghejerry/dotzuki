@@ -195,6 +195,8 @@ pub struct RunnerSeed {
     pub vars: HashMap<String, SaveVar>,
     /// Optional starting tile `(x, y)` placed before `on_enter` storylines run.
     pub player_pos: Option<(i32, i32)>,
+    /// Completed storyline names active before `on_enter` storylines run.
+    pub completed_storylines: std::collections::BTreeSet<String>,
 }
 
 /// Live textbox state: pages waiting on A presses. `engine` is `Some` for a
@@ -476,6 +478,12 @@ pub struct RunnerGame {
     opening_dispatch_pending: bool,
     /// Name of the scene currently being pumped (for diagnostics).
     active_scene: Option<String>,
+    /// Name of the storyline currently being pumped (recorded into
+    /// `completed_storylines` when the storyline finishes).
+    active_storyline: Option<String>,
+    /// Storylines that have completed execution in this playthrough (persisted
+    /// in [`GameSave::completed_storylines`] to unlock `@trigger(after = ...)`).
+    completed_storylines: std::collections::BTreeSet<String>,
     /// The text page most recently shown (context under a choice menu).
     last_text: String,
     /// Cosmetic blackout counter for `FadeScreen` commands.

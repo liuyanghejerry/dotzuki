@@ -256,19 +256,38 @@ impl LayerCompositor {
             return;
         };
         if probe.next().is_none() {
-            render_single_layer(
-                fb,
-                first,
-                camera.0,
-                camera.1,
-                width,
-                height,
-                origin,
-                tile_size,
-                &tile_color,
-                &mut None,
-                false,
-            );
+            if first.opacity == 1.0 && matches!(first.blend_mode, BlendMode::Normal) {
+                render_single_layer(
+                    fb,
+                    first,
+                    camera.0,
+                    camera.1,
+                    width,
+                    height,
+                    origin,
+                    tile_size,
+                    &tile_color,
+                    &mut None,
+                    false,
+                );
+            } else {
+                let temp = scratch_buffer(&mut self.blend, width, height);
+                temp.clear(Rgba::TRANSPARENT);
+                render_single_layer(
+                    temp,
+                    first,
+                    camera.0,
+                    camera.1,
+                    width,
+                    height,
+                    origin,
+                    tile_size,
+                    &tile_color,
+                    &mut None,
+                    false,
+                );
+                composite_nonzero_onto(fb, temp, first.opacity, first.blend_mode);
+            }
             return;
         }
         let group = scratch_buffer(&mut self.group, width, height);
@@ -328,19 +347,38 @@ fn render_visible<'a>(
     // `fb.clear()` here — that is what makes single-layer transparency show
     // through; the >=2-layer path below clears + composites self-contained.)
     if probe.next().is_none() {
-        render_single_layer(
-            fb,
-            first,
-            camera_x,
-            camera_y,
-            width,
-            height,
-            origin,
-            tile_size,
-            &tile_color,
-            &mut cache,
-            false,
-        );
+        if first.opacity == 1.0 && matches!(first.blend_mode, BlendMode::Normal) {
+            render_single_layer(
+                fb,
+                first,
+                camera_x,
+                camera_y,
+                width,
+                height,
+                origin,
+                tile_size,
+                &tile_color,
+                &mut cache,
+                false,
+            );
+        } else {
+            let temp = scratch_buffer(scratch, width, height);
+            temp.clear(Rgba::TRANSPARENT);
+            render_single_layer(
+                temp,
+                first,
+                camera_x,
+                camera_y,
+                width,
+                height,
+                origin,
+                tile_size,
+                &tile_color,
+                &mut cache,
+                false,
+            );
+            composite_nonzero_onto(fb, temp, first.opacity, first.blend_mode);
+        }
         return;
     }
 
@@ -558,6 +596,78 @@ fn composite_onto(
                 }
             };
 
+            dst.set_pixel(
+                x,
+                y,
+                Rgba::new(
+                    out_r.clamp(0.0, 255.0) as u8,
+                    out_g.clamp(0.0, 255.0) as u8,
+                    out_b.clamp(0.0, 255.0) as u8,
+                    out_a.clamp(0.0, 255.0) as u8,
+                ),
+            );
+        }
+    }
+}
+
+/// Composite non-transparent (`a > 0`) pixels of a single overlay layer onto
+/// an existing framebuffer while leaving transparent holes untouched across all
+/// blend modes (including `Multiply`).
+fn composite_nonzero_onto(
+    dst: &mut impl FbSurface,
+    src: &FrameBuffer,
+    opacity: f32,
+    blend_mode: BlendMode,
+) {
+    let (w, h) = (dst.width().min(src.width), dst.height().min(src.height));
+    for y in 0..h {
+        for x in 0..w {
+            let off = ((y * src.width + x) * 4) as usize;
+            let sa_u8 = src.data[off + 3];
+            if sa_u8 == 0 {
+                continue;
+            }
+            let sr = src.data[off] as f32;
+            let sg = src.data[off + 1] as f32;
+            let sb = src.data[off + 2] as f32;
+            let sa = sa_u8 as f32;
+
+            let d = dst.get_pixel(x, y).unwrap_or(Rgba::TRANSPARENT);
+            let dr = d.r as f32;
+            let dg = d.g as f32;
+            let db = d.b as f32;
+            let da = d.a as f32;
+
+            let src_alpha = (sa / 255.0) * opacity;
+            let (out_r, out_g, out_b, out_a) = match blend_mode {
+                BlendMode::Normal => {
+                    let inv_a = 1.0 - src_alpha;
+                    (
+                        sr * src_alpha + dr * inv_a,
+                        sg * src_alpha + dg * inv_a,
+                        sb * src_alpha + db * inv_a,
+                        sa * opacity + da * inv_a,
+                    )
+                }
+                BlendMode::Additive => (
+                    (dr + sr * src_alpha).min(255.0),
+                    (dg + sg * src_alpha).min(255.0),
+                    (db + sb * src_alpha).min(255.0),
+                    da.max(255.0),
+                ),
+                BlendMode::Multiply => {
+                    let inv_a = 1.0 - src_alpha;
+                    let r_mul = sr * dr / 255.0;
+                    let g_mul = sg * dg / 255.0;
+                    let b_mul = sb * db / 255.0;
+                    (
+                        dr * inv_a + r_mul * src_alpha,
+                        dg * inv_a + g_mul * src_alpha,
+                        db * inv_a + b_mul * src_alpha,
+                        da.max(255.0),
+                    )
+                }
+            };
             dst.set_pixel(
                 x,
                 y,
@@ -812,6 +922,60 @@ mod tests {
         assert!((p.r as i32 - 128).abs() <= 1);
         assert!((p.g as i32 - 128).abs() <= 1);
         assert!((p.b as i32 - 48).abs() <= 2);
+    }
+
+    #[test]
+    fn single_layer_compositor_draw_honors_blend_modes_and_preserves_transparent_holes() {
+        // 2×1 tilemap: tile (0,0) = tile_id 1 (255, 0, 0), tile (1,0) = tile_id 0 (transparent hole).
+        let mut tm = Tilemap::new(2, 1);
+        tm.set(
+            0,
+            0,
+            TilemapEntry {
+                tile_id: 1,
+                ..Default::default()
+            },
+        );
+        let mut layer = MapLayer::new(tm, 0);
+        layer.blend_mode = BlendMode::Additive;
+        layer.opacity = 0.5;
+
+        let base = Rgba::rgb(40, 60, 80);
+        let mut fb = make_fb(16, 8, base);
+        let mut compositor = LayerCompositor::default();
+        compositor.draw(
+            &mut fb,
+            std::iter::once(&layer),
+            (0, 0),
+            (0, 0),
+            (16, 8),
+            8,
+            test_tile_color,
+        );
+
+        // Lit tile (0,0): Additive 40 + 255*0.5 ≈ 167, G=60, B=80 (NOT overwritten with 255,0,0!).
+        let lit = fb.get_pixel(2, 2).unwrap();
+        assert!((lit.r as i32 - 167).abs() <= 2, "lit={lit:?}");
+        assert_eq!((lit.g, lit.b), (60, 80));
+        // Transparent tile (1,0): underlying base pixel preserved verbatim!
+        assert_eq!(fb.get_pixel(10, 2), Some(base));
+
+        // Multiply single-layer pass also preserves transparent holes instead of blacking them out!
+        layer.blend_mode = BlendMode::Multiply;
+        layer.opacity = 1.0;
+        let mut fb_mul = make_fb(16, 8, Rgba::rgb(100, 120, 140));
+        compositor.draw(
+            &mut fb_mul,
+            std::iter::once(&layer),
+            (0, 0),
+            (0, 0),
+            (16, 8),
+            8,
+            test_tile_color,
+        );
+        // Red (255,0,0) * (100,120,140) => (100, 0, 0) on tile 0, untouched (100,120,140) on tile 1!
+        assert_eq!(fb_mul.get_pixel(2, 2), Some(Rgba::rgb(100, 0, 0)));
+        assert_eq!(fb_mul.get_pixel(10, 2), Some(Rgba::rgb(100, 120, 140)));
     }
 
     // ------------------------------------------------------------------
