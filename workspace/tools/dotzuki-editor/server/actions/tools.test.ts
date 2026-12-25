@@ -583,4 +583,140 @@ describe('closed-loop AI studio tools (rules, inspect_map, map-tiles, audio, che
       try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* ignore */ }
     }
   })
+
+  it('uses runtime collision1 layer names, resolves real prepared component cells in stamp_group, clips tile ops, and applies propose_map_edit cleanly on map.json-only maps', async () => {
+    const { applyChange } = await import('./apply')
+    const { prepareComponents } = await import('../componentAtlas')
+    const { setProjectRootDir, resetConfigCache } = await import('../api/projectConfig')
+    const { createMap } = await import('../api/mapCreate')
+    const { PNG } = await import('pngjs')
+    const prevRoot = process.env.DOTZUKI_PROJECT_ROOT
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jrpg-round42-tools-'))
+    try {
+      const { scaffoldProject } = await import('../scaffold')
+      scaffoldProject(root, { name: 'TileAndMapTools', templateId: 'dotzuki' })
+      setProjectRootDir(root)
+      resetConfigCache()
+      const p = createProjectContext(root)
+      const actCtx = {
+        actionId: 'assistant', input: {}, profile: {} as any, apiKey: 'k',
+        project: p, emit: () => {},
+      } as ActionContext
+
+      // 1. Legacy/new map with ONLY `map.json` (just created by `createMap`):
+      //    `inspect_map` reads effective `map.json`, while `propose_map_edit` + `applyChange`
+      //    with `expect: prop.before` creates `objects.json` with ZERO false conflict!
+      createMap(p, { name: 'FreshMeadow' })
+      expect(fs.existsSync(path.join(root, 'data/maps/FreshMeadow/map.json'))).toBe(true)
+      expect(fs.existsSync(path.join(root, 'data/maps/FreshMeadow/objects.json'))).toBe(false)
+
+      const csMap = new ChangeSet()
+      const propMapTools = proposeToolImpls(actCtx, csMap)
+      const mapEditRes = await propMapTools.propose_map_edit({
+        map: 'FreshMeadow',
+        content: { npcs: [{ id: 1, name: 'Scout', x: 2, y: 2 }], warps: [], signs: [] },
+        rationale: 'place Scout on FreshMeadow',
+      })
+      expect(mapEditRes).toMatchObject({ ok: true })
+      const mapProp = csMap.proposals[0]!
+      expect(mapProp.before).toBeNull()
+      const appliedMap = applyChange(p, {
+        target: mapProp.target,
+        after: mapProp.after,
+        expect: mapProp.before,
+      })
+      expect(appliedMap.ok).toBe(true)
+      expect(appliedMap.conflict).toBeUndefined()
+      expect(fs.existsSync(path.join(root, 'data/maps/FreshMeadow/objects.json'))).toBe(true)
+
+      // 2. Save a 2×1 component group `g0001` where cell (0,0) is opaque red and cell (1,0) is transparent!
+      const groupsDir = path.join(root, 'data/tiles/groups')
+      fs.mkdirSync(groupsDir, { recursive: true })
+      const mapTmxPath = p.mapTmxPath('StartTown')
+      const baseTmx = JSON.parse(fs.readFileSync(mapTmxPath, 'utf-8'))
+      const tileSize = Number(baseTmx.tilewidth) || 16
+      // Seed an existing elevated `collision1` layer on StartTown so we verify `level: 1` mutates `collision1`!
+      baseTmx.layers.push({
+        id: 99,
+        name: 'collision1',
+        type: 'tilelayer',
+        width: baseTmx.width,
+        height: baseTmx.height,
+        opacity: 1,
+        visible: false,
+        x: 0,
+        y: 0,
+        data: new Array<number>(baseTmx.width * baseTmx.height).fill(0),
+      })
+      fs.writeFileSync(mapTmxPath, JSON.stringify(baseTmx, null, 2), 'utf-8')
+
+      const grpPng = new PNG({ width: tileSize * 2, height: tileSize })
+      for (let y = 0; y < tileSize; y++) {
+        for (let x = 0; x < tileSize; x++) {
+          const idx = (y * grpPng.width + x) * 4
+          grpPng.data[idx] = 220
+          grpPng.data[idx + 1] = 40
+          grpPng.data[idx + 2] = 40
+          grpPng.data[idx + 3] = 255
+        }
+      }
+      // Right half `(tileSize..2*tileSize)` stays alpha=0 transparent!
+      fs.writeFileSync(path.join(groupsDir, 'g0001.png'), PNG.sync.write(grpPng))
+      fs.writeFileSync(
+        path.join(groupsDir, 'groups.json'),
+        JSON.stringify({ groups: [{ id: 'g0001', name: 'RedArch', w: 2, h: 1, cells: ['', ''] }] }, null, 2),
+        'utf-8',
+      )
+
+      // Before `prepareComponents`, stamping `g0001` MUST reject rather than substituting `fallbackGid`!
+      const csUnprep = new ChangeSet()
+      const unprepRes = await proposeToolImpls(actCtx, csUnprep).propose_map_tiles_edit({
+        map: 'StartTown',
+        operations: [{ op: 'stamp_group', groupId: 'g0001', x: 1, y: 1 }],
+      })
+      expect(String(unprepRes)).toMatch(/ERROR[\s\S]*not prepared/)
+
+      // Prepare `g0001` into StartTown's atlas via `prepareComponents`!
+      const prep = prepareComponents('StartTown', ['g0001'])
+      const expectedOpaqueGid = prep.components[0]!.cells[0]!
+      expect(expectedOpaqueGid).toBeGreaterThan(0)
+      expect(prep.components[0]!.cells[1]).toBe(0)
+
+      // Now stamp `g0001`, paint elevated `collision1` (`level: 1`), and test clipped off-map `fill_rect` & `draw_path`!
+      const csTiles = new ChangeSet()
+      const okTiles = await proposeToolImpls(actCtx, csTiles).propose_map_tiles_edit({
+        map: 'StartTown',
+        operations: [
+          { op: 'fill_rect', layer: 'ground', x: -100, y: -100, w: 4096, h: 4096, gid: 1 },
+          { op: 'stamp_group', layer: 'ground', groupId: 'g0001', x: 2, y: 2 },
+          { op: 'paint_collision_rect', x: 1, y: 1, w: 2, h: 2, solid: true, level: 1 },
+          { op: 'draw_path', points: [{ x: -2000, y: -2000 }, { x: -1000, y: -1000 }], width: 8, gid: 2 },
+        ],
+      })
+      expect(okTiles).toMatchObject({ ok: true })
+      const nextTmx = JSON.parse(csTiles.proposals[0]!.after)
+      expect(nextTmx.layers.some((l: any) => l.name === 'collision_1')).toBe(false)
+      const col1 = nextTmx.layers.find((l: any) => l.name === 'collision1')
+      expect(col1.data[1 * nextTmx.width + 1]).toBe(1)
+
+      const ground = nextTmx.layers.find((l: any) => l.name === 'ground')
+      const col0 = nextTmx.layers.find((l: any) => l.name === 'collision')
+      // Cell (2, 2) got the real prepared GID and solid collision; transparent cell (3, 2) kept underlying ground GID 1 and walkable collision 0!
+      expect(ground.data[2 * nextTmx.width + 2]).toBe(expectedOpaqueGid)
+      expect(ground.data[2 * nextTmx.width + 3]).toBe(1)
+      expect(col0.data[2 * nextTmx.width + 2]).toBe(1)
+      expect(col0.data[2 * nextTmx.width + 3]).toBe(0)
+
+      // Out-of-range coordinates (`1e9`) reject cleanly in O(1)
+      const badBounds = await proposeToolImpls(actCtx, new ChangeSet()).propose_map_tiles_edit({
+        map: 'StartTown',
+        operations: [{ op: 'fill_rect', x: 0, y: 0, w: 1_000_000_000, h: 1_000_000_000, gid: 1 }],
+      })
+      expect(String(badBounds)).toMatch(/ERROR[\s\S]*between 1 and 4096/)
+    } finally {
+      if (prevRoot) setProjectRootDir(prevRoot)
+      resetConfigCache()
+      try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* ignore */ }
+    }
+  })
 })

@@ -1869,7 +1869,7 @@ export async function runProjectIntegrityCheck(project: ProjectContext, strict =
 
   const knownMaps = new Set(project.listMaps())
   for (const m of knownMaps) {
-    const rawObj = project.readMapObjectsOrNull(m)
+    const rawObj = project.readMapSidecarOrNull(m)
     if (!rawObj) continue
     try {
       const obj = JSON.parse(rawObj)
@@ -2050,7 +2050,39 @@ export function preserveJson64BitSeeds(rawJson: string): string {
   return out
 }
 
+const MAX_SIM_RUNS = 10_000
+const MAX_SIM_TURNS = 2_000
+const MAX_SIM_TURN_BUDGET = 2_000_000
+const MAX_PLAYTEST_FRAMES = 36_000
+
+function parseCheckedRangeInt(
+  raw: unknown,
+  label: string,
+  min: number,
+  max: number,
+  defaultVal: number,
+): number {
+  if (raw === undefined || raw === null) return defaultVal
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || !Number.isInteger(raw)) {
+    throw new Error(`'${label}' must be an integer in ${min}..=${max}`)
+  }
+  if (raw < min || raw > max) {
+    throw new Error(`'${label}' (${raw}) is out of range (${min}..=${max})`)
+  }
+  return raw
+}
+
 export async function runBattleSimulation(project: ProjectContext, req: BattleSimRequest): Promise<any> {
+  const runs = parseCheckedRangeInt(req.runs, 'runs', 1, MAX_SIM_RUNS, 200)
+  const maxTurns = parseCheckedRangeInt(req.maxTurns, 'maxTurns', 1, MAX_SIM_TURNS, 100)
+  if (runs * maxTurns > MAX_SIM_TURN_BUDGET) {
+    throw new Error(
+      `Requested simulation workload (${runs} runs * ${maxTurns} maxTurns = ${runs * maxTurns}) exceeds limit (${MAX_SIM_TURN_BUDGET})`,
+    )
+  }
+  const level = req.level !== undefined && req.level !== null
+    ? parseCheckedRangeInt(req.level, 'level', 1, 255, 1)
+    : undefined
   const cli = findDotzukiCli()
   if (!cli) {
     throw new Error(
@@ -2061,12 +2093,12 @@ export async function runBattleSimulation(project: ProjectContext, req: BattleSi
   const args = [
     'simulate', 'battle', project.root,
     '--encounter', req.encounter,
-    '--runs', String(req.runs ?? 200),
-    '--max-turns', String(req.maxTurns ?? 100),
+    '--runs', String(runs),
+    '--max-turns', String(maxTurns),
     '--json',
   ]
   if (seedArg !== undefined) args.push('--seed', seedArg)
-  if (req.level !== undefined) args.push('--level', String(req.level))
+  if (level !== undefined) args.push('--level', String(level))
   if (req.party?.length) args.push('--party', req.party.join(','))
   if (req.skills?.length) args.push('--skills', req.skills.join(','))
 
@@ -2091,6 +2123,9 @@ export async function runHeadlessPlaytestBridge(
   project: ProjectContext,
   req: HeadlessPlaytestRequest,
 ): Promise<{ report: any; screenshotBase64: string | null }> {
+  const frames = req.frames !== undefined && req.frames !== null
+    ? parseCheckedRangeInt(req.frames, 'frames', 1, MAX_PLAYTEST_FRAMES, 180)
+    : undefined
   const cli = findDotzukiCli()
   if (!cli) {
     throw new Error('dotzuki CLI binary not found — build it with `cd workspace && cargo build --bin dotzuki` to run headless playtests')
@@ -2101,7 +2136,7 @@ export async function runHeadlessPlaytestBridge(
   try {
     const args = ['simulate', 'playtest', project.root, '--screenshot', tmpPng, '--json']
     if (req.steps && req.steps.trim()) args.push('--steps', req.steps.trim())
-    else if (req.frames) args.push('--frames', String(req.frames))
+    else if (frames !== undefined) args.push('--frames', String(frames))
     if (req.map) args.push('--map', req.map)
     if (req.pos) args.push('--pos', req.pos)
     if (seedArg !== undefined) args.push('--seed', seedArg)

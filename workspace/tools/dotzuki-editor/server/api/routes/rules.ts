@@ -100,9 +100,20 @@ export function registerRules(server: any) {
       if (req.method === 'PUT') {
         const raw = await readBody(req)
         let content = raw
+        let hasExpected = false
+        let expectedContent: string | null = null
         try {
           const j = JSON.parse(raw)
-          if (j && typeof j.content === 'string') content = j.content
+          if (j && typeof j === 'object') {
+            if (typeof j.content === 'string') content = j.content
+            if (
+              'expectedContent' in j &&
+              (typeof j.expectedContent === 'string' || j.expectedContent === null)
+            ) {
+              hasExpected = true
+              expectedContent = j.expectedContent
+            }
+          }
         } catch { /* raw text body */ }
         const diagnostics = validateRulesRonWithRuntime(content)
         if (diagnostics.length > 0) {
@@ -114,6 +125,24 @@ export function registerRules(server: any) {
         const verifiedAbs = physicalPath(abs)
         if (verifiedAbs === physRoot || !inside(physRoot, verifiedAbs)) {
           throw Object.assign(new Error('battle.rules escapes project root'), { status: 403 })
+        }
+        if (hasExpected) {
+          const currentDisk =
+            fs.existsSync(verifiedAbs) && fs.statSync(verifiedAbs).isFile()
+              ? fs.readFileSync(verifiedAbs, 'utf-8')
+              : null
+          if (currentDisk !== expectedContent) {
+            res.writeHead(409, { 'Content-Type': 'application/json' })
+            res.end(
+              JSON.stringify({
+                ok: false,
+                conflict: true,
+                error:
+                  'rules.ron changed on disk since this draft was loaded. Click Reload to inspect the newer file before saving.',
+              }),
+            )
+            return
+          }
         }
         fs.writeFileSync(verifiedAbs, content, 'utf-8')
         const parsed = parseRulesRon(content)

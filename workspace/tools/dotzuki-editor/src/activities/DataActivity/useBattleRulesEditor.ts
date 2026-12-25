@@ -455,10 +455,11 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
         return false
       }
       const savingSnapshot = content.value
+      const expectedContent = exists.value ? savedContent.value : null
       const resp = await fetch('api/rules', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: savingSnapshot }),
+        body: JSON.stringify({ content: savingSnapshot, expectedContent }),
       })
       const body = await resp.json()
       if (reqGen !== loadGeneration || reqKey !== cacheKey() || loadedProjectKey.value !== reqKey) {

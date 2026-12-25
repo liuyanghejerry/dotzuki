@@ -36,7 +36,7 @@ export function buildCorpus(project: ProjectContext): Chunk[] {
     } catch { /* skip */ }
   }
   for (const m of project.listMaps()) {
-    const obj = project.readMapObjectsOrNull(m)
+    const obj = project.readMapSidecarOrNull(m)
     if (obj) push(`map:${m}:objects.json`, 'map', obj)
   }
   for (const a of project.listAudio()) {

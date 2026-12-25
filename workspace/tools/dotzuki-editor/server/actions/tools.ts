@@ -13,6 +13,8 @@
 // ───────────────────────────────────────────────────────────────────────────
 import fs from 'fs'
 import path from 'path'
+import { createHash } from 'node:crypto'
+import { PNG } from 'pngjs'
 import type { ActionContext } from './types'
 import type { ProjectContext } from '../context/projectContext'
 import { ChangeSet, type Proposal } from './changeSet'
@@ -168,15 +170,238 @@ export interface MapTileOperation {
   gids?: number[][]
 }
 
+const MAX_TILE_OPS = 256
+const MAX_TILE_MAP_DIM = 512
+const MAX_TILE_COORD = 4096
+const MAX_TILE_EXTENT = 4096
+const MAX_PATH_POINTS = 1024
+const MAX_PATH_BRUSH = 64
+const MAX_COLLISION_LEVEL = 15
+
+function requireBoundedInt(
+  raw: unknown,
+  label: string,
+  min: number,
+  max: number,
+  fallback?: number,
+): number {
+  if (raw === undefined || raw === null) {
+    if (fallback !== undefined) return fallback
+    throw new Error(`${label} is required`)
+  }
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || !Number.isInteger(raw)) {
+    throw new Error(`${label} must be an integer`)
+  }
+  if (raw < min || raw > max) {
+    throw new Error(`${label} (${raw}) must be between ${min} and ${max}`)
+  }
+  return raw
+}
+
+/** Clip segment `(x0, y0) -> (x1, y1)` against `[minX, maxX] x [minY, maxY]`; returns false if wholly outside. */
+function segmentIntersectsBox(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): boolean {
+  let t0 = 0
+  let t1 = 1
+  const dx = x1 - x0
+  const dy = y1 - y0
+  const clipEdge = (p: number, q: number): boolean => {
+    if (p === 0) return q >= 0
+    const r = q / p
+    if (p < 0) {
+      if (r > t1) return false
+      if (r > t0) t0 = r
+    } else {
+      if (r < t0) return false
+      if (r < t1) t1 = r
+    }
+    return true
+  }
+  return (
+    clipEdge(-dx, x0 - minX) &&
+    clipEdge(dx, maxX - x0) &&
+    clipEdge(-dy, y0 - minY) &&
+    clipEdge(dy, maxY - y0)
+  )
+}
+
+function sha256Hex(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+function resolveGroupStampGrid(
+  groupIdRaw: string,
+  tmx: any,
+  project?: ProjectContext,
+  mapDirAbs?: string,
+): number[][] {
+  if (!project) {
+    throw new Error(`stamp_group: cannot resolve groupId "${groupIdRaw}" without project context`)
+  }
+  const tc = project.activity('tiles')?.config as { tilesDir?: string } | undefined
+  if (!tc?.tilesDir) {
+    throw new Error(`stamp_group: project has no tiles activity configured for groupId "${groupIdRaw}"`)
+  }
+  const groupsDir = path.join(project.resolveData(tc.tilesDir), 'groups')
+  const gIdx = path.join(groupsDir, 'groups.json')
+  if (!fs.existsSync(gIdx)) {
+    throw new Error(`stamp_group: tile groups index not found for groupId "${groupIdRaw}"`)
+  }
+  const groups = JSON.parse(fs.readFileSync(gIdx, 'utf-8')).groups ?? []
+  const hit = groups.find((g: any) => g.id === groupIdRaw || g.name === groupIdRaw)
+  if (!hit) {
+    throw new Error(`stamp_group: unknown groupId "${groupIdRaw}"`)
+  }
+  const gw = requireBoundedInt(Number(hit.w ?? 1), `group "${hit.id}".w`, 1, MAX_TILE_MAP_DIM)
+  const gh = requireBoundedInt(Number(hit.h ?? 1), `group "${hit.id}".h`, 1, MAX_TILE_MAP_DIM)
+  if (!mapDirAbs) {
+    throw new Error(`stamp_group: map directory required to resolve atlas GIDs for "${hit.id}"`)
+  }
+
+  const tileIdsToGid = new Map<string, number>()
+  const tsJson = path.join(mapDirAbs, 'tileset.tiles.json')
+  if (fs.existsSync(tsJson)) {
+    try {
+      const tids: unknown[] = JSON.parse(fs.readFileSync(tsJson, 'utf-8')).tileIds ?? []
+      tids.forEach((tid, idx) => {
+        if (typeof tid === 'string' && tid) tileIdsToGid.set(tid, idx + 1)
+      })
+    } catch { /* ignore malformed sidecar */ }
+  }
+
+  const tileW = Number(tmx?.tilewidth) || 16
+  const tileH = Number(tmx?.tileheight) || tileW
+  const pixelDigestToGid = new Map<string, number>()
+  const atlasFile = path.join(mapDirAbs, 'tileset.png')
+  if (tileW === tileH && tileW >= 1 && tileW <= 256 && fs.existsSync(atlasFile)) {
+    try {
+      const atlas = PNG.sync.read(fs.readFileSync(atlasFile))
+      if (atlas.width >= tileW && atlas.height >= tileW && atlas.width % tileW === 0 && atlas.height % tileW === 0) {
+        const cols = atlas.width / tileW
+        const rows = atlas.height / tileW
+        for (let ay = 0; ay < rows; ay++) {
+          for (let ax = 0; ax < cols; ax++) {
+            const cell = new PNG({ width: tileW, height: tileW })
+            for (let py = 0; py < tileW; py++) {
+              atlas.data.copy(
+                cell.data,
+                py * tileW * 4,
+                ((ay * tileW + py) * atlas.width + ax * tileW) * 4,
+                ((ay * tileW + py) * atlas.width + (ax + 1) * tileW) * 4,
+              )
+            }
+            const hash = sha256Hex(cell.data)
+            if (!pixelDigestToGid.has(hash)) {
+              pixelDigestToGid.set(hash, ay * cols + ax + 1)
+            }
+          }
+        }
+      }
+    } catch { /* ignore unreadable atlas */ }
+  }
+
+  const groupPngPath = path.join(groupsDir, `${path.basename(String(hit.id))}.png`)
+  const explicitIds: unknown[] | null = Array.isArray(hit.cells) && hit.cells.length === gw * gh
+    ? hit.cells
+    : Array.isArray(hit.tileIds) && hit.tileIds.length === gw * gh
+      ? hit.tileIds
+      : null
+
+  if (fs.existsSync(groupPngPath)) {
+    if (tileW !== tileH || tileW < 1 || tileW > 256) {
+      throw new Error(`Component "${hit.id}" requires square map tiles between 1 and 256 pixels`)
+    }
+    const image = PNG.sync.read(fs.readFileSync(groupPngPath))
+    if (image.width !== gw * tileW || image.height !== gh * tileW) {
+      throw new Error(`Component "${hit.id}" (${image.width}x${image.height}) does not match map tile grid (${gw * tileW}x${gh * tileW})`)
+    }
+    const grid: number[][] = []
+    for (let ry = 0; ry < gh; ry++) {
+      const row: number[] = []
+      for (let rx = 0; rx < gw; rx++) {
+        const cell = new PNG({ width: tileW, height: tileW })
+        for (let py = 0; py < tileW; py++) {
+          image.data.copy(
+            cell.data,
+            py * tileW * 4,
+            ((ry * tileW + py) * image.width + rx * tileW) * 4,
+            ((ry * tileW + py) * image.width + (rx + 1) * tileW) * 4,
+          )
+        }
+        const hasOpaqueOrAlpha = cell.data.some((v, idx) => idx % 4 === 3 && v !== 0)
+        if (!hasOpaqueOrAlpha) {
+          row.push(0)
+          continue
+        }
+        const fullDigest = sha256Hex(cell.data)
+        const canonicalTileId = `${hit.id}_${fullDigest.slice(0, 24)}`
+        const rawRef = explicitIds ? explicitIds[ry * gw + rx] : undefined
+        const gid =
+          tileIdsToGid.get(canonicalTileId) ??
+          (typeof rawRef === 'string' && rawRef ? tileIdsToGid.get(rawRef) : undefined) ??
+          pixelDigestToGid.get(fullDigest)
+        if (!gid) {
+          throw new Error(
+            `Component "${hit.id}" cell (${rx},${ry}) is not prepared in this map's tileset atlas — prepare the component on this map first or pass explicit \`gids\``,
+          )
+        }
+        row.push(gid)
+      }
+      grid.push(row)
+    }
+    return grid
+  }
+
+  if (explicitIds) {
+    const grid: number[][] = []
+    for (let ry = 0; ry < gh; ry++) {
+      const row: number[] = []
+      for (let rx = 0; rx < gw; rx++) {
+        const rawRef = explicitIds[ry * gw + rx]
+        if (rawRef === null || rawRef === undefined || rawRef === '' || rawRef === 0) {
+          row.push(0)
+          continue
+        }
+        const gid = typeof rawRef === 'string' ? tileIdsToGid.get(rawRef) : undefined
+        if (!gid) {
+          throw new Error(
+            `Component "${hit.id}" tile "${String(rawRef)}" is not in this map's tileset atlas — prepare the component on this map first or pass explicit \`gids\``,
+          )
+        }
+        row.push(gid)
+      }
+      grid.push(row)
+    }
+    return grid
+  }
+
+  throw new Error(
+    `Component "${hit.id}" has no resolvable PNG or tile references — prepare the component first or pass explicit \`gids\``,
+  )
+}
+
 export function applyMapTileOperations(
   tmx: any,
   operations: MapTileOperation[],
   project?: ProjectContext,
   mapDirAbs?: string,
 ): void {
-  const W = Math.floor(Number(tmx?.width) || 0)
-  const H = Math.floor(Number(tmx?.height) || 0)
-  if (W <= 0 || H <= 0) throw new Error('map.tmx.json has invalid width/height')
+  const W = Number(tmx?.width)
+  const H = Number(tmx?.height)
+  if (!Number.isInteger(W) || !Number.isInteger(H) || W <= 0 || H <= 0 || W > MAX_TILE_MAP_DIM || H > MAX_TILE_MAP_DIM) {
+    throw new Error(`map.tmx.json has invalid or oversized width/height (${tmx?.width}x${tmx?.height})`)
+  }
+  if (!Array.isArray(operations) || operations.length > MAX_TILE_OPS) {
+    throw new Error(`operations must contain between 1 and ${MAX_TILE_OPS} items`)
+  }
   if (!Array.isArray(tmx.layers)) tmx.layers = []
 
   const ensureLayer = (name: string): number[] => {
@@ -195,10 +420,10 @@ export function applyMapTileOperations(
         y: 0,
         data: new Array<number>(W * H).fill(0),
       }
-      if (name.startsWith('collision')) {
+      if (/^collision\d*$/.test(name)) {
         tmx.layers.push(l)
       } else {
-        const colIdx = tmx.layers.findIndex((x: any) => String(x?.name).startsWith('collision'))
+        const colIdx = tmx.layers.findIndex((x: any) => /^collision\d*$/.test(String(x?.name)))
         if (colIdx >= 0) tmx.layers.splice(colIdx, 0, l)
         else tmx.layers.push(l)
       }
@@ -218,42 +443,67 @@ export function applyMapTileOperations(
     if (!op || typeof op !== 'object') throw new Error('Invalid map tile operation')
     if (op.op === 'fill_rect') {
       const data = ensureLayer(op.layer || 'ground')
-      const x0 = Math.floor(Number(op.x) || 0)
-      const y0 = Math.floor(Number(op.y) || 0)
-      const rw = Math.max(1, Math.floor(Number(op.w) || 1))
-      const rh = Math.max(1, Math.floor(Number(op.h) || 1))
-      const gid = Math.max(0, Math.floor(Number(op.gid) || 0))
-      for (let dy = 0; dy < rh; dy++) {
-        for (let dx = 0; dx < rw; dx++) {
-          setCell(data, x0 + dx, y0 + dy, gid)
+      const x0 = requireBoundedInt(op.x, 'fill_rect.x', -MAX_TILE_COORD, MAX_TILE_COORD, 0)
+      const y0 = requireBoundedInt(op.y, 'fill_rect.y', -MAX_TILE_COORD, MAX_TILE_COORD, 0)
+      const rw = requireBoundedInt(op.w, 'fill_rect.w', 1, MAX_TILE_EXTENT, 1)
+      const rh = requireBoundedInt(op.h, 'fill_rect.h', 1, MAX_TILE_EXTENT, 1)
+      const gid = requireBoundedInt(op.gid, 'fill_rect.gid', 0, 1_000_000, 0)
+      const xStart = Math.max(0, x0)
+      const yStart = Math.max(0, y0)
+      const xEnd = Math.min(W, x0 + rw)
+      const yEnd = Math.min(H, y0 + rh)
+      for (let cy = yStart; cy < yEnd; cy++) {
+        for (let cx = xStart; cx < xEnd; cx++) {
+          setCell(data, cx, cy, gid)
         }
       }
     } else if (op.op === 'draw_path') {
       const pts = Array.isArray(op.points) ? op.points : []
-      if (pts.length < 1) throw new Error('draw_path requires at least 1 point in `points`')
+      if (pts.length < 1 || pts.length > MAX_PATH_POINTS) {
+        throw new Error(`draw_path requires between 1 and ${MAX_PATH_POINTS} points in \`points\``)
+      }
+      for (let pi = 0; pi < pts.length; pi++) {
+        const pt = pts[pi]
+        if (!pt || typeof pt !== 'object') throw new Error(`draw_path.points[${pi}] must be {x, y}`)
+        requireBoundedInt(pt.x, `draw_path.points[${pi}].x`, -MAX_TILE_COORD, MAX_TILE_COORD)
+        requireBoundedInt(pt.y, `draw_path.points[${pi}].y`, -MAX_TILE_COORD, MAX_TILE_COORD)
+      }
       const data = ensureLayer(op.layer || 'ground')
       const colData = op.clearCollision !== false ? ensureLayer('collision') : null
-      const brush = Math.max(1, Math.floor(Number(op.width) || 1))
-      const gid = Math.max(0, Math.floor(Number(op.gid ?? 1)))
+      const brush = requireBoundedInt(op.width, 'draw_path.width', 1, MAX_PATH_BRUSH, 1)
+      const gid = requireBoundedInt(op.gid, 'draw_path.gid', 0, 1_000_000, 1)
       const half = Math.floor((brush - 1) / 2)
+      const minVisX = -brush
+      const minVisY = -brush
+      const maxVisX = W + brush
+      const maxVisY = H + brush
       const paintBrush = (px: number, py: number) => {
-        for (let dy = 0; dy < brush; dy++) {
-          for (let dx = 0; dx < brush; dx++) {
-            const cx = px - half + dx
-            const cy = py - half + dy
+        const bx0 = Math.max(0, px - half)
+        const by0 = Math.max(0, py - half)
+        const bx1 = Math.min(W, px - half + brush)
+        const by1 = Math.min(H, py - half + brush)
+        for (let cy = by0; cy < by1; cy++) {
+          for (let cx = bx0; cx < bx1; cx++) {
             setCell(data, cx, cy, gid)
             if (colData) setCell(colData, cx, cy, 0)
           }
         }
       }
       if (pts.length === 1) {
-        paintBrush(Math.floor(pts[0]!.x), Math.floor(pts[0]!.y))
+        paintBrush(pts[0]!.x, pts[0]!.y)
       } else {
         for (let i = 0; i < pts.length - 1; i++) {
-          let x0 = Math.floor(pts[i]!.x), y0 = Math.floor(pts[i]!.y)
-          const x1 = Math.floor(pts[i + 1]!.x), y1 = Math.floor(pts[i + 1]!.y)
-          const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1
-          const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1
+          let x0 = pts[i]!.x
+          let y0 = pts[i]!.y
+          const x1 = pts[i + 1]!.x
+          const y1 = pts[i + 1]!.y
+          if (!segmentIntersectsBox(x0, y0, x1, y1, minVisX, minVisY, maxVisX, maxVisY)) {
+            continue
+          }
+          const dx = Math.abs(x1 - x0)
+          const sx = x0 < x1 ? 1 : -1
+          const dy = -Math.abs(y1 - y0)
+          const sy = y0 < y1 ? 1 : -1
           let err = dx + dy
           for (;;) {
             paintBrush(x0, y0)
@@ -265,65 +515,54 @@ export function applyMapTileOperations(
         }
       }
     } else if (op.op === 'paint_collision_rect') {
-      const lvl = Math.max(0, Math.floor(Number(op.level) || 0))
-      const layerName = lvl === 0 ? 'collision' : `collision_${lvl}`
+      const lvl = requireBoundedInt(op.level, 'paint_collision_rect.level', 0, MAX_COLLISION_LEVEL, 0)
+      const layerName = lvl === 0 ? 'collision' : `collision${lvl}`
       const colData = ensureLayer(layerName)
-      const x0 = Math.floor(Number(op.x) || 0)
-      const y0 = Math.floor(Number(op.y) || 0)
-      const rw = Math.max(1, Math.floor(Number(op.w) || 1))
-      const rh = Math.max(1, Math.floor(Number(op.h) || 1))
+      const x0 = requireBoundedInt(op.x, 'paint_collision_rect.x', -MAX_TILE_COORD, MAX_TILE_COORD, 0)
+      const y0 = requireBoundedInt(op.y, 'paint_collision_rect.y', -MAX_TILE_COORD, MAX_TILE_COORD, 0)
+      const rw = requireBoundedInt(op.w, 'paint_collision_rect.w', 1, MAX_TILE_EXTENT, 1)
+      const rh = requireBoundedInt(op.h, 'paint_collision_rect.h', 1, MAX_TILE_EXTENT, 1)
       const val = op.solid !== false ? 1 : 0
-      for (let dy = 0; dy < rh; dy++) {
-        for (let dx = 0; dx < rw; dx++) {
-          setCell(colData, x0 + dx, y0 + dy, val)
+      const xStart = Math.max(0, x0)
+      const yStart = Math.max(0, y0)
+      const xEnd = Math.min(W, x0 + rw)
+      const yEnd = Math.min(H, y0 + rh)
+      for (let cy = yStart; cy < yEnd; cy++) {
+        for (let cx = xStart; cx < xEnd; cx++) {
+          setCell(colData, cx, cy, val)
         }
       }
     } else if (op.op === 'stamp_group') {
       const data = ensureLayer(op.layer || 'ground')
-      const x0 = Math.floor(Number(op.x) || 0)
-      const y0 = Math.floor(Number(op.y) || 0)
-      let grid: number[][] | null = Array.isArray(op.gids) ? op.gids : null
-      if (!grid && op.groupId && project) {
-        const tc = project.activity('tiles')?.config as { tilesDir?: string } | undefined
-        if (tc?.tilesDir) {
-          const gIdx = path.join(project.resolveData(tc.tilesDir), 'groups', 'groups.json')
-          if (fs.existsSync(gIdx)) {
-            const groups = JSON.parse(fs.readFileSync(gIdx, 'utf-8')).groups ?? []
-            const hit = groups.find((g: any) => g.id === op.groupId || g.name === op.groupId)
-            if (hit) {
-              const gw = Math.max(1, Number(hit.w) || 1)
-              const gh = Math.max(1, Number(hit.h) || 1)
-              const tileIdsToGid = new Map<string, number>()
-              if (mapDirAbs) {
-                const tsJson = path.join(mapDirAbs, 'tileset.tiles.json')
-                if (fs.existsSync(tsJson)) {
-                  try {
-                    const tids: string[] = JSON.parse(fs.readFileSync(tsJson, 'utf-8')).tileIds ?? []
-                    tids.forEach((tid, idx) => tileIdsToGid.set(tid, idx + 1))
-                  } catch { /* ignore */ }
-                }
-              }
-              const fallbackGid = Math.max(1, Math.floor(Number(op.gid) || 1))
-              grid = Array.from({ length: gh }, (_, ry) =>
-                Array.from({ length: gw }, (_, rx) => {
-                  const tid = Array.isArray(hit.tileIds) ? hit.tileIds[ry * gw + rx] : null
-                  return (tid && tileIdsToGid.get(tid)) || fallbackGid
-                }),
-              )
-            }
-          }
-        }
+      const x0 = requireBoundedInt(op.x, 'stamp_group.x', -MAX_TILE_COORD, MAX_TILE_COORD, 0)
+      const y0 = requireBoundedInt(op.y, 'stamp_group.y', -MAX_TILE_COORD, MAX_TILE_COORD, 0)
+      const fromComponent = !Array.isArray(op.gids) && Boolean(op.groupId)
+      const grid: number[][] | null = Array.isArray(op.gids)
+        ? op.gids
+        : op.groupId
+          ? resolveGroupStampGrid(op.groupId, tmx, project, mapDirAbs)
+          : null
+      if (!grid || !grid.length || grid.length > MAX_TILE_MAP_DIM) {
+        throw new Error('stamp_group requires `gids` (1..512 rows) or a known `groupId` in the tile library')
       }
-      if (!grid || !grid.length) {
-        throw new Error('stamp_group requires `gids` (2D array) or a known `groupId` in the tile library')
-      }
-      const markSolid = op.solid ?? Boolean(op.groupId)
+      const markSolid = op.solid ?? fromComponent
       const colData = markSolid ? ensureLayer('collision') : null
-      for (let ry = 0; ry < grid.length; ry++) {
+      const ryStart = Math.max(0, -y0)
+      const ryEnd = Math.min(grid.length, H - y0)
+      for (let ry = ryStart; ry < ryEnd; ry++) {
         const row = grid[ry] ?? []
-        for (let rx = 0; rx < row.length; rx++) {
-          const g = Number(row[rx] ?? 0)
-          if (g >= 0) setCell(data, x0 + rx, y0 + ry, g)
+        if (row.length > MAX_TILE_MAP_DIM) {
+          throw new Error(`stamp_group.gids[${ry}] exceeds maximum width (${MAX_TILE_MAP_DIM})`)
+        }
+        const rxStart = Math.max(0, -x0)
+        const rxEnd = Math.min(row.length, W - x0)
+        for (let rx = rxStart; rx < rxEnd; rx++) {
+          const g = requireBoundedInt(row[rx] ?? 0, `stamp_group.gids[${ry}][${rx}]`, 0, 1_000_000)
+          if (fromComponent) {
+            if (g > 0) setCell(data, x0 + rx, y0 + ry, g)
+          } else {
+            setCell(data, x0 + rx, y0 + ry, g)
+          }
           if (colData && g > 0) setCell(colData, x0 + rx, y0 + ry, 1)
         }
       }
@@ -932,19 +1171,22 @@ export async function buildProposeTools(ctx: ActionContext, cs: ChangeSet): Prom
         operations: z.array(z.object({
           op: z.enum(['fill_rect', 'draw_path', 'paint_collision_rect', 'stamp_group']),
           layer: z.string().optional(),
-          x: z.number().optional(),
-          y: z.number().optional(),
-          w: z.number().optional(),
-          h: z.number().optional(),
-          gid: z.number().optional(),
-          points: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
-          width: z.number().optional(),
+          x: z.number().int().min(-MAX_TILE_COORD).max(MAX_TILE_COORD).optional(),
+          y: z.number().int().min(-MAX_TILE_COORD).max(MAX_TILE_COORD).optional(),
+          w: z.number().int().min(1).max(MAX_TILE_EXTENT).optional(),
+          h: z.number().int().min(1).max(MAX_TILE_EXTENT).optional(),
+          gid: z.number().int().min(0).max(1_000_000).optional(),
+          points: z.array(z.object({
+            x: z.number().int().min(-MAX_TILE_COORD).max(MAX_TILE_COORD),
+            y: z.number().int().min(-MAX_TILE_COORD).max(MAX_TILE_COORD),
+          })).max(MAX_PATH_POINTS).optional(),
+          width: z.number().int().min(1).max(MAX_PATH_BRUSH).optional(),
           clearCollision: z.boolean().optional(),
           solid: z.boolean().optional(),
-          level: z.number().optional(),
+          level: z.number().int().min(0).max(MAX_COLLISION_LEVEL).optional(),
           groupId: z.string().optional(),
-          gids: z.array(z.array(z.number())).optional(),
-        })).min(1),
+          gids: z.array(z.array(z.number().int().min(0).max(1_000_000)).max(MAX_TILE_MAP_DIM)).max(MAX_TILE_MAP_DIM).optional(),
+        })).min(1).max(MAX_TILE_OPS),
         rationale: z.string().optional(),
       }),
       execute: impl.propose_map_tiles_edit,

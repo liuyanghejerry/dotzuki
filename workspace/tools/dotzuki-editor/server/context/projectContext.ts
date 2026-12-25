@@ -655,11 +655,19 @@ export class ProjectContext {
     return path.join(dir, path.basename(String(name)), 'objects.json')
   }
 
-  /** Current `objects.json` (falling back to legacy `map.json`) text for a map, or null. */
+  /** Current `objects.json` text at [`mapObjectsPath`] (no legacy `map.json` fallback),
+   *  matching the exact destination snapshot [`applyChange`] checks for proposal drift. */
   readMapObjectsOrNull(name: string): string | null {
     const f = this.mapObjectsPath(name)
-    if (fs.existsSync(f) && fs.statSync(f).isFile()) return fs.readFileSync(f, 'utf-8')
-    const legacy = path.join(path.dirname(f), 'map.json')
+    return fs.existsSync(f) && fs.statSync(f).isFile() ? fs.readFileSync(f, 'utf-8') : null
+  }
+
+  /** Effective map sidecar text (`objects.json`, falling back to legacy `map.json`)
+   *  for read-only inspection, retrieval indexing, and static integrity checks. */
+  readMapSidecarOrNull(name: string): string | null {
+    const primary = this.readMapObjectsOrNull(name)
+    if (primary !== null) return primary
+    const legacy = path.join(path.dirname(this.mapObjectsPath(name)), 'map.json')
     return fs.existsSync(legacy) && fs.statSync(legacy).isFile() ? fs.readFileSync(legacy, 'utf-8') : null
   }
 
@@ -674,7 +682,7 @@ export class ProjectContext {
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
       throw new Error(`Map "${name}" not found`)
     }
-    const objRaw = this.readMapObjectsOrNull(name)
+    const objRaw = this.readMapSidecarOrNull(name)
     let objects: any = { npcs: [], warps: [], signs: [] }
     if (objRaw) {
       try { objects = JSON.parse(objRaw) } catch { /* keep default */ }
@@ -1030,7 +1038,7 @@ export class ProjectContext {
     for (const g of this.listGui()) out.push({ kind: 'gui', id: g, label: g })
     for (const m of this.listMaps()) {
       out.push({ kind: 'map', id: m, label: m })
-      if (this.readMapObjectsOrNull(m) !== null) {
+      if (this.readMapSidecarOrNull(m) !== null) {
         out.push({ kind: 'map', id: `${m}/objects.json`, label: `${m} (objects.json)` })
       }
     }

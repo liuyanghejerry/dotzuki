@@ -350,4 +350,105 @@ describe('useBattleRulesEditor project-switch isolation & pending matrix Ctrl+S'
 
     rules.dispose()
   })
+
+  it('sends expectedContent on PUT api/rules and blocks stale draft saves and simulations on 409 conflict', async () => {
+    let diskContent = SAMPLE_RON_A
+    const putPayloads: any[] = []
+    let simCalled = false
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: any, init?: any) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        if (url === 'api/rules' && method === 'GET') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                path: 'data/rules.ron',
+                exists: true,
+                content: diskContent,
+                parsed: SAMPLE_PARSED_A,
+                diagnostics: [],
+              }),
+              { status: 200 },
+            ),
+          )
+        }
+        if (url === 'api/rules/validate' && method === 'POST') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ ok: true, parsed: SAMPLE_PARSED_A, diagnostics: [] }),
+              { status: 200 },
+            ),
+          )
+        }
+        if (url === 'api/rules' && method === 'PUT') {
+          const payload = JSON.parse(String(init?.body ?? '{}'))
+          putPayloads.push(payload)
+          if ('expectedContent' in payload && payload.expectedContent !== diskContent) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  ok: false,
+                  conflict: true,
+                  error: 'rules.ron changed on disk since this draft was loaded.',
+                }),
+                { status: 409 },
+              ),
+            )
+          }
+          diskContent = payload.content
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ ok: true, path: 'data/rules.ron', parsed: SAMPLE_PARSED_A, diagnostics: [] }),
+              { status: 200 },
+            ),
+          )
+        }
+        if (url === 'api/studio/simulate-battle') {
+          simCalled = true
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, runs: 50 }), { status: 200 }))
+        }
+        return Promise.resolve(new Response('[]', { status: 200 }))
+      }),
+    )
+
+    const project = useProjectStore()
+    project.projectRoot = '/proj-conflict'
+    project.config = { name: 'ConflictGame', dataRoot: 'data', activities: [] } as any
+
+    const rules = useBattleRulesEditor({ getActive: () => true })
+    await rules.loadRules()
+
+    // User edits draft locally, while an assistant proposal updates `diskContent` externally!
+    const userDraft = `${SAMPLE_RON_A}\n// local edit`
+    rules.onEditorUserInput(userDraft)
+    diskContent = `${SAMPLE_RON_A}\n// newer assistant edit on disk`
+
+    // 1. Direct save fails with 409 conflict and leaves `dirty === true` + external disk edit intact!
+    const saved = await rules.saveRules()
+    expect(saved).toBe(false)
+    expect(putPayloads[0]).toEqual({
+      content: userDraft,
+      expectedContent: SAMPLE_RON_A,
+    })
+    expect(rules.dirty.value).toBe(true)
+    expect(rules.errorMsg.value).toContain('changed on disk')
+
+    // 2. Clear `errorMsg` and attempt `runSimulation()`: auto-save also hits 409 and blocks simulation!
+    rules.errorMsg.value = ''
+    rules.simEncounter.value = 'slime'
+    await rules.runSimulation()
+    expect(simCalled).toBe(false)
+    expect(rules.simError.value).toContain('changed on disk')
+    expect(diskContent).toContain('newer assistant edit on disk')
+
+    // 3. Explicit reload (`loadRules(true)`) picks up the newer disk version cleanly!
+    await rules.loadRules(true)
+    expect(rules.content.value).toBe(diskContent)
+    expect(rules.dirty.value).toBe(false)
+
+    rules.dispose()
+  })
 })

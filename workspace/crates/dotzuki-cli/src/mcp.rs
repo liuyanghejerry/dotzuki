@@ -375,10 +375,10 @@ fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "project_dir": { "type": "string" },
                     "encounter": { "type": "string", "description": "Encounter id or enemy id." },
-                    "runs": { "type": "integer", "default": 200 },
-                    "max_turns": { "type": "integer", "default": 100 },
+                    "runs": { "type": "integer", "default": 200, "minimum": 1, "maximum": MAX_MCP_SIM_RUNS },
+                    "max_turns": { "type": "integer", "default": 100, "minimum": 1, "maximum": MAX_MCP_SIM_TURNS },
                     "seed": { "type": ["string", "integer"], "description": "Optional 64-bit PRNG seed (decimal string or integer)." },
-                    "party_level": { "type": "integer", "description": "Optional uniform level override (1-255)." },
+                    "party_level": { "type": "integer", "minimum": 1, "maximum": 255, "description": "Optional uniform level override (1-255)." },
                     "party_override": { "type": "array", "items": { "type": "string" } },
                     "skill_rotation": { "type": "array", "items": { "type": "string" } }
                 },
@@ -393,10 +393,10 @@ fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "project_dir": { "type": "string" },
                     "steps": { "type": "string", "description": "Comma-separated step DSL: frames:N, press:BTN, hold:BTN:N, move:DIR:TILES, auto_advance:N." },
-                    "frames": { "type": "integer", "default": 180, "description": "Fallback auto-advance frame count when `steps` is omitted." },
+                    "frames": { "type": "integer", "default": 180, "minimum": 1, "maximum": MAX_MCP_PLAYTEST_FRAMES, "description": "Fallback auto-advance frame count when `steps` is omitted (1..=36000)." },
                     "map": { "type": "string", "description": "Optional starting map override." },
-                    "player_x": { "type": "integer" },
-                    "player_y": { "type": "integer" },
+                    "player_x": { "type": "integer", "minimum": -4096, "maximum": 4096 },
+                    "player_y": { "type": "integer", "minimum": -4096, "maximum": 4096 },
                     "flags": { "type": "object", "description": "Optional initial boolean flags ({ \"FLAG\": true })." },
                     "vars": { "type": "object", "description": "Optional initial variables ({ \"score\": 10 })." },
                     "seed": { "type": ["string", "integer"], "description": "Optional 64-bit PRNG seed (decimal string or integer)." },
@@ -405,6 +405,91 @@ fn tool_definitions() -> Vec<Value> {
             }
         }),
     ]
+}
+
+const MAX_MCP_SIM_RUNS: u32 = 10_000;
+const MAX_MCP_SIM_TURNS: u32 = 2_000;
+const MAX_MCP_SIM_TURN_BUDGET: u64 = 2_000_000;
+const MAX_MCP_PLAYTEST_FRAMES: u32 = 36_000;
+
+fn parse_bounded_u32_arg(
+    args: &Value,
+    key: &str,
+    min: u32,
+    max: u32,
+    default: u32,
+) -> anyhow::Result<u32> {
+    let Some(v) = args.get(key).filter(|v| !v.is_null()) else {
+        return Ok(default);
+    };
+    let Some(n) = v.as_u64() else {
+        anyhow::bail!("'{key}' must be an integer in {min}..={max}");
+    };
+    let val = u32::try_from(n)
+        .ok()
+        .filter(|&x| (min..=max).contains(&x))
+        .ok_or_else(|| anyhow::anyhow!("'{key}' ({n}) is out of range ({min}..={max})"))?;
+    Ok(val)
+}
+
+fn parse_optional_u8_range(
+    args: &Value,
+    key: &str,
+    min: u8,
+    max: u8,
+) -> anyhow::Result<Option<u8>> {
+    let Some(v) = args.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let Some(n) = v.as_u64() else {
+        anyhow::bail!("'{key}' must be an integer in {min}..={max}");
+    };
+    let val = u8::try_from(n)
+        .ok()
+        .filter(|&x| (min..=max).contains(&x))
+        .ok_or_else(|| anyhow::anyhow!("'{key}' ({n}) is out of range ({min}..={max})"))?;
+    Ok(Some(val))
+}
+
+fn parse_optional_i32_range(
+    args: &Value,
+    key: &str,
+    min: i32,
+    max: i32,
+) -> anyhow::Result<Option<i32>> {
+    let Some(v) = args.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let Some(n) = v.as_i64() else {
+        anyhow::bail!("'{key}' must be an integer in {min}..={max}");
+    };
+    let val = i32::try_from(n)
+        .ok()
+        .filter(|&x| (min..=max).contains(&x))
+        .ok_or_else(|| anyhow::anyhow!("'{key}' ({n}) is out of range ({min}..={max})"))?;
+    Ok(Some(val))
+}
+
+fn validate_playtest_step_budget(steps: &[PlaytestStep]) -> anyhow::Result<()> {
+    let mut total_frames: u64 = 0;
+    for step in steps {
+        let step_cost: u64 = match *step {
+            PlaytestStep::Frames { frames } => u64::from(frames),
+            PlaytestStep::Press { settle_frames, .. } => {
+                1u64.saturating_add(u64::from(settle_frames))
+            }
+            PlaytestStep::Hold { frames, .. } => u64::from(frames),
+            PlaytestStep::Move { tiles, .. } => u64::from(tiles).saturating_mul(60),
+            PlaytestStep::AutoAdvance { frames, .. } => u64::from(frames),
+        };
+        total_frames = total_frames.saturating_add(step_cost);
+        if total_frames > u64::from(MAX_MCP_PLAYTEST_FRAMES) {
+            anyhow::bail!(
+                "playtest step workload ({total_frames} estimated frames) exceeds MCP limit ({MAX_MCP_PLAYTEST_FRAMES} frames)"
+            );
+        }
+    }
+    Ok(())
 }
 
 fn parse_u64_seed_json(val: &Value) -> anyhow::Result<u64> {
@@ -989,24 +1074,19 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 .and_then(Value::as_str)
                 .context("'encounter' is required")?
                 .to_string();
-            let runs = args
-                .get("runs")
-                .and_then(Value::as_u64)
-                .map(|n| n as u32)
-                .unwrap_or(200);
-            let max_turns = args
-                .get("max_turns")
-                .and_then(Value::as_u64)
-                .map(|n| n as u32)
-                .unwrap_or(100);
+            let runs = parse_bounded_u32_arg(args, "runs", 1, MAX_MCP_SIM_RUNS, 200)?;
+            let max_turns = parse_bounded_u32_arg(args, "max_turns", 1, MAX_MCP_SIM_TURNS, 100)?;
+            let total_turn_budget = u64::from(runs) * u64::from(max_turns);
+            if total_turn_budget > MAX_MCP_SIM_TURN_BUDGET {
+                bail!(
+                    "requested simulation workload ({runs} runs * {max_turns} max_turns = {total_turn_budget}) exceeds MCP limit ({MAX_MCP_SIM_TURN_BUDGET})"
+                );
+            }
             let seed = match args.get("seed").filter(|v| !v.is_null()) {
                 Some(v) => parse_u64_seed_json(v)?,
                 None => DEFAULT_SIM_SEED,
             };
-            let party_level = args
-                .get("party_level")
-                .and_then(Value::as_u64)
-                .map(|n| n.clamp(1, 255) as u8);
+            let party_level = parse_optional_u8_range(args, "party_level", 1, 255)?;
             let party_override = args
                 .get("party_override")
                 .and_then(Value::as_array)
@@ -1043,13 +1123,13 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
         }
 
         "headless_playtest" => {
-            let frames = args
-                .get("frames")
-                .and_then(Value::as_u64)
-                .map(|n| n as u32)
-                .unwrap_or(180);
+            let frames = parse_bounded_u32_arg(args, "frames", 1, MAX_MCP_PLAYTEST_FRAMES, 180)?;
             let steps = match args.get("steps").and_then(Value::as_str) {
-                Some(s) if !s.trim().is_empty() => parse_playtest_steps(s)?,
+                Some(s) if !s.trim().is_empty() => {
+                    let parsed = parse_playtest_steps(s)?;
+                    validate_playtest_step_budget(&parsed)?;
+                    parsed
+                }
                 _ => vec![PlaytestStep::AutoAdvance {
                     frames,
                     cadence: 15,
@@ -1060,12 +1140,12 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
-            let player_pos = match (
-                args.get("player_x").and_then(Value::as_i64),
-                args.get("player_y").and_then(Value::as_i64),
-            ) {
-                (Some(x), Some(y)) => Some((x as i32, y as i32)),
-                _ => None,
+            let px = parse_optional_i32_range(args, "player_x", -4096, 4096)?;
+            let py = parse_optional_i32_range(args, "player_y", -4096, 4096)?;
+            let player_pos = match (px, py) {
+                (Some(x), Some(y)) => Some((x, y)),
+                (None, None) => None,
+                _ => bail!("'player_x' and 'player_y' must be provided together"),
             };
             let mut initial_flags = HashMap::new();
             if let Some(obj) = args.get("flags").and_then(Value::as_object) {
@@ -2008,6 +2088,51 @@ mod tests {
                 json!({ "map": "Hometown", "objects": { "npcs": [], "warps": [], "signs": [] } }),
             );
             assert_eq!(sym_tmx_write["result"]["isError"], true, "{sym_tmx_write}");
+        }
+    }
+
+    #[test]
+    fn mcp_simulate_battle_and_headless_playtest_reject_out_of_range_counts_without_truncating() {
+        let (_tmp, proj) = seed_tutorial_project("mcp-sim-bounds");
+        let call = |id: u64, tool: &str, arguments: Value| -> Value {
+            let req = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": tool, "arguments": arguments }
+            });
+            handle_rpc_request(&req, &proj).expect("response")
+        };
+
+        // 1. 2^32 (`4_294_967_296`) MUST NOT wrap `as u32` to 0 -> 1 run!
+        for bad_args in [
+            json!({ "encounter": "slime", "runs": 4_294_967_296u64 }),
+            json!({ "encounter": "slime", "runs": 0 }),
+            json!({ "encounter": "slime", "runs": -5 }),
+            json!({ "encounter": "slime", "max_turns": 4_294_967_296u64 }),
+            json!({ "encounter": "slime", "runs": 10_000, "max_turns": 2_000 }),
+            json!({ "encounter": "slime", "party_level": 999 }),
+        ] {
+            let res = call(10, "simulate_battle", bad_args.clone());
+            assert_eq!(
+                res["result"]["isError"], true,
+                "expected out-of-range simulate_battle error for {bad_args}, got {res}"
+            );
+        }
+
+        // 2. `headless_playtest` rejects 2^32 `frames`, oversized `steps` budgets, and partial coords!
+        for bad_playtest in [
+            json!({ "frames": 4_294_967_296u64 }),
+            json!({ "frames": 0 }),
+            json!({ "steps": "frames:30000,frames:20000" }),
+            json!({ "steps": "move:Right:10000" }),
+            json!({ "frames": 10, "player_x": 2 }),
+        ] {
+            let res = call(11, "headless_playtest", bad_playtest.clone());
+            assert_eq!(
+                res["result"]["isError"], true,
+                "expected out-of-range headless_playtest error for {bad_playtest}, got {res}"
+            );
         }
     }
 }

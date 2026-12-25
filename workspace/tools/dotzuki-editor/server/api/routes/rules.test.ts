@@ -818,5 +818,37 @@ Ruleset(
     )
     expect(rmMetalRes.status).toBe(400)
     expect(rmMetalRes.json().error).toMatch(/Raw RON editor/)
+
+    // 4. Optimistic concurrency check on PUT /api/rules (`expectedContent`):
+    //    rejects stale drafts with 409 Conflict instead of overwriting intervening edits!
+    const rulesFile = path.join(root(), 'data/rules.ron')
+    const initialOnDisk = fs.readFileSync(rulesFile, 'utf-8')
+    const newerExternalRon = initialOnDisk.replace('"Fire"', '"Flame"')
+    fs.writeFileSync(rulesFile, newerExternalRon, 'utf-8')
+
+    const stalePut = await call(
+      server.routes,
+      '/api/rules',
+      mockReq(
+        'PUT',
+        { content: body.content, expectedContent: initialOnDisk },
+        '/api/rules',
+      ),
+    )
+    expect(stalePut.status).toBe(409)
+    expect(stalePut.json().conflict).toBe(true)
+    expect(fs.readFileSync(rulesFile, 'utf-8')).toBe(newerExternalRon)
+
+    const matchingPut = await call(
+      server.routes,
+      '/api/rules',
+      mockReq(
+        'PUT',
+        { content: body.content, expectedContent: newerExternalRon },
+        '/api/rules',
+      ),
+    )
+    expect(matchingPut.status).toBe(200)
+    expect(fs.readFileSync(rulesFile, 'utf-8')).toBe(body.content)
   })
 })
