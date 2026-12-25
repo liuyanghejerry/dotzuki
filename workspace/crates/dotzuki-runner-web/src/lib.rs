@@ -367,13 +367,20 @@ impl WasmRunner {
     /// unparseable, from a newer save version, or names a map that no longer
     /// loads.
     pub fn import_save(&mut self, json: &str) -> bool {
-        self.game.import_save(json)
+        let ok = self.game.import_save(json);
+        if ok {
+            self.game.draw_retained(&mut self.fb);
+            self.pending = DirtyRegion::full(self.fb.width, self.fb.height);
+        }
+        ok
     }
 
     /// Heal every persisted party member to their exact level- and
     /// equipment-adjusted maxima and clear non-volatile status conditions.
     pub fn heal_party(&mut self) {
         self.game.heal_party_to_full();
+        self.game.draw_retained(&mut self.fb);
+        self.pending = DirtyRegion::full(self.fb.width, self.fb.height);
     }
 
     /// Switch the active UI/story language in place without discarding live
@@ -634,5 +641,129 @@ mod tests {
             Some(false),
             "failed boot_external_save must surface boot_save_restored() == Some(false)"
         );
+    }
+
+    #[test]
+    fn heal_party_while_party_menu_open_refreshes_cached_lines_and_retained_framebuffer() {
+        let mut files = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "WebPartyHeal",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                    {
+                        "id": "data",
+                        "type": "data",
+                        "enabled": true,
+                        "config": {
+                            "tables": [
+                                { "id": "heroes", "dir": "heroes", "fields": [] }
+                            ]
+                        }
+                    }
+                ],
+                "game": { "entryMap": "Town", "titleScreen": false },
+                "battle": {
+                    "party": { "table": "heroes" },
+                    "resource": "mp"
+                }
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/heroes/aria.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "aria",
+                "name": "Aria",
+                "hp": 100,
+                "mp": 30,
+                "atk": 12,
+                "def": 10,
+                "spd": 10
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/map.tmx.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "width": 2,
+                "height": 2,
+                "tilewidth": 16,
+                "tileheight": 16,
+                "layers": [
+                    { "name": "ground", "width": 2, "height": 2, "data": [1, 1, 1, 1], "visible": true, "opacity": 1.0 }
+                ],
+                "tilesets": [{ "firstgid": 1, "name": "ts", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }]
+            }))
+            .unwrap(),
+        );
+        let mut img = image::RgbaImage::new(16, 16);
+        for px in img.pixels_mut() {
+            *px = image::Rgba([0x40, 0x90, 0x50, 0xFF]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        files.insert("data/maps/Town/tileset.png".to_string(), png.into_inner());
+
+        let injured_save = serde_json::json!({
+            "version": 3,
+            "map": "Town",
+            "player": { "x": 0, "y": 0, "facing": "down" },
+            "party": [
+                { "id": "aria", "hp": 12, "mp": 3, "status": "poison" }
+            ]
+        })
+        .to_string();
+
+        let mut runner = WasmRunner::boot_with_files(
+            Arc::new(MemoryFiles::new(files)),
+            Some(&injured_save),
+            None,
+        )
+        .expect("boot wasm runner");
+
+        // Open Start menu (Start = bit 3 => 1 << 3 = 8), then press A (bit 0 => 1) on `Party`.
+        runner.advance(8);
+        runner.advance(0);
+        runner.advance(1);
+        runner.advance(0);
+
+        let before_lines = runner.game.menu_lines().expect("Party view open");
+        let before_joined = before_lines.join("\n");
+        assert!(
+            before_joined.contains("12/100") && before_joined.contains("3/30"),
+            "expected injured party values in open Party menu, got:\n{before_joined}"
+        );
+        let before_fb = runner.fb.data.clone();
+        runner.pending = DirtyRegion::empty();
+
+        // Trigger Debug Drawer full heal while `MenuView::Party` stays open!
+        runner.heal_party();
+
+        let after_lines = runner.game.menu_lines().expect("Party view still open");
+        let after_joined = after_lines.join("\n");
+        assert!(
+            after_joined.contains("100/100")
+                && after_joined.contains("30/30")
+                && !after_joined.to_ascii_lowercase().contains("poison"),
+            "expected open Party menu cache to reflect full heal immediately, got:\n{after_joined}"
+        );
+        assert!(
+            runner.pending.present,
+            "heal_party must mark the WASM canvas dirty region for immediate presentation"
+        );
+        assert_ne!(
+            runner.fb.data, before_fb,
+            "heal_party must redraw the retained framebuffer with healed party stats"
+        );
+
+        // A subsequent idle `advance(0)` must keep displaying the healed pixels.
+        let healed_fb = runner.fb.data.clone();
+        runner.advance(0);
+        assert_eq!(runner.fb.data, healed_fb);
     }
 }

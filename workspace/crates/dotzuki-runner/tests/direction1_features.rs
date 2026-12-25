@@ -8651,4 +8651,172 @@ fn round46_whiteout_export_guard_root_records_shared_switchin_cached_save_slots_
         );
         assert_eq!(game.dialogue_text(), Some("Halt!"));
     }
+
+    // 3. Round 49: duplicate NPC IDs without explicit `sightFlag` get distinct
+    //    default sight flags (while explicit shared `sightFlag`s remain shared),
+    //    and legacy saves omitting `"level"` resolve the authored record level
+    //    in `save_slots()` previews when `battle.levels` is absent!
+    {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/heroes/aria.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "aria",
+                "name": "Veteran Aria",
+                "hp": 100,
+                "level": 5,
+                "atk": 18,
+                "def": 14,
+                "spd": 12,
+                "skills": ["slash"]
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 7,
+                        "name": "TwinNorth",
+                        "x": 1,
+                        "y": 1,
+                        "facing": "right",
+                        "sightRange": 3,
+                        "talk": "North patrol!"
+                    },
+                    {
+                        "id": 7,
+                        "name": "TwinSouth",
+                        "x": 1,
+                        "y": 4,
+                        "facing": "right",
+                        "sightRange": 3,
+                        "talk": "South patrol!"
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            b"game_scene Town {\n}\n".to_vec(),
+        );
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                external_saves: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Trigger TwinNorth (id=7, index=0) at (2, 1) and dismiss its dialogue.
+        game.debug_place(2, 1, Direction::Left);
+        for _ in 0..40 {
+            step_frame(&mut game, 0);
+        }
+        assert_eq!(game.dialogue_text(), Some("North patrol!"));
+        press_btn(&mut game, GbButton::A);
+        assert!(game.dialogue_text().is_none());
+
+        // Step in front of TwinSouth (ALSO id=7, index=1, no explicit `sightFlag`) at (2, 4):
+        // TwinNorth's generated sight flag MUST NOT suppress TwinSouth's encounter!
+        game.debug_place(2, 4, Direction::Left);
+        for _ in 0..40 {
+            step_frame(&mut game, 0);
+        }
+        assert_eq!(
+            game.dialogue_text(),
+            Some("South patrol!"),
+            "duplicate-ID sight NPC without explicit sightFlag must have its own default sight flag"
+        );
+        press_btn(&mut game, GbButton::A);
+
+        // With `battle.levels` present on `build_wild_test_files()`, a legacy save
+        // omitting `"level"` defaults to Lv1 (`effective_saved_level(true) == Some(1)`).
+        let legacy_no_roster = serde_json::json!({
+            "version": 3,
+            "map": "Town",
+            "player": { "x": 0, "y": 0, "facing": "down" },
+            "party": [{ "id": "aria", "hp": 80, "mp": 0 }]
+        });
+        assert!(game.boot_external_save(&legacy_no_roster.to_string()));
+        assert_eq!(game.save_slots()[0].lead_level, Some(1));
+
+        // Without `battle.levels` in the manifest, a legacy save omitting `"level"`
+        // MUST consult the authored record (`"level": 5`), while an explicit `"level": 1`
+        // override (`level_explicit == true`) stays `Some(1)`!
+        let mut no_levels_files = build_wild_test_files();
+        let mut manifest_val: serde_json::Value =
+            serde_json::from_slice(&no_levels_files[".dotzuki-editor.json"]).unwrap();
+        manifest_val["battle"]
+            .as_object_mut()
+            .unwrap()
+            .remove("levels");
+        no_levels_files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&manifest_val).unwrap(),
+        );
+        no_levels_files.insert(
+            "data/heroes/aria.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "aria",
+                "name": "Veteran Aria",
+                "hp": 100,
+                "level": 5,
+                "atk": 18,
+                "def": 14,
+                "spd": 12,
+                "skills": ["slash"]
+            }))
+            .unwrap(),
+        );
+        let no_levels_proj =
+            LoadedProject::load_with_files(Arc::new(MemoryFiles::new(no_levels_files))).unwrap();
+        let mut no_levels_game = RunnerGame::new(
+            no_levels_proj,
+            RunnerOptions {
+                headless: true,
+                external_saves: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        for legacy_json in [
+            legacy_no_roster,
+            serde_json::json!({
+                "version": 3,
+                "map": "Town",
+                "player": { "x": 0, "y": 0, "facing": "down" },
+                "party": [{ "id": "aria", "hp": 80, "mp": 0 }],
+                "partyRoster": ["aria"]
+            }),
+        ] {
+            assert!(no_levels_game.boot_external_save(&legacy_json.to_string()));
+            let slots = no_levels_game.save_slots();
+            assert_eq!(
+                slots[0].lead_level,
+                Some(5),
+                "legacy save omitting leader `level` on project without `battle.levels` must preview Lv5, got {:?} for {legacy_json}",
+                slots[0]
+            );
+        }
+        let explicit_lv1 = serde_json::json!({
+            "version": 3,
+            "map": "Town",
+            "player": { "x": 0, "y": 0, "facing": "down" },
+            "party": [{ "id": "aria", "hp": 80, "mp": 0, "level": 1 }]
+        });
+        assert!(no_levels_game.boot_external_save(&explicit_lv1.to_string()));
+        assert_eq!(
+            no_levels_game.save_slots()[0].lead_level,
+            Some(1),
+            "explicit saved level 1 must still preview Lv1"
+        );
+    }
 }

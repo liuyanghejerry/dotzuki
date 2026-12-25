@@ -509,14 +509,32 @@ impl RunnerGame {
         !(0..map.objects().npcs.len()).any(|j| j != npc_index && self.npc_tile(j) == Some(tile))
     }
 
-    /// Flag key tracking whether a sight-enabled NPC (`sightRange > 0`) on
-    /// `map_id` has already engaged the player.
-    pub(crate) fn npc_sight_flag_name(map_id: &str, npc: &crate::map::NpcDef) -> Option<String> {
+    /// Flag key tracking whether a sight-enabled NPC (`sightRange > 0`) at
+    /// `npc_index` on `map_id` has already engaged the player.
+    ///
+    /// Explicit `sightFlag` values are returned verbatim (so authored trainers
+    /// can intentionally share a flag). Generated fallback flags keep the
+    /// legacy `__los_{map_id}_{id}` name when `npc.id` is unique on the map and
+    /// append `_idx_{npc_index}` when two or more NPCs share `npc.id` so one
+    /// NPC's interaction never suppresses another duplicate-ID NPC's encounter.
+    pub(crate) fn npc_sight_flag_name(
+        map_id: &str,
+        npc_index: usize,
+        npc: &crate::map::NpcDef,
+        npcs: &[crate::map::NpcDef],
+    ) -> Option<String> {
         if npc.sight_range <= 0 {
             return None;
         }
         if !npc.sight_flag.trim().is_empty() {
-            Some(npc.sight_flag.trim().to_string())
+            return Some(npc.sight_flag.trim().to_string());
+        }
+        let duplicate_id = npcs
+            .iter()
+            .enumerate()
+            .any(|(idx, other)| idx != npc_index && other.id == npc.id);
+        if duplicate_id {
+            Some(format!("__los_{map_id}_{}_idx_{npc_index}", npc.id))
         } else {
             Some(format!("__los_{map_id}_{}", npc.id))
         }
@@ -535,8 +553,9 @@ impl RunnerGame {
             return None;
         }
         let map = self.map.as_ref()?;
-        let npc = map.objects().npcs.get(index)?;
-        let flag_name = Self::npc_sight_flag_name(map_id, npc)?;
+        let npcs = &map.objects().npcs;
+        let npc = npcs.get(index)?;
+        let flag_name = Self::npc_sight_flag_name(map_id, index, npc, npcs)?;
         let state = self.npc_states.get(index)?;
         let npc_tile = state.actor.tile();
         let facing = state.actor.facing();

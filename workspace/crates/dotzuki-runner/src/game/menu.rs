@@ -2297,6 +2297,10 @@ impl RunnerGame {
                 member.status = None;
             }
         }
+        // Refresh `MenuState::party_cache`, accessible panel rows, and retained
+        // framebuffer tracking so healing while `MenuView::Party` is open (e.g.
+        // via the Playtest Debug Drawer) updates the display immediately.
+        self.invalidate_menu_record_caches();
     }
 }
 

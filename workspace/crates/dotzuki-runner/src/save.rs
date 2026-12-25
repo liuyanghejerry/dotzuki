@@ -273,6 +273,17 @@ pub struct PartyMemberSave {
     pub equipment: HashMap<String, String>,
 }
 
+impl PartyMemberSave {
+    /// Saved level when explicitly persisted or greater than 1; `None` when a
+    /// legacy save omitted `"level"` (`level == 1 && !level_explicit`),
+    /// allowing project-aware callers to consult `battle.levels` and the
+    /// authored combatant record identically to `PartyMemberState`.
+    #[inline]
+    pub fn explicit_saved_level(&self) -> Option<u8> {
+        (self.level_explicit || self.level > 1).then_some(self.level.max(1))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct PartyMemberSaveWire {
     id: String,
@@ -538,19 +549,15 @@ impl GameSave {
     pub fn slot_meta(slot: usize, save: Option<&Self>) -> SaveSlotMeta {
         match save {
             Some(s) => {
-                let lead_level = match &s.party_roster {
+                let lead_member = match &s.party_roster {
                     Some(roster) => roster.first().and_then(|lead_id| {
                         s.party
                             .as_ref()
                             .and_then(|p| p.iter().find(|m| &m.id == lead_id))
-                            .map(|m| m.level.max(1))
                     }),
-                    None => s
-                        .party
-                        .as_ref()
-                        .and_then(|p| p.first())
-                        .map(|m| m.level.max(1)),
+                    None => s.party.as_ref().and_then(|p| p.first()),
                 };
+                let lead_level = lead_member.and_then(PartyMemberSave::explicit_saved_level);
                 let party_size = s
                     .party_roster
                     .as_ref()

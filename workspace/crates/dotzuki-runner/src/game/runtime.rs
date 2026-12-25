@@ -938,23 +938,51 @@ impl RunnerGame {
         self.link_session.as_mut()
     }
 
-    /// Resolve the authored starting level for `lead_id` when a saved party
-    /// exists (`save.party.is_some()`) and `partyRoster` placed an un-battled
-    /// recruit at index 0.
+    /// Resolve the effective leader level for `save` when `GameSave::slot_meta`
+    /// could not determine it from an explicit saved `"level"` alone (either
+    /// because `partyRoster` placed an un-battled recruit at index 0, or
+    /// because a legacy save omitted `"level"` on the leader's party entry).
+    /// Mirrors `PartyMemberState::effective_saved_level` + `resolve_combatant_level`
+    /// so Continue / SaveSlots previews match `MenuView::Party` and `BattleSetup`.
     fn fallback_saved_leader_level(&self, save: &GameSave) -> Option<u8> {
         if save.party.is_none() {
             return None;
         }
-        let lead_id = save.party_roster.as_ref()?.first()?;
-        let battle = self.project.manifest().battle.as_ref()?;
-        let party_ref = battle.party.as_ref()?;
-        let party_dir = self.project.table_dir_rel(&party_ref.table)?;
-        let rec = self.project.records.read(&party_dir, lead_id).ok()?;
+        let (lead_id, saved_member) = match &save.party_roster {
+            Some(roster) => {
+                let id = roster.first()?;
+                let member = save
+                    .party
+                    .as_ref()
+                    .and_then(|p| p.iter().find(|m| &m.id == id));
+                (id.as_str(), member)
+            }
+            None => {
+                let member = save.party.as_ref()?.first()?;
+                (member.id.as_str(), Some(member))
+            }
+        };
+        let Some(battle) = self.project.manifest().battle.as_ref() else {
+            return saved_member.map(|m| m.level.max(1));
+        };
+        let has_levels_block = battle.levels.is_some();
+        let effective_saved = saved_member.and_then(|m| {
+            (has_levels_block || m.level_explicit || m.level > 1).then_some(m.level.max(1))
+        });
+        let Some(party_ref) = battle.party.as_ref() else {
+            return effective_saved.or_else(|| saved_member.map(|m| m.level.max(1)));
+        };
+        let Some(party_dir) = self.project.table_dir_rel(&party_ref.table) else {
+            return effective_saved.or_else(|| saved_member.map(|m| m.level.max(1)));
+        };
+        let Ok(rec) = self.project.records.read(&party_dir, lead_id) else {
+            return effective_saved.or_else(|| saved_member.map(|m| m.level.max(1)));
+        };
         let level_field = battle.levels.as_ref().map(|l| l.level_field.as_str());
         Some(crate::battle::resolve_combatant_level(
             &rec,
             level_field,
-            None,
+            effective_saved,
             None,
         ))
     }
@@ -3468,11 +3496,12 @@ impl RunnerGame {
             let Some(map) = self.map.as_ref() else {
                 return false;
             };
-            let Some(npc) = map.objects().npcs.get(index) else {
+            let npcs = &map.objects().npcs;
+            let Some(npc) = npcs.get(index) else {
                 return false;
             };
             let m_id = map.id().to_string();
-            let s_flag = Self::npc_sight_flag_name(&m_id, npc);
+            let s_flag = Self::npc_sight_flag_name(&m_id, index, npc, npcs);
             (
                 m_id,
                 npc.name.clone(),
