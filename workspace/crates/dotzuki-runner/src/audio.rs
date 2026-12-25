@@ -588,6 +588,35 @@ impl RunnerAudio {
         let _ = drained;
     }
 
+    /// Update the suspended overworld BGM on top of `bgm_stack` when the
+    /// underlying map's music changes during an active battle hot-reload,
+    /// disposing any stale paused handle so `pop_bgm_state` transitions cleanly
+    /// to `next_track` (or silence when `None`) when the battle concludes.
+    pub fn replace_top_suspended_bgm(&mut self, next_track: Option<String>) {
+        let Some(top) = self.bgm_stack.last_mut() else {
+            return;
+        };
+        if top.requested_music == next_track {
+            return;
+        }
+        top.requested_music = next_track;
+        top.chip_music = None;
+        top.seq_snapshot = None;
+        top.apu_snapshot = None;
+        #[cfg(feature = "modern-audio")]
+        {
+            top.modern_music = None;
+            if let Some(handle) = top.modern_handle.take() {
+                if let Some(engine) = &self.engine {
+                    let mut e = engine.lock().unwrap();
+                    if let Some(modern) = &mut e.modern {
+                        modern.drop_paused_music(handle);
+                    }
+                }
+            }
+        }
+    }
+
     /// Number of suspended BGM states currently held on `bgm_stack` (test/debug introspection).
     pub fn suspended_bgm_depth(&self) -> usize {
         self.bgm_stack.len()

@@ -837,4 +837,50 @@ describe('useMapActivity entity sidecar (objects.json) signs', () => {
     expect(putBodies).toHaveLength(1)
     expect(store.error).toMatch(/exceeds 32-bit integer tile bounds/)
   })
+
+  it('saves pending dirty TMX edits before initializing native map art and aborts when saveMap fails', async () => {
+    const calls: Array<{ method: string; url: string; body?: string }> = []
+    let failSave = true
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = String(input)
+      const method = String(init?.method ?? 'GET')
+      calls.push({ method, url, body: init?.body ? String(init.body) : undefined })
+      if (url.endsWith('/map.tmx.json') && method === 'PUT') {
+        if (failSave) return new Response(JSON.stringify({ error: 'disk full' }), { status: 500 })
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      if (url.startsWith('api/map-art?name=') && method === 'POST') {
+        return new Response(JSON.stringify({ ok: true, art: { version: 1, pixels_per_unit: 1, ground: 'ground.png', components: [] } }), { status: 200 })
+      }
+      if (url === 'api/maps' && method === 'GET') {
+        return new Response(JSON.stringify({ maps: [] }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+
+    const store = useMapActivity()
+    store.mapName = 'ArtTown'
+    store.tmx = makeMap()
+    store.beginStroke(0)
+    store.setCell(0, 1, 1, 9)
+    store.endStroke()
+    expect(store.dirty).toBe(true)
+
+    // 1. Failing TMX save blocks `POST api/map-art` so stale on-disk TMX is never baked!
+    expect(await store.initMapArt('ArtTown', 1)).toBe(false)
+    expect(store.dirty).toBe(true)
+    expect(calls.some(c => c.url.startsWith('api/map-art'))).toBe(false)
+
+    // 2. Successful TMX save flushes the painted TMX BEFORE `POST api/map-art` runs!
+    calls.length = 0
+    failSave = false
+    expect(await store.initMapArt('ArtTown', 1)).toBe(true)
+    expect(store.dirty).toBe(false)
+    expect(calls.map(c => `${c.method} ${c.url}`)).toEqual([
+      'PUT api/maps/ArtTown/map.tmx.json',
+      'POST api/map-art?name=ArtTown',
+      'GET api/maps',
+    ])
+    expect(JSON.parse(calls[0]!.body!).layers[0].data[3]).toBe(9)
+  })
 })

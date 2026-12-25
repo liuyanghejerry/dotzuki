@@ -2884,7 +2884,7 @@ game_scene Arena {
 
         // An in-budget 128px-tile run (`move:Right:10` = 640 frames <= 36,000) succeeds!
         let ok = run_playtest(
-            LoadedProject::load_with_files(mem).unwrap(),
+            LoadedProject::load_with_files(std::sync::Arc::clone(&mem)).unwrap(),
             &PlaytestOptions {
                 player_pos: Some((0, 0)),
                 steps: parse_playtest_steps("move:Right:10").unwrap(),
@@ -2894,5 +2894,23 @@ game_scene Arena {
         )
         .unwrap();
         assert_eq!(ok.frames_executed, 640);
+
+        // Out-of-bounds seeded `player_pos` (including negative and `i32::MAX` overflow coords)
+        // must fail cleanly before placing the actor!
+        for bad_pos in [(2, 0), (100, 100), (-1, 0), (i32::MAX, i32::MIN)] {
+            let pos_err = run_playtest(
+                LoadedProject::load_with_files(std::sync::Arc::clone(&mem)).unwrap(),
+                &PlaytestOptions {
+                    player_pos: Some(bad_pos),
+                    steps: parse_playtest_steps("frames:1").unwrap(),
+                    ..Default::default()
+                },
+            )
+            .expect_err("out-of-bounds seeded player_pos must fail");
+            assert!(
+                pos_err.to_string().contains("outside map 'Big' bounds"),
+                "expected bounds diagnostic for {bad_pos:?}, got: {pos_err:#}"
+            );
+        }
     }
 }

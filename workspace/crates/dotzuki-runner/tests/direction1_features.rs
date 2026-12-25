@@ -8021,3 +8021,218 @@ fn round41_hot_reload_cancels_deleted_or_reordered_npc_approach_and_memoizes_dee
         );
     }
 }
+
+#[test]
+fn round45_import_save_during_approach_preserves_sight_flag_and_battle_map_hot_reload_preserves_bgm(
+) {
+    struct MutableFiles(std::sync::RwLock<HashMap<String, Vec<u8>>>);
+    impl dotzuki_runner::ProjectFiles for MutableFiles {
+        fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+            let norm = path.trim_start_matches("./").trim_start_matches('/');
+            self.0
+                .read()
+                .unwrap()
+                .get(norm)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("missing {norm}"))
+        }
+        fn list(&self, prefix: &str) -> Vec<String> {
+            let norm = prefix
+                .trim_start_matches("./")
+                .trim_start_matches('/')
+                .trim_end_matches('/');
+            let map = self.0.read().unwrap();
+            let mut out: Vec<String> = map
+                .keys()
+                .filter(|k| {
+                    norm.is_empty()
+                        || *k == norm
+                        || k.strip_prefix(norm)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+                .cloned()
+                .collect();
+            out.sort();
+            out
+        }
+    }
+
+    // 1. Importing a save in which `SCOUT_SPOTTED` is ALREADY `true` while the
+    //    current session is mid-`Mode::Approach` (whose rollback recorded `prev_flag: None`)
+    //    MUST NOT erase `SCOUT_SPOTTED` from the loaded save or retrigger the trainer!
+    {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 1,
+                        "name": "Scout",
+                        "x": 1,
+                        "y": 3,
+                        "facing": "right",
+                        "sightRange": 3,
+                        "sightFlag": "SCOUT_SPOTTED",
+                        "talk": "Scout spotted you!"
+                    }
+                ],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            b"game_scene Town {\n}\n".to_vec(),
+        );
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Build a save where Scout was already defeated (`SCOUT_SPOTTED = true`) and player stands at (3, 3).
+        game.debug_place(3, 3, Direction::Left);
+        let mut completed_save = game.snapshot_save();
+        completed_save.flags.insert("SCOUT_SPOTTED".into(), true);
+        let completed_json = completed_save.to_json();
+
+        // Now trigger `Mode::Approach` in the current unflagged session (`prev_flag == None`).
+        step_frame(&mut game, 0);
+        step_frame(&mut game, 0);
+        assert!(
+            game.flag("SCOUT_SPOTTED"),
+            "approach must have started and provisionally set SCOUT_SPOTTED"
+        );
+
+        // Import the save mid-approach: `SCOUT_SPOTTED` MUST remain `true` and Scout MUST NOT re-approach!
+        assert!(game.import_save(&completed_json));
+        assert!(
+            game.flag("SCOUT_SPOTTED"),
+            "importing save during Mode::Approach must not roll back the loaded save's sightFlag"
+        );
+        for _ in 0..40 {
+            step_frame(&mut game, 0);
+        }
+        assert_eq!(
+            game.dialogue_text(),
+            None,
+            "already-completed trainer must not retrigger after save import"
+        );
+    }
+
+    // 2. Hot-reloading the current map (`reload_current_map`) during an active battle
+    //    MUST preserve battle BGM uninterrupted, AND if the map's `"music"` changed
+    //    during combat, transition to the updated map track when combat ends!
+    {
+        let mut files = build_wild_test_files();
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&files[".dotzuki-editor.json"]).unwrap();
+        manifest["battle"]["music"] = serde_json::json!("battle_bgm");
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&manifest).unwrap(),
+        );
+        for (id, pitch) in [("town_bgm", 1), ("field_bgm", 4), ("battle_bgm", 7)] {
+            files.insert(
+                format!("data/audio/music/{id}.json"),
+                chip_track(id, "music", pitch, true),
+            );
+        }
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "music": "town_bgm",
+                "npcs": [],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/monsters/weak.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "weak",
+                "name": "Slime",
+                "hp": 1,
+                "atk": 1,
+                "def": 1,
+                "spd": 1,
+                "skills": ["slash"]
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            b"game_scene Town {\n  @storyline(\"fight\") {\n    @trigger(map = \"Town\", coord = [3, 3])\n    res = startWildBattle(\"weak\", 1)\n  }\n}\n"
+                .to_vec(),
+        );
+
+        let shared = Arc::new(MutableFiles(std::sync::RwLock::new(files)));
+        let proj = LoadedProject::load_with_files(shared.clone()).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                pcm_audio: true,
+                rng_seed: Some(1),
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(game.audio().current_music_id(), Some("town_bgm"));
+
+        // Enter battle at (3, 3): `battle_bgm` starts and suspends `town_bgm`.
+        game.debug_place(2, 3, Direction::Right);
+        step_frame(&mut game, GbButton::Right.bit_mask());
+        while game.is_player_moving() {
+            step_frame(&mut game, 0);
+        }
+        assert!(game.battle().is_some());
+        assert_eq!(game.audio().current_music_id(), Some("battle_bgm"));
+
+        // 2a) Hot-reload map without changing music: `battle_bgm` MUST continue uninterrupted!
+        assert!(game.reload_current_map());
+        assert_eq!(
+            game.audio().current_music_id(),
+            Some("battle_bgm"),
+            "map hot-reload during battle must not overwrite active battle BGM"
+        );
+
+        // 2b) Edit map's `objects.json` `"music"` from `"town_bgm"` -> `"field_bgm"` during combat
+        //     and hot-reload: `battle_bgm` MUST keep playing during combat, and `"field_bgm"`
+        //     MUST resume when combat concludes!
+        shared.0.write().unwrap().insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "music": "field_bgm",
+                "npcs": [],
+                "warps": []
+            }))
+            .unwrap(),
+        );
+        assert!(game.reload_current_map());
+        assert_eq!(
+            game.audio().current_music_id(),
+            Some("battle_bgm"),
+            "changing map music during combat hot-reload must keep battle_bgm active until battle ends"
+        );
+
+        for _ in 0..80 {
+            if game.battle().is_none() {
+                break;
+            }
+            press_btn(&mut game, GbButton::A);
+        }
+        assert!(game.battle().is_none());
+        assert_eq!(
+            game.audio().current_music_id(),
+            Some("field_bgm"),
+            "finishing battle after mid-combat map music edit must transition to the updated map BGM"
+        );
+    }
+}

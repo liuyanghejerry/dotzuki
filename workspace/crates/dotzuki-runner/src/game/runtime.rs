@@ -214,6 +214,11 @@ impl RunnerGame {
 
         let map_ids = game.project.map_ids();
         if map_ids.is_empty() {
+            if let Some((px, py)) = seed.as_ref().and_then(|s| s.player_pos) {
+                anyhow::bail!(
+                    "starting player position ({px}, {py}) cannot be used on a project with no maps"
+                );
+            }
             // Dialogue-only boot: run the entry scene's `main` to completion.
             let scene = game.project.entry_scene_name()?.to_string();
             log::info!("dotzuki-runner: no maps; booting dialogue-only scene '{scene}'");
@@ -230,6 +235,14 @@ impl RunnerGame {
         game.boot_map(&map_id)
             .with_context(|| format!("failed to load entry map '{map_id}'"))?;
         if let Some((px, py)) = seed.as_ref().and_then(|s| s.player_pos) {
+            if let Some(map) = &game.map {
+                let (w, h) = (i32::from(map.width()), i32::from(map.height()));
+                if px < 0 || py < 0 || px >= w || py >= h {
+                    anyhow::bail!(
+                        "starting player position ({px}, {py}) is outside map '{map_id}' bounds ({w}x{h})"
+                    );
+                }
+            }
             game.debug_place(px, py, Direction::Down);
         }
         game.mode = Mode::Overworld;
@@ -238,12 +251,16 @@ impl RunnerGame {
     }
 
     fn install_map(&mut self, map: RuntimeMap) {
-        self.cancel_active_approach();
         if let Some(track) = map.music().filter(|t| self.audio.has_track(t)) {
             self.audio.play_music(track);
         } else {
             self.audio.stop_music();
         }
+        self.install_map_state(map);
+    }
+
+    fn install_map_state(&mut self, map: RuntimeMap) {
+        self.cancel_active_approach();
         self.overworld_weather = normalize_overworld_weather(map.objects().weather.as_deref())
             .or_else(|| self.scripted_weather.clone());
         self.ambient_tint = map
@@ -382,6 +399,7 @@ impl RunnerGame {
         self.transition = None;
         self.flash = 0;
         self.joy_ignore = 0;
+        self.cancel_active_approach();
         self.cancel_navigation();
         self.cancel_pointer_input();
         self.retained.invalidate();
@@ -2667,17 +2685,26 @@ impl RunnerGame {
     }
 
     /// Reload the current map from disk in place, preserving the player's
-    /// pixel position and the story flags. On a load error the old map is
-    /// kept (`false`); `false` also when there is no current map.
+    /// pixel position, story flags, and any active battle/victory music. On a
+    /// load error the old map is kept (`false`); `false` also when there is no
+    /// current map.
     pub fn reload_current_map(&mut self) -> bool {
         self.cancel_pointer_input();
         let Some(map) = &self.map else {
             return false;
         };
         let map_id = map.id().to_string();
+        let old_map_track = map
+            .music()
+            .filter(|t| self.audio.has_track(t))
+            .map(str::to_string);
         self.project.invalidate_map(&map_id);
         match self.project.load_map(&map_id) {
             Ok(new_map) => {
+                let new_map_track = new_map
+                    .music()
+                    .filter(|t| self.audio.has_track(t))
+                    .map(str::to_string);
                 self.camera.clamp_to_bounds(Rect::new(
                     0.0,
                     0.0,
@@ -2685,7 +2712,16 @@ impl RunnerGame {
                     new_map.pixel_height() as f32,
                 ));
                 self.retained.invalidate();
-                self.install_map(new_map);
+                self.install_map_state(new_map);
+                if new_map_track != old_map_track {
+                    if matches!(&self.mode, Mode::Battle(s) if s.battle_bgm_pushed) {
+                        self.audio.replace_top_suspended_bgm(new_map_track);
+                    } else if let Some(track) = &new_map_track {
+                        self.audio.play_music(track);
+                    } else {
+                        self.audio.stop_music();
+                    }
+                }
                 self.center_camera();
                 self.camera.update(0.0);
                 log::info!("hot-reload: reloaded map '{map_id}'");

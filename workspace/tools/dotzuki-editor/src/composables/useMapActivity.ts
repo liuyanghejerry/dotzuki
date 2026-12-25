@@ -693,9 +693,32 @@ export const useMapActivity = defineStore('mapActivity', () => {
     objectsDirty.value = true
   }
 
-  /** Initialize native scenery (`art.json` + baked `ground.png`) for a map. */
+  /** Initialize native scenery (`art.json` + baked `ground.png`) for a map,
+   *  persisting any pending unsaved TMX / sidecar edits for that map first so
+   *  the server bakes `ground.png` against the latest dimensions and tiles. */
   async function initMapArt(name: string, pixelsPerUnit = 1): Promise<boolean> {
     error.value = null
+    if (mapName.value === name) {
+      if (saving.value) {
+        error.value = 'Map save is in progress'
+        return false
+      }
+      if (objectsDirty.value) {
+        const objErr = validateObjects()
+        if (objErr) {
+          error.value = objErr
+          return false
+        }
+      }
+      if (dirty.value) {
+        await saveMap()
+        if (dirty.value || error.value) return false
+      }
+      if (objectsDirty.value) {
+        await saveObjects()
+        if (objectsDirty.value || error.value) return false
+      }
+    }
     try {
       const resp = await fetch(`api/map-art?name=${encodeURIComponent(name)}`, {
         method: 'POST',

@@ -467,9 +467,15 @@ function openArtTab(name: string): void {
   activeSubTab.value = id
 }
 async function initAndOpenArt(name: string): Promise<void> {
-  if (!name || initializingArt.value) return
+  if (!name || initializingArt.value || store.saving) return
   initializingArt.value = true
   try {
+    if (
+      currentMapName.value !== name &&
+      (mapCache.value.get(name)?.dirty || mapCache.value.get(name)?.objectsDirty)
+    ) {
+      await openMapTab(name)
+    }
     const ok = await store.initMapArt(name, 1)
     if (ok) openArtTab(name)
   } finally {
