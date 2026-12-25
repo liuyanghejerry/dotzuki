@@ -28,6 +28,11 @@ export function resetBattleRulesDraftCacheForTests() {
 export interface BattleRulesEditorHooks {
   getActive?: () => boolean
   syncEditorDoc?: (doc: string, mode: 'create' | 'update' | 'destroy') => void
+  confirmDiscard?: () => boolean
+}
+
+function normalizeSimRuns(val: unknown): number {
+  return Math.max(10, Math.min(2000, Math.trunc(Number(val) || 200)))
 }
 
 export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
@@ -41,6 +46,7 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
   const loadingRules = ref(false)
   const loadedProjectKey = ref('')
   const pendingChartMutations = ref(0)
+  const hasDiskConflict = ref(false)
   const errorMsg = ref('')
 
   const stats = ref<string[]>([])
@@ -75,6 +81,7 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
   const simulating = ref(false)
   const simError = ref('')
   const simReport = ref<any | null>(null)
+  const simReportContext = ref<{ encounter: string; runs: number; rulesSnapshot: string } | null>(null)
 
   function cacheKey(): string {
     return `${project.projectRoot}::${project.config?.name ?? '__default__'}`
@@ -101,7 +108,18 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
   let docRevision = 0
   let parsedRevision = 0
   let loadGeneration = 0
+  let simGeneration = 0
   let chartSyncChain: Promise<void> = Promise.resolve()
+
+  function invalidateSimulationResults(clearError = true) {
+    simGeneration++
+    simulating.value = false
+    simReport.value = null
+    simReportContext.value = null
+    if (clearError) {
+      simError.value = ''
+    }
+  }
 
   function clearValidateTimer() {
     if (validateTimer) {
@@ -192,6 +210,9 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
 
   function onEditorUserInput(nextDoc: string) {
     if (!isCurrentProjectLoaded.value) return
+    if (nextDoc !== content.value) {
+      invalidateSimulationResults()
+    }
     docRevision++
     content.value = nextDoc
     snapshotToCache()
@@ -303,6 +324,9 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
           scheduleValidate()
           return
         }
+        if (body.content !== content.value) {
+          invalidateSimulationResults()
+        }
         docRevision++
         content.value = body.content
         hooks.syncEditorDoc?.(body.content, 'update')
@@ -364,9 +388,14 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
     const reqGen = ++loadGeneration
     const reqKey = cacheKey()
     pendingChartMutations.value = 0
+    hasDiskConflict.value = false
     loadingRules.value = true
     errorMsg.value = ''
+    invalidateSimulationResults()
     clearValidateTimer()
+    if (forceDisk) {
+      rulesDraftCache.delete(reqKey)
+    }
     const cached = !forceDisk ? rulesDraftCache.get(reqKey) : undefined
     // Immediately clear any previous project's document and editor view so a
     // stale draft can never remain editable or be saved into the new project
@@ -467,9 +496,13 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
         return false
       }
       if (!resp.ok || !body.ok) {
+        if (resp.status === 409 || body.conflict === true) {
+          hasDiskConflict.value = true
+        }
         if (Array.isArray(body.diagnostics)) diagnostics.value = body.diagnostics
         throw new Error(body.error ?? 'Failed to save rules.ron')
       }
+      hasDiskConflict.value = false
       exists.value = true
       savedContent.value = savingSnapshot
       if (content.value === savingSnapshot) {
@@ -486,6 +519,26 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
     } finally {
       saving.value = false
     }
+  }
+
+  async function reloadRulesFromDisk(confirmOverride?: () => boolean): Promise<boolean> {
+    if (loadingRules.value || saving.value) return false
+    if (hasUnsavedWork.value) {
+      const confirmFn =
+        confirmOverride ??
+        hooks.confirmDiscard ??
+        (() =>
+          typeof window !== 'undefined' && typeof window.confirm === 'function'
+            ? window.confirm(
+                'Discard unsaved rules.ron changes and reload the latest file from disk?',
+              )
+            : true)
+      if (!confirmFn()) {
+        return false
+      }
+    }
+    await loadRules(true)
+    return isCurrentProjectLoaded.value
   }
 
   async function runDeepCheck() {
@@ -557,16 +610,26 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
   async function runSimulation() {
     if (!isCurrentProjectLoaded.value || !simEncounter.value.trim() || simulating.value) return
     if (saving.value) {
+      simReport.value = null
+      simReportContext.value = null
       simError.value = 'Wait for the current rules.ron save to complete before simulating.'
       return
     }
     const reqGen = loadGeneration
     const reqKey = cacheKey()
+    const submittedGen = ++simGeneration
     simulating.value = true
+    simReport.value = null
+    simReportContext.value = null
     simError.value = ''
     try {
       await chartSyncChain
-      if (reqGen !== loadGeneration || reqKey !== cacheKey() || loadedProjectKey.value !== reqKey) {
+      if (
+        reqGen !== loadGeneration ||
+        reqKey !== cacheKey() ||
+        loadedProjectKey.value !== reqKey ||
+        submittedGen !== simGeneration
+      ) {
         return
       }
       if (errorMsg.value) {
@@ -581,26 +644,61 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
           throw new Error(errorMsg.value || 'Save rules.ron cleanly before running simulation.')
         }
       }
+      if (
+        reqGen !== loadGeneration ||
+        reqKey !== cacheKey() ||
+        loadedProjectKey.value !== reqKey ||
+        submittedGen !== simGeneration
+      ) {
+        return
+      }
+      const submittedEncounter = simEncounter.value.trim()
+      if (!submittedEncounter) return
+      const submittedRuns = normalizeSimRuns(simRuns.value)
+      const submittedDocRev = docRevision
+      const submittedContent = content.value
       const resp = await fetch('api/studio/simulate-battle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          encounter: simEncounter.value.trim(),
-          runs: Math.max(10, Math.min(2000, Number(simRuns.value) || 200)),
+          encounter: submittedEncounter,
+          runs: submittedRuns,
         }),
       })
       const body = await resp.json()
-      if (reqGen !== loadGeneration || reqKey !== cacheKey() || loadedProjectKey.value !== reqKey) {
+      const stillCurrent =
+        reqGen === loadGeneration &&
+        reqKey === cacheKey() &&
+        loadedProjectKey.value === reqKey &&
+        submittedGen === simGeneration &&
+        docRevision === submittedDocRev &&
+        content.value === submittedContent &&
+        simEncounter.value.trim() === submittedEncounter &&
+        normalizeSimRuns(simRuns.value) === submittedRuns
+      if (!stillCurrent) {
         return
       }
       if (!resp.ok) throw new Error(body.error ?? 'Battle simulation failed')
       simReport.value = body
+      simReportContext.value = {
+        encounter: submittedEncounter,
+        runs: submittedRuns,
+        rulesSnapshot: submittedContent,
+      }
     } catch (e) {
-      if (reqGen === loadGeneration && reqKey === cacheKey()) {
+      if (
+        reqGen === loadGeneration &&
+        reqKey === cacheKey() &&
+        submittedGen === simGeneration
+      ) {
+        simReport.value = null
+        simReportContext.value = null
         simError.value = (e as Error).message
       }
     } finally {
-      simulating.value = false
+      if (submittedGen === simGeneration) {
+        simulating.value = false
+      }
     }
   }
 
@@ -617,18 +715,28 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
     }
   }
 
+  const stopSimInputsWatch = watch(
+    () => [simEncounter.value.trim(), normalizeSimRuns(simRuns.value)] as const,
+    ([enc, runs], [prevEnc, prevRuns]) => {
+      if (enc !== prevEnc || runs !== prevRuns) {
+        invalidateSimulationResults()
+      }
+    },
+    { flush: 'sync' },
+  )
+
   const stopWatch = watch(
     () => [project.projectRoot, project.config?.name],
     () => {
       projectCheckReport.value = null
-      simReport.value = null
-      simError.value = ''
+      invalidateSimulationResults()
       void loadRules()
       void loadEncounterCandidates()
     },
   )
 
   function dispose() {
+    stopSimInputsWatch()
     stopWatch()
     clearValidateTimer()
   }
@@ -643,6 +751,7 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
     isCurrentProjectLoaded,
     dirty,
     hasUnsavedWork,
+    hasDiskConflict,
     pendingChartMutations,
     errorMsg,
     stats,
@@ -661,6 +770,7 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
     simulating,
     simError,
     simReport,
+    simReportContext,
     getMult,
     formatMult,
     cellBadgeClass,
@@ -670,6 +780,7 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
     addType,
     removeType,
     loadRules,
+    reloadRulesFromDisk,
     saveRules,
     runDeepCheck,
     loadEncounterCandidates,

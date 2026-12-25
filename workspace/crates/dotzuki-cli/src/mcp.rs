@@ -827,22 +827,56 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                     _ => None,
                 }
             };
-            let id_field_is_numeric = schema
+            let id_field_type = schema
                 .fields
                 .iter()
                 .find(|f| f.key == schema.id_field)
-                .and_then(|f| f.field_type.as_deref())
-                .is_some_and(|ft| matches!(ft, "number" | "float" | "int" | "integer"));
+                .and_then(|f| f.field_type.as_deref());
+            let id_field_is_integer =
+                id_field_type.is_some_and(|ft| matches!(ft, "int" | "integer"));
+            let id_field_is_numeric = id_field_is_integer
+                || id_field_type.is_some_and(|ft| matches!(ft, "number" | "float"));
 
             match obj.get(&schema.id_field) {
                 None => {
-                    let inserted = if id_field_is_numeric {
-                        id.parse::<i64>()
-                            .map(|n| Value::Number(n.into()))
-                            .unwrap_or_else(|_| Value::String(id.clone()))
+                    let inserted = if id_field_is_integer {
+                        let parsed = id.parse::<i64>().with_context(|| {
+                            format!(
+                                "record id '{}' must be a valid integer for id field '{}'",
+                                id, schema.id_field
+                            )
+                        })?;
+                        Value::Number(parsed.into())
+                    } else if id_field_is_numeric {
+                        if let Ok(parsed_i) = id.parse::<i64>() {
+                            Value::Number(parsed_i.into())
+                        } else {
+                            let parsed_f = id
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|f| f.is_finite())
+                                .and_then(serde_json::Number::from_f64)
+                                .with_context(|| {
+                                    format!(
+                                        "record id '{}' must be a valid finite number for id field '{}'",
+                                        id, schema.id_field
+                                    )
+                                })?;
+                            Value::Number(parsed_f)
+                        }
                     } else {
                         Value::String(id.clone())
                     };
+                    let Some(inserted_str) = value_id_str(&inserted) else {
+                        bail!("record '{}' field could not be serialized", schema.id_field);
+                    };
+                    if inserted_str != id {
+                        bail!(
+                            "numeric record id '{}' must use canonical form '{}' (matching '{inserted_str}.json')",
+                            id,
+                            inserted_str
+                        );
+                    }
                     obj.insert(schema.id_field.clone(), inserted);
                 }
                 Some(Value::Null) => {
@@ -865,6 +899,11 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                     }
                 }
             }
+            let canonical_id_val = obj.get(&schema.id_field).cloned().unwrap_or(Value::Null);
+            let canonical_id = value_id_str(&canonical_id_val).unwrap_or_else(|| id.clone());
+            let canonical_num = id_field_is_numeric
+                .then(|| canonical_id_val.as_f64())
+                .flatten();
 
             let mut errs = Vec::new();
             let mut warns = Vec::new();
@@ -893,13 +932,16 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                     }
                     if let Ok(sib_text) = fs::read_to_string(&sib_path) {
                         if let Ok(sib_json) = serde_json::from_str::<Value>(&sib_text) {
-                            if let Some(sib_id) =
-                                sib_json.get(&schema.id_field).and_then(value_id_str)
-                            {
-                                if sib_id == id {
+                            if let Some(sib_val) = sib_json.get(&schema.id_field) {
+                                let same_str = value_id_str(sib_val)
+                                    .is_some_and(|sib_id| sib_id == canonical_id);
+                                let same_num = canonical_num
+                                    .zip(sib_val.as_f64())
+                                    .is_some_and(|(a, b)| a == b);
+                                if same_str || same_num {
                                     bail!(
                                         "id '{}' is already used by '{}' in table '{}' — record ids must be unique within the table",
-                                        id,
+                                        canonical_id,
                                         sib_name,
                                         table_id
                                     );
@@ -2128,6 +2170,81 @@ mod tests {
             }),
         );
         assert_eq!(esc_rec["result"]["isError"], true, "{esc_rec}");
+    }
+
+    #[test]
+    fn mcp_write_record_rejects_noncanonical_and_duplicate_numeric_ids() {
+        let (_tmp, proj) = seed_tutorial_project("numeric-record-id-uniqueness");
+        let manifest_path = proj.join(".dotzuki-editor.json");
+        let mut manifest_json: Value =
+            serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        manifest_json["activities"]
+            .as_array_mut()
+            .and_then(|acts| acts.iter_mut().find(|a| a["type"] == "data"))
+            .and_then(|a| a["config"]["tables"].as_array_mut())
+            .unwrap()
+            .push(json!({
+                "id": "Dex",
+                "dir": "dex",
+                "idField": "id",
+                "fields": [
+                    { "key": "id", "type": "integer", "required": true },
+                    { "key": "name", "type": "string", "required": true }
+                ]
+            }));
+        fs::write(
+            &manifest_path,
+            serde_json::to_string_pretty(&manifest_json).unwrap(),
+        )
+        .unwrap();
+
+        let call = |id: u64, tool: &str, arguments: Value| -> Value {
+            let req = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": tool, "arguments": arguments }
+            });
+            handle_rpc_request(&req, &proj).expect("response")
+        };
+
+        // 1. Canonical `"1"` with omitted `record.id` succeeds and writes `data/dex/1.json` with `"id": 1`.
+        let ok_one = call(
+            1,
+            "write_record",
+            json!({ "table": "Dex", "id": "1", "record": { "name": "Sprout" } }),
+        );
+        assert_ne!(ok_one["result"]["isError"], Value::Bool(true), "{ok_one}");
+        assert!(proj.join("data/dex/1.json").is_file());
+
+        // 2. Noncanonical `"01"` or `"+1"` with omitted `record.id` MUST be rejected before writing!
+        for bad_id in ["01", "+1", "001"] {
+            let bad_res = call(
+                2,
+                "write_record",
+                json!({ "table": "Dex", "id": bad_id, "record": { "name": "Clone" } }),
+            );
+            assert_eq!(
+                bad_res["result"]["isError"], true,
+                "expected noncanonical numeric id '{bad_id}' to fail, got {bad_res}"
+            );
+            assert!(!proj.join(format!("data/dex/{bad_id}.json")).exists());
+        }
+
+        // 3. Even if a legacy file `legacy_two.json` on disk already owns `"id": 2`,
+        //    writing `"2"` MUST reject the duplicate numeric ID!
+        fs::write(
+            proj.join("data/dex/legacy_two.json"),
+            r#"{"id": 2, "name": "ExistingTwo"}"#,
+        )
+        .unwrap();
+        let dup_two = call(
+            3,
+            "write_record",
+            json!({ "table": "Dex", "id": "2", "record": { "name": "DuplicateTwo" } }),
+        );
+        assert_eq!(dup_two["result"]["isError"], true, "{dup_two}");
+        assert!(!proj.join("data/dex/2.json").exists());
     }
 
     #[test]

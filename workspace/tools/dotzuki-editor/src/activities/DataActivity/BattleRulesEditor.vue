@@ -27,6 +27,16 @@
       </span>
 
       <button
+        @click="onReloadClick"
+        :disabled="loadingRules || saving"
+        data-testid="rules-reload"
+        class="px-3 py-1 text-xs rounded-control disabled:opacity-50"
+        :class="hasDiskConflict
+          ? 'bg-warning-surface hover:bg-overlay text-warning-ink-strong font-medium'
+          : 'bg-raised hover:bg-overlay text-ink-secondary'"
+      >↻ {{ loadingRules ? $t('data.reloadingRules') : $t('data.reloadRules') }}</button>
+
+      <button
         @click="runDeepCheck"
         :disabled="checkingProject"
         data-testid="rules-deep-check"
@@ -46,7 +56,17 @@
       v-if="errorMsg || diagnostics.length > 0"
       class="px-4 py-2 border-b border-border bg-danger-surface text-xs text-danger-ink space-y-0.5 max-h-28 overflow-y-auto shrink-0"
     >
-      <div v-if="errorMsg" class="font-medium">{{ errorMsg }}</div>
+      <div v-if="errorMsg" class="flex items-center justify-between gap-2 font-medium">
+        <span>{{ errorMsg }}</span>
+        <button
+          v-if="hasDiskConflict"
+          type="button"
+          @click="onReloadClick"
+          :disabled="loadingRules || saving"
+          data-testid="rules-conflict-reload"
+          class="px-2.5 py-0.5 text-xs rounded-control bg-warning-surface text-warning-ink-strong hover:bg-overlay shrink-0 disabled:opacity-50"
+        >↻ {{ $t('data.reloadRules') }}</button>
+      </div>
       <div v-for="(d, i) in diagnostics" :key="i" class="font-mono text-tiny">• {{ d }}</div>
     </div>
 
@@ -241,6 +261,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
@@ -251,6 +272,7 @@ import { useBattleRulesEditor } from './useBattleRulesEditor'
 const props = withDefaults(defineProps<{ active?: boolean }>(), {
   active: true,
 })
+const { t } = useI18n()
 
 const editorContainer = ref<HTMLElement | null>(null)
 let cmView: EditorView | null = null
@@ -303,8 +325,10 @@ function setEditorDoc(text: string) {
 const {
   rulesPath,
   saving,
+  loadingRules,
   isCurrentProjectLoaded,
   hasUnsavedWork,
+  hasDiskConflict,
   errorMsg,
   stats,
   types,
@@ -329,6 +353,7 @@ const {
   addType,
   removeType,
   loadRules,
+  reloadRulesFromDisk,
   saveRules,
   runDeepCheck,
   loadEncounterCandidates,
@@ -343,6 +368,10 @@ const {
     else setEditorDoc(doc)
   },
 })
+
+function onReloadClick() {
+  void reloadRulesFromDisk(() => window.confirm(t('data.reloadRulesConfirm')))
+}
 
 function onKeydown(e: KeyboardEvent) {
   handleKeydown(e)

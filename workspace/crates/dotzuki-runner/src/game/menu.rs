@@ -108,6 +108,7 @@ pub enum NoteBack {
 /// so idle frames never rebuild records or allocate strings.
 #[derive(Debug, Clone)]
 pub struct PartyDetailLayout {
+    pub width: u32,
     pub lines: Vec<String>,
     /// `(start_line_idx, end_line_idx_exclusive)` for each active party member.
     pub member_spans: Vec<(usize, usize)>,
@@ -1817,9 +1818,9 @@ impl RunnerGame {
                 draw_panel(fb, 8, 8, panel_w, panel_h);
                 let owned;
                 let layout = match &state.party_cache {
-                    Some(cached) => cached,
-                    None => {
-                        owned = self.build_party_detail_layout();
+                    Some(cached) if cached.width == fb.width => cached,
+                    _ => {
+                        owned = self.build_party_detail_layout_for_width(fb.width);
                         &owned
                     }
                 };
@@ -1912,15 +1913,35 @@ impl RunnerGame {
     }
 
     pub(crate) fn build_party_detail_layout(&self) -> PartyDetailLayout {
+        self.build_party_detail_layout_for_width(self.screen_w)
+    }
+
+    pub(crate) fn build_party_detail_layout_for_width(&self, screen_w: u32) -> PartyDetailLayout {
         let l = labels(&self.lang);
+        let panel_w = screen_w.saturating_sub(16).max(64);
+        // Panel outer range is `[8, 8 + panel_w)`, with scroll indicators drawn
+        // at `x = panel_w - 6`. Keep wrapped glyphs clear of both the right
+        // border and scroll arrows on compact `128×96` viewports as well as `320×240`.
+        let right_edge = panel_w.saturating_sub(4);
+        let header_budget_px = right_edge.saturating_sub(22).max(20) as usize;
+        let detail_budget_px = right_edge.saturating_sub(26).max(20) as usize;
+
         let members = party_info_with_roster(
             &self.project,
             self.party_state.as_deref(),
             self.active_party_roster(),
         );
         if members.is_empty() {
+            let mut empty_lines = Vec::new();
+            push_wrapped_party_row(
+                &mut empty_lines,
+                l.no_party,
+                header_budget_px,
+                detail_budget_px,
+            );
             return PartyDetailLayout {
-                lines: vec![l.no_party.to_string()],
+                width: screen_w,
+                lines: empty_lines,
                 member_spans: Vec::new(),
             };
         }
@@ -1941,14 +1962,21 @@ impl RunnerGame {
             if let Some(status) = &m.status {
                 row.push_str(&format!(" ({status})"));
             }
-            lines.push(row);
+            push_wrapped_party_row(&mut lines, &row, header_budget_px, detail_budget_px);
+
             let mut stats = format!("ATK {} DEF {} SPD {}", m.attack, m.defense, m.speed);
             if let Some(element) = &m.element {
                 stats.push_str(&format!(" {element}"));
             }
-            lines.push(stats);
+            push_wrapped_party_row(&mut lines, &stats, detail_budget_px, detail_budget_px);
+
             if let Some(need) = m.exp_to_next {
-                lines.push(format!("EXP {}/{need}", m.exp));
+                push_wrapped_party_row(
+                    &mut lines,
+                    &format!("EXP {}/{need}", m.exp),
+                    detail_budget_px,
+                    detail_budget_px,
+                );
             }
             if !m.equipment.is_empty() {
                 let mut slots: Vec<&String> = m.equipment.keys().collect();
@@ -1961,15 +1989,135 @@ impl RunnerGame {
                             .map(|id| item_info(&self.project, id).name)
                     })
                     .collect();
-                lines.push(format!("EQ: {}", eq_names.join(", ")));
+                push_wrapped_party_row(
+                    &mut lines,
+                    &format!("EQ: {}", eq_names.join(", ")),
+                    detail_budget_px,
+                    detail_budget_px,
+                );
             }
-            lines.push(format!("{}: {}", l.skills, m.skills.join(", ")));
+            push_wrapped_party_row(
+                &mut lines,
+                &format!("{}: {}", l.skills, m.skills.join(", ")),
+                detail_budget_px,
+                detail_budget_px,
+            );
             member_spans.push((start, lines.len()));
         }
         PartyDetailLayout {
+            width: screen_w,
             lines,
             member_spans,
         }
+    }
+}
+
+fn push_wrapped_party_row(
+    out: &mut Vec<String>,
+    raw: &str,
+    first_budget_px: usize,
+    cont_budget_px: usize,
+) {
+    use dotzuki_renderer::embedded_font::{char_advance, measure_text};
+    if (measure_text(raw) as usize) <= first_budget_px {
+        out.push(raw.to_string());
+        return;
+    }
+    let mut cur = String::new();
+    let mut cur_w = 0usize;
+    let mut is_first = true;
+    let flush =
+        |cur: &mut String, cur_w: &mut usize, is_first: &mut bool, out: &mut Vec<String>| {
+            let trimmed = cur.trim_end();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+                *is_first = false;
+            }
+            cur.clear();
+            *cur_w = 0;
+        };
+
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let budget = if is_first {
+            first_budget_px
+        } else {
+            cont_budget_px
+        };
+        if ch == ' ' {
+            if !cur.is_empty() {
+                let sp_w = char_advance(' ') as usize;
+                if cur_w + sp_w <= budget {
+                    cur.push(' ');
+                    cur_w += sp_w;
+                } else {
+                    flush(&mut cur, &mut cur_w, &mut is_first, out);
+                }
+            }
+            continue;
+        }
+        let ch_w = char_advance(ch) as usize;
+        if ch_w > 6 {
+            if !cur.is_empty() && cur_w + ch_w > budget {
+                flush(&mut cur, &mut cur_w, &mut is_first, out);
+            }
+            cur.push(ch);
+            cur_w += ch_w;
+            continue;
+        }
+        let mut word = String::new();
+        word.push(ch);
+        let mut word_w = ch_w;
+        while let Some(&next_ch) = chars.peek() {
+            if next_ch == ' ' || (char_advance(next_ch) as usize) > 6 {
+                break;
+            }
+            chars.next();
+            word.push(next_ch);
+            word_w += char_advance(next_ch) as usize;
+        }
+
+        let active_budget = if is_first {
+            first_budget_px
+        } else {
+            cont_budget_px
+        };
+        if !cur.is_empty() && cur_w + word_w <= active_budget {
+            cur.push_str(&word);
+            cur_w += word_w;
+        } else {
+            if !cur.is_empty() {
+                flush(&mut cur, &mut cur_w, &mut is_first, out);
+            }
+            let line_budget = if is_first {
+                first_budget_px
+            } else {
+                cont_budget_px
+            };
+            if word_w <= line_budget {
+                cur.push_str(&word);
+                cur_w = word_w;
+            } else {
+                for wch in word.chars() {
+                    let ww = char_advance(wch) as usize;
+                    let b = if is_first {
+                        first_budget_px
+                    } else {
+                        cont_budget_px
+                    };
+                    if !cur.is_empty() && cur_w + ww > b {
+                        flush(&mut cur, &mut cur_w, &mut is_first, out);
+                    }
+                    cur.push(wch);
+                    cur_w += ww;
+                }
+            }
+        }
+    }
+    if !cur.trim_end().is_empty() {
+        out.push(cur.trim_end().to_string());
+    } else if out.is_empty() {
+        out.push(String::new());
     }
 }
 

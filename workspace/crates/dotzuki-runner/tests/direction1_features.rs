@@ -4151,39 +4151,73 @@ fn round20_failed_storyline_blocks_after_on_enter_depth_oversized_party_scroll_a
     );
     dismiss_all_text(&mut game);
 
-    // 4. Equip `iron_sword` on Aria so Aria has 5 detail rows (Header, Stats, EXP, EQ, Skills `Slash`)
-    //    on a `128x96` screen (`party_panel_max_rows == 4`), while Bryn has 4 rows.
+    // 4. Equip `iron_sword` on Aria on a `128x96` screen (`party_panel_max_rows == 4`):
+    //    every wrapped detail line MUST fit within the compact 128px panel's usable width
+    //    (`<= 86` px for headers, `<= 82` px for indented lines), and scrolling `Down`
+    //    reveals Aria's wrapped MP, SPD, EQ, and `Slash` lines before advancing to Bryn!
     assert!(game.equip_item("aria", "iron_sword"));
     press_btn(&mut game, GbButton::Start);
     press_btn(&mut game, GbButton::A); // Open `MenuView::Party`
+
+    let all_party_lines = game.menu_lines().unwrap();
+    for (idx, line) in all_party_lines.iter().enumerate() {
+        let w = dotzuki_renderer::embedded_font::measure_text(line);
+        assert!(
+            w <= 86,
+            "128px Party view line #{idx} ('{line}') measured {w}px, exceeding 86px usable panel width"
+        );
+    }
 
     let vis0 = game.visible_menu_lines().unwrap();
     assert_eq!(vis0.len(), 4);
     assert!(
         vis0[0].starts_with("Aria Lv 1") && !vis0.iter().any(|l| l.contains("Slash")),
-        "initial 4-row window shows Aria rows 0..4 without Skills row yet: {vis0:?}"
+        "initial 4-row window shows Aria's top wrapped rows without Skills row yet: {vis0:?}"
     );
-    // First `Down` scrolls WITHIN Aria (`1..5`) so Aria's 5th `Slash` row is visible!
-    press_btn(&mut game, GbButton::Down);
-    let vis1 = game.visible_menu_lines().unwrap();
+    // Scroll Down line-by-line within Aria until `Slash` reaches the bottom of the 4-row window!
+    let mut aria_down_steps = 0usize;
+    let mut saw_mp = vis0.iter().any(|l| l.contains("MP"));
+    let mut saw_spd = vis0.iter().any(|l| l.contains("SPD"));
+    let mut saw_eq = vis0.iter().any(|l| l.contains("Iron Sword"));
+    loop {
+        press_btn(&mut game, GbButton::Down);
+        aria_down_steps += 1;
+        let vis = game.visible_menu_lines().unwrap();
+        assert!(
+            !vis.iter().any(|l| l.starts_with("Bryn")),
+            "scrolling within Aria must not jump to Bryn before Aria's last line (`Slash`): {vis:?}"
+        );
+        saw_mp |= vis.iter().any(|l| l.contains("MP"));
+        saw_spd |= vis.iter().any(|l| l.contains("SPD"));
+        saw_eq |= vis.iter().any(|l| l.contains("Iron Sword"));
+        if vis.iter().any(|l| l.contains("Slash")) {
+            break;
+        }
+        assert!(
+            aria_down_steps < 16,
+            "unexpectedly many scroll steps for Aria"
+        );
+    }
     assert!(
-        vis1.iter().any(|l| l.contains("Slash")) && !vis1.iter().any(|l| l.starts_with("Bryn")),
-        "first Down on oversized 5-row member must reveal Aria's 5th Skills row: {vis1:?}"
+        saw_mp && saw_spd && saw_eq,
+        "all wrapped stats/equipment lines must be reachable via vertical scroll (mp={saw_mp}, spd={saw_spd}, eq={saw_eq})"
     );
-    // Second `Down` advances selection to Bryn!
+    // Next `Down` after Aria's bottom line advances selection to Bryn!
     press_btn(&mut game, GbButton::Down);
-    let vis2 = game.visible_menu_lines().unwrap();
+    let vis_bryn = game.visible_menu_lines().unwrap();
     assert!(
-        vis2[0].starts_with("Bryn Lv 1"),
-        "second Down must advance selection to Bryn's header: {vis2:?}"
+        vis_bryn[0].starts_with("Bryn Lv 1"),
+        "Down past Aria's final wrapped row must advance selection to Bryn's header: {vis_bryn:?}"
     );
-    // `Up` from Bryn returns to Aria's bottom window (`1..5`), and one more `Up` returns to Aria's header (`0..4`)!
+    // `Up` from Bryn returns to Aria's bottom window (`Slash`), and `aria_down_steps` more `Up`s return to Aria's header!
     press_btn(&mut game, GbButton::Up);
-    let vis_up1 = game.visible_menu_lines().unwrap();
-    assert!(vis_up1.iter().any(|l| l.contains("Slash")));
-    press_btn(&mut game, GbButton::Up);
-    let vis_up2 = game.visible_menu_lines().unwrap();
-    assert!(vis_up2[0].starts_with("Aria Lv 1"));
+    let vis_up_bottom = game.visible_menu_lines().unwrap();
+    assert!(vis_up_bottom.iter().any(|l| l.contains("Slash")));
+    for _ in 0..aria_down_steps {
+        press_btn(&mut game, GbButton::Up);
+    }
+    let vis_up_top = game.visible_menu_lines().unwrap();
+    assert!(vis_up_top[0].starts_with("Aria Lv 1"));
 }
 
 #[test]

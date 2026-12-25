@@ -444,10 +444,140 @@ describe('useBattleRulesEditor project-switch isolation & pending matrix Ctrl+S'
     expect(rules.simError.value).toContain('changed on disk')
     expect(diskContent).toContain('newer assistant edit on disk')
 
-    // 3. Explicit reload (`loadRules(true)`) picks up the newer disk version cleanly!
-    await rules.loadRules(true)
+    // 3. Confirmed reload (`reloadRulesFromDisk`) respects cancellation, then picks up the newer disk version cleanly!
+    expect(rules.hasDiskConflict.value).toBe(true)
+    const cancelled = await rules.reloadRulesFromDisk(() => false)
+    expect(cancelled).toBe(false)
+    expect(rules.content.value).toBe(userDraft)
+    expect(rules.hasDiskConflict.value).toBe(true)
+
+    const confirmed = await rules.reloadRulesFromDisk(() => true)
+    expect(confirmed).toBe(true)
     expect(rules.content.value).toBe(diskContent)
     expect(rules.dirty.value).toBe(false)
+    expect(rules.hasDiskConflict.value).toBe(false)
+
+    rules.dispose()
+  })
+
+  it('clears stale simulation reports when inputs or rules change, on failed runs, and ignores superseded in-flight responses', async () => {
+    let resolveInFlightSim!: (resp: Response) => void
+    let simCallIndex = 0
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: any, init?: any) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        if (url === 'api/rules' && method === 'GET') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                path: 'data/rules.ron',
+                exists: true,
+                content: SAMPLE_RON_A,
+                parsed: SAMPLE_PARSED_A,
+                diagnostics: [],
+              }),
+              { status: 200 },
+            ),
+          )
+        }
+        if (url === 'api/rules/validate' && method === 'POST') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ ok: true, parsed: SAMPLE_PARSED_A, diagnostics: [] }),
+              { status: 200 },
+            ),
+          )
+        }
+        if (url === 'api/rules' && method === 'PUT') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ ok: true, path: 'data/rules.ron', parsed: SAMPLE_PARSED_A, diagnostics: [] }),
+              { status: 200 },
+            ),
+          )
+        }
+        if (url === 'api/studio/simulate-battle' && method === 'POST') {
+          simCallIndex++
+          if (simCallIndex === 1) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  win_rate: 0.75,
+                  turns_avg: 3.2,
+                  turns_p95: 5,
+                  avg_remaining_hp_pct: 64.0,
+                }),
+                { status: 200 },
+              ),
+            )
+          }
+          if (simCallIndex === 2) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({ error: 'Unknown encounter id' }),
+                { status: 400 },
+              ),
+            )
+          }
+          return new Promise<Response>(resolve => {
+            resolveInFlightSim = resolve
+          })
+        }
+        return Promise.resolve(new Response('[]', { status: 200 }))
+      }),
+    )
+
+    const project = useProjectStore()
+    project.projectRoot = '/proj-sim-freshness'
+    project.config = { name: 'SimFreshness', dataRoot: 'data', activities: [] } as any
+
+    const rules = useBattleRulesEditor({ getActive: () => true })
+    await rules.loadRules()
+
+    // 1. Successful simulation populates `simReport` & `simReportContext`.
+    rules.simEncounter.value = 'slime'
+    rules.simRuns.value = 100
+    await nextTick()
+    await rules.runSimulation()
+    expect(rules.simReport.value?.win_rate).toBe(0.75)
+    expect(rules.simReportContext.value?.encounter).toBe('slime')
+    expect(rules.simReportContext.value?.runs).toBe(100)
+
+    // 2. Changing `simRuns` clears the stale report immediately!
+    rules.simRuns.value = 250
+    await nextTick()
+    expect(rules.simReport.value).toBeNull()
+    expect(rules.simReportContext.value).toBeNull()
+
+    // 3. Failed simulation (#2) leaves `simReport` null alongside `simError`.
+    await rules.runSimulation()
+    expect(rules.simReport.value).toBeNull()
+    expect(rules.simError.value).toContain('Unknown encounter id')
+
+    // 4. Start simulation #3 (in-flight), then change `simEncounter` (or rules) BEFORE it resolves:
+    //    the late response for the old encounter MUST NOT populate `simReport`!
+    const sim3Promise = rules.runSimulation()
+    await nextTick()
+    rules.simEncounter.value = 'dragon_boss'
+    await nextTick()
+    expect(rules.simulating.value).toBe(false)
+    resolveInFlightSim(
+      new Response(
+        JSON.stringify({
+          win_rate: 0.99,
+          turns_avg: 1.5,
+          turns_p95: 2,
+          avg_remaining_hp_pct: 95.0,
+        }),
+        { status: 200 },
+      ),
+    )
+    await sim3Promise
+    expect(rules.simReport.value).toBeNull()
+    expect(rules.simReportContext.value).toBeNull()
 
     rules.dispose()
   })
