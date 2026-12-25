@@ -209,45 +209,47 @@ fn compile_dsl_file_opt_with_components(
     if ext == "scene" && !strip_scene_imports(content).0.is_empty() {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let (_, effective_rel_path, disk_sources) =
-                discover_disk_import_sources_with_root(file_path, None);
-            if !disk_sources.is_empty() {
-                let mut source_map: std::collections::BTreeMap<String, (&str, &str)> = disk_sources
-                    .iter()
-                    .map(|(p, c)| (canonicalize_source_path(p), (p.as_str(), c.as_str())))
-                    .collect();
-                let root_key = canonicalize_source_path(&effective_rel_path);
-                source_map.insert(root_key, (effective_rel_path.as_str(), content));
-                let (scene, imported_storylines) = parse_scene_with_imports_and_components(
-                    content,
-                    &effective_rel_path,
-                    &source_map,
-                    component_decls,
-                )?;
-                return emit_compiled_scene_output(
-                    scene,
-                    imported_storylines,
-                    file_path,
-                    out_dir,
-                    on_scene,
-                );
-            }
+            let mut cache = DiskImportCache::default();
+            let (effective_rel_path, disk_sources, _) =
+                cache.collect_transitive_imports(content, file_path, None);
+            let mut source_map: std::collections::BTreeMap<String, (&str, &str)> = disk_sources
+                .iter()
+                .map(|(p, c)| (canonicalize_source_path(p), (p.as_str(), c.as_str())))
+                .collect();
+            let root_key = canonicalize_source_path(&effective_rel_path);
+            source_map.insert(root_key, (effective_rel_path.as_str(), content));
+            let (scene, imported_storylines) = parse_scene_with_imports_and_components(
+                content,
+                &effective_rel_path,
+                &source_map,
+                component_decls,
+            )?;
+            return emit_compiled_scene_output(
+                scene,
+                imported_storylines,
+                file_path,
+                out_dir,
+                on_scene,
+            );
         }
-        let mut source_map = std::collections::BTreeMap::new();
-        source_map.insert(canonicalize_source_path(file_path), (file_path, content));
-        let (scene, imported_storylines) = parse_scene_with_imports_and_components(
-            content,
-            file_path,
-            &source_map,
-            component_decls,
-        )?;
-        return emit_compiled_scene_output(
-            scene,
-            imported_storylines,
-            file_path,
-            out_dir,
-            on_scene,
-        );
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut source_map = std::collections::BTreeMap::new();
+            source_map.insert(canonicalize_source_path(file_path), (file_path, content));
+            let (scene, imported_storylines) = parse_scene_with_imports_and_components(
+                content,
+                file_path,
+                &source_map,
+                component_decls,
+            )?;
+            return emit_compiled_scene_output(
+                scene,
+                imported_storylines,
+                file_path,
+                out_dir,
+                on_scene,
+            );
+        }
     }
 
     let (src, effective_ext) = match ext {
@@ -1672,7 +1674,7 @@ pub fn generate_embedded_module(
 /// Extract configured DSL directories from a parsed `.dotzuki-editor.json`
 /// manifest object, mirroring `dotzuki_runner::manifest::Manifest::dsl_dirs`
 /// (`game.scenesDir ?? "assets/scenes"`, `script` `scriptsDir`, `story`
-/// `scenesDir ?? "maps"`, and `ui` `guiRoot`).
+/// `scenesDir ?? "maps"`, and `ui` / `title-screen` `guiRoot ?? "assets/ui"`).
 #[cfg(not(target_arch = "wasm32"))]
 fn manifest_dsl_dirs(project_root: &Path, manifest: &serde_json::Value) -> Vec<PathBuf> {
     let data_root = manifest
@@ -1685,6 +1687,7 @@ fn manifest_dsl_dirs(project_root: &Path, manifest: &serde_json::Value) -> Vec<P
         .and_then(serde_json::Value::as_str)
         .unwrap_or("assets/scenes");
     let mut dirs = vec![project_root.join(scenes_dir)];
+    let mut saw_gui_activity = false;
     if let Some(activities) = manifest
         .get("activities")
         .and_then(serde_json::Value::as_array)
@@ -1698,6 +1701,7 @@ fn manifest_dsl_dirs(project_root: &Path, manifest: &serde_json::Value) -> Vec<P
             let cfg_str = |key: &str| {
                 cfg.and_then(|c| c.get(key))
                     .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
             };
             match kind {
                 "script" => {
@@ -1709,25 +1713,21 @@ fn manifest_dsl_dirs(project_root: &Path, manifest: &serde_json::Value) -> Vec<P
                     let dir = cfg_str("scenesDir").unwrap_or("maps");
                     dirs.push(project_root.join(data_root).join(dir));
                 }
-                "ui" => {
-                    if let Some(dir) = cfg_str("guiRoot") {
-                        dirs.push(project_root.join(dir));
-                    }
+                "ui" | "title-screen" => {
+                    let dir = cfg_str("guiRoot").unwrap_or("assets/ui");
+                    dirs.push(project_root.join(dir));
+                    saw_gui_activity = true;
                 }
                 _ => {}
             }
         }
     }
+    if !saw_gui_activity {
+        dirs.push(project_root.join("assets/ui"));
+    }
     dirs
 }
 
-/// Discover sibling/project `.scene` files on disk for single-file draft
-/// compilation (`compile_scene_to_ast` / `compile_scene_to_js` / `scene_check`
-/// / `disk_loader`). Walks ancestors from `file_path` to find an enclosing
-/// `.dotzuki-editor.json` project root — indexing only the manifest's
-/// configured DSL directories so standalone draft checks match `LoadedProject`
-/// and `dotzuki check` — or falls back to `explicit_root` (when supplied by
-/// [`crate::disk_loader`]) or `file_path`'s parent directory.
 #[cfg(not(target_arch = "wasm32"))]
 fn path_to_rel_posix(base: &Path, full: &Path) -> String {
     let rel = full.strip_prefix(base).unwrap_or(full);
@@ -1738,44 +1738,126 @@ fn path_to_rel_posix(base: &Path, full: &Path) -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn discover_disk_import_sources(file_path: &str) -> (String, Vec<(String, String)>) {
-    let (_, rel, sources) = discover_disk_import_sources_with_root(file_path, None);
-    (rel, sources)
+fn resolve_relative_posix_import(importer_rel: &str, import_rel: &str) -> Option<String> {
+    let rel_norm = import_rel.trim().replace('\\', "/");
+    if rel_norm.is_empty() || rel_norm.starts_with('/') || rel_norm.as_bytes().get(1) == Some(&b':')
+    {
+        return None;
+    }
+    let importer_canon = canonicalize_source_path(importer_rel);
+    if importer_canon.starts_with('/') || importer_canon.as_bytes().get(1) == Some(&b':') {
+        return None;
+    }
+    let base_dir = importer_canon
+        .rsplit_once('/')
+        .map(|(dir, _)| dir)
+        .unwrap_or("");
+    let mut parts: Vec<&str> = if base_dir.is_empty() {
+        Vec::new()
+    } else {
+        base_dir.split('/').collect()
+    };
+    for seg in rel_norm.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn discover_disk_import_sources_with_root(
-    file_path: &str,
-    explicit_root: Option<&Path>,
-) -> (Option<PathBuf>, String, Vec<(String, String)>) {
-    let raw_path = Path::new(file_path);
-    let abs_file = if raw_path.is_absolute() {
-        raw_path.to_path_buf()
-    } else if let Ok(cwd) = std::env::current_dir() {
-        cwd.join(raw_path)
-    } else {
-        raw_path.to_path_buf()
-    };
-    let Some(parent) = abs_file.parent() else {
-        return (None, file_path.to_string(), Vec::new());
-    };
-    let Ok(canon_parent) = fs::canonicalize(parent) else {
-        return (None, file_path.to_string(), Vec::new());
-    };
-    let canon_target = canon_parent.join(
-        abs_file
-            .file_name()
-            .unwrap_or_else(|| std::ffi::OsStr::new("script.scene")),
-    );
-    let mut project_root: Option<PathBuf> = None;
-    for anc in canon_parent.ancestors() {
-        if anc.join(".dotzuki-editor.json").is_file() {
-            project_root = Some(anc.to_path_buf());
-            break;
+fn has_ignored_dsl_component(path: &Path) -> bool {
+    path.components().any(|c| {
+        let s = c.as_os_str().to_string_lossy();
+        s.starts_with('.') || s == "node_modules" || s == "target"
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub(crate) struct DiskDependencyMeta {
+    pub path: PathBuf,
+    pub modified: std::time::SystemTime,
+    pub content_hash: u64,
+}
+
+/// Shared cache for resolving and reading only the transitively referenced
+/// `@import` `.scene` files across single-file or batch disk compilations
+/// (`SceneAstProvider`, `SceneScriptProvider`, `scene_check`, `compile_dsl_file`),
+/// avoiding `O(N²)` full-directory rescans.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct DiskImportCache {
+    roots_by_parent: std::collections::HashMap<(PathBuf, Option<PathBuf>), (PathBuf, Vec<PathBuf>)>,
+    files_by_canon_path: std::collections::HashMap<PathBuf, (String, std::time::SystemTime, u64)>,
+    #[cfg(test)]
+    pub(crate) disk_reads: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DiskImportCache {
+    pub(crate) fn seed_file(
+        &mut self,
+        path: &Path,
+        text: &str,
+        modified: std::time::SystemTime,
+        hash: u64,
+    ) {
+        if let Ok(canon) = fs::canonicalize(path) {
+            self.files_by_canon_path
+                .entry(canon)
+                .or_insert_with(|| (text.to_string(), modified, hash));
         }
     }
-    let (containment_root, search_dirs): (PathBuf, Vec<PathBuf>) =
-        if let Some(proj_root) = project_root {
+
+    fn read_cached_file(
+        &mut self,
+        canon_path: &Path,
+    ) -> Result<(String, std::time::SystemTime, u64), std::io::Error> {
+        if let Some(hit) = self.files_by_canon_path.get(canon_path) {
+            return Ok(hit.clone());
+        }
+        #[cfg(test)]
+        {
+            self.disk_reads += 1;
+        }
+        let modified = fs::metadata(canon_path)
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        let text = fs::read_to_string(canon_path)?;
+        let hash = content_hash(&text);
+        self.files_by_canon_path
+            .insert(canon_path.to_path_buf(), (text.clone(), modified, hash));
+        Ok((text, modified, hash))
+    }
+
+    fn resolve_roots(
+        &mut self,
+        canon_parent: &Path,
+        explicit_root: Option<&Path>,
+    ) -> (PathBuf, Vec<PathBuf>) {
+        let key = (
+            canon_parent.to_path_buf(),
+            explicit_root.map(Path::to_path_buf),
+        );
+        if let Some(cached) = self.roots_by_parent.get(&key) {
+            return cached.clone();
+        }
+        let mut project_root: Option<PathBuf> = None;
+        for anc in canon_parent.ancestors() {
+            if anc.join(".dotzuki-editor.json").is_file() {
+                project_root = Some(anc.to_path_buf());
+                break;
+            }
+        }
+        let resolved = if let Some(proj_root) = project_root {
             let manifest_path = proj_root.join(".dotzuki-editor.json");
             let raw_dirs = fs::read_to_string(&manifest_path)
                 .ok()
@@ -1798,102 +1880,135 @@ pub(crate) fn discover_disk_import_sources_with_root(
         {
             (canon_explicit.clone(), vec![canon_explicit])
         } else {
-            (canon_parent.clone(), vec![canon_parent])
+            (canon_parent.to_path_buf(), vec![canon_parent.to_path_buf()])
         };
+        self.roots_by_parent.insert(key, resolved.clone());
+        resolved
+    }
 
-    let mut seen_files = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for search_dir in &search_dirs {
-        for (ext, discovered) in discover_dsl_files(search_dir) {
-            if ext != "scene" {
-                continue;
-            }
-            let Ok(canon_disc) = fs::canonicalize(&discovered) else {
-                continue;
-            };
-            if !canon_disc.starts_with(search_dir) || !canon_disc.starts_with(&containment_root) {
-                continue;
-            }
-            if !seen_files.insert(canon_disc.clone()) {
-                continue;
-            }
-            if let Ok(text) = fs::read_to_string(&canon_disc) {
-                out.push((path_to_rel_posix(&containment_root, &canon_disc), text));
+    /// Resolve `file_path` against its enclosing project/search roots and read
+    /// ONLY the `.scene` files transitively referenced via `@import "..."`.
+    pub(crate) fn collect_transitive_imports(
+        &mut self,
+        source: &str,
+        file_path: &str,
+        explicit_root: Option<&Path>,
+    ) -> (String, Vec<(String, String)>, Vec<DiskDependencyMeta>) {
+        if strip_scene_imports(source).0.is_empty() {
+            return (file_path.to_string(), Vec::new(), Vec::new());
+        }
+        let raw_path = Path::new(file_path);
+        let abs_file = if raw_path.is_absolute() {
+            raw_path.to_path_buf()
+        } else if let Ok(cwd) = std::env::current_dir() {
+            cwd.join(raw_path)
+        } else {
+            raw_path.to_path_buf()
+        };
+        let Some(parent) = abs_file.parent() else {
+            return (file_path.to_string(), Vec::new(), Vec::new());
+        };
+        let Ok(canon_parent) = fs::canonicalize(parent) else {
+            return (file_path.to_string(), Vec::new(), Vec::new());
+        };
+        let canon_target = fs::canonicalize(&abs_file).unwrap_or_else(|_| {
+            canon_parent.join(
+                abs_file
+                    .file_name()
+                    .unwrap_or_else(|| std::ffi::OsStr::new("script.scene")),
+            )
+        });
+        let (containment_root, search_dirs) = self.resolve_roots(&canon_parent, explicit_root);
+        let effective_rel = path_to_rel_posix(&containment_root, &canon_target);
+
+        let mut seen_rel = std::collections::HashSet::new();
+        seen_rel.insert(canonicalize_source_path(&effective_rel));
+        let mut seen_dep_paths = std::collections::HashSet::new();
+        let mut disk_sources = Vec::new();
+        let mut deps = Vec::new();
+
+        fn walk_imports(
+            cache: &mut DiskImportCache,
+            containment_root: &Path,
+            search_dirs: &[PathBuf],
+            canon_target: &Path,
+            importer_rel: &str,
+            importer_src: &str,
+            seen_rel: &mut std::collections::HashSet<String>,
+            seen_dep_paths: &mut std::collections::HashSet<PathBuf>,
+            disk_sources: &mut Vec<(String, String)>,
+            deps: &mut Vec<DiskDependencyMeta>,
+        ) {
+            let (imports, _) = strip_scene_imports(importer_src);
+            for rel in imports {
+                let Some(target_rel) = resolve_relative_posix_import(importer_rel, &rel) else {
+                    continue;
+                };
+                let target_rel_path = Path::new(&target_rel);
+                if target_rel_path.extension().and_then(|e| e.to_str()) != Some("scene")
+                    || has_ignored_dsl_component(target_rel_path)
+                {
+                    continue;
+                }
+                let target_key = canonicalize_source_path(&target_rel);
+                if !seen_rel.insert(target_key) {
+                    continue;
+                }
+                let candidate = containment_root.join(&target_rel);
+                let Ok(canon_dep) = fs::canonicalize(&candidate) else {
+                    continue;
+                };
+                if !canon_dep.is_file() || !canon_dep.starts_with(containment_root) {
+                    continue;
+                }
+                let in_allowed_search_dir = search_dirs.iter().any(|sd| {
+                    canon_dep
+                        .strip_prefix(sd)
+                        .is_ok_and(|rel_in_sd| !has_ignored_dsl_component(rel_in_sd))
+                });
+                if !in_allowed_search_dir {
+                    continue;
+                }
+                let Ok((dep_text, dep_mtime, dep_hash)) = cache.read_cached_file(&canon_dep) else {
+                    continue;
+                };
+                disk_sources.push((target_rel.clone(), dep_text.clone()));
+                if canon_dep != canon_target && seen_dep_paths.insert(canon_dep.clone()) {
+                    deps.push(DiskDependencyMeta {
+                        path: canon_dep,
+                        modified: dep_mtime,
+                        content_hash: dep_hash,
+                    });
+                }
+                walk_imports(
+                    cache,
+                    containment_root,
+                    search_dirs,
+                    canon_target,
+                    &target_rel,
+                    &dep_text,
+                    seen_rel,
+                    seen_dep_paths,
+                    disk_sources,
+                    deps,
+                );
             }
         }
-    }
-    let effective_rel = path_to_rel_posix(&containment_root, &canon_target);
-    (Some(containment_root), effective_rel, out)
-}
 
-/// Collect the canonical on-disk paths of all `.scene` files transitively
-/// imported by `source` at `file_path` (excluding `file_path` itself).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn collect_disk_import_dependencies(
-    source: &str,
-    file_path: &str,
-    explicit_root: Option<&Path>,
-) -> Vec<PathBuf> {
-    if strip_scene_imports(source).0.is_empty() {
-        return Vec::new();
+        walk_imports(
+            self,
+            &containment_root,
+            &search_dirs,
+            &canon_target,
+            &effective_rel,
+            source,
+            &mut seen_rel,
+            &mut seen_dep_paths,
+            &mut disk_sources,
+            &mut deps,
+        );
+        (effective_rel, disk_sources, deps)
     }
-    let (Some(containment_root), effective_path, disk_sources) =
-        discover_disk_import_sources_with_root(file_path, explicit_root)
-    else {
-        return Vec::new();
-    };
-    if disk_sources.is_empty() {
-        return Vec::new();
-    }
-    let mut source_map: std::collections::BTreeMap<String, (&str, &str)> = disk_sources
-        .iter()
-        .map(|(p, c)| (canonicalize_source_path(p), (p.as_str(), c.as_str())))
-        .collect();
-    let root_key = canonicalize_source_path(&effective_path);
-    source_map.insert(root_key.clone(), (effective_path.as_str(), source));
-
-    fn walk_deps<'a>(
-        containment_root: &Path,
-        importer_path: &str,
-        importer_src: &str,
-        sources: &std::collections::BTreeMap<String, (&'a str, &'a str)>,
-        seen: &mut std::collections::HashSet<String>,
-        out: &mut Vec<PathBuf>,
-    ) {
-        let (imports, _) = strip_scene_imports(importer_src);
-        for rel in imports {
-            let Some((target_key, target_path, target_src)) =
-                resolve_import_path(importer_path, &rel, sources)
-            else {
-                continue;
-            };
-            if !seen.insert(target_key) {
-                continue;
-            }
-            out.push(containment_root.join(target_path));
-            walk_deps(
-                containment_root,
-                target_path,
-                target_src,
-                sources,
-                seen,
-                out,
-            );
-        }
-    }
-
-    let mut seen = std::collections::HashSet::new();
-    seen.insert(root_key);
-    let mut out = Vec::new();
-    walk_deps(
-        &containment_root,
-        &effective_path,
-        source,
-        &source_map,
-        &mut seen,
-        &mut out,
-    );
-    out
 }
 
 /// Parse and validate a `.scene` source file into its AST ([`ast::GameScene`]),
@@ -2005,30 +2120,58 @@ pub fn compile_scene_to_ast(source: &str, file_path: &str) -> Result<ast::GameSc
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn compile_scene_to_ast_with_disk_cache(
+    source: &str,
+    file_path: &str,
+    explicit_root: Option<&Path>,
+    cache: &mut DiskImportCache,
+) -> Result<(ast::GameScene, Vec<DiskDependencyMeta>), String> {
+    if !strip_scene_imports(source).0.is_empty() {
+        let (effective_path, disk_sources, deps) =
+            cache.collect_transitive_imports(source, file_path, explicit_root);
+        let scene = compile_scene_to_ast_with_sources(source, &effective_path, &disk_sources)?;
+        return Ok((scene, deps));
+    }
+    Ok((
+        compile_scene_to_ast_no_imports(source, file_path)?,
+        Vec::new(),
+    ))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn compile_scene_to_js_with_disk_cache(
+    source: &str,
+    file_path: &str,
+    explicit_root: Option<&Path>,
+    cache: &mut DiskImportCache,
+) -> Result<(String, Vec<DiskDependencyMeta>), String> {
+    let (scene, deps) =
+        compile_scene_to_ast_with_disk_cache(source, file_path, explicit_root, cache)?;
+    let js = emit_scene_js(&scene, file_path)?;
+    Ok((js, deps))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn compile_scene_to_ast_in_root(
     source: &str,
     file_path: &str,
     explicit_root: Option<&Path>,
 ) -> Result<ast::GameScene, String> {
-    if !strip_scene_imports(source).0.is_empty() {
-        let (_, effective_path, disk_sources) =
-            discover_disk_import_sources_with_root(file_path, explicit_root);
-        if !disk_sources.is_empty() {
-            return compile_scene_to_ast_with_sources(source, &effective_path, &disk_sources);
-        }
-        return compile_scene_to_ast_with_sources(source, file_path, &[]);
-    }
-    compile_scene_to_ast_no_imports(source, file_path)
+    let mut cache = DiskImportCache::default();
+    compile_scene_to_ast_with_disk_cache(source, file_path, explicit_root, &mut cache)
+        .map(|(scene, _)| scene)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
 pub(crate) fn compile_scene_to_js_in_root(
     source: &str,
     file_path: &str,
     explicit_root: Option<&Path>,
 ) -> Result<String, String> {
-    let scene = compile_scene_to_ast_in_root(source, file_path, explicit_root)?;
-    emit_scene_js(&scene, file_path)
+    let mut cache = DiskImportCache::default();
+    compile_scene_to_js_with_disk_cache(source, file_path, explicit_root, &mut cache)
+        .map(|(js, _)| js)
 }
 
 fn compile_scene_to_ast_no_imports(
@@ -2078,20 +2221,20 @@ fn parse_scene_document(source: &str, file_path: &str) -> Result<ast::Document, 
 }
 
 pub fn compile_scene_to_js(source: &str, file_path: &str) -> Result<String, String> {
-    if !strip_scene_imports(source).0.is_empty() {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (effective_path, disk_sources) = discover_disk_import_sources(file_path);
-            if !disk_sources.is_empty() {
-                return compile_scene_to_js_with_sources(source, &effective_path, &disk_sources);
-            }
-        }
-        return compile_scene_to_js_with_sources(source, file_path, &[]);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return compile_scene_to_js_in_root(source, file_path, None);
     }
-    let doc = parse_scene_document(source, file_path)?;
-    match doc {
-        ast::Document::Scene(scene) => emit_scene_js(&scene, file_path),
-        _ => Err("only .scene files are supported by this function".to_string()),
+    #[cfg(target_arch = "wasm32")]
+    {
+        if !strip_scene_imports(source).0.is_empty() {
+            return compile_scene_to_js_with_sources(source, file_path, &[]);
+        }
+        let doc = parse_scene_document(source, file_path)?;
+        match doc {
+            ast::Document::Scene(scene) => emit_scene_js(&scene, file_path),
+            _ => Err("only .scene files are supported by this function".to_string()),
+        }
     }
 }
 
@@ -3983,5 +4126,74 @@ game_scene CommentedScene {
         }
 
         cleanup(&out_dir);
+    }
+
+    #[test]
+    fn disk_import_cache_reads_only_referenced_imports_once_across_batch() {
+        let proj = tmp_dir("disk_import_cache_batch_o_n");
+        fs::create_dir_all(proj.join("assets/scenes")).unwrap();
+        fs::create_dir_all(proj.join("data/maps/shared")).unwrap();
+        fs::write(
+            proj.join(".dotzuki-editor.json"),
+            r#"{
+              "name": "BatchImportPerf",
+              "dataRoot": "data",
+              "activities": [
+                { "id": "story", "type": "story", "enabled": true, "config": { "scenesDir": "maps" } }
+              ],
+              "game": { "scenesDir": "assets/scenes" }
+            }"#,
+        )
+        .unwrap();
+
+        // Write 20 unreferenced `.scene` files under `assets/scenes` (including broken syntax
+        // to prove unreferenced sibling scenes are never scanned or parsed!).
+        for i in 0..20 {
+            fs::write(
+                proj.join(format!("assets/scenes/unreferenced_{i:02}.scene")),
+                "@@@ UNREFERENCED BROKEN SCENE THAT MUST NOT BE READ @@@",
+            )
+            .unwrap();
+        }
+
+        fs::write(
+            proj.join("data/maps/shared/leaf.scene"),
+            "game_scene Leaf {\n  @storyline(\"leaf_fn\") { heal() }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("data/maps/shared/common.scene"),
+            "@import \"leaf.scene\"\ngame_scene Common {\n  @storyline(\"common_fn\") { leaf_fn() }\n}\n",
+        )
+        .unwrap();
+
+        let mut map_paths = Vec::new();
+        for i in 0..25 {
+            let map_dir = proj.join(format!("data/maps/Map{i:02}"));
+            fs::create_dir_all(&map_dir).unwrap();
+            let src = format!(
+                "@import \"../shared/common.scene\"\ngame_scene Map{i:02} {{\n  @storylines {{ common_fn() }}\n}}\n"
+            );
+            let p = map_dir.join("script.scene");
+            fs::write(&p, &src).unwrap();
+            map_paths.push((p, src));
+        }
+
+        let mut cache = DiskImportCache::default();
+        for (p, src) in &map_paths {
+            let (scene, deps) =
+                compile_scene_to_ast_with_disk_cache(src, &p.to_string_lossy(), None, &mut cache)
+                    .expect("map importing shared chain must compile");
+            assert_eq!(deps.len(), 2, "must record common.scene and leaf.scene");
+            assert!(scene.storylines.iter().any(|s| s.name == "common_fn"));
+            assert!(scene.storylines.iter().any(|s| s.name == "leaf_fn"));
+        }
+        assert_eq!(
+            cache.disk_reads, 2,
+            "25 importing scenes sharing common.scene -> leaf.scene must read those 2 files once total, got {}",
+            cache.disk_reads
+        );
+
+        cleanup(&proj);
     }
 }

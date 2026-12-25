@@ -22,8 +22,8 @@ use std::time::SystemTime;
 
 use crate::ast::GameScene;
 use crate::compiler::{
-    collect_disk_import_dependencies, compile_scene_to_ast_in_root, compile_scene_to_js_in_root,
-    content_hash,
+    compile_scene_to_ast_with_disk_cache, compile_scene_to_js_with_disk_cache, content_hash,
+    DiskDependencyMeta, DiskImportCache,
 };
 
 /// Filesystem metadata tracked for one loaded scene file (and any transitive
@@ -120,33 +120,42 @@ fn collect_map_files(dir: &Path) -> Result<Vec<SceneFile>, String> {
     Ok(files)
 }
 
-fn file_content_hash(path: &Path) -> Option<u64> {
-    fs::read_to_string(path).ok().map(|s| content_hash(&s))
-}
-
-fn snapshot_dependencies(
-    source: &str,
-    file_path: &Path,
-    root_dir: Option<&Path>,
-) -> (Vec<(PathBuf, SystemTime)>, Vec<u64>) {
-    let mut deps = Vec::new();
-    let mut hashes = Vec::new();
-    for dep in collect_disk_import_dependencies(source, &file_path.to_string_lossy(), root_dir) {
-        let mtime = modified_or_epoch(&dep);
-        let hash = file_content_hash(&dep).unwrap_or(0);
-        deps.push((dep, mtime));
-        hashes.push(hash);
+fn split_dep_metas(deps: Vec<DiskDependencyMeta>) -> (Vec<(PathBuf, SystemTime)>, Vec<u64>) {
+    let mut paths = Vec::with_capacity(deps.len());
+    let mut hashes = Vec::with_capacity(deps.len());
+    for dep in deps {
+        paths.push((dep.path, dep.modified));
+        hashes.push(dep.content_hash);
     }
-    (deps, hashes)
+    (paths, hashes)
 }
 
-fn meta_has_changed(meta: &SceneFileMeta) -> bool {
-    let own_changed = match fs::metadata(&meta.path).and_then(|m| m.modified()) {
-        Ok(new_modified) => {
-            new_modified != meta.modified
-                || file_content_hash(&meta.path) != Some(meta.content_hash)
+type ProbeEntry = Option<(String, SystemTime, u64)>;
+
+fn probe_file<'a>(
+    path: &Path,
+    probe_cache: &'a mut HashMap<PathBuf, ProbeEntry>,
+    import_cache: &mut DiskImportCache,
+) -> &'a ProbeEntry {
+    probe_cache.entry(path.to_path_buf()).or_insert_with(|| {
+        let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
+        let text = fs::read_to_string(path).ok()?;
+        let hash = content_hash(&text);
+        import_cache.seed_file(path, &text, modified, hash);
+        Some((text, modified, hash))
+    })
+}
+
+fn meta_has_changed(
+    meta: &SceneFileMeta,
+    probe_cache: &mut HashMap<PathBuf, ProbeEntry>,
+    import_cache: &mut DiskImportCache,
+) -> bool {
+    let own_changed = match probe_file(&meta.path, probe_cache, import_cache) {
+        Some((_, new_modified, new_hash)) => {
+            *new_modified != meta.modified || *new_hash != meta.content_hash
         }
-        Err(_) => false,
+        None => false,
     };
     if own_changed {
         return true;
@@ -155,20 +164,18 @@ fn meta_has_changed(meta: &SceneFileMeta) -> bool {
         .iter()
         .enumerate()
         .any(|(idx, (dep_path, saved_mtime))| {
-            match fs::metadata(dep_path).and_then(|m| m.modified()) {
-                Ok(new_modified) => {
-                    new_modified != *saved_mtime
+            match probe_file(dep_path, probe_cache, import_cache) {
+                Some((_, new_modified, new_hash)) => {
+                    *new_modified != *saved_mtime
                         || meta
                             .dependency_hashes
                             .get(idx)
                             .copied()
-                            .is_none_or(|saved_hash| {
-                                file_content_hash(dep_path) != Some(saved_hash)
-                            })
+                            .is_none_or(|saved_hash| *new_hash != saved_hash)
                 }
                 // An imported file disappearing invalidates its importer so
                 // `check_reload` surfaces the change while retaining the cached scene.
-                Err(_) => true,
+                None => true,
             }
         })
 }
@@ -181,17 +188,28 @@ fn compile_files<T>(
     file_meta: &mut HashMap<String, SceneFileMeta>,
     files: Vec<SceneFile>,
     root_dir: Option<&Path>,
-    compile: impl Fn(&str, &str, Option<&Path>) -> Result<T, String>,
+    import_cache: &mut DiskImportCache,
+    compile: impl Fn(
+        &str,
+        &str,
+        Option<&Path>,
+        &mut DiskImportCache,
+    ) -> Result<(T, Vec<DiskDependencyMeta>), String>,
 ) -> Result<usize, String> {
     let mut count = 0;
     for file in files {
         let source = fs::read_to_string(&file.path)
             .map_err(|e| format!("read {}: {}", file.path.display(), e))?;
-        let compiled = compile(&source, &file.path.to_string_lossy(), root_dir)
-            .map_err(|e| format!("compile {}: {}", file.path.display(), e))?;
-        let (dependencies, dependency_hashes) =
-            snapshot_dependencies(&source, &file.path, root_dir);
         let own_hash = content_hash(&source);
+        import_cache.seed_file(&file.path, &source, file.modified, own_hash);
+        let (compiled, dep_metas) = compile(
+            &source,
+            &file.path.to_string_lossy(),
+            root_dir,
+            import_cache,
+        )
+        .map_err(|e| format!("compile {}: {}", file.path.display(), e))?;
+        let (dependencies, dependency_hashes) = split_dep_metas(dep_metas);
         scenes.insert(file.id.clone(), compiled);
         file_meta.insert(
             file.id,
@@ -218,35 +236,44 @@ fn reload_changed<T>(
     scenes: &mut HashMap<String, T>,
     file_meta: &mut HashMap<String, SceneFileMeta>,
     root_dir: Option<&Path>,
-    compile: impl Fn(&str, &str, Option<&Path>) -> Result<T, String>,
+    compile: impl Fn(
+        &str,
+        &str,
+        Option<&Path>,
+        &mut DiskImportCache,
+    ) -> Result<(T, Vec<DiskDependencyMeta>), String>,
 ) -> Vec<String> {
+    let mut probe_cache: HashMap<PathBuf, ProbeEntry> = HashMap::new();
+    let mut import_cache = DiskImportCache::default();
     let mut changed: Vec<String> = file_meta
         .iter()
-        .filter_map(|(scene_id, meta)| meta_has_changed(meta).then(|| scene_id.clone()))
+        .filter_map(|(scene_id, meta)| {
+            meta_has_changed(meta, &mut probe_cache, &mut import_cache).then(|| scene_id.clone())
+        })
         .collect();
     changed.sort();
     for scene_id in &changed {
         let meta_path = file_meta.get(scene_id).unwrap().path.clone();
-        if let Ok(source) = fs::read_to_string(&meta_path) {
-            if let Ok(compiled) = compile(&source, &meta_path.to_string_lossy(), root_dir) {
-                if let Ok(new_meta) = fs::metadata(&meta_path) {
-                    if let Ok(new_modified) = new_meta.modified() {
-                        let (dependencies, dependency_hashes) =
-                            snapshot_dependencies(&source, &meta_path, root_dir);
-                        let own_hash = content_hash(&source);
-                        scenes.insert(scene_id.clone(), compiled);
-                        file_meta.insert(
-                            scene_id.clone(),
-                            SceneFileMeta {
-                                path: meta_path,
-                                modified: new_modified,
-                                dependencies,
-                                content_hash: own_hash,
-                                dependency_hashes,
-                            },
-                        );
-                    }
-                }
+        let probed = probe_file(&meta_path, &mut probe_cache, &mut import_cache).clone();
+        if let Some((source, new_modified, own_hash)) = probed {
+            if let Ok((compiled, dep_metas)) = compile(
+                &source,
+                &meta_path.to_string_lossy(),
+                root_dir,
+                &mut import_cache,
+            ) {
+                let (dependencies, dependency_hashes) = split_dep_metas(dep_metas);
+                scenes.insert(scene_id.clone(), compiled);
+                file_meta.insert(
+                    scene_id.clone(),
+                    SceneFileMeta {
+                        path: meta_path,
+                        modified: new_modified,
+                        dependencies,
+                        content_hash: own_hash,
+                        dependency_hashes,
+                    },
+                );
             }
         }
     }
@@ -296,19 +323,22 @@ impl SceneAstProvider {
         let canon_root = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         self.root_dir = Some(canon_root);
         let root_ref = self.root_dir.as_deref();
+        let mut import_cache = DiskImportCache::default();
         let mut count = compile_files(
             &mut self.scenes,
             &mut self.file_meta,
             collect_shared_files(dir)?,
             root_ref,
-            compile_scene_to_ast_in_root,
+            &mut import_cache,
+            compile_scene_to_ast_with_disk_cache,
         )?;
         count += compile_files(
             &mut self.scenes,
             &mut self.file_meta,
             collect_map_files(dir)?,
             root_ref,
-            compile_scene_to_ast_in_root,
+            &mut import_cache,
+            compile_scene_to_ast_with_disk_cache,
         )?;
         Ok(count)
     }
@@ -318,7 +348,7 @@ impl SceneAstProvider {
             &mut self.scenes,
             &mut self.file_meta,
             self.root_dir.as_deref(),
-            compile_scene_to_ast_in_root,
+            compile_scene_to_ast_with_disk_cache,
         )
     }
 }
@@ -356,12 +386,14 @@ impl SceneScriptProvider {
         }
         let canon_root = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         self.root_dir = Some(canon_root);
+        let mut import_cache = DiskImportCache::default();
         compile_files(
             &mut self.scenes,
             &mut self.file_meta,
             collect_map_files(dir)?,
             self.root_dir.as_deref(),
-            compile_scene_to_js_in_root,
+            &mut import_cache,
+            compile_scene_to_js_with_disk_cache,
         )
     }
 
@@ -370,7 +402,7 @@ impl SceneScriptProvider {
             &mut self.scenes,
             &mut self.file_meta,
             self.root_dir.as_deref(),
-            compile_scene_to_js_in_root,
+            compile_scene_to_js_with_disk_cache,
         )
     }
 }
@@ -680,5 +712,51 @@ mod tests {
             "recompiled JS must reflect older restored import, got:\n{restored_js}"
         );
         assert!(js_provider.check_reload().is_empty());
+    }
+
+    #[test]
+    fn many_scenes_sharing_one_helper_load_and_reload_without_rescanning_unreferenced_files() {
+        let tmp = TempDir::new("batch-shared-helper");
+        let shared_dir = tmp.0.join("shared");
+        fs::create_dir_all(&shared_dir).unwrap();
+        let helper_path = shared_dir.join("helper.scene");
+        fs::write(
+            &helper_path,
+            "game_scene Helper {\n  @storyline(\"shared_step\") {\n    setFlag(\"V1\")\n  }\n}\n",
+        )
+        .unwrap();
+
+        for i in 0..16 {
+            let map_dir = tmp.0.join(format!("Map{i:02}"));
+            fs::create_dir_all(&map_dir).unwrap();
+            fs::write(
+                map_dir.join("script.scene"),
+                format!(
+                    "@import \"../shared/helper.scene\"\ngame_scene Map{i:02} {{\n  @storylines {{\n    shared_step()\n  }}\n}}\n"
+                ),
+            )
+            .unwrap();
+        }
+
+        let mut ast_provider = SceneAstProvider::new();
+        assert_eq!(ast_provider.load_from_directory(&tmp.0).unwrap(), 17);
+        let mut js_provider = SceneScriptProvider::new();
+        assert_eq!(js_provider.load_from_directory(&tmp.0).unwrap(), 16);
+
+        assert!(ast_provider.check_reload().is_empty());
+        assert!(js_provider.check_reload().is_empty());
+
+        fs::write(
+            &helper_path,
+            "game_scene Helper {\n  @storyline(\"shared_step\") {\n    setFlag(\"V2\")\n  }\n}\n",
+        )
+        .unwrap();
+        assert_eq!(ast_provider.check_reload().len(), 17);
+        assert_eq!(js_provider.check_reload().len(), 16);
+        let map15_js = js_provider.get_script("Map15").unwrap();
+        assert!(
+            map15_js.contains("V2") && !map15_js.contains("V1"),
+            "expected Map15 JS to embed updated helper V2, got:\n{map15_js}"
+        );
     }
 }

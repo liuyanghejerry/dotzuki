@@ -289,11 +289,17 @@ export function registerContent(server: any) {
   })
 
   function resolveGuiBase(cfg: ReturnType<typeof loadConfig>): { base: string; exts: string[] } {
-    const uiAct = cfg.activities.find(a => a.type === 'ui')
+    const uiAct = cfg.activities.find(a => a.type === 'ui' && a.enabled !== false)
+      ?? cfg.activities.find(a => a.type === 'ui')
+    const titleAct = cfg.activities.find(a => a.type === 'title-screen' && a.enabled !== false)
       ?? cfg.activities.find(a => a.type === 'title-screen')
-    const gc = (uiAct?.config ?? {}) as { guiRoot?: string; extension?: string }
-    const guiRoot = gc.guiRoot || 'assets/ui'
-    const primaryExt = gc.extension || '.gui'
+    const uiCfg = (uiAct?.config ?? {}) as { guiRoot?: string; extension?: string }
+    const titleCfg = (titleAct?.config ?? {}) as { guiRoot?: string; extension?: string }
+    const guiRoot =
+      (typeof uiCfg.guiRoot === 'string' && uiCfg.guiRoot.length > 0 ? uiCfg.guiRoot : '') ||
+      (typeof titleCfg.guiRoot === 'string' && titleCfg.guiRoot.length > 0 ? titleCfg.guiRoot : '') ||
+      'assets/ui'
+    const primaryExt = uiCfg.extension || titleCfg.extension || '.gui'
     const exts = [...new Set([primaryExt, '.gui', '.theme', '.style'])]
     return { base: path.resolve(getProjectRoot(), guiRoot), exts }
   }

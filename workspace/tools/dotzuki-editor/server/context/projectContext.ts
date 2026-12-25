@@ -464,19 +464,33 @@ export class ProjectContext {
 
   // ── GUI layouts (.gui / .theme / .style) ──────────────────────────────────
 
-  private guiRoot(): string | null {
-    const uiCfg = this.activity('ui')?.config as { guiRoot?: string } | undefined
-    if (uiCfg?.guiRoot) return path.resolve(this.root, uiCfg.guiRoot)
-    const titleCfg = this.activity('title-screen')?.config as { guiRoot?: string } | undefined
-    if (titleCfg?.guiRoot) return path.resolve(this.root, titleCfg.guiRoot)
-    if (this.activity('ui') || this.activity('title-screen')) {
-      return path.resolve(this.root, 'assets/ui')
+  private guiRoot(): string {
+    const acts = this.config().activities ?? []
+    const uiAct = acts.find(a => a.type === 'ui' && a.enabled !== false) ?? acts.find(a => a.type === 'ui')
+    const titleAct =
+      acts.find(a => a.type === 'title-screen' && a.enabled !== false) ??
+      acts.find(a => a.type === 'title-screen')
+    const uiCfg = uiAct?.config as { guiRoot?: string } | undefined
+    if (typeof uiCfg?.guiRoot === 'string' && uiCfg.guiRoot.length > 0) {
+      return path.resolve(this.root, uiCfg.guiRoot)
     }
-    return null
+    const titleCfg = titleAct?.config as { guiRoot?: string } | undefined
+    if (typeof titleCfg?.guiRoot === 'string' && titleCfg.guiRoot.length > 0) {
+      return path.resolve(this.root, titleCfg.guiRoot)
+    }
+    return path.resolve(this.root, 'assets/ui')
   }
 
   private guiExts(): string[] {
-    const primary = (this.activity('ui')?.config as { extension?: string } | undefined)?.extension ?? '.gui'
+    const acts = this.config().activities ?? []
+    const uiAct = acts.find(a => a.type === 'ui' && a.enabled !== false) ?? acts.find(a => a.type === 'ui')
+    const titleAct =
+      acts.find(a => a.type === 'title-screen' && a.enabled !== false) ??
+      acts.find(a => a.type === 'title-screen')
+    const primary =
+      (uiAct?.config as { extension?: string } | undefined)?.extension ??
+      (titleAct?.config as { extension?: string } | undefined)?.extension ??
+      '.gui'
     return [...new Set([primary, '.gui', '.theme', '.style'])]
   }
 
@@ -532,7 +546,7 @@ export class ProjectContext {
 
   /** Read a `.gui` / `.theme` / `.style` file by its guiRoot-relative name. */
   readGui(name: string): string {
-    const root = this.guiRoot() ?? path.resolve(this.root, 'assets/ui')
+    const root = this.guiRoot()
     const abs = path.resolve(root, name)
     if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('access denied')
     if (!fs.existsSync(abs)) throw new Error('not found: ' + name)
@@ -904,7 +918,7 @@ export class ProjectContext {
 
   /** Absolute path for a `.gui` / `.theme` / `.style` layout, refusing anything escaping guiRoot. */
   guiAbsPath(name: string): string {
-    const root = this.guiRoot() ?? path.resolve(this.root, 'assets/ui')
+    const root = this.guiRoot()
     const abs = path.resolve(root, name)
     if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('access denied')
     return abs

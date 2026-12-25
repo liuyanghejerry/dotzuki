@@ -1576,13 +1576,19 @@ pub fn build_map_inspection(map_id: &str, map_dir: &Path) -> Result<Value> {
             }
         }
     }
-    let objects_raw: Value = match &sidecar_path {
-        Some(p) => serde_json::from_str(&fs::read_to_string(p)?)
-            .with_context(|| format!("failed to parse {}", p.display()))?,
-        None => json!({ "npcs": [], "warps": [], "signs": [] }),
+    let (objects_raw, objects): (Value, dotzuki_runner::MapObjects) = match &sidecar_path {
+        Some(p) => {
+            let raw: Value = serde_json::from_str(&fs::read_to_string(p)?)
+                .with_context(|| format!("failed to parse {}", p.display()))?;
+            let typed: dotzuki_runner::MapObjects = serde_json::from_value(raw.clone())
+                .with_context(|| format!("invalid map objects schema in {}", p.display()))?;
+            (raw, typed)
+        }
+        None => (
+            json!({ "npcs": [], "warps": [], "signs": [] }),
+            dotzuki_runner::MapObjects::default(),
+        ),
     };
-    let objects: dotzuki_runner::MapObjects =
-        serde_json::from_value(objects_raw.clone()).unwrap_or_default();
 
     let raw_tmx_path = canon_map_dir.join("map.tmx.json");
     let tmx_path = if fs::symlink_metadata(&raw_tmx_path).is_ok() {
@@ -2158,7 +2164,32 @@ mod tests {
         );
         fs::write(map_dir.join("map.tmx.json"), &orig_tmx).unwrap();
 
-        // 2. Symlinked `objects.json` or `map.tmx.json` pointing outside the project must be rejected!
+        // 2. Malformed `objects.json` schema (valid JSON, invalid `MapObjects` such as a string NPC
+        //    coordinate) must return an explicit schema error naming the sidecar path instead of
+        //    silently rendering an empty entity overlay!
+        let obj_path = map_dir.join("objects.json");
+        let saved_valid_obj = fs::read_to_string(&obj_path).unwrap();
+        fs::write(
+            &obj_path,
+            r#"{"npcs":[{"id":1,"name":"Good","x":1,"y":1},{"id":2,"name":"BadCoord","x":"oops","y":2}]}"#,
+        )
+        .unwrap();
+        let bad_schema_res = call(99, "inspect_map", json!({ "map": "Hometown" }));
+        assert_eq!(
+            bad_schema_res["result"]["isError"], true,
+            "invalid MapObjects sidecar must fail inspect_map, got {bad_schema_res}"
+        );
+        let bad_schema_msg = bad_schema_res["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            bad_schema_msg.contains("invalid map objects schema")
+                && bad_schema_msg.contains("objects.json"),
+            "expected sidecar schema error naming objects.json, got: {bad_schema_msg}"
+        );
+        fs::write(&obj_path, saved_valid_obj).unwrap();
+
+        // 3. Symlinked `objects.json` or `map.tmx.json` pointing outside the project must be rejected!
         #[cfg(unix)]
         {
             let outside = tmp.0.join("outside-secret.json");

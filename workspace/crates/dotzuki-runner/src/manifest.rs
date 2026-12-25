@@ -16,6 +16,11 @@ pub const DEFAULT_SCENES_DIR: &str = "assets/scenes";
 /// Story-activity scenesDir fallback, mirroring the editor's SCENE_DEFAULT_DIR.
 pub const DEFAULT_STORY_SCENES_DIR: &str = "maps";
 
+/// Root-relative GUI layout directory used when no `ui` or `title-screen`
+/// activity configures a non-empty `guiRoot`, mirroring the editor's
+/// `/api/gui` fallback.
+pub const DEFAULT_GUI_ROOT: &str = "assets/ui";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     /// Display name (not necessarily a slug).
@@ -570,30 +575,37 @@ impl Manifest {
     ///
     /// - the scene directory (`game.scenesDir`, root-relative);
     /// - each `script` activity's `scriptsDir` (dataRoot-relative);
-    /// - each `story` activity's `scenesDir` (dataRoot-relative, default "maps");
-    /// - each `ui` activity's `guiRoot` (root-relative).
+    /// - each `story` activity's `scenesDir` (dataRoot-relative, default `"maps"`);
+    /// - each `ui` or `title-screen` activity's `guiRoot` (root-relative,
+    ///   defaulting to [`DEFAULT_GUI_ROOT`] when `guiRoot` is omitted/empty,
+    ///   or [`DEFAULT_GUI_ROOT`] when neither activity is declared).
     pub fn dsl_dirs_rel(&self) -> Vec<String> {
         let data_root = crate::vfs::join_path("", &self.data_root);
         let mut dirs = vec![crate::vfs::join_path("", self.scenes_dir())];
+        let mut saw_gui_activity = false;
         for activity in &self.activities {
             match activity.kind.as_str() {
                 "script" => {
-                    if let Some(dir) = config_str(&activity.config, "scriptsDir") {
+                    if let Some(dir) = non_empty_config_str(&activity.config, "scriptsDir") {
                         dirs.push(crate::vfs::join_path(&data_root, dir));
                     }
                 }
                 "story" => {
-                    let dir = config_str(&activity.config, "scenesDir")
+                    let dir = non_empty_config_str(&activity.config, "scenesDir")
                         .unwrap_or(DEFAULT_STORY_SCENES_DIR);
                     dirs.push(crate::vfs::join_path(&data_root, dir));
                 }
-                "ui" => {
-                    if let Some(dir) = config_str(&activity.config, "guiRoot") {
-                        dirs.push(crate::vfs::join_path("", dir));
-                    }
+                "ui" | "title-screen" => {
+                    let dir = non_empty_config_str(&activity.config, "guiRoot")
+                        .unwrap_or(DEFAULT_GUI_ROOT);
+                    dirs.push(crate::vfs::join_path("", dir));
+                    saw_gui_activity = true;
                 }
                 _ => {}
             }
+        }
+        if !saw_gui_activity {
+            dirs.push(crate::vfs::join_path("", DEFAULT_GUI_ROOT));
         }
         let mut seen = HashSet::new();
         dirs.retain(|d| seen.insert(d.clone()));
@@ -601,6 +613,76 @@ impl Manifest {
     }
 }
 
-fn config_str<'a>(config: &'a serde_json::Value, key: &str) -> Option<&'a str> {
-    config.get(key).and_then(|v| v.as_str())
+fn non_empty_config_str<'a>(config: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    config
+        .get(key)
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dsl_dirs_rel_includes_title_screen_and_default_gui_root_fallbacks() {
+        // 1. Explicit `ui.guiRoot` uses only that GUI root (no spurious `assets/ui`).
+        let explicit_ui: Manifest = serde_json::from_str(
+            r#"{
+                "name": "ExplicitUi",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "ui", "type": "ui", "config": { "guiRoot": "ui_layouts" } }
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            explicit_ui.dsl_dirs_rel(),
+            vec!["assets/scenes", "ui_layouts"]
+        );
+
+        // 2. `title-screen` activity with `guiRoot` (and no `ui` activity) is discovered.
+        let title_only: Manifest = serde_json::from_str(
+            r#"{
+                "name": "TitleOnly",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "title-screen", "type": "title-screen", "config": { "guiRoot": "title_ui" } }
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(title_only.dsl_dirs_rel(), vec!["assets/scenes", "title_ui"]);
+
+        // 3. `ui` activity with omitted/empty `guiRoot`, OR no `ui`/`title-screen`
+        //    activity at all, falls back to `assets/ui` matching editor `/api/gui`.
+        let ui_default: Manifest = serde_json::from_str(
+            r#"{
+                "name": "UiDefault",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "ui", "type": "ui", "config": {} }
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            ui_default.dsl_dirs_rel(),
+            vec!["assets/scenes", "assets/ui"]
+        );
+
+        let no_ui_activity: Manifest = serde_json::from_str(
+            r#"{
+                "name": "NoUiAct",
+                "dataRoot": "./data",
+                "activities": []
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            no_ui_activity.dsl_dirs_rel(),
+            vec!["assets/scenes", "assets/ui"]
+        );
+    }
 }

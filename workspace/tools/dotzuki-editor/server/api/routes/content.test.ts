@@ -207,6 +207,35 @@ describe('GET /api/gui', () => {
     expect(res.json()).toEqual(['title.gui'])
   })
 
+  it('uses title-screen guiRoot when ui activity omits guiRoot', async () => {
+    writeProjectConfig(root(), {
+      activities: [
+        { id: 'ui', type: 'ui', config: {} },
+        { id: 'title-screen', type: 'title-screen', config: { guiRoot: 'title_ui', layoutFile: 'title.gui', width: 320, height: 240 } },
+      ],
+    })
+    fs.mkdirSync(path.join(root(), 'title_ui'), { recursive: true })
+    fs.writeFileSync(path.join(root(), 'title_ui/title.gui'), 'screen Title {}\n')
+    const server = makeServer()
+    registerContent(server)
+    const resTitle = await call(server.routes, '/api/gui', mockReq('GET', undefined, '/api/gui'))
+    expect(resTitle.status).toBe(200)
+    expect(resTitle.json()).toEqual(['title.gui'])
+  })
+
+  it('defaults to assets/ui when neither ui nor title-screen activity is configured', async () => {
+    writeProjectConfig(root(), { activities: [] })
+    const server = makeServer()
+    registerContent(server)
+    const createFallback = await call(
+      server.routes,
+      '/api/gui-create',
+      mockReq('POST', { name: 'fallback_hud.gui' }, '/api/gui-create'),
+    )
+    expect(createFallback.status).toBe(200)
+    expect(fs.existsSync(path.join(root(), 'assets/ui/fallback_hud.gui'))).toBe(true)
+  })
+
   it('lists .gui, .theme, and .style files at the guiRoot (non-recursive)', async () => {
     writeContentConfig()
     writeGui('hud.gui', 'gui hud\n')

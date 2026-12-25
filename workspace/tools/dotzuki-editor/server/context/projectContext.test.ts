@@ -135,6 +135,23 @@ describe('data, gui, maps', () => {
     expect(ctx.listGui()).toContain('main_menu.gui')
     expect(ctx.readGui('main_menu.gui')).toContain('screen main_menu')
   })
+  it('falls back to assets/ui when no ui or title-screen activity is declared', () => {
+    const tmpFallback = fs.mkdtempSync(path.join(os.tmpdir(), 'jrpg-ctx-gui-fallback-'))
+    try {
+      fs.writeFileSync(
+        path.join(tmpFallback, '.dotzuki-editor.json'),
+        JSON.stringify({ name: 'FallbackGui', dataRoot: './data', activities: [] }),
+        'utf-8',
+      )
+      fs.mkdirSync(path.join(tmpFallback, 'assets/ui'), { recursive: true })
+      fs.writeFileSync(path.join(tmpFallback, 'assets/ui/hud.gui'), 'screen Hud {}\n', 'utf-8')
+      const fallbackCtx = createProjectContext(tmpFallback)
+      expect(fallbackCtx.listGui()).toEqual(['hud.gui'])
+      expect(fallbackCtx.readGui('hud.gui')).toContain('screen Hud')
+    } finally {
+      fs.rmSync(tmpFallback, { recursive: true, force: true })
+    }
+  })
   it('lists map directories', () => {
     expect(ctx.listMaps()).toEqual(expect.arrayContaining(['Wangjiang', 'Other']))
   })

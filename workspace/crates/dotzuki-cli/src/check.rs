@@ -911,6 +911,11 @@ fn validate_combatant_learnset_structure(
 
 // ── Map integrity checks (warps, bounds, collision, encounters, sprites) ────
 
+/// Maximum tile cells permitted when checking a TMX map (`1024 × 1024`,
+/// matching MCP `inspect_map`) so malformed oversized dimensions cannot
+/// trigger multi-gigabyte collision-grid allocations.
+const MAX_CHECK_MAP_CELLS: usize = 1_048_576;
+
 struct ParsedMapSummary {
     width: i32,
     height: i32,
@@ -960,12 +965,10 @@ fn validate_maps(
 ) -> BTreeMap<String, ParsedMapSummary> {
     let mut maps = BTreeMap::new();
     let maps_dir = maps_dir_path(manifest, root);
-    let entry_map = manifest
-        .game
-        .as_ref()
-        .and_then(|g| g.entry_map.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    // Match `LoadedProject::entry_map` verbatim: do NOT trim or filter empty
+    // strings here, otherwise `"entryMap": " Hometown "` or `""` passes
+    // `dotzuki check --strict` while failing to boot at runtime.
+    let entry_map = manifest.game.as_ref().and_then(|g| g.entry_map.as_deref());
     if !maps_dir.is_dir() {
         if let Some(entry) = entry_map {
             diags.push(format!(
@@ -1019,20 +1022,24 @@ fn validate_maps(
             }
         };
 
-        if tmx.width == 0
-            || tmx.height == 0
-            || tmx.width > u16::MAX as u32
-            || tmx.height > u16::MAX as u32
-        {
+        let checked_cells = (tmx.width > 0
+            && tmx.height > 0
+            && tmx.width <= u16::MAX as u32
+            && tmx.height <= u16::MAX as u32)
+            .then(|| (tmx.width as usize).checked_mul(tmx.height as usize))
+            .flatten()
+            .filter(|&c| c <= MAX_CHECK_MAP_CELLS);
+        let Some(cells) = checked_cells else {
             diags.push(format!(
-                "map '{}' ({}): invalid dimensions {}x{}",
+                "map '{}' ({}): invalid or oversized dimensions {}x{} (max {} cells)",
                 map_id,
                 tmx_path.display(),
                 tmx.width,
-                tmx.height
+                tmx.height,
+                MAX_CHECK_MAP_CELLS
             ));
             continue;
-        }
+        };
         let width = tmx.width as i32;
         let height = tmx.height as i32;
         let tile_w = tmx.tile_width;
@@ -1087,8 +1094,7 @@ fn validate_maps(
             }
         }
 
-        let cells = (width as usize) * (height as usize);
-        let mut collision_l0 = vec![false; cells];
+        let mut collision_l0 = Vec::new();
         for layer in &tmx.layers {
             let lname = layer.name.as_str();
             if layer.width != tmx.width || layer.height != tmx.height || layer.data.len() != cells {
@@ -1105,9 +1111,9 @@ fn validate_maps(
                 ));
             }
             if lname == "collision" {
-                for (i, &gid) in layer.data.iter().enumerate().take(cells) {
-                    collision_l0[i] = gid != 0;
-                }
+                let take_len = layer.data.len().min(cells);
+                collision_l0.clear();
+                collision_l0.extend(layer.data.iter().take(take_len).map(|&gid| gid != 0));
             }
         }
 
@@ -1186,7 +1192,9 @@ fn validate_maps(
                     map_id, warp.x, warp.y, summary.width, summary.height
                 ));
             }
-            let dest_name = warp.dest_map.trim();
+            // Match runtime warp semantics (`!w.dest_map.is_empty()` and exact
+            // `enter_map(&dest_map, ...)` lookup without trimming whitespace).
+            let dest_name = warp.dest_map.as_str();
             if dest_name.is_empty() {
                 continue;
             }
@@ -3042,6 +3050,102 @@ mod tests {
                 .any(|d| d.contains("warpTo(\"Missing\"") && d.contains("nonexistent map")),
             "strict check on mapless project must reject warpTo('Missing', ...), got: {:?}",
             mapless_strict.scene_diags
+        );
+
+        // 5. Exact map identifier lookup semantics + bounded TMX collision allocation +
+        //    fallback GUI root discovery (`title-screen.guiRoot` and default `assets/ui`).
+        let exact_tmp = tempfile::tempdir().unwrap();
+        let exact_root = exact_tmp.path();
+        fs::create_dir_all(exact_root.join("assets/scenes")).unwrap();
+        fs::create_dir_all(exact_root.join("assets/ui")).unwrap();
+        fs::create_dir_all(exact_root.join("data/maps/Hometown")).unwrap();
+        fs::create_dir_all(exact_root.join("data/maps/HugeMap")).unwrap();
+        fs::write(
+            exact_root.join("assets/scenes/main.scene"),
+            "game_scene Main {\n  @storylines {\n    @say(\"\") { \"Hi\" }\n  }\n}\n",
+        )
+        .unwrap();
+        // No `ui` or `title-screen` activity in manifest -> `assets/ui` fallback must still be checked!
+        fs::write(
+            exact_root.join("assets/ui/BrokenFallback.gui"),
+            "screen BrokenFallback { INVALID_WIDGET(",
+        )
+        .unwrap();
+        // Valid 2x2 Hometown TMX + 16x16 PNG tileset + warps with whitespace-padded `dest_map`.
+        fs::write(
+            exact_root.join("data/maps/Hometown/map.tmx.json"),
+            r#"{"width":2,"height":2,"tilewidth":16,"tileheight":16,"layers":[{"name":"ground","type":"tilelayer","width":2,"height":2,"data":[1,1,1,1]},{"name":"collision","type":"tilelayer","width":2,"height":2,"data":[0,0,0,0]}],"tilesets":[{"firstgid":1,"name":"ts","tilewidth":16,"tileheight":16,"tilecount":1}]}"#,
+        )
+        .unwrap();
+        let mut ts_png = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut ts_png, 16, 16);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&vec![100u8; 16 * 16 * 4])
+                .unwrap();
+        }
+        fs::write(exact_root.join("data/maps/Hometown/tileset.png"), &ts_png).unwrap();
+        fs::write(
+            exact_root.join("data/maps/Hometown/objects.json"),
+            r#"{"warps":[{"x":0,"y":0,"dest_map":" Hometown ","dest_x":1,"dest_y":1},{"x":1,"y":0,"dest_map":"   ","dest_x":1,"dest_y":1},{"x":0,"y":1,"dest_map":"","dest_x":0,"dest_y":0}]}"#,
+        )
+        .unwrap();
+        // Malformed 65535x65535 TMX with empty layers must fail cleanly without allocating ~4 GiB!
+        fs::write(
+            exact_root.join("data/maps/HugeMap/map.tmx.json"),
+            r#"{"width":65535,"height":65535,"tilewidth":16,"tileheight":16,"layers":[],"tilesets":[]}"#,
+        )
+        .unwrap();
+        fs::write(
+            exact_root.join(".dotzuki-editor.json"),
+            r#"{"name":"ExactMapAndFallbackGui","dataRoot":"./data","activities":[{"id":"maps","type":"map","enabled":true,"config":{"mapsDir":"maps"}}],"game":{"entryMap":" Hometown ","scenesDir":"assets/scenes"}}"#,
+        )
+        .unwrap();
+
+        let exact_diags = diagnose_with_options(exact_root, true).unwrap();
+        assert!(
+            exact_diags
+                .report
+                .diagnostics
+                .iter()
+                .any(|d| d.contains("BrokenFallback.gui")),
+            "default assets/ui fallback GUI root must be checked even without a ui activity, got: {:?}",
+            exact_diags.report.diagnostics
+        );
+        assert!(
+            exact_diags
+                .map_diags
+                .iter()
+                .any(|d| d.contains("game.entryMap ' Hometown '")),
+            "whitespace-padded game.entryMap must fail check matching LoadedProject::entry_map, got: {:?}",
+            exact_diags.map_diags
+        );
+        assert!(
+            exact_diags
+                .map_diags
+                .iter()
+                .any(|d| d.contains("targets nonexistent map ' Hometown '")),
+            "whitespace-padded warp.dest_map must fail check matching runtime warp lookup, got: {:?}",
+            exact_diags.map_diags
+        );
+        assert!(
+            exact_diags
+                .map_diags
+                .iter()
+                .any(|d| d.contains("targets nonexistent map '   '")),
+            "whitespace-only warp.dest_map must fail check matching runtime `!dest_map.is_empty()`, got: {:?}",
+            exact_diags.map_diags
+        );
+        assert!(
+            exact_diags
+                .map_diags
+                .iter()
+                .any(|d| d.contains("HugeMap") && d.contains("invalid or oversized dimensions 65535x65535")),
+            "65535x65535 TMX must be rejected by cell budget before allocating collision grid, got: {:?}",
+            exact_diags.map_diags
         );
     }
 }

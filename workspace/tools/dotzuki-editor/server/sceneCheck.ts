@@ -106,16 +106,22 @@ function configuredProjectDslDirs(project: ProjectContext, physRoot: string): st
   const dataRoot = typeof cfg.dataRoot === 'string' ? cfg.dataRoot : 'data'
   const gameScenesDir = typeof cfg.game?.scenesDir === 'string' ? cfg.game.scenesDir : 'assets/scenes'
   const rawDirs: string[] = [path.resolve(project.root, gameScenesDir)]
+  let sawGuiActivity = false
   for (const act of Array.isArray(cfg.activities) ? cfg.activities : []) {
     const ac = act?.config ?? {}
-    if (act?.type === 'script' && typeof ac.scriptsDir === 'string') {
+    if (act?.type === 'script' && typeof ac.scriptsDir === 'string' && ac.scriptsDir.length > 0) {
       rawDirs.push(path.resolve(project.root, dataRoot, ac.scriptsDir))
     } else if (act?.type === 'story') {
-      const scenesDir = typeof ac.scenesDir === 'string' ? ac.scenesDir : 'maps'
+      const scenesDir = typeof ac.scenesDir === 'string' && ac.scenesDir.length > 0 ? ac.scenesDir : 'maps'
       rawDirs.push(path.resolve(project.root, dataRoot, scenesDir))
-    } else if (act?.type === 'ui' && typeof ac.guiRoot === 'string') {
-      rawDirs.push(path.resolve(project.root, ac.guiRoot))
+    } else if (act?.type === 'ui' || act?.type === 'title-screen') {
+      const guiRoot = typeof ac.guiRoot === 'string' && ac.guiRoot.length > 0 ? ac.guiRoot : 'assets/ui'
+      rawDirs.push(path.resolve(project.root, guiRoot))
+      sawGuiActivity = true
     }
+  }
+  if (!sawGuiActivity) {
+    rawDirs.push(path.resolve(project.root, 'assets/ui'))
   }
 
   const out: string[] = []
