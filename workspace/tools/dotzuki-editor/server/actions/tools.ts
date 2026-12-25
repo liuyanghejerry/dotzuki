@@ -730,7 +730,11 @@ export function proposeToolImpls(ctx: ActionContext, cs: ChangeSet) {
       if (!p) return 'ERROR: no project is open'
       if (!name || !/^[A-Za-z0-9_-]+$/.test(String(name))) return 'ERROR: a valid map name (A–Z, 0–9, _-) is required'
       const mapsDir = ((p.activity('map')?.config ?? {}) as { mapsDir?: string }).mapsDir ?? 'maps'
-      if (p.readDataFileOrNull(path.join(mapsDir, name, 'map.json'))) {
+      if (
+        p.readDataFileOrNull(path.join(mapsDir, name, 'map.json')) !== null ||
+        p.readDataFileOrNull(path.join(mapsDir, name, 'objects.json')) !== null ||
+        p.readDataFileOrNull(path.join(mapsDir, name, 'map.tmx.json')) !== null
+      ) {
         return `ERROR: map "${name}" already exists — use propose_map_edit to change its objects.json`
       }
       const clamp = (v: unknown) => Math.max(1, Math.min(512, Math.floor(Number(v) || 0)))

@@ -74,6 +74,12 @@ interface ScaffoldPayload {
  *  objects.json, script.scene, source.png) is untouched. */
 const TILEMAP_FILES = ['map.tmx.json', 'tileset.png', 'tileset.tiles.json'] as const
 
+/** Hidden provenance marker written exclusively by `applyMapCreate` so Revert
+ *  (`op: 'delete'`) can prove this proposal created the map directory and
+ *  never wipe a pre-existing or re-authored map. */
+const MAP_CREATE_MARKER = '.dotzuki-map-create.json'
+const ALLOWED_MAP_CREATE_FILES = new Set(['map.json', 'map.tmx.json', MAP_CREATE_MARKER])
+
 /**
  * Structured backup payload carried in the result `backup` string of a
  * tilemap delete — the single-string field can only hold ONE file, so the
@@ -140,8 +146,37 @@ function removeCreatedDir(abs: string, t: ChangeTarget): void {
       if (cfgName !== t.name) throw new Error('refusing to delete: project name mismatch')
     }
   } else {
-    const hasMarker = fs.existsSync(path.join(abs, 'map.json')) || fs.existsSync(path.join(abs, 'objects.json'))
-    if (!hasMarker) throw new Error('refusing to delete: directory was not created by this proposal')
+    const markerPath = path.join(abs, MAP_CREATE_MARKER)
+    const mapJsonPath = path.join(abs, 'map.json')
+    if (
+      !fs.existsSync(markerPath) ||
+      !fs.statSync(markerPath).isFile() ||
+      !fs.existsSync(mapJsonPath) ||
+      !fs.statSync(mapJsonPath).isFile()
+    ) {
+      throw new Error('refusing to delete: directory was not created by this proposal')
+    }
+    const dirName = path.basename(abs)
+    let marker: any
+    let mapMeta: any
+    try {
+      marker = JSON.parse(fs.readFileSync(markerPath, 'utf-8'))
+      mapMeta = JSON.parse(fs.readFileSync(mapJsonPath, 'utf-8'))
+    } catch {
+      throw new Error('refusing to delete: unreadable map creation marker')
+    }
+    if (
+      marker?.createdBy !== 'applyChange:map-create' ||
+      marker?.name !== dirName ||
+      (t.map && marker?.name !== t.map) ||
+      mapMeta?.name !== dirName
+    ) {
+      throw new Error('refusing to delete: map creation marker mismatch')
+    }
+    const entries = fs.readdirSync(abs)
+    if (entries.some((entry) => !ALLOWED_MAP_CREATE_FILES.has(entry))) {
+      throw new Error('refusing to delete: map directory contains authored files beyond initial creation')
+    }
   }
   fs.rmSync(abs, { recursive: true, force: true })
 }
@@ -406,20 +441,31 @@ function applyScaffold(abs: string, req: ApplyChangeRequest): ApplyChangeResult 
 
 /** Apply a map-create proposal: create the map dir via the shared helper. */
 function applyMapCreate(project: ProjectContext, abs: string, req: ApplyChangeRequest): ApplyChangeResult {
+  const dirExistedNonEmpty =
+    fs.existsSync(abs) && (!fs.statSync(abs).isDirectory() || fs.readdirSync(abs).length > 0)
   // Stale-proposal guard: the proposal expected to CREATE the map (before=null),
-  // so an existing map.json is a collision, not something to overwrite.
-  if (!req.force && req.expect === null && fs.existsSync(path.join(abs, 'map.json'))) {
+  // so any non-empty existing map directory (map.json, objects.json, map.tmx.json,
+  // script.scene, etc.) is a collision, not something to overwrite.
+  if (!req.force && req.expect === null && dirExistedNonEmpty) {
     return { ok: false, conflict: true, backup: null, path: path.relative(project.root, abs) }
   }
-  createMap(project, { name: path.basename(abs) })
+  const mapName = path.basename(abs)
+  createMap(project, { name: mapName })
   // Optional blank tilemap: the proposal's payload may carry width/height.
   try {
     const payload = req.after ? JSON.parse(req.after) : null
     if (payload && (Number(payload.width) > 0 || Number(payload.height) > 0)) {
-      createMapTmx(project, { name: path.basename(abs), width: Number(payload.width), height: Number(payload.height) })
+      createMapTmx(project, { name: mapName, width: Number(payload.width), height: Number(payload.height) })
     }
   } catch (e) {
     throw new Error('map-create tilemap failed: ' + (e as Error).message)
+  }
+  if (!dirExistedNonEmpty) {
+    fs.writeFileSync(
+      path.join(abs, MAP_CREATE_MARKER),
+      JSON.stringify({ createdBy: 'applyChange:map-create', name: mapName }, null, 2) + '\n',
+      'utf-8',
+    )
   }
   return { ok: true, backup: null, path: path.relative(project.root, abs) }
 }

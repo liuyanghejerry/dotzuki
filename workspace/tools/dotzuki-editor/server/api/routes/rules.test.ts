@@ -851,4 +851,37 @@ Ruleset(
     expect(matchingPut.status).toBe(200)
     expect(fs.readFileSync(rulesFile, 'utf-8')).toBe(body.content)
   })
+
+  it('POST /api/studio/playtest enforces the 36,000-frame workload budget across scripted steps before spawning the CLI', async () => {
+    const { validatePlaytestStepsBudget } = await import('../../rulesEngine')
+    expect(
+      validatePlaytestStepsBudget(
+        'frames:30, press:A:4, hold:Right+B:16, move:Down:2, auto_advance:120:15',
+      ),
+    ).toBe(30 + 5 + 16 + 120 + 120)
+    expect(() => validatePlaytestStepsBudget('frames:1000000')).toThrow(/exceeds limit/)
+    expect(() => validatePlaytestStepsBudget('move:Right:601')).toThrow(/exceeds limit/)
+    expect(() => validatePlaytestStepsBudget('frames:20000, auto_advance:20000')).toThrow(
+      /exceeds limit/,
+    )
+
+    scaffoldProject(root(), { name: 'StepBudgetPlay', templateId: 'dotzuki' })
+    const server = makeServer()
+    registerRules(server)
+
+    for (const badBody of [
+      { steps: 'frames:1000000' },
+      { steps: 'frames:20000;hold:Down:10000;auto_advance:6001' },
+      { steps: 'move:Right:700' },
+      { frames: 36001 },
+    ]) {
+      const res = await call(
+        server.routes,
+        '/api/studio/playtest',
+        mockReq('POST', badBody, '/api/studio/playtest'),
+      )
+      expect(res.status).toBe(400)
+      expect(res.json().error).toMatch(/exceeds limit|out of range/)
+    }
+  })
 })

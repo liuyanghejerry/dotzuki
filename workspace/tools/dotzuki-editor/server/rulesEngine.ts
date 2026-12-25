@@ -2064,12 +2064,116 @@ function parseCheckedRangeInt(
 ): number {
   if (raw === undefined || raw === null) return defaultVal
   if (typeof raw !== 'number' || !Number.isFinite(raw) || !Number.isInteger(raw)) {
-    throw new Error(`'${label}' must be an integer in ${min}..=${max}`)
+    throw Object.assign(new Error(`'${label}' must be an integer in ${min}..=${max}`), { status: 400 })
   }
   if (raw < min || raw > max) {
-    throw new Error(`'${label}' (${raw}) is out of range (${min}..=${max})`)
+    throw Object.assign(new Error(`'${label}' (${raw}) is out of range (${min}..=${max})`), { status: 400 })
   }
   return raw
+}
+
+const VALID_PLAYTEST_BUTTONS = new Set([
+  'a', 'b', 'start', 'select',
+  'up', 'u', 'down', 'd', 'left', 'l', 'right', 'r',
+])
+
+function badPlaytestStep(msg: string): Error {
+  return Object.assign(new Error(msg), { status: 400 })
+}
+
+function parsePlaytestStepU32(raw: string, label: string, token: string): number {
+  if (!/^\+?\d+$/.test(raw)) {
+    throw badPlaytestStep(`invalid ${label} in '${token}'`)
+  }
+  const n = Number(raw)
+  if (!Number.isSafeInteger(n) || n < 0 || n > 0xffff_ffff) {
+    throw badPlaytestStep(`invalid ${label} in '${token}'`)
+  }
+  return n
+}
+
+function validatePlaytestButtonChord(spec: string): void {
+  const parts = spec.split('+')
+  let count = 0
+  for (const part of parts) {
+    const btn = part.trim().toLowerCase()
+    if (!btn || !VALID_PLAYTEST_BUTTONS.has(btn)) {
+      throw badPlaytestStep(
+        `unknown button '${part.trim()}' (expected A, B, Start, Select, Up, Down, Left, Right)`,
+      )
+    }
+    count++
+  }
+  if (count === 0) {
+    throw badPlaytestStep('empty button specification')
+  }
+}
+
+/**
+ * Parse a playtest step DSL specification (`frames:N`, `press:BTN[:SETTLE]`,
+ * `hold:BTN:N`, `move:DIR:TILES`, `auto_advance:N[:CADENCE]`) and enforce the
+ * aggregate frame budget (`MAX_PLAYTEST_FRAMES` = 36,000) before spawning the CLI,
+ * matching `dotzuki-cli/src/mcp.rs::validate_playtest_step_budget`.
+ */
+export function validatePlaytestStepsBudget(
+  spec: string,
+  maxFrames: number = MAX_PLAYTEST_FRAMES,
+): number {
+  let totalFrames = 0
+  for (const raw of spec.split(/[,;\n]/)) {
+    const token = raw.trim()
+    if (!token) continue
+    const parts = token.split(':').map((s) => s.trim())
+    const kind = parts[0]!.toLowerCase()
+    let stepCost = 0
+    if (kind === 'frames' || kind === 'wait') {
+      if (parts.length !== 2) {
+        throw badPlaytestStep(`expected 'frames:<N>', got '${token}'`)
+      }
+      stepCost = parsePlaytestStepU32(parts[1]!, 'frame count', token)
+    } else if (kind === 'press' || kind === 'tap') {
+      if (parts.length < 2 || parts.length > 3) {
+        throw badPlaytestStep(`expected 'press:<Button>[:<settle_frames>]', got '${token}'`)
+      }
+      validatePlaytestButtonChord(parts[1]!)
+      const settle =
+        parts.length === 3 ? parsePlaytestStepU32(parts[2]!, 'settle frames', token) : 1
+      stepCost = 1 + settle
+    } else if (kind === 'hold') {
+      if (parts.length !== 3) {
+        throw badPlaytestStep(`expected 'hold:<Button>:<frames>', got '${token}'`)
+      }
+      validatePlaytestButtonChord(parts[1]!)
+      stepCost = parsePlaytestStepU32(parts[2]!, 'frame count', token)
+    } else if (kind === 'move' || kind === 'walk') {
+      if (parts.length !== 3) {
+        throw badPlaytestStep(`expected 'move:<Direction>:<tiles>', got '${token}'`)
+      }
+      validatePlaytestButtonChord(parts[1]!)
+      const tiles = parsePlaytestStepU32(parts[2]!, 'tile count', token)
+      stepCost = tiles * 60
+    } else if (kind === 'auto_advance' || kind === 'auto') {
+      if (parts.length < 2 || parts.length > 3) {
+        throw badPlaytestStep(`expected 'auto_advance:<frames>[:<cadence>]', got '${token}'`)
+      }
+      const frames = parsePlaytestStepU32(parts[1]!, 'frame count', token)
+      if (parts.length === 3) {
+        parsePlaytestStepU32(parts[2]!, 'cadence', token)
+      }
+      stepCost = frames
+    } else {
+      throw badPlaytestStep(
+        `unknown playtest step '${token}' (expected frames:N, press:BTN, hold:BTN:N, move:DIR:TILES, or auto_advance:N)`,
+      )
+    }
+    totalFrames += stepCost
+    if (totalFrames > maxFrames) {
+      throw badPlaytestStep(
+        `Playtest step workload (${totalFrames} estimated frames) exceeds limit (${maxFrames} frames)`,
+      )
+    }
+  }
+  return totalFrames
 }
 
 export async function runBattleSimulation(project: ProjectContext, req: BattleSimRequest): Promise<any> {
@@ -2123,6 +2227,13 @@ export async function runHeadlessPlaytestBridge(
   project: ProjectContext,
   req: HeadlessPlaytestRequest,
 ): Promise<{ report: any; screenshotBase64: string | null }> {
+  if (req.steps !== undefined && req.steps !== null && typeof req.steps !== 'string') {
+    throw badPlaytestStep("'steps' must be a string")
+  }
+  const trimmedSteps = typeof req.steps === 'string' ? req.steps.trim() : ''
+  if (trimmedSteps) {
+    validatePlaytestStepsBudget(trimmedSteps, MAX_PLAYTEST_FRAMES)
+  }
   const frames = req.frames !== undefined && req.frames !== null
     ? parseCheckedRangeInt(req.frames, 'frames', 1, MAX_PLAYTEST_FRAMES, 180)
     : undefined
@@ -2135,7 +2246,7 @@ export async function runHeadlessPlaytestBridge(
   const tmpPng = path.join(tmpDir, 'shot.png')
   try {
     const args = ['simulate', 'playtest', project.root, '--screenshot', tmpPng, '--json']
-    if (req.steps && req.steps.trim()) args.push('--steps', req.steps.trim())
+    if (trimmedSteps) args.push('--steps', trimmedSteps)
     else if (frames !== undefined) args.push('--frames', String(frames))
     if (req.map) args.push('--map', req.map)
     if (req.pos) args.push('--pos', req.pos)

@@ -190,7 +190,7 @@ export function registerRules(server: any) {
       const result = await runHeadlessPlaytestBridge(createProjectContext(getProjectRoot()), body)
       sendJson(res, { ok: true, ...result })
     } catch (e) {
-      sendError(res, (e as Error).message, 500)
+      sendError(res, (e as Error).message, (e as any)?.status ?? 500)
     }
   })
 }

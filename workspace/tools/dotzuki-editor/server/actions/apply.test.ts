@@ -220,6 +220,49 @@ describe('applyChange — project kinds', () => {
     const p = createProjectContext(ROOT)
     expect(() => applyChange(p, { target: { kind: 'map-create', map: '../evil', path: '' }, after: '{}' })).toThrow()
   })
+
+  it('refuses to delete an authored map directory when reverting a stale map-create proposal', () => {
+    const p = createProjectContext(ROOT)
+    const target = { kind: 'map-create', map: 'AuthoredTown', path: 'data/maps/AuthoredTown/' } as const
+
+    // 1. Original map-create creates and reverts cleanly.
+    expect(applyChange(p, { target, after: '{"name":"AuthoredTown"}', expect: null }).ok).toBe(true)
+    expect(applyChange(p, { target, op: 'delete' }).ok).toBe(true)
+    expect(fs.existsSync(path.join(ROOT, 'data/maps/AuthoredTown'))).toBe(false)
+
+    // 2. Replace with a modern authored map (`objects.json`, `script.scene`, `tileset.png`, no creation marker).
+    write('data/maps/AuthoredTown/objects.json', '{"npcs":[{"id":1,"x":2,"y":3}],"warps":[]}')
+    write('data/maps/AuthoredTown/script.scene', 'game_scene AuthoredTown {}\n')
+    write('data/maps/AuthoredTown/tileset.png', 'png-bytes')
+
+    // Stale create proposal collides rather than overwriting.
+    const conflict = applyChange(p, { target, after: '{"name":"AuthoredTown"}', expect: null })
+    expect(conflict.ok).toBe(false)
+    expect(conflict.conflict).toBe(true)
+
+    // Stale revert (`op: 'delete'`) refuses to delete the authored map directory!
+    expect(() => applyChange(p, { target, op: 'delete' })).toThrow(/refusing to delete/)
+    expect(fs.existsSync(path.join(ROOT, 'data/maps/AuthoredTown/objects.json'))).toBe(true)
+    expect(fs.existsSync(path.join(ROOT, 'data/maps/AuthoredTown/script.scene'))).toBe(true)
+    expect(fs.existsSync(path.join(ROOT, 'data/maps/AuthoredTown/tileset.png'))).toBe(true)
+
+    // 3. Even a manually created `map.json` without `.dotzuki-map-create.json` is protected.
+    write('data/maps/ManualMap/map.json', '{"name":"ManualMap"}')
+    expect(() =>
+      applyChange(p, {
+        target: { kind: 'map-create', map: 'ManualMap', path: 'data/maps/ManualMap/' },
+        op: 'delete',
+      }),
+    ).toThrow(/refusing to delete/)
+    expect(fs.existsSync(path.join(ROOT, 'data/maps/ManualMap/map.json'))).toBe(true)
+
+    // 4. A map-create directory where extra files (`objects.json`) were later authored also refuses recursive deletion.
+    const guardedTarget = { kind: 'map-create', map: 'EditedNewMap', path: 'data/maps/EditedNewMap/' } as const
+    expect(applyChange(p, { target: guardedTarget, after: '{"name":"EditedNewMap"}', expect: null }).ok).toBe(true)
+    write('data/maps/EditedNewMap/objects.json', '{"npcs":[],"warps":[]}')
+    expect(() => applyChange(p, { target: guardedTarget, op: 'delete' })).toThrow(/authored files/)
+    expect(fs.existsSync(path.join(ROOT, 'data/maps/EditedNewMap/objects.json'))).toBe(true)
+  })
 })
 
 describe('applyChange — map-tilemap (delete / restore the authored tilemap)', () => {

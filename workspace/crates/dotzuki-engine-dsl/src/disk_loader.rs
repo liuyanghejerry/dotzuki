@@ -23,15 +23,19 @@ use std::time::SystemTime;
 use crate::ast::GameScene;
 use crate::compiler::{
     collect_disk_import_dependencies, compile_scene_to_ast_in_root, compile_scene_to_js_in_root,
+    content_hash,
 };
 
 /// Filesystem metadata tracked for one loaded scene file (and any transitive
 /// `@import` dependencies embedded into it), used by `check_reload` to detect
-/// on-disk changes.
+/// on-disk changes — including backward timestamp jumps (restored backups or
+/// `cp -p`) and same-timestamp content replacements.
 pub struct SceneFileMeta {
     pub path: PathBuf,
     pub modified: SystemTime,
     pub dependencies: Vec<(PathBuf, SystemTime)>,
+    content_hash: u64,
+    dependency_hashes: Vec<u64>,
 }
 
 /// A scene file discovered on disk: its scene id, path, and mtime.
@@ -116,36 +120,57 @@ fn collect_map_files(dir: &Path) -> Result<Vec<SceneFile>, String> {
     Ok(files)
 }
 
+fn file_content_hash(path: &Path) -> Option<u64> {
+    fs::read_to_string(path).ok().map(|s| content_hash(&s))
+}
+
 fn snapshot_dependencies(
     source: &str,
     file_path: &Path,
     root_dir: Option<&Path>,
-) -> Vec<(PathBuf, SystemTime)> {
-    collect_disk_import_dependencies(source, &file_path.to_string_lossy(), root_dir)
-        .into_iter()
-        .map(|dep| {
-            let mtime = modified_or_epoch(&dep);
-            (dep, mtime)
-        })
-        .collect()
+) -> (Vec<(PathBuf, SystemTime)>, Vec<u64>) {
+    let mut deps = Vec::new();
+    let mut hashes = Vec::new();
+    for dep in collect_disk_import_dependencies(source, &file_path.to_string_lossy(), root_dir) {
+        let mtime = modified_or_epoch(&dep);
+        let hash = file_content_hash(&dep).unwrap_or(0);
+        deps.push((dep, mtime));
+        hashes.push(hash);
+    }
+    (deps, hashes)
 }
 
 fn meta_has_changed(meta: &SceneFileMeta) -> bool {
     let own_changed = match fs::metadata(&meta.path).and_then(|m| m.modified()) {
-        Ok(new_modified) => new_modified > meta.modified,
+        Ok(new_modified) => {
+            new_modified != meta.modified
+                || file_content_hash(&meta.path) != Some(meta.content_hash)
+        }
         Err(_) => false,
     };
     if own_changed {
         return true;
     }
-    meta.dependencies.iter().any(|(dep_path, saved_mtime)| {
-        match fs::metadata(dep_path).and_then(|m| m.modified()) {
-            Ok(new_modified) => new_modified > *saved_mtime,
-            // An imported file disappearing invalidates its importer so
-            // `check_reload` surfaces the change while retaining the cached scene.
-            Err(_) => true,
-        }
-    })
+    meta.dependencies
+        .iter()
+        .enumerate()
+        .any(|(idx, (dep_path, saved_mtime))| {
+            match fs::metadata(dep_path).and_then(|m| m.modified()) {
+                Ok(new_modified) => {
+                    new_modified != *saved_mtime
+                        || meta
+                            .dependency_hashes
+                            .get(idx)
+                            .copied()
+                            .is_none_or(|saved_hash| {
+                                file_content_hash(dep_path) != Some(saved_hash)
+                            })
+                }
+                // An imported file disappearing invalidates its importer so
+                // `check_reload` surfaces the change while retaining the cached scene.
+                Err(_) => true,
+            }
+        })
 }
 
 /// Read, compile, and register each discovered scene file. Returns the
@@ -164,7 +189,9 @@ fn compile_files<T>(
             .map_err(|e| format!("read {}: {}", file.path.display(), e))?;
         let compiled = compile(&source, &file.path.to_string_lossy(), root_dir)
             .map_err(|e| format!("compile {}: {}", file.path.display(), e))?;
-        let dependencies = snapshot_dependencies(&source, &file.path, root_dir);
+        let (dependencies, dependency_hashes) =
+            snapshot_dependencies(&source, &file.path, root_dir);
+        let own_hash = content_hash(&source);
         scenes.insert(file.id.clone(), compiled);
         file_meta.insert(
             file.id,
@@ -172,6 +199,8 @@ fn compile_files<T>(
                 path: file.path,
                 modified: file.modified,
                 dependencies,
+                content_hash: own_hash,
+                dependency_hashes,
             },
         );
         count += 1;
@@ -179,8 +208,8 @@ fn compile_files<T>(
     Ok(count)
 }
 
-/// Recompile every tracked file whose mtime — or any transitive `@import`
-/// dependency's mtime — advanced since it was loaded.
+/// Recompile every tracked file whose mtime/content — or any transitive
+/// `@import` dependency's mtime/content — changed since it was loaded.
 /// Files that fail to read or compile keep their previous version and previous
 /// tracked timestamps so fixing an imported error triggers a retry on the next
 /// `check_reload`. Returns the ids of the scenes that changed on disk (whether
@@ -202,7 +231,9 @@ fn reload_changed<T>(
             if let Ok(compiled) = compile(&source, &meta_path.to_string_lossy(), root_dir) {
                 if let Ok(new_meta) = fs::metadata(&meta_path) {
                     if let Ok(new_modified) = new_meta.modified() {
-                        let dependencies = snapshot_dependencies(&source, &meta_path, root_dir);
+                        let (dependencies, dependency_hashes) =
+                            snapshot_dependencies(&source, &meta_path, root_dir);
+                        let own_hash = content_hash(&source);
                         scenes.insert(scene_id.clone(), compiled);
                         file_meta.insert(
                             scene_id.clone(),
@@ -210,6 +241,8 @@ fn reload_changed<T>(
                                 path: meta_path,
                                 modified: new_modified,
                                 dependencies,
+                                content_hash: own_hash,
+                                dependency_hashes,
                             },
                         );
                     }
@@ -598,6 +631,53 @@ mod tests {
         assert!(
             updated_js.contains("LEAF_V2") && updated_js.contains("storyline_leaf_v2"),
             "recompiled JS must embed updated transitive import, got:\n{updated_js}"
+        );
+        assert!(js_provider.check_reload().is_empty());
+
+        // Now replace `leaf.scene` with a restored backup whose mtime moves BACKWARD
+        // in time (`UNIX_EPOCH + 1_000_000s`, older than the current wall-clock mtime)
+        // AND verify both providers reload the older dependency and settle back to quiet!
+        fs::write(
+            &leaf_path,
+            "game_scene Leaf {\n  @storyline(\"leaf_v1\") {\n    setFlag(\"LEAF_RESTORED_OLD\")\n  }\n}\n",
+        )
+        .unwrap();
+        let older_time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&leaf_path)
+            .unwrap()
+            .set_modified(older_time)
+            .unwrap();
+
+        let ast_back_changed = ast_provider.check_reload();
+        assert_eq!(
+            ast_back_changed,
+            vec![
+                "StartTown".to_string(),
+                "shared/leaf".to_string(),
+                "shared/mid".to_string()
+            ],
+            "backward mtime replacement on imported dependency must trigger SceneAstProvider reload"
+        );
+        assert!(!ast_provider
+            .get_scene("StartTown")
+            .unwrap()
+            .storylines
+            .iter()
+            .any(|s| s.name == "leaf_v2"));
+        assert!(ast_provider.check_reload().is_empty());
+
+        let js_back_changed = js_provider.check_reload();
+        assert_eq!(
+            js_back_changed,
+            vec!["StartTown".to_string()],
+            "backward mtime replacement on imported dependency must trigger SceneScriptProvider reload"
+        );
+        let restored_js = js_provider.get_script("StartTown").unwrap();
+        assert!(
+            restored_js.contains("LEAF_RESTORED_OLD") && !restored_js.contains("storyline_leaf_v2"),
+            "recompiled JS must reflect older restored import, got:\n{restored_js}"
         );
         assert!(js_provider.check_reload().is_empty());
     }
