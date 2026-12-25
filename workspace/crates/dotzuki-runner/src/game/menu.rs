@@ -120,6 +120,7 @@ pub struct MenuState {
     pub scroll: usize,
     pub party_member: usize,
     pub party_cache: Option<PartyDetailLayout>,
+    pub save_slots_cache: Option<Vec<crate::save::SaveSlotMeta>>,
 }
 
 impl MenuState {
@@ -130,6 +131,7 @@ impl MenuState {
             scroll: 0,
             party_member: 0,
             party_cache: None,
+            save_slots_cache: None,
         }
     }
 }
@@ -639,7 +641,8 @@ pub fn party_info_with_roster(
 
 /// A record's skill display names: the configured skills field's ids plus any
 /// `learnset` skills unlocked up to `level`, resolved through the skills table
-/// (raw id when the table/record is missing); the built-in Attack when empty.
+/// using the same acceptance rules as [`BattleSetup`] (skipping entries when
+/// the skills table or skill record is missing); the built-in Attack when empty.
 fn skill_names(
     rec: &serde_json::Value,
     field: &str,
@@ -649,25 +652,29 @@ fn skill_names(
 ) -> Vec<String> {
     let mut ids_seen = Vec::new();
     let mut names = Vec::new();
-    let mut push_id = |id: &str| {
-        if ids_seen.iter().any(|s| s == id) {
-            return;
+    if let Some(dir) = skills_dir {
+        let mut push_id = |id: &str| {
+            if ids_seen.iter().any(|s| s == id) {
+                return;
+            }
+            let Ok(skill_rec) = records.read(dir, id) else {
+                return;
+            };
+            ids_seen.push(id.to_string());
+            let name = get_str(&skill_rec, "name")
+                .map(str::to_string)
+                .unwrap_or_else(|| id.to_string());
+            names.push(name);
+        };
+        if let Some(ids) = rec.get(field).and_then(|v| v.as_array()) {
+            for id in ids.iter().filter_map(|v| v.as_str()) {
+                push_id(id);
+            }
         }
-        ids_seen.push(id.to_string());
-        let name = skills_dir
-            .and_then(|dir| records.read(dir, id).ok())
-            .and_then(|r| get_str(&r, "name").map(str::to_string))
-            .unwrap_or_else(|| id.to_string());
-        names.push(name);
-    };
-    if let Some(ids) = rec.get(field).and_then(|v| v.as_array()) {
-        for id in ids.iter().filter_map(|v| v.as_str()) {
-            push_id(id);
-        }
-    }
-    for (req_lv, skill_id) in parse_learnset_entries(rec) {
-        if req_lv <= level {
-            push_id(&skill_id);
+        for (req_lv, skill_id) in parse_learnset_entries(rec) {
+            if req_lv <= level {
+                push_id(&skill_id);
+            }
         }
     }
     if names.is_empty() {
@@ -987,6 +994,29 @@ impl RunnerGame {
         }
     }
 
+    /// Refresh cached save-slot metadata when the in-game slot picker or
+    /// Title Screen slot picker is currently open.
+    pub(crate) fn refresh_open_save_slots_cache(&mut self) {
+        if matches!(
+            &self.mode,
+            Mode::Menu(MenuState {
+                view: MenuView::SaveSlots { .. } | MenuView::ConfirmOverwriteSave { .. },
+                ..
+            })
+        ) {
+            let fresh = self.save_slots();
+            if let Mode::Menu(s) = &mut self.mode {
+                s.save_slots_cache = Some(fresh);
+            }
+            self.retained.invalidate();
+            if self.panel.is_some() {
+                self.refresh_panel(false);
+            }
+        } else if matches!(&self.mode, Mode::Title(_)) {
+            self.refresh_title_slots();
+        }
+    }
+
     /// One frame of the Start menu.
     pub(crate) fn update_menu(&mut self, mut state: MenuState, input: &InputState) {
         let l = labels(&self.lang);
@@ -1010,6 +1040,7 @@ impl RunnerGame {
                         Some(view) => {
                             if matches!(view, MenuView::SaveSlots { .. }) {
                                 state.cursor = self.active_save_slot % crate::save::SAVE_SLOTS;
+                                state.save_slots_cache = Some(self.save_slots());
                             } else if matches!(view, MenuView::Party) {
                                 state.scroll = 0;
                                 state.party_member = 0;
@@ -1245,6 +1276,7 @@ impl RunnerGame {
             MenuView::SaveSlots { mut mode } => {
                 if cancelled {
                     state.cursor = 2;
+                    state.save_slots_cache = None;
                     MenuView::Root
                 } else {
                     if input.is_just_pressed(GbButton::Left)
@@ -1269,14 +1301,17 @@ impl RunnerGame {
                                     // Default cursor to `Cancel` (0) so double-tapping never
                                     // silently destroys an incompatible save file.
                                     state.cursor = 0;
+                                    state.save_slots_cache = Some(slots);
                                     self.retained.invalidate();
                                     MenuView::ConfirmOverwriteSave { slot }
                                 } else if self.save_to_slot(slot) {
+                                    state.save_slots_cache = None;
                                     MenuView::Note {
                                         text: l.saved.to_string(),
                                         back: NoteBack::Root,
                                     }
                                 } else {
+                                    state.save_slots_cache = Some(self.save_slots());
                                     self.play_sfx_cue("cancel");
                                     MenuView::Note {
                                         text: l.save_failed.to_string(),
@@ -1289,6 +1324,7 @@ impl RunnerGame {
                                     self.mode = Mode::Overworld;
                                     return;
                                 }
+                                state.save_slots_cache = Some(slots);
                                 let msg = if is_incompatible {
                                     l.incompatible_slot
                                 } else {
@@ -1309,6 +1345,9 @@ impl RunnerGame {
                 move_cursor(input, &mut state.cursor, 2);
                 if cancelled {
                     state.cursor = slot % crate::save::SAVE_SLOTS;
+                    if state.save_slots_cache.is_none() {
+                        state.save_slots_cache = Some(self.save_slots());
+                    }
                     self.retained.invalidate();
                     MenuView::SaveSlots {
                         mode: SaveSlotMode::Save,
@@ -1318,11 +1357,13 @@ impl RunnerGame {
                         state.cursor = 0;
                         self.retained.invalidate();
                         if self.save_to_slot(slot) {
+                            state.save_slots_cache = None;
                             MenuView::Note {
                                 text: l.saved.to_string(),
                                 back: NoteBack::Root,
                             }
                         } else {
+                            state.save_slots_cache = Some(self.save_slots());
                             self.play_sfx_cue("cancel");
                             MenuView::Note {
                                 text: l.save_failed.to_string(),
@@ -1331,6 +1372,9 @@ impl RunnerGame {
                         }
                     } else {
                         state.cursor = slot % crate::save::SAVE_SLOTS;
+                        if state.save_slots_cache.is_none() {
+                            state.save_slots_cache = Some(self.save_slots());
+                        }
                         self.retained.invalidate();
                         MenuView::SaveSlots {
                             mode: SaveSlotMode::Save,
@@ -1344,10 +1388,16 @@ impl RunnerGame {
                 if confirmed || cancelled {
                     state.cursor = 0;
                     match back {
-                        NoteBack::Root => MenuView::Root,
+                        NoteBack::Root => {
+                            state.save_slots_cache = None;
+                            MenuView::Root
+                        }
                         NoteBack::Bag => MenuView::Bag,
                         NoteBack::SaveSlots(mode) => {
                             state.cursor = self.active_save_slot % crate::save::SAVE_SLOTS;
+                            if state.save_slots_cache.is_none() {
+                                state.save_slots_cache = Some(self.save_slots());
+                            }
                             MenuView::SaveSlots { mode }
                         }
                     }
@@ -1596,26 +1646,35 @@ impl RunnerGame {
                     })
                     .collect()
             }
-            MenuView::SaveSlots { .. } => self
-                .save_slots()
-                .into_iter()
-                .map(|meta| {
-                    let n = meta.slot + 1;
-                    if !meta.occupied {
-                        return if meta.file_exists {
-                            format!("{n}: {}", l.incompatible_save)
-                        } else {
-                            format!("{n}: {}", l.empty)
-                        };
+            MenuView::SaveSlots { .. } => {
+                let owned;
+                let slots: &[crate::save::SaveSlotMeta] = match &state.save_slots_cache {
+                    Some(cached) => cached.as_slice(),
+                    None => {
+                        owned = self.save_slots();
+                        owned.as_slice()
                     }
-                    let map = meta.map.as_deref().unwrap_or("-");
-                    let time = crate::save::format_play_time(meta.play_time_secs);
-                    match meta.lead_level {
-                        Some(lv) => format!("{n}: {map} Lv{lv} {time}"),
-                        None => format!("{n}: {map} {time}"),
-                    }
-                })
-                .collect(),
+                };
+                slots
+                    .iter()
+                    .map(|meta| {
+                        let n = meta.slot + 1;
+                        if !meta.occupied {
+                            return if meta.file_exists {
+                                format!("{n}: {}", l.incompatible_save)
+                            } else {
+                                format!("{n}: {}", l.empty)
+                            };
+                        }
+                        let map = meta.map.as_deref().unwrap_or("-");
+                        let time = crate::save::format_play_time(meta.play_time_secs);
+                        match meta.lead_level {
+                            Some(lv) => format!("{n}: {map} Lv{lv} {time}"),
+                            None => format!("{n}: {map} {time}"),
+                        }
+                    })
+                    .collect()
+            }
             MenuView::ConfirmOverwriteSave { slot } => {
                 let n = slot + 1;
                 if self.lang == "zh" {

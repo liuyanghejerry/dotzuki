@@ -538,11 +538,19 @@ impl GameSave {
     pub fn slot_meta(slot: usize, save: Option<&Self>) -> SaveSlotMeta {
         match save {
             Some(s) => {
-                let lead_level = s
-                    .party
-                    .as_ref()
-                    .and_then(|p| p.first())
-                    .map(|m| m.level.max(1));
+                let lead_level = match &s.party_roster {
+                    Some(roster) => roster.first().and_then(|lead_id| {
+                        s.party
+                            .as_ref()
+                            .and_then(|p| p.iter().find(|m| &m.id == lead_id))
+                            .map(|m| m.level.max(1))
+                    }),
+                    None => s
+                        .party
+                        .as_ref()
+                        .and_then(|p| p.first())
+                        .map(|m| m.level.max(1)),
+                };
                 let party_size = s
                     .party_roster
                     .as_ref()

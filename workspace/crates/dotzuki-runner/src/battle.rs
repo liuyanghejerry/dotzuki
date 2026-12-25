@@ -1626,9 +1626,7 @@ impl BattleSetup {
                     c.defense = apply_stat_bonus(c.defense, bonuses.defense, 1);
                     c.speed = apply_stat_bonus(c.speed, bonuses.speed, 1);
                     for eff in bonuses.effects {
-                        if c.held_item.as_deref() != Some(eff.as_str())
-                            && !c.passive_effects.contains(&eff)
-                        {
+                        if !c.passive_effects.contains(&eff) {
                             c.passive_effects.push(eff);
                         }
                     }

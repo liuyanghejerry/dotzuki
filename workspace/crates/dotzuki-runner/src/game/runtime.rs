@@ -938,6 +938,27 @@ impl RunnerGame {
         self.link_session.as_mut()
     }
 
+    /// Resolve the authored starting level for `lead_id` when a saved party
+    /// exists (`save.party.is_some()`) and `partyRoster` placed an un-battled
+    /// recruit at index 0.
+    fn fallback_saved_leader_level(&self, save: &GameSave) -> Option<u8> {
+        if save.party.is_none() {
+            return None;
+        }
+        let lead_id = save.party_roster.as_ref()?.first()?;
+        let battle = self.project.manifest().battle.as_ref()?;
+        let party_ref = battle.party.as_ref()?;
+        let party_dir = self.project.table_dir_rel(&party_ref.table)?;
+        let rec = self.project.records.read(&party_dir, lead_id).ok()?;
+        let level_field = battle.levels.as_ref().map(|l| l.level_field.as_str());
+        Some(crate::battle::resolve_combatant_level(
+            &rec,
+            level_field,
+            None,
+            None,
+        ))
+    }
+
     /// Inspect metadata for all built-in save slots (`0..SAVE_SLOTS`).
     pub fn save_slots(&self) -> Vec<SaveSlotMeta> {
         (0..SAVE_SLOTS)
@@ -946,6 +967,11 @@ impl RunnerGame {
                     let raw_staged = (slot == 0).then_some(self.external_save.as_ref()).flatten();
                     let resumable = raw_staged.filter(|s| self.is_resumable_save(s));
                     let mut meta = GameSave::slot_meta(slot, resumable);
+                    if meta.lead_level.is_none() {
+                        if let Some(s) = resumable {
+                            meta.lead_level = self.fallback_saved_leader_level(s);
+                        }
+                    }
                     if raw_staged.is_some() || (slot == 0 && self.external_save_present) {
                         meta.file_exists = true;
                     }
@@ -961,6 +987,11 @@ impl RunnerGame {
                 #[cfg(target_arch = "wasm32")]
                 let (file_exists, loaded): (bool, Option<GameSave>) = (false, None);
                 let mut meta = GameSave::slot_meta(slot, loaded.as_ref());
+                if meta.lead_level.is_none() {
+                    if let Some(s) = loaded.as_ref() {
+                        meta.lead_level = self.fallback_saved_leader_level(s);
+                    }
+                }
                 if file_exists {
                     meta.file_exists = true;
                 }
@@ -989,10 +1020,12 @@ impl RunnerGame {
             self.external_save = Some(self.current_save());
             self.external_save_present = true;
             self.active_save_slot = 0;
+            self.refresh_open_save_slots_cache();
             return true;
         }
         if self.write_save_slot(slot) {
             self.active_save_slot = slot;
+            self.refresh_open_save_slots_cache();
             true
         } else {
             false
@@ -1186,12 +1219,13 @@ impl RunnerGame {
     }
 
     /// Serialize the current state as save JSON — the persistence bridge for
-    /// the WASM shell (localStorage). Returns `None` while the game is in a
-    /// transient state that cannot round-trip (a scene engine suspended on
-    /// text/choice/delay/battle/shop/cutscene, ordinary mid-step walking, or
-    /// a warp transition mid-flight); stable states (overworld, pause menu —
-    /// including mid-step pause menus using the step's origin tile — whiteout,
-    /// idle) always export.
+    /// the WASM shell (`localStorage`) and the editor's live Debug Drawer.
+    /// Returns `None` while the game is in a transient state that cannot
+    /// round-trip (title screen, a scene engine suspended on text/choice/delay/
+    /// battle/shop/cutscene, mandatory defeat whiteout recovery, ordinary
+    /// mid-step walking, or a warp transition mid-flight); stable states
+    /// (overworld, pause menu — including mid-step pause menus using the step's
+    /// origin tile — and idle) always export.
     pub fn export_save(&self) -> Option<String> {
         if self.transition.is_some()
             || (self.actor.is_moving() && !matches!(self.mode, Mode::Menu(_)))
@@ -1205,6 +1239,7 @@ impl RunnerGame {
                     | Mode::Approach(_)
                     | Mode::Battle(_)
                     | Mode::Shop(_)
+                    | Mode::Whiteout(_)
             )
         {
             return None;
@@ -2560,12 +2595,14 @@ impl RunnerGame {
     ///   picked up on next map enter / next boot.
     #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
     fn apply_watch_batch(&mut self, paths: Vec<PathBuf>) {
+        let maps_root = self.project.maps_dir();
         let map_dir = self
             .map
             .as_ref()
-            .map(|m| crate::map::map_dir(&self.project.maps_dir(), m.id()));
+            .map(|m| crate::map::map_dir(&maps_root, m.id()));
         let mut scenes_changed = false;
         let mut map_changed = false;
+        let mut any_map_changed = false;
         let mut records_changed = false;
         for path in &paths {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -2586,6 +2623,14 @@ impl RunnerGame {
                 .is_some_and(|d| path.parent() == Some(d.as_path()))
             {
                 map_changed = true;
+                any_map_changed = true;
+            } else if let Some(parent) = path.parent() {
+                if parent.parent() == Some(maps_root.as_path()) {
+                    if let Some(other_id) = parent.file_name().and_then(|s| s.to_str()) {
+                        self.project.invalidate_map(other_id);
+                        any_map_changed = true;
+                    }
+                }
             }
         }
         if records_changed {
@@ -2612,6 +2657,8 @@ impl RunnerGame {
         }
         if map_changed {
             self.reload_current_map();
+        } else if any_map_changed {
+            self.refresh_open_save_slots_cache();
         }
     }
 
@@ -2724,6 +2771,7 @@ impl RunnerGame {
                 }
                 self.center_camera();
                 self.camera.update(0.0);
+                self.refresh_open_save_slots_cache();
                 log::info!("hot-reload: reloaded map '{map_id}'");
                 true
             }

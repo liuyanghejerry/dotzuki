@@ -7753,7 +7753,14 @@ fn round40_context_aware_after_chain_depth_and_narrow_viewport_whiteout_paginati
         for _ in 0..35 {
             step_frame(&mut game, 0);
         }
-        // While still in `Mode::Whiteout`, `export_save()` is `Some`, and party HP has NOT healed yet (hp == 0)!
+        // While still in `Mode::Whiteout`, `export_save()` is `None` (preventing
+        // debug-drawer / WASM saves from interrupting mandatory recovery), and
+        // party HP has NOT healed yet (hp == 0)!
+        assert_eq!(
+            game.export_save(),
+            None,
+            "Mode::Whiteout must not export a save before mandatory recovery finishes"
+        );
         assert_eq!(
             game.snapshot_save().party.as_ref().unwrap()[0].hp,
             0,
@@ -8234,5 +8241,349 @@ fn round45_import_save_during_approach_preserves_sight_flag_and_battle_map_hot_r
             Some("field_bgm"),
             "finishing battle after mid-combat map music edit must transition to the updated map BGM"
         );
+    }
+}
+
+#[test]
+fn round46_whiteout_export_guard_root_records_shared_switchin_cached_save_slots_learnset_parity_and_leader_level(
+) {
+    // 1. Root-relative data tables (`dataRoot: "."` + table `dir: "."`):
+    //    `Records::ids`, `Records::read`, and `invalidate_record_file` resolve
+    //    root-level `<id>.json` cleanly without leading `/` or including `.dotzuki-editor.json`.
+    {
+        let mut root_files: HashMap<String, Vec<u8>> = HashMap::new();
+        root_files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "RootTableGame",
+                "dataRoot": ".",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                    { "id": "data", "type": "data", "enabled": true, "config": {
+                        "tables": [
+                            { "id": "heroes", "dir": ".", "fields": [] }
+                        ]
+                    } }
+                ],
+                "game": { "entryMap": "Town", "titleScreen": false },
+                "battle": {
+                    "party": { "table": "heroes", "starting": ["aria"] }
+                }
+            }))
+            .unwrap(),
+        );
+        root_files.insert(
+            "aria.json".into(),
+            br#"{"id":"aria","name":"RootAria","hp":55,"atk":13,"def":9,"spd":11,"learnset":[{"level":1,"skill":"nonexistent_skill"}]}"#
+                .to_vec(),
+        );
+        let base_wild = build_wild_test_files();
+        root_files.insert(
+            "maps/Town/map.tmx.json".into(),
+            base_wild["data/maps/Town/map.tmx.json"].clone(),
+        );
+        root_files.insert(
+            "maps/Town/tileset.png".into(),
+            base_wild["data/maps/Town/tileset.png"].clone(),
+        );
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(root_files))).unwrap();
+        assert!(proj.invalidate_record_file("aria.json"));
+        assert!(!proj.invalidate_record_file(".dotzuki-editor.json"));
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+        // Open Start -> Party: root-level `aria.json` loads AND its unresolved
+        // learnset skill `"nonexistent_skill"` is skipped (falling back to `"Skills: Attack"`).
+        press_btn(&mut game, GbButton::Start);
+        press_btn(&mut game, GbButton::A);
+        let party_lines = game.menu_lines().unwrap().join("\n");
+        assert!(
+            party_lines.contains("RootAria HP 55/55"),
+            "root-relative hero record must load cleanly, got:\n{party_lines}"
+        );
+        assert!(
+            party_lines.contains("Skills: Attack") && !party_lines.contains("nonexistent_skill"),
+            "unresolved learnset skill must be skipped in Party menu just like BattleSetup, got:\n{party_lines}"
+        );
+    }
+
+    // 2. Shared RON effect ID across `heldItem` AND an equipped item:
+    //    `SwitchIn` hook fires ONCE (via equipped `passive_effects`), and `Residual`
+    //    hook fires ONCE (deduplicated across `held_item` + `passive_effects`)!
+    {
+        let mut files = build_wild_test_files();
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&files[".dotzuki-editor.json"]).unwrap();
+        manifest["battle"]["rules"] = serde_json::json!("data/rules.ron");
+        manifest["battle"]["items"] = serde_json::json!({
+            "table": "items",
+            "starting": { "charm_ring": 1 }
+        });
+        let tables = manifest["activities"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|a| a["type"] == "data")
+            .unwrap()["config"]["tables"]
+            .as_array_mut()
+            .unwrap();
+        if !tables.iter().any(|t| t["id"] == "items") {
+            tables.push(serde_json::json!({ "id": "items", "dir": "items", "fields": [] }));
+        }
+        files.insert(
+            ".dotzuki-editor.json".into(),
+            serde_json::to_vec(&manifest).unwrap(),
+        );
+        files.insert(
+            "data/rules.ron".into(),
+            br#"Ruleset(
+                stats: ["hp", "atk", "def", "spd"],
+                types: [],
+                resources: ["mp"],
+                type_chart: [],
+                effects: [
+                    Effect(
+                        id: "shared_charm",
+                        kind: Item,
+                        hooks: [
+                            Hook(on: "SwitchIn", do: [
+                                Boost(stat: "atk", stages: 1, target: Source),
+                            ]),
+                            Hook(on: "Residual", do: [
+                                HealFraction(num: 1, den: 10, of: MaxHp, target: Target),
+                            ]),
+                        ],
+                    ),
+                ],
+            )"#
+            .to_vec(),
+        );
+        files.insert(
+            "data/heroes/aria.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "aria",
+                "name": "Aria",
+                "hp": 100,
+                "atk": 20,
+                "def": 10,
+                "spd": 30,
+                "heldItem": "shared_charm",
+                "skills": ["slash"]
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/items/charm_ring.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "charm_ring",
+                "name": "Charm Ring",
+                "slot": "accessory",
+                "effect": "shared_charm"
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/monsters/dummy.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "dummy",
+                "name": "Dummy",
+                "hp": 500,
+                "atk": 1,
+                "def": 10,
+                "spd": 1,
+                "skills": ["slash"]
+            }))
+            .unwrap(),
+        );
+
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let setup = dotzuki_runner::battle::BattleSetup::from_project(&proj).unwrap();
+        let party_state = vec![dotzuki_runner::battle::PartyMemberState {
+            id: "aria".into(),
+            hp: 50,
+            mp: 10,
+            status: None,
+            level: 1,
+            level_explicit: false,
+            exp: 0,
+            equipment: HashMap::from([("accessory".into(), "charm_ring".into())]),
+        }];
+        let mut battle = setup
+            .start_with(
+                "dummy",
+                Box::new(dotzuki_runner::battle::ScriptedRng::new(vec![50, 100, 1])),
+                Some(&party_state),
+                None,
+            )
+            .unwrap();
+        battle.begin();
+        // `SwitchIn` on `"shared_charm"` MUST have fired exactly once (+1 atk stage)!
+        assert_eq!(
+            battle.player().stages.attack,
+            1,
+            "equipped item sharing effect ID with heldItem must still fire SwitchIn once"
+        );
+        // Execute turn 1 so `Residual` runs: 100/10 = +10 HP (50 -> 60 before Dummy's tiny hit),
+        // never +20 from duplicate execution!
+        for _ in 0..12 {
+            if battle.current_line().is_none() {
+                break;
+            }
+            let mut inp = InputState::new();
+            inp.set_from_bitmask(GbButton::A.bit_mask());
+            battle.update(&inp);
+        }
+        // Choose Fight -> Slash
+        for _ in 0..2 {
+            let mut inp = InputState::new();
+            inp.set_from_bitmask(GbButton::A.bit_mask());
+            battle.update(&inp);
+        }
+        for _ in 0..20 {
+            if battle.current_line().is_none() {
+                break;
+            }
+            let mut inp = InputState::new();
+            inp.set_from_bitmask(GbButton::A.bit_mask());
+            battle.update(&inp);
+        }
+        assert!(
+            battle.player().hp <= 60,
+            "shared Residual hook must heal +10 once (<= 60 HP), got {}",
+            battle.player().hp
+        );
+    }
+
+    // 3. Active party leader level in `GameSave::slot_meta` / `save_slots()` +
+    //    cached `MenuView::SaveSlots` metadata across repeated redraws on a mutable VFS!
+    {
+        struct CountingMutableFiles {
+            inner: MemoryFiles,
+            tmx_reads: std::sync::atomic::AtomicUsize,
+        }
+        impl dotzuki_runner::ProjectFiles for CountingMutableFiles {
+            fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+                if path.ends_with("map.tmx.json") {
+                    self.tmx_reads
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                self.inner.read(path)
+            }
+            fn list(&self, prefix: &str) -> Vec<String> {
+                self.inner.list(prefix)
+            }
+        }
+
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/heroes/bryn.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "bryn",
+                "name": "Bryn",
+                "hp": 70,
+                "atk": 15,
+                "def": 12,
+                "spd": 10,
+                "skills": ["slash"]
+            }))
+            .unwrap(),
+        );
+        // Add weather so every frame actively redraws the overworld underneath the pause menu.
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            br#"{"weather":"rain","npcs":[],"warps":[]}"#.to_vec(),
+        );
+        let save_dir =
+            std::env::temp_dir().join(format!("dotzuki-round46-slots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&save_dir);
+        std::fs::create_dir_all(&save_dir).unwrap();
+        let save_base = save_dir.join("save.json");
+
+        let counting = Arc::new(CountingMutableFiles {
+            inner: MemoryFiles::new(files),
+            tmx_reads: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let proj = LoadedProject::load_with_files(counting.clone()).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                fresh: true,
+                save_file: Some(save_base.clone()),
+                write_saves: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Import a save where departed `aria` is Lv 10 at index 0 of `party`, while
+        // active leader `bryn` (`partyRoster: ["bryn"]`) is Lv 4, and save it to slot 0!
+        let mut custom_save = game.snapshot_save();
+        custom_save.party = Some(vec![
+            dotzuki_runner::save::PartyMemberSave {
+                id: "aria".into(),
+                hp: 50,
+                mp: 10,
+                status: None,
+                level: 10,
+                level_explicit: true,
+                exp: 0,
+                equipment: HashMap::new(),
+            },
+            dotzuki_runner::save::PartyMemberSave {
+                id: "bryn".into(),
+                hp: 70,
+                mp: 10,
+                status: None,
+                level: 4,
+                level_explicit: true,
+                exp: 0,
+                equipment: HashMap::new(),
+            },
+        ]);
+        custom_save.party_roster = Some(vec!["bryn".into()]);
+        assert!(game.import_save(&custom_save.to_json()));
+        assert!(game.save_to_slot(0));
+        let slots = game.save_slots();
+        assert_eq!(
+            slots[0].lead_level,
+            Some(4),
+            "slot_meta must report active partyRoster[0] leader's level (4), not departed Aria's (10)"
+        );
+
+        // Open Start -> Save (`cursor = 2` -> `A`): entering `MenuView::SaveSlots` validates once,
+        // and 10 subsequent `update` + `draw` frames MUST NOT re-read `map.tmx.json`!
+        press_btn(&mut game, GbButton::Start);
+        press_btn(&mut game, GbButton::Down);
+        press_btn(&mut game, GbButton::Down);
+        press_btn(&mut game, GbButton::A);
+        let menu_rows = game.menu_lines().unwrap();
+        assert!(
+            menu_rows[0].contains("Lv4"),
+            "SaveSlots picker must display active leader Lv4, got: {menu_rows:?}"
+        );
+
+        let reads_after_open = counting.tmx_reads.load(std::sync::atomic::Ordering::SeqCst);
+        let mut fb = dotzuki_engine::render::FrameBuffer::new(
+            dotzuki_engine::render_config::RenderConfig::new(320, 240),
+            dotzuki_engine::render::Rgba::BLACK,
+        );
+        for _ in 0..10 {
+            step_frame(&mut game, 0);
+            game.draw(&mut fb);
+        }
+        let reads_after_10_draws = counting.tmx_reads.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            reads_after_open, reads_after_10_draws,
+            "SaveSlots picker must reuse cached slot metadata instead of reloading maps every frame"
+        );
+
+        let _ = std::fs::remove_dir_all(&save_dir);
     }
 }

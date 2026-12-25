@@ -412,13 +412,18 @@ impl LoadedProject {
     /// The path is relative to the project root. Returns whether it belongs
     /// to a declared table. Running battles keep their own live state.
     pub fn invalidate_record_file(&self, path: &str) -> bool {
-        let Some((dir, name)) = path.rsplit_once('/') else {
-            return false;
+        let norm = crate::vfs::join_path(path, "");
+        let (dir, name) = match norm.rsplit_once('/') {
+            Some((d, n)) => (d, n),
+            None => ("", norm.as_str()),
         };
-        if !name.ends_with(".json") || !self.table_dirs.values().any(|table| table == dir) {
+        if name.starts_with('.')
+            || !name.ends_with(".json")
+            || !self.table_dirs.values().any(|table| table == dir)
+        {
             return false;
         }
-        self.records.invalidate(dir, path);
+        self.records.invalidate(dir, &norm);
         true
     }
 
