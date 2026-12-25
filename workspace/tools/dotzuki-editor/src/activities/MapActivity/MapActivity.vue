@@ -1021,29 +1021,40 @@ function removeZoneAt(idx: number): void {
   afterEdit()
 }
 
+let encounterLoadGen = 0
+
 async function loadEncounterCandidates(): Promise<void> {
+  const reqGen = ++encounterLoadGen
   const battle = project.config?.battle
   const dataAct = project.config?.activities.find(a => a.type === 'data')
-  const declared = new Set(((dataAct?.config as { tables?: Array<{ id: string }> } | undefined)?.tables ?? []).map(t => t.id))
+  const tables =
+    ((dataAct?.config as { tables?: Array<{ id: string; idField?: string }> } | undefined)
+      ?.tables ?? [])
+  const tableById = new Map(tables.map(t => [t.id, t]))
   const tableCandidates = [
     battle?.encounters?.table,
     battle?.enemies?.table,
     'encounters',
     'enemies',
     'monsters',
-  ].filter((x): x is string => typeof x === 'string' && declared.has(x))
+  ].filter((x): x is string => typeof x === 'string' && tableById.has(x))
   const uniqTables = [...new Set(tableCandidates)]
   const ids = new Set<string>()
+  const { extractRuntimeRecordIds } = await import('@/components/data/dataRelations')
   for (const tid of uniqTables) {
     try {
       const resp = await fetch(`api/data/list/${encodeURIComponent(tid)}`)
+      if (reqGen !== encounterLoadGen) return
       if (!resp.ok) continue
       const recs = (await resp.json()) as Array<Record<string, unknown>>
-      for (const r of recs) {
-        if (r?.id) ids.add(String(r.id))
+      if (reqGen !== encounterLoadGen) return
+      const idField = tableById.get(tid)?.idField ?? 'id'
+      for (const candidate of extractRuntimeRecordIds(recs, idField)) {
+        ids.add(candidate)
       }
     } catch { /* best-effort */ }
   }
+  if (reqGen !== encounterLoadGen) return
   encounterCandidates.value = [...ids]
 }
 

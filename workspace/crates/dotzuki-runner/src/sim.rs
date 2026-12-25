@@ -995,6 +995,31 @@ pub struct PlaytestOptions {
     /// Optional directory for intermediate per-step screenshots (`step_00.png`, …).
     #[serde(default)]
     pub step_screenshots_dir: Option<PathBuf>,
+    /// Optional hard cap on cumulative executed frames across all steps
+    /// (including movement interpolation and map-warp settling).
+    #[serde(default)]
+    pub max_frames: Option<u32>,
+}
+
+/// Lower bound on the number of frames a sequence of [`PlaytestStep`]s is
+/// guaranteed to execute on any map (used to fail obviously oversized scripts
+/// before booting [`RunnerGame`], while [`PlaytestOptions::max_frames`] enforces
+/// the exact cumulative budget during live movement and warp settling).
+pub fn min_playtest_step_frames(steps: &[PlaytestStep]) -> u64 {
+    let mut total = 0u64;
+    for step in steps {
+        let cost = match *step {
+            PlaytestStep::Frames { frames } => u64::from(frames),
+            PlaytestStep::Press { settle_frames, .. } => {
+                1u64.saturating_add(u64::from(settle_frames))
+            }
+            PlaytestStep::Hold { frames, .. } => u64::from(frames),
+            PlaytestStep::Move { tiles, .. } => u64::from(tiles),
+            PlaytestStep::AutoAdvance { frames, .. } => u64::from(frames),
+        };
+        total = total.saturating_add(cost);
+    }
+    total
 }
 
 /// Enriched party member state in [`PlaytestSnapshot`].
@@ -1083,6 +1108,23 @@ pub fn run_playtest_with_frame(
     project: LoadedProject,
     opts: &PlaytestOptions,
 ) -> Result<(PlaytestReport, Vec<u8>)> {
+    let steps = if opts.steps.is_empty() {
+        vec![PlaytestStep::AutoAdvance {
+            frames: 180,
+            cadence: 15,
+        }]
+    } else {
+        opts.steps.clone()
+    };
+    if let Some(limit) = opts.max_frames {
+        let min_frames = min_playtest_step_frames(&steps);
+        if min_frames > u64::from(limit) {
+            anyhow::bail!(
+                "playtest step workload (at least {min_frames} frames) exceeds maximum frame budget ({limit} frames)"
+            );
+        }
+    }
+
     let tmp_save = TempSaveGuard::new();
     let has_seed_state = !opts.initial_flags.is_empty()
         || !opts.initial_vars.is_empty()
@@ -1124,42 +1166,42 @@ pub fn run_playtest_with_frame(
         seed,
     )?;
 
-    let steps = if opts.steps.is_empty() {
-        vec![PlaytestStep::AutoAdvance {
-            frames: 180,
-            cadence: 15,
-        }]
-    } else {
-        opts.steps.clone()
-    };
-
     let mut input = InputState::new();
     let mut frames_executed = 0u32;
     let mut step_screenshots = Vec::new();
+    let max_frames = opts.max_frames;
+
+    let tick_frame = |game: &mut RunnerGame,
+                      input: &mut InputState,
+                      mask: u16,
+                      frames_executed: &mut u32|
+     -> Result<()> {
+        if let Some(limit) = max_frames {
+            if *frames_executed >= limit {
+                anyhow::bail!("playtest exceeded maximum frame budget ({limit} frames)");
+            }
+        }
+        input.set_from_bitmask(mask);
+        game.update(input);
+        input.begin_frame();
+        *frames_executed = frames_executed.saturating_add(1);
+        Ok(())
+    };
 
     for (step_idx, step) in steps.iter().enumerate() {
         match *step {
             PlaytestStep::Frames { frames } => {
                 for _ in 0..frames {
-                    input.set_from_bitmask(0);
-                    game.update(&input);
-                    input.begin_frame();
-                    frames_executed += 1;
+                    tick_frame(&mut game, &mut input, 0, &mut frames_executed)?;
                 }
             }
             PlaytestStep::Press {
                 mask,
                 settle_frames,
             } => {
-                input.set_from_bitmask(mask);
-                game.update(&input);
-                input.begin_frame();
-                frames_executed += 1;
+                tick_frame(&mut game, &mut input, mask, &mut frames_executed)?;
                 for _ in 0..settle_frames {
-                    input.set_from_bitmask(0);
-                    game.update(&input);
-                    input.begin_frame();
-                    frames_executed += 1;
+                    tick_frame(&mut game, &mut input, 0, &mut frames_executed)?;
                 }
                 // Release buttons cleanly in logical input state even when
                 // `settle_frames == 0`, so consecutive `press:A:0, press:A:0`
@@ -1169,10 +1211,7 @@ pub fn run_playtest_with_frame(
             }
             PlaytestStep::Hold { mask, frames } => {
                 for _ in 0..frames {
-                    input.set_from_bitmask(mask);
-                    game.update(&input);
-                    input.begin_frame();
-                    frames_executed += 1;
+                    tick_frame(&mut game, &mut input, mask, &mut frames_executed)?;
                 }
                 // Release buttons cleanly at end of hold so a subsequent Press sees an edge.
                 input.set_from_bitmask(0);
@@ -1194,10 +1233,7 @@ pub fn run_playtest_with_frame(
                                 "playtest Move step did not finish settling movement/warp within {budget} frames"
                             );
                         }
-                        input.set_from_bitmask(0);
-                        game.update(input);
-                        input.begin_frame();
-                        *frames_executed += 1;
+                        tick_frame(game, input, 0, frames_executed)?;
                         guard += 1;
                     }
                     Ok(())
@@ -1211,10 +1247,7 @@ pub fn run_playtest_with_frame(
                     let prev_map = game.current_map_id().map(str::to_string);
                     let attempt_frames = game.current_tile_walk_frames();
 
-                    input.set_from_bitmask(mask);
-                    game.update(&input);
-                    input.begin_frame();
-                    frames_executed += 1;
+                    tick_frame(&mut game, &mut input, mask, &mut frames_executed)?;
 
                     if game.is_player_moving()
                         || game.player_tile() != prev_tile
@@ -1226,10 +1259,7 @@ pub fn run_playtest_with_frame(
                         settle_movement(&mut game, &mut input, &mut frames_executed)?;
                     } else {
                         for _ in 1..attempt_frames {
-                            input.set_from_bitmask(mask);
-                            game.update(&input);
-                            input.begin_frame();
-                            frames_executed += 1;
+                            tick_frame(&mut game, &mut input, mask, &mut frames_executed)?;
                             if game.is_player_moving() || game.player_tile() != prev_tile {
                                 settle_movement(&mut game, &mut input, &mut frames_executed)?;
                                 break;
@@ -1247,9 +1277,7 @@ pub fn run_playtest_with_frame(
                     } else {
                         0
                     };
-                    input.set_from_bitmask(mask);
-                    game.update(&input);
-                    input.begin_frame();
+                    tick_frame(&mut game, &mut input, mask, &mut frames_executed)?;
                     // When `cadence == 1` (`auto_advance:N:1`), reset the
                     // logical previous-frame button state between frames so
                     // every frame registers a distinct `just_pressed(A)` edge.
@@ -1257,7 +1285,6 @@ pub fn run_playtest_with_frame(
                         input.set_from_bitmask(0);
                         input.begin_frame();
                     }
-                    frames_executed += 1;
                 }
                 input.set_from_bitmask(0);
                 input.begin_frame();
@@ -2809,5 +2836,63 @@ game_scene Arena {
             dmg_battle1, dmg_battle2,
             "consecutive identical battles must draw distinct PRNG streams instead of replaying byte 0"
         );
+    }
+
+    #[test]
+    fn playtest_max_frames_bounds_actual_movement_and_settling_on_large_tiles() {
+        // 128×128px tile map where even a blocked `Move` tile executes 64 updates:
+        // `move:Right:600` attempts 38,400 frames and MUST stop at `max_frames: Some(36_000)`.
+        let mut big_files: HashMap<String, Vec<u8>> = HashMap::new();
+        big_files.insert(
+            ".dotzuki-editor.json".into(),
+            br#"{"name":"BigTileCap","dataRoot":"./data","activities":[{"id":"maps","type":"map","enabled":true,"config":{"mapsDir":"maps"}}],"game":{"entryMap":"Big","titleScreen":false}}"#
+                .to_vec(),
+        );
+        big_files.insert(
+            "data/maps/Big/map.tmx.json".into(),
+            br#"{"width":2,"height":2,"tilewidth":128,"tileheight":128,"layers":[{"name":"ground","type":"tilelayer","width":2,"height":2,"data":[1,1,1,1]},{"name":"collision","type":"tilelayer","width":2,"height":2,"data":[0,1,0,1]}],"tilesets":[{"firstgid":1,"name":"ts","tilewidth":128,"tileheight":128,"tilecount":1}]}"#
+                .to_vec(),
+        );
+        let mut tile128 = Vec::new();
+        image::write_buffer_with_format(
+            &mut std::io::Cursor::new(&mut tile128),
+            &vec![100u8; 128 * 128 * 4],
+            128,
+            128,
+            image::ColorType::Rgba8,
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        big_files.insert("data/maps/Big/tileset.png".into(), tile128);
+        let mem: std::sync::Arc<dyn crate::vfs::ProjectFiles> =
+            std::sync::Arc::new(MemoryFiles::new(big_files));
+
+        let err = run_playtest(
+            LoadedProject::load_with_files(std::sync::Arc::clone(&mem)).unwrap(),
+            &PlaytestOptions {
+                player_pos: Some((0, 0)),
+                steps: parse_playtest_steps("move:Right:600").unwrap(),
+                max_frames: Some(36_000),
+                ..Default::default()
+            },
+        )
+        .expect_err("600 blocked 128px-tile moves (38,400 frames) must exceed 36,000 max_frames");
+        assert!(
+            err.to_string().contains("exceeded maximum frame budget"),
+            "unexpected error: {err:#}"
+        );
+
+        // An in-budget 128px-tile run (`move:Right:10` = 640 frames <= 36,000) succeeds!
+        let ok = run_playtest(
+            LoadedProject::load_with_files(mem).unwrap(),
+            &PlaytestOptions {
+                player_pos: Some((0, 0)),
+                steps: parse_playtest_steps("move:Right:10").unwrap(),
+                max_frames: Some(36_000),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(ok.frames_executed, 640);
     }
 }

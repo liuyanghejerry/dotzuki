@@ -39,9 +39,10 @@ export function registerMapArt(server: any): void {
       const map = JSON.parse(fs.readFileSync(mapFile, 'utf8'))
 
       if (req.method === 'POST') {
-        // Initialize `art.json` + a map-sized `ground.png` when none exists yet.
+        // Initialize `art.json` + a map-sized `ground.png` exclusively when none exists yet.
+        containedFile(root, dir)
         const rawArtPath = path.join(dir, 'art.json')
-        if (fs.existsSync(rawArtPath)) {
+        if (fs.lstatSync(rawArtPath, { throwIfNoEntry: false })) {
           return sendError(res, 'art.json already exists for this map', 409)
         }
         const bodyRaw = await readBody(req)
@@ -55,16 +56,32 @@ export function registerMapArt(server: any): void {
           }
           ppu = parsedPpu
         }
+        // Re-check after awaiting body and serialize concurrent initializations per map.
+        if (fs.lstatSync(rawArtPath, { throwIfNoEntry: false })) {
+          return sendError(res, 'art.json already exists for this map', 409)
+        }
+        const lockPath = path.join(dir, '.art-init.lock')
+        try {
+          fs.writeFileSync(lockPath, String(process.pid), { flag: 'wx' })
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
+            return sendError(res, 'art.json already exists or is being initialized for this map', 409)
+          }
+          throw err
+        }
         const pxW = map.width * map.tilewidth * ppu
         const pxH = map.height * map.tileheight * ppu
         const groundPath = path.join(dir, 'ground.png')
-        const groundExisted = Boolean(fs.lstatSync(groundPath, { throwIfNoEntry: false }))
         let createdGround = false
         try {
+          if (fs.lstatSync(rawArtPath, { throwIfNoEntry: false })) {
+            return sendError(res, 'art.json already exists for this map', 409)
+          }
+          const groundExisted = Boolean(fs.lstatSync(groundPath, { throwIfNoEntry: false }))
           if (!groundExisted) {
-            containedFile(root, dir)
             const png = new PNG({ width: pxW, height: pxH })
-            // Bake ground layer from tileset.png when available, else soft grass canvas.
+            // Bake ground layer from tileset.png when available, preserving Tiled
+            // horizontal/vertical flip flags identically to `layer_renderer::effective_pixel`.
             const tilesetPath = path.join(dir, 'tileset.png')
             const groundLayer = (map.layers ?? []).find((l: any) => l.name === 'ground' && Array.isArray(l.data))
             let baked = false
@@ -75,17 +92,24 @@ export function registerMapArt(server: any): void {
                 const cols = Math.max(1, Math.floor(ts.width / tw))
                 for (let ty = 0; ty < map.height; ty++) {
                   for (let tx = 0; tx < map.width; tx++) {
-                    const gid = (Number(groundLayer.data[ty * map.width + tx]) || 0) & 0x1fffffff
+                    const rawGid = (Number(groundLayer.data[ty * map.width + tx]) || 0) >>> 0
+                    const flipH = (rawGid & 0x80000000) !== 0
+                    const flipV = (rawGid & 0x40000000) !== 0
+                    const gid = rawGid & 0x1fffffff
                     if (gid <= 0) continue
                     const slot = gid - 1
                     const sx0 = (slot % cols) * tw
                     const sy0 = Math.floor(slot / cols) * th
                     for (let py = 0; py < th * ppu; py++) {
-                      const sy = sy0 + Math.floor(py / ppu)
-                      if (sy >= ts.height) continue
+                      const tilePy = Math.floor(py / ppu)
+                      const effPy = flipV ? th - 1 - tilePy : tilePy
+                      const sy = sy0 + effPy
+                      if (sy < 0 || sy >= ts.height) continue
                       for (let px = 0; px < tw * ppu; px++) {
-                        const sx = sx0 + Math.floor(px / ppu)
-                        if (sx >= ts.width) continue
+                        const tilePx = Math.floor(px / ppu)
+                        const effPx = flipH ? tw - 1 - tilePx : tilePx
+                        const sx = sx0 + effPx
+                        if (sx < 0 || sx >= ts.width) continue
                         const si = (sy * ts.width + sx) * 4
                         const di = ((ty * th * ppu + py) * pxW + (tx * tw * ppu + px)) * 4
                         png.data[di] = ts.data[si]
@@ -104,8 +128,12 @@ export function registerMapArt(server: any): void {
                 png.data[i] = 0x4c; png.data[i + 1] = 0xa6; png.data[i + 2] = 0x52; png.data[i + 3] = 255
               }
             }
-            fs.writeFileSync(groundPath, PNG.sync.write(png))
-            createdGround = true
+            try {
+              fs.writeFileSync(groundPath, PNG.sync.write(png), { flag: 'wx' })
+              createdGround = true
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err
+            }
           }
           const initialArt: NativeMapArt = {
             version: 1,
@@ -116,13 +144,22 @@ export function registerMapArt(server: any): void {
           validateArt(initialArt)
           validateImages(initialArt, dir, root, map)
           const content = JSON.stringify(initialArt, null, 2) + '\n'
-          fs.writeFileSync(rawArtPath, content, 'utf8')
+          try {
+            fs.writeFileSync(rawArtPath, content, { encoding: 'utf8', flag: 'wx' })
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
+              return sendError(res, 'art.json already exists for this map', 409)
+            }
+            throw err
+          }
           return sendJson(res, { ok: true, art: initialArt, revision: revision(content) })
         } catch (err) {
-          if (createdGround && fs.existsSync(groundPath)) {
+          if (createdGround && !fs.lstatSync(rawArtPath, { throwIfNoEntry: false })) {
             try { fs.unlinkSync(groundPath) } catch { /* ignore */ }
           }
           throw err
+        } finally {
+          try { fs.unlinkSync(lockPath) } catch { /* ignore */ }
         }
       }
 

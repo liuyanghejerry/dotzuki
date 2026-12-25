@@ -1,5 +1,6 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { useProjectStore } from '@/stores/project'
+import { extractRuntimeRecordIds } from '@/components/data/dataRelations'
 
 export interface TypeEdge {
   atk: string
@@ -516,18 +517,17 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
     encounterCandidates.value = []
     const battle = project.config?.battle
     const dataAct = project.config?.activities.find(a => a.type === 'data')
-    const declared = new Set(
-      ((dataAct?.config as { tables?: Array<{ id: string }> } | undefined)?.tables ?? []).map(
-        t => t.id,
-      ),
-    )
+    const tables =
+      ((dataAct?.config as { tables?: Array<{ id: string; idField?: string }> } | undefined)
+        ?.tables ?? [])
+    const tableById = new Map(tables.map(t => [t.id, t]))
     const tablesToRead = [
       battle?.encounters?.table,
       battle?.enemies?.table,
       'encounters',
       'enemies',
       'monsters',
-    ].filter((x): x is string => typeof x === 'string' && declared.has(x))
+    ].filter((x): x is string => typeof x === 'string' && tableById.has(x))
     const ids = new Set<string>()
     for (const tid of [...new Set(tablesToRead)]) {
       try {
@@ -536,12 +536,9 @@ export function useBattleRulesEditor(hooks: BattleRulesEditorHooks = {}) {
         if (!resp.ok) continue
         const rows = (await resp.json()) as Array<Record<string, unknown>>
         if (reqGen !== loadGeneration || reqKey !== cacheKey()) return
-        for (const r of rows) {
-          if (!r || r._error) continue
-          const fileStem =
-            typeof r._file === 'string' && r._file.endsWith('.json') ? r._file.slice(0, -5) : ''
-          const candidate = fileStem || (typeof r.id === 'string' ? r.id : '')
-          if (candidate) ids.add(candidate)
+        const idField = tableById.get(tid)?.idField ?? 'id'
+        for (const candidate of extractRuntimeRecordIds(rows, idField)) {
+          ids.add(candidate)
         }
       } catch {
         /* ignore */

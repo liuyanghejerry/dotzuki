@@ -2548,6 +2548,7 @@ impl RunnerGame {
             .map(|m| crate::map::map_dir(&self.project.maps_dir(), m.id()));
         let mut scenes_changed = false;
         let mut map_changed = false;
+        let mut records_changed = false;
         for path in &paths {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
             if ext == "json" {
@@ -2556,7 +2557,7 @@ impl RunnerGame {
                         .project
                         .invalidate_record_file(&relative.to_string_lossy().replace('\\', "/"))
                     {
-                        self.retained.invalidate();
+                        records_changed = true;
                     }
                 }
             }
@@ -2568,6 +2569,9 @@ impl RunnerGame {
             {
                 map_changed = true;
             }
+        }
+        if records_changed {
+            self.invalidate_menu_record_caches();
         }
         // Clear cached UI images, portraits, and walk sheets so edited PNGs
         // (or walk-sheet JSON metadata under gfx_root) reload cleanly.
@@ -4066,3 +4070,134 @@ impl<'a> AfterDepthResolver<'a> {
 }
 
 include!("navigation.rs");
+
+#[cfg(all(test, feature = "watch", not(target_arch = "wasm32")))]
+mod round44_watch_tests {
+    use super::*;
+    use dotzuki_engine::render_config::RenderConfig;
+    use std::fs;
+
+    #[test]
+    fn apply_watch_batch_rebuilds_open_party_screen_cache_on_record_edit() {
+        let dir = std::env::temp_dir().join(format!(
+            "dotzuki-runner-party-watch-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("data/heroes")).unwrap();
+        fs::create_dir_all(dir.join("data/spells")).unwrap();
+        fs::create_dir_all(dir.join("data/items")).unwrap();
+        fs::create_dir_all(dir.join("data/maps/Town")).unwrap();
+
+        fs::write(
+            dir.join(".dotzuki-editor.json"),
+            r#"{
+              "name": "WatchParty",
+              "dataRoot": "./data",
+              "activities": [
+                { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                { "id": "data", "type": "data", "enabled": true, "config": { "tables": [
+                  { "id": "heroes", "dir": "heroes", "fields": [] },
+                  { "id": "spells", "dir": "spells", "fields": [] },
+                  { "id": "items", "dir": "items", "fields": [] }
+                ] } }
+              ],
+              "game": { "entryMap": "Town", "titleScreen": false },
+              "battle": {
+                "party": { "table": "heroes", "starting": ["aria"] },
+                "skills": { "table": "spells" },
+                "items": { "table": "items" }
+              }
+            }"#,
+        )
+        .unwrap();
+        let hero_path = dir.join("data/heroes/aria.json");
+        fs::write(
+            &hero_path,
+            r#"{"id":"aria","name":"Aria","hp":40,"atk":11,"def":7,"spd":9,"skills":["ember"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("data/spells/ember.json"),
+            r#"{"id":"ember","name":"Ember","power":20}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("data/spells/blizzard.json"),
+            r#"{"id":"blizzard","name":"Blizzard","power":50}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("data/maps/Town/map.tmx.json"),
+            r#"{"width":2,"height":2,"tilewidth":16,"tileheight":16,"layers":[{"name":"ground","width":2,"height":2,"data":[1,1,1,1]}],"tilesets":[{"firstgid":1,"name":"ts","tilewidth":16,"tileheight":16,"tilecount":1}]}"#,
+        )
+        .unwrap();
+        let mut tile_png = Vec::new();
+        image::write_buffer_with_format(
+            &mut std::io::Cursor::new(&mut tile_png),
+            &vec![90u8; 16 * 16 * 4],
+            16,
+            16,
+            image::ColorType::Rgba8,
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        fs::write(dir.join("data/maps/Town/tileset.png"), tile_png).unwrap();
+
+        let proj = LoadedProject::load(&dir).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                write_saves: false,
+                external_saves: false,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        let tap = |g: &mut RunnerGame, btn: GbButton| {
+            let mut inp = InputState::new();
+            inp.set_from_bitmask(btn.bit_mask());
+            g.update(&inp);
+            inp.begin_frame();
+            inp.set_from_bitmask(0);
+            g.update(&inp);
+        };
+        // Open Start menu -> select row 0 ("Party")
+        tap(&mut game, GbButton::Start);
+        tap(&mut game, GbButton::A);
+        let before_lines = game.menu_lines().unwrap().join("\n");
+        assert!(
+            before_lines.contains("ATK 11") && before_lines.contains("Ember"),
+            "expected initial party details, got:\n{before_lines}"
+        );
+        let mut fb_before = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+        game.draw(&mut fb_before);
+
+        // Edit hero's stats & skill list on disk while Party screen stays open!
+        fs::write(
+            &hero_path,
+            r#"{"id":"aria","name":"Aria","hp":40,"atk":77,"def":25,"spd":33,"skills":["blizzard"]}"#,
+        )
+        .unwrap();
+        let canon_hero = fs::canonicalize(&hero_path).unwrap_or(hero_path);
+        game.apply_watch_batch(vec![canon_hero]);
+
+        let after_lines = game.menu_lines().unwrap().join("\n");
+        assert!(
+            after_lines.contains("ATK 77")
+                && after_lines.contains("Blizzard")
+                && !after_lines.contains("Ember"),
+            "open Party screen must immediately reflect hot-reloaded hero record, got:\n{after_lines}"
+        );
+        let mut fb_after = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+        game.draw(&mut fb_after);
+        assert_ne!(
+            fb_before.data, fb_after.data,
+            "rendered Party framebuffer must update without closing and reopening the menu"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

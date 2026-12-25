@@ -4,6 +4,7 @@ import { describe, expect, it, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import {
   extractForeignKeyOptions,
+  extractRuntimeRecordIds,
   isRuntimeBackedForeignKey,
   resolveForeignKeyTable,
   parseAndValidateJsonField,
@@ -93,6 +94,19 @@ describe('DataForm relational foreign-key resolution & JSON validation', () => {
       false,
     )
     expect(numericCustomOpts).toEqual([{ value: 1, id: '1', label: 'Stage One' }])
+
+    // Map & Battle Rules encounter candidate extraction uses filename stems first
+    expect(
+      extractRuntimeRecordIds(
+        [
+          { _file: 'goblin_pack.json', id: 'pack_1' },
+          { _file: 'slime_ambush.json' },
+          { slug: 'fallback_slug' },
+          { _file: 'broken.json', _error: 'parse error' },
+        ],
+        'slug',
+      ),
+    ).toEqual(['goblin_pack', 'slime_ambush', 'fallback_slug'])
   })
 
   it('catches malformed JSON and root-shape mismatches instead of silently swallowing errors', () => {

@@ -947,6 +947,46 @@ impl RunnerGame {
 // ── RunnerGame: the Start menu ────────────────────────────────────────────────
 
 impl RunnerGame {
+    /// Clear/refresh cached menu layouts (such as `MenuState::party_cache`) and
+    /// retained framebuffer pixels when underlying data records hot-reload.
+    pub(crate) fn invalidate_menu_record_caches(&mut self) {
+        let rebuilt = if matches!(
+            &self.mode,
+            Mode::Menu(MenuState {
+                view: MenuView::Party,
+                ..
+            })
+        ) {
+            Some((
+                self.build_party_detail_layout(),
+                self.party_panel_max_rows(),
+            ))
+        } else {
+            None
+        };
+        if let Mode::Menu(s) = &mut self.mode {
+            if let Some((layout, max_rows)) = rebuilt {
+                if layout.member_spans.is_empty() {
+                    s.party_member = 0;
+                    s.scroll = 0;
+                    s.cursor = 0;
+                } else {
+                    s.party_member = s.party_member.min(layout.member_spans.len() - 1);
+                    let max_scroll = layout.lines.len().saturating_sub(max_rows);
+                    s.scroll = s.scroll.min(max_scroll);
+                    s.cursor = layout.member_spans[s.party_member].0;
+                }
+                s.party_cache = Some(layout);
+            } else {
+                s.party_cache = None;
+            }
+        }
+        self.retained.invalidate();
+        if self.panel.is_some() {
+            self.refresh_panel(false);
+        }
+    }
+
     /// One frame of the Start menu.
     pub(crate) fn update_menu(&mut self, mut state: MenuState, input: &InputState) {
         let l = labels(&self.lang);

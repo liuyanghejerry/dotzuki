@@ -858,9 +858,9 @@ Ruleset(
       validatePlaytestStepsBudget(
         'frames:30, press:A:4, hold:Right+B:16, move:Down:2, auto_advance:120:15',
       ),
-    ).toBe(30 + 5 + 16 + 120 + 120)
+    ).toBe(30 + 5 + 16 + 2 + 120)
     expect(() => validatePlaytestStepsBudget('frames:1000000')).toThrow(/exceeds limit/)
-    expect(() => validatePlaytestStepsBudget('move:Right:601')).toThrow(/exceeds limit/)
+    expect(() => validatePlaytestStepsBudget('move:Right:36001')).toThrow(/exceeds limit/)
     expect(() => validatePlaytestStepsBudget('frames:20000, auto_advance:20000')).toThrow(
       /exceeds limit/,
     )
@@ -872,7 +872,7 @@ Ruleset(
     for (const badBody of [
       { steps: 'frames:1000000' },
       { steps: 'frames:20000;hold:Down:10000;auto_advance:6001' },
-      { steps: 'move:Right:700' },
+      { steps: 'move:Right:36001' },
       { frames: 36001 },
     ]) {
       const res = await call(

@@ -99,6 +99,38 @@ export function extractForeignKeyOptions(
 }
 
 /**
+ * Extract runtime-resolvable record IDs from `/api/data/list/:table` rows,
+ * preferring the `.json` filename stem (`goblin_pack.json` → `"goblin_pack"`)
+ * because `dotzuki-runner` resolves encounter, enemy, skill, hero, and item
+ * records by filename stem, falling back to `row[idField]` (or `row.id`).
+ */
+export function extractRuntimeRecordIds(
+  rows: Array<Record<string, unknown>>,
+  idField = 'id',
+): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const r of rows) {
+    if (!r || r._error) continue
+    const fileStem =
+      typeof r._file === 'string' && r._file.endsWith('.json') ? r._file.slice(0, -5) : ''
+    const fallbackVal = r[idField] ?? r.id
+    const fallback =
+      typeof fallbackVal === 'string'
+        ? fallbackVal.trim()
+        : typeof fallbackVal === 'number' && Number.isFinite(fallbackVal)
+          ? String(fallbackVal)
+          : ''
+    const candidate = fileStem || fallback
+    if (candidate && !seen.has(candidate)) {
+      seen.add(candidate)
+      out.push(candidate)
+    }
+  }
+  return out
+}
+
+/**
  * Resolve which data table (if any) a field references as a foreign key.
  * Honors explicit `field.refTable`, then `project.battle` table wiring and
  * conventional JRPG relational field names (`skills`, `enemies`, `heldItem`, …).

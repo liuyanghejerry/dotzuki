@@ -2151,7 +2151,7 @@ export function validatePlaytestStepsBudget(
       }
       validatePlaytestButtonChord(parts[1]!)
       const tiles = parsePlaytestStepU32(parts[2]!, 'tile count', token)
-      stepCost = tiles * 60
+      stepCost = tiles
     } else if (kind === 'auto_advance' || kind === 'auto') {
       if (parts.length < 2 || parts.length > 3) {
         throw badPlaytestStep(`expected 'auto_advance:<frames>[:<cadence>]', got '${token}'`)
@@ -2245,7 +2245,16 @@ export async function runHeadlessPlaytestBridge(
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dotzuki-playtest-'))
   const tmpPng = path.join(tmpDir, 'shot.png')
   try {
-    const args = ['simulate', 'playtest', project.root, '--screenshot', tmpPng, '--json']
+    const args = [
+      'simulate',
+      'playtest',
+      project.root,
+      '--screenshot',
+      tmpPng,
+      '--max-frames',
+      String(MAX_PLAYTEST_FRAMES),
+      '--json',
+    ]
     if (trimmedSteps) args.push('--steps', trimmedSteps)
     else if (frames !== undefined) args.push('--frames', String(frames))
     if (req.map) args.push('--map', req.map)

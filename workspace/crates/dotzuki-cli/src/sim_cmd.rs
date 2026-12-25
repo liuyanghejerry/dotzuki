@@ -82,6 +82,9 @@ pub enum SimulateCommand {
         /// Optional directory for intermediate per-step screenshots
         #[arg(long)]
         step_screenshots: Option<PathBuf>,
+        /// Optional hard cap on cumulative executed frames across all steps
+        #[arg(long)]
+        max_frames: Option<u32>,
         /// Emit machine-readable PlaytestReport JSON on stdout
         #[arg(long)]
         json: bool,
@@ -208,6 +211,7 @@ pub fn run(cmd: SimulateCommand) -> Result<()> {
             seed,
             screenshot,
             step_screenshots,
+            max_frames,
             json,
         } => {
             let project = LoadedProject::load(&dir)?;
@@ -285,6 +289,7 @@ pub fn run(cmd: SimulateCommand) -> Result<()> {
                     seed,
                     screenshot,
                     step_screenshots_dir: step_screenshots,
+                    max_frames,
                 },
             )?;
 

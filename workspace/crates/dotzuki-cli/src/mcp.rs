@@ -26,8 +26,8 @@ use dotzuki_runner::manifest::{Manifest, DEFAULT_RULES_FILE};
 use dotzuki_runner::map::{LEGACY_SIDECAR, OBJECTS_SIDECAR};
 use dotzuki_runner::save::SaveVar;
 use dotzuki_runner::sim::{
-    parse_playtest_steps, run_playtest_with_frame, simulate_battle, BattleSimOptions,
-    PlaytestOptions, PlaytestStep, DEFAULT_SIM_SEED,
+    min_playtest_step_frames, parse_playtest_steps, run_playtest_with_frame, simulate_battle,
+    BattleSimOptions, PlaytestOptions, PlaytestStep, DEFAULT_SIM_SEED,
 };
 use dotzuki_runner::LoadedProject;
 use serde_json::{json, Value};
@@ -471,23 +471,11 @@ fn parse_optional_i32_range(
 }
 
 fn validate_playtest_step_budget(steps: &[PlaytestStep]) -> anyhow::Result<()> {
-    let mut total_frames: u64 = 0;
-    for step in steps {
-        let step_cost: u64 = match *step {
-            PlaytestStep::Frames { frames } => u64::from(frames),
-            PlaytestStep::Press { settle_frames, .. } => {
-                1u64.saturating_add(u64::from(settle_frames))
-            }
-            PlaytestStep::Hold { frames, .. } => u64::from(frames),
-            PlaytestStep::Move { tiles, .. } => u64::from(tiles).saturating_mul(60),
-            PlaytestStep::AutoAdvance { frames, .. } => u64::from(frames),
-        };
-        total_frames = total_frames.saturating_add(step_cost);
-        if total_frames > u64::from(MAX_MCP_PLAYTEST_FRAMES) {
-            anyhow::bail!(
-                "playtest step workload ({total_frames} estimated frames) exceeds MCP limit ({MAX_MCP_PLAYTEST_FRAMES} frames)"
-            );
-        }
+    let min_frames = min_playtest_step_frames(steps);
+    if min_frames > u64::from(MAX_MCP_PLAYTEST_FRAMES) {
+        anyhow::bail!(
+            "playtest step workload (at least {min_frames} frames) exceeds MCP limit ({MAX_MCP_PLAYTEST_FRAMES} frames)"
+        );
     }
     Ok(())
 }
@@ -1195,6 +1183,7 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                     seed,
                     screenshot,
                     step_screenshots_dir: None,
+                    max_frames: Some(MAX_MCP_PLAYTEST_FRAMES),
                 },
             )?;
             let png_b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
@@ -2134,5 +2123,39 @@ mod tests {
                 "expected out-of-range headless_playtest error for {bad_playtest}, got {res}"
             );
         }
+
+        // 3. Even when `Move` tile count is only 600, on a 128px-tile map (`600 * 64 = 38,400`
+        //    actual frames > `36,000`), live `max_frames` enforcement stops the playtest!
+        let big_map_dir = proj.join("data/maps/Big128");
+        fs::create_dir_all(&big_map_dir).unwrap();
+        fs::write(
+            big_map_dir.join("map.tmx.json"),
+            r#"{"width":2,"height":2,"tilewidth":128,"tileheight":128,"layers":[{"name":"ground","type":"tilelayer","width":2,"height":2,"data":[1,1,1,1]},{"name":"collision","type":"tilelayer","width":2,"height":2,"data":[0,1,0,1]}],"tilesets":[{"firstgid":1,"name":"ts","tilewidth":128,"tileheight":128,"tilecount":1}]}"#,
+        )
+        .unwrap();
+        let mut tile128 = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut tile128, 128, 128);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&vec![90u8; 128 * 128 * 4])
+                .unwrap();
+        }
+        fs::write(big_map_dir.join("tileset.png"), tile128).unwrap();
+        let big_res = call(
+            12,
+            "headless_playtest",
+            json!({ "map": "Big128", "player_x": 0, "player_y": 0, "steps": "move:Right:600" }),
+        );
+        assert_eq!(big_res["result"]["isError"], true, "{big_res}");
+        assert!(
+            big_res["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("exceeded maximum frame budget"),
+            "expected actual movement frame budget rejection on 128px map, got {big_res}"
+        );
     }
 }
