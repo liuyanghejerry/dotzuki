@@ -114,7 +114,7 @@ pub fn diagnose_with_options(dir: &Path, strict: bool) -> Result<ProjectDiagnost
         .with_context(|| format!("failed to parse {}", manifest_path.display()))?;
 
     let dirs = manifest.dsl_dirs(dir);
-    let (report, scene_asts) = compile_dirs_capturing_asts(&dirs);
+    let (report, scene_asts) = compile_dirs_capturing_asts(dir, &dirs);
     let battle_diags = battle_diagnostics(&manifest, dir);
 
     let mut data_diags = Vec::new();
@@ -159,9 +159,60 @@ pub fn diagnose_with_options(dir: &Path, strict: bool) -> Result<ProjectDiagnost
     })
 }
 
+/// Convert an on-disk DSL path under `project_root` into a project-relative
+/// forward-slash POSIX path so `@import "..."` traversal boundaries in
+/// `dotzuki check` and `dotzuki mcp` match `LoadedProject::compile_project_dsl`
+/// regardless of whether the CLI was invoked with a relative or absolute dir.
+pub(crate) fn to_project_rel_posix(
+    project_root: &Path,
+    canon_root: Option<&Path>,
+    raw_path: &Path,
+) -> String {
+    if let Ok(rel) = raw_path.strip_prefix(project_root) {
+        let joined = rel
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        if !joined.is_empty() && !joined.starts_with("..") {
+            return joined;
+        }
+    }
+    if let Some(croot) = canon_root {
+        let resolved = fs::canonicalize(raw_path).or_else(|_| {
+            let parent = raw_path.parent().context("no parent")?;
+            let fname = raw_path.file_name().context("no file_name")?;
+            Ok::<PathBuf, anyhow::Error>(fs::canonicalize(parent)?.join(fname))
+        });
+        if let Ok(cpath) = resolved {
+            if let Ok(rel) = cpath.strip_prefix(croot) {
+                let joined = rel
+                    .components()
+                    .filter(|c| !matches!(c, std::path::Component::CurDir))
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if !joined.is_empty() {
+                    return joined;
+                }
+            }
+        }
+    }
+    raw_path
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Compile DSL directories while capturing parsed [`GameScene`] ASTs so
 /// `.scene` cross-reference checks don't have to lex/parse a second time.
-fn compile_dirs_capturing_asts(dirs: &[PathBuf]) -> (CompileReport, Vec<GameScene>) {
+fn compile_dirs_capturing_asts(
+    project_root: &Path,
+    dirs: &[PathBuf],
+) -> (CompileReport, Vec<GameScene>) {
+    let canon_root = fs::canonicalize(project_root).ok();
     let mut raw_files: Vec<(String, String, String)> = Vec::new();
     let mut read_errs: Vec<String> = Vec::new();
     let mut seen_paths = HashSet::new();
@@ -170,12 +221,14 @@ fn compile_dirs_capturing_asts(dirs: &[PathBuf]) -> (CompileReport, Vec<GameScen
             continue;
         }
         for (ext, file_path) in discover_dsl_files(dir) {
-            if !seen_paths.insert(file_path.clone()) {
+            let rel_key =
+                to_project_rel_posix(project_root, canon_root.as_deref(), Path::new(&file_path));
+            if !seen_paths.insert(rel_key.clone()) {
                 continue;
             }
             match fs::read_to_string(&file_path) {
-                Ok(content) => raw_files.push((ext, file_path, content)),
-                Err(e) => read_errs.push(format!("Failed to read {file_path}: {e}")),
+                Ok(content) => raw_files.push((ext, rel_key, content)),
+                Err(e) => read_errs.push(format!("Failed to read {rel_key}: {e}")),
             }
         }
     }
@@ -1581,19 +1634,24 @@ fn validate_scene_references(
                     let Some(Expression::StringLit(dest_map)) = call.args.first() else {
                         continue;
                     };
-                    if !maps.is_empty() {
-                        match maps.get(dest_map) {
-                            None => diags.push(format!(
+                    match maps.get(dest_map) {
+                        None => {
+                            let msg = format!(
                                 "{loc}: warpTo(\"{dest_map}\", ...) targets nonexistent map '{dest_map}'"
-                            )),
-                            Some(m) => {
-                                if let (Some(ix), Some(iy)) = (ux, uy) {
-                                    if !m.in_bounds(i32::from(ix), i32::from(iy)) {
-                                        diags.push(format!(
-                                            "{loc}: warpTo(\"{dest_map}\", {ix}, {iy}) is outside destination bounds {}x{}",
-                                            m.width, m.height
-                                        ));
-                                    }
+                            );
+                            if !maps.is_empty() || strict {
+                                diags.push(msg);
+                            } else {
+                                warnings.push(msg);
+                            }
+                        }
+                        Some(m) => {
+                            if let (Some(ix), Some(iy)) = (ux, uy) {
+                                if !m.in_bounds(i32::from(ix), i32::from(iy)) {
+                                    diags.push(format!(
+                                        "{loc}: warpTo(\"{dest_map}\", {ix}, {iy}) is outside destination bounds {}x{}",
+                                        m.width, m.height
+                                    ));
                                 }
                             }
                         }
@@ -1625,7 +1683,8 @@ pub fn check_scene_in_project(
     target_abs: &Path,
     content: &str,
 ) -> Vec<String> {
-    let mut target_key = target_abs.to_string_lossy().into_owned();
+    let canon_root = fs::canonicalize(root).ok();
+    let mut target_key = to_project_rel_posix(root, canon_root.as_deref(), target_abs);
     let dirs = manifest.dsl_dirs(root);
     let target_norm = fs::canonicalize(target_abs).unwrap_or_else(|_| target_abs.to_path_buf());
     let mut baseline_files: Vec<(String, String, String)> = Vec::new();
@@ -1638,21 +1697,22 @@ pub fn check_scene_in_project(
             continue;
         }
         for (ext, file_path) in discover_dsl_files(dir) {
-            if !seen_paths.insert(file_path.clone()) {
+            let p = Path::new(&file_path);
+            let rel_key = to_project_rel_posix(root, canon_root.as_deref(), p);
+            if !seen_paths.insert(rel_key.clone()) {
                 continue;
             }
-            let p = Path::new(&file_path);
             let p_norm = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
             if p == target_abs || p_norm == target_norm {
-                target_key = file_path.clone();
+                target_key = rel_key.clone();
                 if let Ok(existing) = fs::read_to_string(&file_path) {
-                    baseline_files.push((ext, file_path.clone(), existing));
+                    baseline_files.push((ext, rel_key.clone(), existing));
                 }
-                proposed_files.push(("scene".to_string(), file_path, content.to_string()));
+                proposed_files.push(("scene".to_string(), rel_key, content.to_string()));
                 replaced = true;
             } else if let Ok(existing) = fs::read_to_string(&file_path) {
-                baseline_files.push((ext.clone(), file_path.clone(), existing.clone()));
-                proposed_files.push((ext, file_path, existing));
+                baseline_files.push((ext.clone(), rel_key.clone(), existing.clone()));
+                proposed_files.push((ext, rel_key, existing));
             }
         }
     }
@@ -2918,6 +2978,70 @@ mod tests {
         assert!(
             !still_bad.is_empty(),
             "invalid target scene content must still be rejected"
+        );
+
+        // 3. `@import` parent traversal escaping above the project root MUST fail
+        //    `diagnose_with_options` and `check_scene_in_project` just like `LoadedProject`!
+        let escape_tmp = tempfile::tempdir().unwrap();
+        let demo_root = escape_tmp.path().join("demo");
+        fs::create_dir_all(demo_root.join("data/maps/Hometown")).unwrap();
+        fs::create_dir_all(demo_root.join("assets/scenes")).unwrap();
+        let demo_manifest_json = r#"{"name":"Demo","dataRoot":"./data","activities":[{"id":"maps","type":"map","enabled":true,"config":{"mapsDir":"maps"}},{"id":"scripts","type":"script","enabled":true,"config":{"scriptsDir":"maps"}}],"game":{"scenesDir":"assets/scenes"}}"#;
+        fs::write(demo_root.join(".dotzuki-editor.json"), demo_manifest_json).unwrap();
+        fs::write(
+            demo_root.join("data/maps/Hometown/common.scene"),
+            "game_scene Common {\n  @storyline(\"helper\") { heal() }\n}\n",
+        )
+        .unwrap();
+        let escaping_scene = "@import \"../../../../demo/data/maps/Hometown/common.scene\"\ngame_scene Hometown {\n  @storylines { helper() }\n}\n";
+        let hometown_scene_path = demo_root.join("data/maps/Hometown/script.scene");
+        fs::write(&hometown_scene_path, escaping_scene).unwrap();
+        let escape_diags = diagnose_with_options(&demo_root, false).unwrap();
+        assert!(
+            escape_diags
+                .report
+                .diagnostics
+                .iter()
+                .any(|d| d.contains("@import") && d.contains("not found")),
+            "project-root-escaping @import must fail dotzuki check, got: {:?}",
+            escape_diags.report.diagnostics
+        );
+        let demo_manifest: Manifest = serde_json::from_str(demo_manifest_json).unwrap();
+        let mcp_escape_diags = check_scene_in_project(
+            &demo_root,
+            &demo_manifest,
+            &hometown_scene_path,
+            escaping_scene,
+        );
+        assert!(
+            mcp_escape_diags
+                .iter()
+                .any(|d| d.contains("@import") && d.contains("not found")),
+            "project-root-escaping @import must fail check_scene_in_project, got: {mcp_escape_diags:?}"
+        );
+
+        // 4. Mapless dialogue-only project with `warpTo("Missing", 1, 1)` MUST fail under `--strict`!
+        let mapless_tmp = tempfile::tempdir().unwrap();
+        let mapless_root = mapless_tmp.path();
+        fs::create_dir_all(mapless_root.join("assets/scenes")).unwrap();
+        fs::write(
+            mapless_root.join(".dotzuki-editor.json"),
+            r#"{"name":"MaplessStrict","dataRoot":"./data","activities":[],"game":{"scenesDir":"assets/scenes"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            mapless_root.join("assets/scenes/main.scene"),
+            "game_scene Main {\n  @storylines {\n    warpTo(\"Missing\", 1, 1)\n  }\n}\n",
+        )
+        .unwrap();
+        let mapless_strict = diagnose_with_options(mapless_root, true).unwrap();
+        assert!(
+            mapless_strict
+                .scene_diags
+                .iter()
+                .any(|d| d.contains("warpTo(\"Missing\"") && d.contains("nonexistent map")),
+            "strict check on mapless project must reject warpTo('Missing', ...), got: {:?}",
+            mapless_strict.scene_diags
         );
     }
 }

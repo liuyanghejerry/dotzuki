@@ -816,8 +816,55 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
                 .iter()
                 .find(|t| t.id == table_id)
                 .with_context(|| format!("unknown data table '{table_id}'"))?;
-            obj.entry(schema.id_field.clone())
-                .or_insert_with(|| Value::String(id.clone()));
+
+            let value_id_str = |v: &Value| -> Option<String> {
+                match v {
+                    Value::String(s) => {
+                        let trimmed = s.trim();
+                        (!trimmed.is_empty()).then(|| trimmed.to_string())
+                    }
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                }
+            };
+            let id_field_is_numeric = schema
+                .fields
+                .iter()
+                .find(|f| f.key == schema.id_field)
+                .and_then(|f| f.field_type.as_deref())
+                .is_some_and(|ft| matches!(ft, "number" | "float" | "int" | "integer"));
+
+            match obj.get(&schema.id_field) {
+                None => {
+                    let inserted = if id_field_is_numeric {
+                        id.parse::<i64>()
+                            .map(|n| Value::Number(n.into()))
+                            .unwrap_or_else(|_| Value::String(id.clone()))
+                    } else {
+                        Value::String(id.clone())
+                    };
+                    obj.insert(schema.id_field.clone(), inserted);
+                }
+                Some(Value::Null) => {
+                    bail!("record is missing required id field '{}'", schema.id_field);
+                }
+                Some(existing_val) => {
+                    let Some(rec_id_str) = value_id_str(existing_val) else {
+                        bail!(
+                            "record '{}' field must be a non-empty string or number",
+                            schema.id_field
+                        );
+                    };
+                    if rec_id_str != id {
+                        bail!(
+                            "record '{}' field ('{}') does not match target record id '{}' (written to '{id}.json')",
+                            schema.id_field,
+                            rec_id_str,
+                            id
+                        );
+                    }
+                }
+            }
 
             let mut errs = Vec::new();
             let mut warns = Vec::new();
@@ -827,7 +874,41 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
             }
 
             let dir = resolve_data_dir(&root, &manifest, &schema.dir)?;
-            let file = ensure_within_base(&dir, &dir.join(format!("{id}.json")), "record file")?;
+            let target_file_name = format!("{id}.json");
+            let file = ensure_within_base(&dir, &dir.join(&target_file_name), "record file")?;
+            if dir.is_dir() {
+                for entry in fs::read_dir(&dir)?.flatten() {
+                    let sib_path = entry.path();
+                    if sib_path.extension().and_then(|e| e.to_str()) != Some("json") {
+                        continue;
+                    }
+                    let Some(sib_name) = sib_path.file_name().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    if sib_name.starts_with('.') || sib_name == target_file_name {
+                        continue;
+                    }
+                    if ensure_within_base(&dir, &sib_path, "record file").is_err() {
+                        continue;
+                    }
+                    if let Ok(sib_text) = fs::read_to_string(&sib_path) {
+                        if let Ok(sib_json) = serde_json::from_str::<Value>(&sib_text) {
+                            if let Some(sib_id) =
+                                sib_json.get(&schema.id_field).and_then(value_id_str)
+                            {
+                                if sib_id == id {
+                                    bail!(
+                                        "id '{}' is already used by '{}' in table '{}' — record ids must be unique within the table",
+                                        id,
+                                        sib_name,
+                                        table_id
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             fs::create_dir_all(&dir)?;
             fs::write(&file, serde_json::to_string_pretty(&record)? + "\n")?;
             Ok(text_ok(json!({
@@ -1212,37 +1293,33 @@ fn dispatch_tool_inner(name: &str, args: &Value, default_project: &Path) -> Resu
 
 fn collect_project_scenes(root: &Path, manifest: &Manifest) -> Vec<Value> {
     let mut raw_files: Vec<(String, String, String)> = Vec::new();
-    let mut scene_entries: Vec<(String, String)> = Vec::new();
-    let mut seen_full = std::collections::HashSet::new();
+    let canon_root = fs::canonicalize(root).ok();
+    let mut scene_entries: Vec<String> = Vec::new();
+    let mut seen_rel = std::collections::HashSet::new();
     for dir in manifest.dsl_dirs(root) {
         if !dir.is_dir() || ensure_within_base(root, &dir, "DSL dir").is_err() {
             continue;
         }
         for (ext, full_str) in discover_dsl_files(&dir) {
-            if !seen_full.insert(full_str.clone()) {
+            if ensure_within_base(root, Path::new(&full_str), "DSL file").is_err() {
                 continue;
             }
-            if ensure_within_base(root, Path::new(&full_str), "DSL file").is_err() {
+            let rel =
+                check::to_project_rel_posix(root, canon_root.as_deref(), Path::new(&full_str));
+            if !seen_rel.insert(rel.clone()) {
                 continue;
             }
             let text = fs::read_to_string(&full_str).unwrap_or_default();
             if ext == "scene" {
-                let full = PathBuf::from(&full_str);
-                let rel = full
-                    .strip_prefix(root)
-                    .unwrap_or(&full)
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                scene_entries.push((rel, full_str.clone()));
+                scene_entries.push(rel.clone());
             }
-            raw_files.push((ext, full_str, text));
+            raw_files.push((ext, rel, text));
         }
     }
 
-    // Compile all project DSL files together so cross-file `@import "..."`
-    // scenes resolve properly in `project_overview`.
+    // Compile all project DSL files together using project-relative POSIX paths so
+    // cross-file `@import "..."` scenes resolve with the exact same root boundary as
+    // `LoadedProject` and `dotzuki check`.
     let mut ast_queue = Vec::new();
     let rep = compile_files_with_scene_asts(&raw_files, None, |scene| {
         ast_queue.push(scene);
@@ -1271,11 +1348,11 @@ fn collect_project_scenes(root: &Path, manifest: &Manifest) -> Vec<Value> {
     }
 
     let mut seen = BTreeMap::new();
-    for (rel, full_str) in scene_entries {
+    for rel in scene_entries {
         if seen.contains_key(&rel) {
             continue;
         }
-        let info = if let Some(scene) = scenes_by_source.get(&full_str) {
+        let info = if let Some(scene) = scenes_by_source.get(&rel) {
             let storylines: Vec<Value> = scene
                 .storylines
                 .iter()
@@ -1306,7 +1383,7 @@ fn collect_project_scenes(root: &Path, manifest: &Manifest) -> Vec<Value> {
             let file_diags: Vec<String> = rep
                 .diagnostics
                 .iter()
-                .filter(|d| d.contains(&full_str) || d.contains(&rel))
+                .filter(|d| d.contains(&rel))
                 .cloned()
                 .collect();
             json!({
@@ -1804,6 +1881,45 @@ mod tests {
             }),
         );
         assert_eq!(ok_rec["result"]["isError"], false, "{ok_rec}");
+
+        // 3b. write_record rejects conflicting inner `id` (`"goblin"` written to `"slime"`)
+        //     and rejects sibling duplicate `id` collisions across files!
+        let mismatch_id = call(
+            40,
+            "write_record",
+            json!({
+                "table": "monsters",
+                "id": "slime",
+                "record": {
+                    "id": "goblin", "name": "Impostor",
+                    "hp": 20, "mp": 0, "atk": 5, "def": 3, "spd": 4,
+                    "element": "None", "skills": ["slash"]
+                }
+            }),
+        );
+        assert_eq!(mismatch_id["result"]["isError"], true, "{mismatch_id}");
+
+        fs::write(
+            proj.join("data/monsters/legacy_file.json"),
+            r#"{"id":"dup_monster","name":"Legacy","hp":10,"mp":0,"atk":3,"def":2,"spd":2}"#,
+        )
+        .unwrap();
+        let dup_sib = call(
+            41,
+            "write_record",
+            json!({
+                "table": "monsters",
+                "id": "dup_monster",
+                "record": {
+                    "id": "dup_monster", "name": "Clashing",
+                    "hp": 15, "mp": 0, "atk": 4, "def": 2, "spd": 3,
+                    "element": "None", "skills": ["slash"]
+                }
+            }),
+        );
+        assert_eq!(dup_sib["result"]["isError"], true, "{dup_sib}");
+        assert!(!proj.join("data/monsters/dup_monster.json").exists());
+        let _ = fs::remove_file(proj.join("data/monsters/legacy_file.json"));
 
         let rd_rec = call(
             5,

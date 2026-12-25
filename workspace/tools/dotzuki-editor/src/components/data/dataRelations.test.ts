@@ -146,6 +146,26 @@ describe('DataForm relational foreign-key resolution & JSON validation', () => {
         meta: { tier: 2 },
       },
     })
+
+    // Required `type: 'json'` fields reject `null`, `'null'`, `''`, and untouched defaults,
+    // while optional `type: 'json'` fields still allow `null`!
+    const reqJson: FieldDef = { key: 'config', label: 'Config', type: 'json', required: true }
+    const optJson: FieldDef = { key: 'extra', label: 'Extra', type: 'json', required: false }
+    const blankPrepared = prepareRecordForForm([reqJson, optJson], {})
+    expect(blankPrepared.values.config).toBe('')
+    expect(blankPrepared.values.extra).toBe('null')
+    expect(parseRecordForSave([reqJson, optJson], blankPrepared.values).ok).toBe(false)
+    expect(parseAndValidateJsonField(reqJson, 'null')).toEqual({
+      ok: false,
+      error: 'Required JSON field cannot be null',
+    })
+    expect(parseAndValidateJsonField(reqJson, null)).toEqual({
+      ok: false,
+      error: 'Required JSON field cannot be null',
+    })
+    expect(parseAndValidateJsonField(reqJson, '0')).toEqual({ ok: true, value: 0 })
+    expect(parseAndValidateJsonField(reqJson, 'false')).toEqual({ ok: true, value: false })
+    expect(parseAndValidateJsonField(optJson, 'null')).toEqual({ ok: true, value: null })
   })
 
   it('preserves numeric foreign-key arrays and quotes primitive JSON strings when preparing records for DataForm', () => {

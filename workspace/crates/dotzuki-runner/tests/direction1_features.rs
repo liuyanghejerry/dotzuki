@@ -8586,4 +8586,69 @@ fn round46_whiteout_export_guard_root_records_shared_switchin_cached_save_slots_
 
         let _ = std::fs::remove_dir_all(&save_dir);
     }
+
+    // 4. Sight-enabled trainer approach MUST NOT walk onto or stop on a linked warp tile
+    //    between the NPC and the player (preventing permanent map-exit soft-locks), while
+    //    still engaging at distance 1 when the player stands directly adjacent without
+    //    traversing the warp!
+    {
+        let mut files = build_wild_test_files();
+        files.insert(
+            "data/maps/Town/objects.json".into(),
+            serde_json::to_vec(&serde_json::json!({
+                "npcs": [
+                    {
+                        "id": 1,
+                        "name": "DoorGuard",
+                        "x": 1,
+                        "y": 3,
+                        "facing": "right",
+                        "sightRange": 4,
+                        "sightFlag": "GUARD_SEEN",
+                        "talk": "Halt!"
+                    }
+                ],
+                "warps": [
+                    { "x": 3, "y": 3, "dest_map": "Town", "dest_x": 0, "dest_y": 0 }
+                ]
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/script.scene".into(),
+            b"game_scene Town {\n}\n".to_vec(),
+        );
+        let proj = LoadedProject::load_with_files(Arc::new(MemoryFiles::new(files))).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Player at (4, 3) with linked warp at (3, 3): approaching 2 tiles Right would
+        // park DoorGuard on the warp (3, 3), so LOS must NOT trigger across the warp!
+        game.debug_place(4, 3, Direction::Left);
+        for _ in 0..45 {
+            step_frame(&mut game, 0);
+        }
+        assert!(
+            !game.flag("GUARD_SEEN"),
+            "trainer approach must not traverse or park on linked warp (3, 3)"
+        );
+
+        // Player at (2, 3) directly in front of DoorGuard (between NPC and warp):
+        // distance 1 requires 0 approach steps and engages cleanly without touching (3, 3)!
+        game.debug_place(2, 3, Direction::Left);
+        for _ in 0..40 {
+            step_frame(&mut game, 0);
+        }
+        assert!(
+            game.flag("GUARD_SEEN"),
+            "adjacent distance-1 sight encounter must still trigger cleanly"
+        );
+        assert_eq!(game.dialogue_text(), Some("Halt!"));
+    }
 }

@@ -547,6 +547,11 @@ impl RunnerGame {
                 return Some((flag_name, facing, (dist - 1) as usize));
             }
             if map.is_blocked(probe.0, probe.1)
+                || map
+                    .objects()
+                    .warps
+                    .iter()
+                    .any(|w| (w.x, w.y) == probe && !w.dest_map.is_empty())
                 || (0..npc_count).any(|j| j != index && self.npc_tile(j) == Some(probe))
             {
                 break;
@@ -645,6 +650,18 @@ impl RunnerGame {
         if state.alert_frames > 0 {
             state.alert_frames -= 1;
             if state.alert_frames == 0 && !state.approach_steps.is_empty() {
+                if let Some(mut cur_tile) = self.npc_tile(state.npc_index) {
+                    let player_tile = self.actor.tile();
+                    for &dir in &state.approach_steps {
+                        let (dx, dy) = direction_delta(dir);
+                        cur_tile = (cur_tile.0 + dx, cur_tile.1 + dy);
+                        if !self.tile_free_for_npc(state.npc_index, cur_tile, player_tile) {
+                            self.mode = Mode::Approach(state);
+                            self.cancel_active_approach();
+                            return;
+                        }
+                    }
+                }
                 let steps = std::mem::take(&mut state.approach_steps);
                 self.queue_npc_steps(state.npc_index, steps);
             }

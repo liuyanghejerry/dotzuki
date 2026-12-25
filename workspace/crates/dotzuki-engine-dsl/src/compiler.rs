@@ -206,6 +206,50 @@ fn compile_dsl_file_opt_with_components(
     component_decls: &[ast::ComponentDecl],
     on_scene: &mut impl FnMut(ast::GameScene),
 ) -> Result<CompileOutput, String> {
+    if ext == "scene" && !strip_scene_imports(content).0.is_empty() {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (_, effective_rel_path, disk_sources) =
+                discover_disk_import_sources_with_root(file_path, None);
+            if !disk_sources.is_empty() {
+                let mut source_map: std::collections::BTreeMap<String, (&str, &str)> = disk_sources
+                    .iter()
+                    .map(|(p, c)| (canonicalize_source_path(p), (p.as_str(), c.as_str())))
+                    .collect();
+                let root_key = canonicalize_source_path(&effective_rel_path);
+                source_map.insert(root_key, (effective_rel_path.as_str(), content));
+                let (scene, imported_storylines) = parse_scene_with_imports_and_components(
+                    content,
+                    &effective_rel_path,
+                    &source_map,
+                    component_decls,
+                )?;
+                return emit_compiled_scene_output(
+                    scene,
+                    imported_storylines,
+                    file_path,
+                    out_dir,
+                    on_scene,
+                );
+            }
+        }
+        let mut source_map = std::collections::BTreeMap::new();
+        source_map.insert(canonicalize_source_path(file_path), (file_path, content));
+        let (scene, imported_storylines) = parse_scene_with_imports_and_components(
+            content,
+            file_path,
+            &source_map,
+            component_decls,
+        )?;
+        return emit_compiled_scene_output(
+            scene,
+            imported_storylines,
+            file_path,
+            out_dir,
+            on_scene,
+        );
+    }
+
     let (src, effective_ext) = match ext {
         "theme" | "style" => {
             let wrapped = format!("game_scene _auto {{ {}\n}}", content);
@@ -1685,15 +1729,25 @@ fn manifest_dsl_dirs(project_root: &Path, manifest: &serde_json::Value) -> Vec<P
 /// and `dotzuki check` — or falls back to `explicit_root` (when supplied by
 /// [`crate::disk_loader`]) or `file_path`'s parent directory.
 #[cfg(not(target_arch = "wasm32"))]
+fn path_to_rel_posix(base: &Path, full: &Path) -> String {
+    let rel = full.strip_prefix(base).unwrap_or(full);
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn discover_disk_import_sources(file_path: &str) -> (String, Vec<(String, String)>) {
-    discover_disk_import_sources_with_root(file_path, None)
+    let (_, rel, sources) = discover_disk_import_sources_with_root(file_path, None);
+    (rel, sources)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn discover_disk_import_sources_with_root(
     file_path: &str,
     explicit_root: Option<&Path>,
-) -> (String, Vec<(String, String)>) {
+) -> (Option<PathBuf>, String, Vec<(String, String)>) {
     let raw_path = Path::new(file_path);
     let abs_file = if raw_path.is_absolute() {
         raw_path.to_path_buf()
@@ -1703,10 +1757,10 @@ pub(crate) fn discover_disk_import_sources_with_root(
         raw_path.to_path_buf()
     };
     let Some(parent) = abs_file.parent() else {
-        return (file_path.to_string(), Vec::new());
+        return (None, file_path.to_string(), Vec::new());
     };
     let Ok(canon_parent) = fs::canonicalize(parent) else {
-        return (file_path.to_string(), Vec::new());
+        return (None, file_path.to_string(), Vec::new());
     };
     let canon_target = canon_parent.join(
         abs_file
@@ -1764,11 +1818,12 @@ pub(crate) fn discover_disk_import_sources_with_root(
                 continue;
             }
             if let Ok(text) = fs::read_to_string(&canon_disc) {
-                out.push((canon_disc.to_string_lossy().to_string(), text));
+                out.push((path_to_rel_posix(&containment_root, &canon_disc), text));
             }
         }
     }
-    (canon_target.to_string_lossy().to_string(), out)
+    let effective_rel = path_to_rel_posix(&containment_root, &canon_target);
+    (Some(containment_root), effective_rel, out)
 }
 
 /// Collect the canonical on-disk paths of all `.scene` files transitively
@@ -1782,8 +1837,11 @@ pub(crate) fn collect_disk_import_dependencies(
     if strip_scene_imports(source).0.is_empty() {
         return Vec::new();
     }
-    let (effective_path, disk_sources) =
-        discover_disk_import_sources_with_root(file_path, explicit_root);
+    let (Some(containment_root), effective_path, disk_sources) =
+        discover_disk_import_sources_with_root(file_path, explicit_root)
+    else {
+        return Vec::new();
+    };
     if disk_sources.is_empty() {
         return Vec::new();
     }
@@ -1795,6 +1853,7 @@ pub(crate) fn collect_disk_import_dependencies(
     source_map.insert(root_key.clone(), (effective_path.as_str(), source));
 
     fn walk_deps<'a>(
+        containment_root: &Path,
         importer_path: &str,
         importer_src: &str,
         sources: &std::collections::BTreeMap<String, (&'a str, &'a str)>,
@@ -1811,15 +1870,29 @@ pub(crate) fn collect_disk_import_dependencies(
             if !seen.insert(target_key) {
                 continue;
             }
-            out.push(PathBuf::from(target_path));
-            walk_deps(target_path, target_src, sources, seen, out);
+            out.push(containment_root.join(target_path));
+            walk_deps(
+                containment_root,
+                target_path,
+                target_src,
+                sources,
+                seen,
+                out,
+            );
         }
     }
 
     let mut seen = std::collections::HashSet::new();
     seen.insert(root_key);
     let mut out = Vec::new();
-    walk_deps(&effective_path, source, &source_map, &mut seen, &mut out);
+    walk_deps(
+        &containment_root,
+        &effective_path,
+        source,
+        &source_map,
+        &mut seen,
+        &mut out,
+    );
     out
 }
 
@@ -1938,7 +2011,7 @@ pub(crate) fn compile_scene_to_ast_in_root(
     explicit_root: Option<&Path>,
 ) -> Result<ast::GameScene, String> {
     if !strip_scene_imports(source).0.is_empty() {
-        let (effective_path, disk_sources) =
+        let (_, effective_path, disk_sources) =
             discover_disk_import_sources_with_root(file_path, explicit_root);
         if !disk_sources.is_empty() {
             return compile_scene_to_ast_with_sources(source, &effective_path, &disk_sources);
@@ -3385,6 +3458,42 @@ game_scene CommentedImports {
             "compile_scene_to_js must compile vertical-slice Hometown/script.scene with @import",
         );
         assert!(vs_js.contains("storyline_shared_inn"));
+
+        // 3. Public single-file `compile_dsl_file` API also resolves `@import` on disk
+        //    AND rejects `..` traversals escaping the enclosing project root!
+        let single_out = tmp_dir("single_compile_dsl_file_imports");
+        let single_compiled = compile_dsl_file(
+            "scene",
+            &vs_src,
+            &vs_hometown.to_string_lossy(),
+            &single_out,
+        )
+        .expect("compile_dsl_file must compile vertical-slice Hometown/script.scene with @import");
+        match single_compiled {
+            CompileOutput::Scene {
+                name,
+                js,
+                imported_storylines,
+                ..
+            } => {
+                assert_eq!(name, "Hometown");
+                assert!(js.contains("storyline_shared_inn"));
+                assert!(!imported_storylines.is_empty());
+                assert!(single_out.join("Hometown.js").is_file());
+            }
+            other => panic!("expected Scene output, got {other:?}"),
+        }
+        let escape_src =
+            "@import \"../../../../vertical-slice/data/maps/Hometown/common.scene\"\ngame_scene Esc {\n  @storylines { shared_inn() }\n}\n";
+        let escape_err = compile_dsl_file(
+            "scene",
+            escape_src,
+            &vs_hometown.to_string_lossy(),
+            &single_out,
+        )
+        .expect_err("compile_dsl_file must reject @import traversing above project root");
+        assert!(escape_err.contains("not found"), "got: {escape_err}");
+        cleanup(&single_out);
     }
 
     #[test]

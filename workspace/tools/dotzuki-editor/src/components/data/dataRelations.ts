@@ -181,6 +181,9 @@ export function parseAndValidateJsonField(
 
   if (typeof raw !== 'string') {
     if (raw === undefined || raw === null) {
+      if (field.required && (field.type === 'json' || raw === null)) {
+        return { ok: false, error: 'Required JSON field cannot be null' }
+      }
       const fallback = field.type === 'array' ? [] : field.type === 'object' ? {} : null
       return { ok: true, value: fallback }
     }
@@ -209,6 +212,9 @@ export function parseAndValidateJsonField(
     return { ok: false, error: (e as Error).message }
   }
 
+  if (parsed === null && field.required) {
+    return { ok: false, error: 'Required JSON field cannot be null' }
+  }
   if (field.type === 'array' && !Array.isArray(parsed)) {
     return { ok: false, error: 'Expected a JSON array ([...])' }
   }
@@ -267,7 +273,16 @@ export function prepareRecordForForm(
       }
     } else if (JSON_FIELD_TYPES.includes(f.type)) {
       if (raw === undefined || raw === null) {
-        values[f.key] = f.type === 'array' ? '[]' : f.type === 'object' ? '{}' : 'null'
+        values[f.key] =
+          f.type === 'array'
+            ? '[]'
+            : f.type === 'object'
+              ? '{}'
+              : raw === null
+                ? 'null'
+                : f.required
+                  ? ''
+                  : 'null'
       } else {
         values[f.key] = JSON.stringify(raw, null, 2)
       }
