@@ -161,6 +161,12 @@ impl Battle {
         self.anim.hit_fx.as_ref().map(|h| h.side)
     }
 
+    /// Whether any UI/combat SFX cues are currently queued to play.
+    #[inline]
+    pub fn has_pending_sfx(&self) -> bool {
+        !self.sfx_queue.is_empty()
+    }
+
     /// Remaining entry transition frames (`0` once finished).
     pub fn entry_transition_frames(&self) -> u8 {
         self.anim.entry_frames
@@ -172,11 +178,12 @@ impl Battle {
             self.anim.entry_frames -= 1;
         }
         // Snap bars if the active combatant on either side changed (switch / send_out).
-        let p_id = self.party[self.active].id.clone();
         let p_hp = self.party[self.active].hp as f32;
         let p_mp = self.party[self.active].mp as f32;
-        if self.anim.shown_player_id != p_id {
-            self.anim.shown_player_id = p_id;
+        if self.anim.shown_player_id != self.party[self.active].id {
+            self.anim
+                .shown_player_id
+                .clone_from(&self.party[self.active].id);
             self.anim.player_disp_hp = p_hp;
             self.anim.player_trail_hp = p_hp;
             self.anim.player_trail_hold = 0;
@@ -196,10 +203,9 @@ impl Battle {
             }
         }
 
-        let e_id = self.enemy.id.clone();
         let e_hp = self.enemy.hp as f32;
-        if self.anim.shown_enemy_id != e_id {
-            self.anim.shown_enemy_id = e_id;
+        if self.anim.shown_enemy_id != self.enemy.id {
+            self.anim.shown_enemy_id.clone_from(&self.enemy.id);
             self.anim.enemy_disp_hp = e_hp;
             self.anim.enemy_trail_hp = e_hp;
             self.anim.enemy_trail_hold = 0;
@@ -230,10 +236,12 @@ impl Battle {
                 self.anim.vfx = None;
             }
         }
-        self.anim.popups.retain_mut(|p| {
-            p.timer = p.timer.saturating_sub(1);
-            p.timer > 0
-        });
+        if !self.anim.popups.is_empty() {
+            self.anim.popups.retain_mut(|p| {
+                p.timer = p.timer.saturating_sub(1);
+                p.timer > 0
+            });
+        }
     }
 
     fn spawn_popup(&mut self, side: Side, text: String, color: Rgba, y_bias: i32) {
@@ -778,7 +786,7 @@ impl Battle {
         self.tick_animations();
         match std::mem::replace(&mut self.phase, Phase::Root) {
             Phase::Root => {
-                let n = self.root_items().len();
+                let n = if self.items.is_empty() { 3 } else { 4 };
                 self.move_cursor(input, n);
                 if input.is_just_pressed(GbButton::A) {
                     self.sfx_queue.push("confirm");
@@ -931,6 +939,10 @@ impl Battle {
                     self.drain_ready_queued_fx(lines.is_empty());
                 }
                 if lines.is_empty() && input.is_just_pressed(GbButton::A) {
+                    // Once opening narration has been dismissed into an interactive
+                    // command menu, snap any remaining entry-wipe frames so retained
+                    // menu cursor blits can take over immediately.
+                    self.anim.entry_frames = 0;
                     match after {
                         After::Menu => {
                             self.phase = Phase::Root;

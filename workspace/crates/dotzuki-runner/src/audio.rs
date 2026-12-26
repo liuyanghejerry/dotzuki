@@ -389,6 +389,16 @@ impl RunnerAudio {
         }
     }
 
+    /// Whether no chiptune or audio-file tracks were loaded for this project.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        #[cfg(feature = "modern-audio")]
+        if !self.file_tracks.is_empty() {
+            return false;
+        }
+        self.library.is_empty()
+    }
+
     /// Logical BGM track id currently playing (if any).
     pub fn current_music_id(&self) -> Option<&str> {
         self.requested_music.as_deref()

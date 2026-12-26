@@ -121,9 +121,13 @@ impl RunnerGame {
             object_states: HashMap::new(),
             player_emotion: None,
             has_active_npc_fx: false,
+            has_autonomous_npcs: false,
+            has_sight_npcs: false,
+            has_tile_animations: false,
             mounted_ui: Vec::new(),
             ui_images: OnceCell::new(),
             portraits: HashMap::new(),
+            speaker_portraits: HashMap::new(),
             pending_portrait: None,
             overworld_weather: None,
             scripted_weather: None,
@@ -280,6 +284,12 @@ impl RunnerGame {
         self.npc_states = Self::init_npc_states(&map);
         self.player_emotion = None;
         self.has_active_npc_fx = false;
+        self.has_autonomous_npcs = map.objects().npcs.iter().any(|n| {
+            let m = n.movement.trim();
+            !m.is_empty() && !m.eq_ignore_ascii_case("still")
+        });
+        self.has_sight_npcs = map.objects().npcs.iter().any(|n| n.sight_range > 0);
+        self.has_tile_animations = map.has_animations();
         self.map = Some(map);
     }
 
@@ -1160,6 +1170,7 @@ impl RunnerGame {
     }
 
     /// Roster-aware party details with level-grown and equipment-adjusted maxima.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn live_party_info(&self) -> Vec<menu::MemberInfo> {
         menu::party_info_with_roster(
             &self.project,
@@ -1247,16 +1258,17 @@ impl RunnerGame {
     }
 
     /// Serialize the current state as save JSON — the persistence bridge for
-    /// the WASM shell (`localStorage`) and the editor's live Debug Drawer.
-    /// Returns `None` while the game is in a transient state that cannot
-    /// round-trip (title screen, a scene engine suspended on text/choice/delay/
-    /// battle/shop/cutscene, mandatory defeat whiteout recovery, ordinary
-    /// mid-step walking, or a warp transition mid-flight); stable states
-    /// (overworld, pause menu — including mid-step pause menus using the step's
-    /// origin tile — and idle) always export.
+    /// the WASM shell (`localStorage`), mobile/WeChat hosts, and the editor's
+    /// live Debug Drawer. Returns `None` while the game is in a transient
+    /// state that cannot round-trip (title screen, a scene engine suspended on
+    /// text/choice/delay/battle/shop/cutscene/approach, mandatory defeat
+    /// whiteout recovery, or a warp transition mid-flight); stable states
+    /// (overworld — including mid-step walking, snapped to the step's settled
+    /// origin tile via `player_location()` so arrival triggers are never
+    /// skipped — pause menu, and idle) always export.
     pub fn export_save(&self) -> Option<String> {
         if self.transition.is_some()
-            || (self.actor.is_moving() && !matches!(self.mode, Mode::Menu(_)))
+            || (self.map.is_none() && !self.project.map_ids().is_empty())
             || matches!(
                 self.mode,
                 Mode::Title(_)
@@ -1392,27 +1404,33 @@ impl RunnerGame {
         };
         let map_id = map.id().to_string();
 
-        let mut on_enters: Vec<PendingOnEnter> = {
-            let mut depth_resolver = self.after_depth_resolver();
-            self.project
-                .routes()
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.map == map_id && r.on_enter)
-                .filter_map(|(idx, r)| {
-                    self.resolve_route_scene(&map_id, r)
-                        .map(|scene| PendingOnEnter {
-                            order: idx,
-                            priority: r.priority.unwrap_or(0),
-                            depth: depth_resolver.depth_for(&scene, idx),
-                            after: r.after.clone(),
-                            scene,
-                            storyline: r.storyline.clone(),
-                        })
-                })
-                .collect()
-        };
+        let mut on_enters: Vec<PendingOnEnter> = self
+            .project
+            .routes()
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.map == map_id && r.on_enter)
+            .filter_map(|(idx, r)| {
+                self.resolve_route_scene(&map_id, r)
+                    .map(|scene| PendingOnEnter {
+                        order: idx,
+                        priority: r.priority.unwrap_or(0),
+                        depth: 0,
+                        after: r.after.clone(),
+                        scene,
+                        storyline: r.storyline.clone(),
+                    })
+            })
+            .collect();
         if !on_enters.is_empty() {
+            if on_enters.len() > 1 && on_enters.iter().any(|p| p.after.is_some()) {
+                let mut depth_resolver = self.after_depth_resolver();
+                for p in &mut on_enters {
+                    if p.after.is_some() {
+                        p.depth = depth_resolver.depth_for(&p.scene, p.order);
+                    }
+                }
+            }
             on_enters.sort_by(|a, b| {
                 b.priority
                     .cmp(&a.priority)
@@ -1689,25 +1707,48 @@ impl RunnerGame {
     fn pop_pending_scene(&mut self) -> bool {
         while !self.pending_scenes.is_empty() {
             let best_pos = {
-                let mut depth_resolver = self.after_depth_resolver();
-                let mut best: Option<(usize, i32, usize, usize)> = None;
+                let mut depth_resolver: Option<AfterDepthResolver<'_>> = None;
+                let mut best: Option<(usize, i32, usize, usize, bool)> = None;
                 for (pos, p) in self.pending_scenes.iter().enumerate() {
                     if !self.is_after_satisfied(p.after.as_deref()) {
                         continue;
                     }
-                    let d = depth_resolver.depth_for(&p.scene, p.order);
-                    let replace = match best {
-                        None => true,
-                        Some((_, bp, bd, bo)) => {
-                            (p.priority, d, std::cmp::Reverse(p.order))
-                                > (bp, bd, std::cmp::Reverse(bo))
+                    let has_after = p.after.is_some();
+                    match best {
+                        None => best = Some((pos, p.priority, 0, p.order, false)),
+                        Some((_, bp, _, _, _)) if p.priority > bp => {
+                            best = Some((pos, p.priority, 0, p.order, false));
                         }
-                    };
-                    if replace {
-                        best = Some((pos, p.priority, d, p.order));
+                        Some((_, bp, _, _, _)) if p.priority < bp => {}
+                        Some((bpos, bp, mut bd, bo, b_computed)) => {
+                            if !b_computed {
+                                let bp_entry = &self.pending_scenes[bpos];
+                                bd = if bp_entry.after.is_some() {
+                                    depth_resolver
+                                        .get_or_insert_with(|| self.after_depth_resolver())
+                                        .depth_for(&bp_entry.scene, bp_entry.order)
+                                } else {
+                                    0
+                                };
+                            }
+                            let d = if has_after {
+                                depth_resolver
+                                    .get_or_insert_with(|| self.after_depth_resolver())
+                                    .depth_for(&p.scene, p.order)
+                            } else {
+                                0
+                            };
+                            if (p.priority, d, std::cmp::Reverse(p.order))
+                                > (bp, bd, std::cmp::Reverse(bo))
+                            {
+                                best = Some((pos, p.priority, d, p.order, true));
+                            } else {
+                                best = Some((bpos, bp, bd, bo, true));
+                            }
+                        }
                     }
                 }
-                best.map(|(pos, _, _, _)| pos)
+                best.map(|(pos, _, _, _, _)| pos)
             };
             let Some(pos) = best_pos else {
                 break;
@@ -2698,12 +2739,14 @@ impl RunnerGame {
     pub fn reload_cached_gfx(&mut self) {
         self.ui_images = OnceCell::new();
         let prev_portraits = std::mem::take(&mut self.portraits);
+        self.speaker_portraits.clear();
         if let Mode::Text(state) = &self.mode {
             if let Some(key) = state.portrait.as_deref() {
                 if let Some(reloaded) = self.load_portrait_png(key) {
-                    self.portraits.insert(key.to_string(), reloaded);
-                } else if let Some(existing) = prev_portraits.get(key) {
-                    self.portraits.insert(key.to_string(), existing.clone());
+                    self.portraits.insert(key.to_string(), Some(reloaded));
+                } else if let Some(Some(existing)) = prev_portraits.get(key) {
+                    self.portraits
+                        .insert(key.to_string(), Some(existing.clone()));
                 }
             }
         }
@@ -2986,8 +3029,10 @@ impl RunnerGame {
             Mode::Approach(state) => self.update_approach(state),
             Mode::Battle(mut state) => {
                 state.battle.update(input);
-                for cue in state.battle.take_sfx() {
-                    self.play_sfx_cue(cue);
+                if state.battle.has_pending_sfx() {
+                    for cue in state.battle.take_sfx() {
+                        self.play_sfx_cue(cue);
+                    }
                 }
                 if !state.victory_music_played && state.battle.is_victory_narration() {
                     state.victory_music_played = true;
@@ -3142,8 +3187,10 @@ impl RunnerGame {
             self.mode = Mode::Menu(MenuState::new());
             return;
         }
-        self.tick_autonomous_npcs();
-        if self.check_line_of_sight_encounters() {
+        if self.has_autonomous_npcs {
+            self.tick_autonomous_npcs();
+        }
+        if self.has_sight_npcs && self.check_line_of_sight_encounters() {
             return;
         }
         if input.is_just_pressed(GbButton::A) {
@@ -3205,7 +3252,8 @@ impl RunnerGame {
             };
             if let Some((dest_map, dest_x, dest_y)) = warp {
                 self.transition = Some(WarpTransition::new(dest_map, dest_x, dest_y));
-            } else if !self.dispatch_coord_trigger(tx, ty) && !self.check_line_of_sight_encounters()
+            } else if !self.dispatch_coord_trigger(tx, ty)
+                && !(self.has_sight_npcs && self.check_line_of_sight_encounters())
             {
                 self.roll_encounter(tx, ty);
             }
@@ -3223,38 +3271,44 @@ impl RunnerGame {
             return false;
         };
         let map_id = map.id().to_string();
-        let mut candidates: Vec<(usize, i32, usize, String, String)> = {
+        let mut candidates: Vec<(usize, i32, usize, bool, String, String)> = self
+            .project
+            .routes()
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                r.map == map_id
+                    && !r.on_enter
+                    && r.coords.contains(&(cx, cy))
+                    && self.is_after_satisfied(r.after.as_deref())
+            })
+            .filter_map(|(idx, r)| {
+                self.resolve_route_scene(&map_id, r).map(|scene| {
+                    (
+                        idx,
+                        r.priority.unwrap_or(0),
+                        0,
+                        r.after.is_some(),
+                        scene,
+                        r.storyline.clone(),
+                    )
+                })
+            })
+            .collect();
+        if candidates.len() > 1 && candidates.iter().any(|c| c.3) {
             let mut depth_resolver = self.after_depth_resolver();
-            self.project
-                .routes()
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| {
-                    r.map == map_id
-                        && !r.on_enter
-                        && r.coords.contains(&(cx, cy))
-                        && self.is_after_satisfied(r.after.as_deref())
-                })
-                .filter_map(|(idx, r)| {
-                    self.resolve_route_scene(&map_id, r).map(|scene| {
-                        let depth = depth_resolver.depth_for(&scene, idx);
-                        (
-                            idx,
-                            r.priority.unwrap_or(0),
-                            depth,
-                            scene,
-                            r.storyline.clone(),
-                        )
-                    })
-                })
-                .collect()
-        };
+            for c in &mut candidates {
+                if c.3 {
+                    c.2 = depth_resolver.depth_for(&c.4, c.0);
+                }
+            }
+        }
         candidates.sort_by(|a, b| {
             b.1.cmp(&a.1)
                 .then_with(|| b.2.cmp(&a.2))
                 .then_with(|| a.0.cmp(&b.0))
         });
-        for (_, _, _, scene, storyline) in candidates {
+        for (_, _, _, _, scene, storyline) in candidates {
             if self.activate(&scene, &storyline) {
                 return true;
             }
@@ -3532,13 +3586,7 @@ impl RunnerGame {
         };
 
         let npc_id_str = npc_id.to_string();
-        let npc_has_any_route = self.project.routes().iter().any(|r| {
-            r.map == map_id
-                && !r.on_enter
-                && r.npc
-                    .as_deref()
-                    .is_some_and(|n| (!npc_name.is_empty() && n == npc_name) || n == npc_id_str)
-        });
+        let mut npc_has_any_route = false;
 
         // 1. Eligible `@trigger(map = ..., npc = ...)` routes matching this NPC
         //    (name, or id as a string), ordered by descending `priority`, then
@@ -3546,40 +3594,48 @@ impl RunnerGame {
         //    declaring scene. Evaluating explicit routes before `npc.talk`
         //    ensures `after` prerequisites and `priority` ordering cannot be
         //    bypassed or shadowed when `npc.talk` also names a routed storyline.
-        let mut npc_routes: Vec<(usize, i32, usize, String, String)> = {
+        let mut npc_routes: Vec<(usize, i32, usize, bool, String, String)> = Vec::new();
+        for (idx, r) in self.project.routes().iter().enumerate() {
+            if r.map != map_id
+                || r.on_enter
+                || !r
+                    .npc
+                    .as_deref()
+                    .is_some_and(|n| (!npc_name.is_empty() && n == npc_name) || n == npc_id_str)
+            {
+                continue;
+            }
+            npc_has_any_route = true;
+            if !self.is_after_satisfied(r.after.as_deref()) {
+                continue;
+            }
+            if let Some(scene) = self.resolve_route_scene(&map_id, r) {
+                npc_routes.push((
+                    idx,
+                    r.priority.unwrap_or(0),
+                    0,
+                    r.after.is_some(),
+                    scene,
+                    r.storyline.clone(),
+                ));
+            }
+        }
+        if npc_routes.len() > 1 && npc_routes.iter().any(|c| c.3) {
             let mut depth_resolver = self.after_depth_resolver();
-            self.project
-                .routes()
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| {
-                    r.map == map_id
-                        && !r.on_enter
-                        && self.is_after_satisfied(r.after.as_deref())
-                        && r.npc
-                            .as_deref()
-                            .is_some_and(|n| (!npc_name.is_empty() && n == npc_name) || n == npc_id_str)
-                })
-                .filter_map(|(idx, r)| {
-                    self.resolve_route_scene(&map_id, r).map(|scene| {
-                        let depth = depth_resolver.depth_for(&scene, idx);
-                        (
-                            idx,
-                            r.priority.unwrap_or(0),
-                            depth,
-                            scene,
-                            r.storyline.clone(),
-                        )
-                    })
-                })
-                .collect()
-        };
-        npc_routes.sort_by(|a, b| {
-            b.1.cmp(&a.1)
-                .then_with(|| b.2.cmp(&a.2))
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        for (_, _, _, scene, storyline) in npc_routes {
+            for c in &mut npc_routes {
+                if c.3 {
+                    c.2 = depth_resolver.depth_for(&c.4, c.0);
+                }
+            }
+        }
+        if npc_routes.len() > 1 {
+            npc_routes.sort_by(|a, b| {
+                b.1.cmp(&a.1)
+                    .then_with(|| b.2.cmp(&a.2))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+        }
+        for (_, _, _, _, scene, storyline) in npc_routes {
             arm_sight(self);
             if self.activate(&scene, &storyline) {
                 return true;

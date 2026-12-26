@@ -440,12 +440,20 @@ pub struct RunnerGame {
     player_emotion: Option<(String, u16)>,
     /// Fast-path guard: `true` only while any NPC is walking or an emotion bubble is active.
     has_active_npc_fx: bool,
+    /// Fast-path guard: `true` iff the current map defines any `"wander"`/`"patrol"` NPCs.
+    has_autonomous_npcs: bool,
+    /// Fast-path guard: `true` iff the current map defines any `sightRange > 0` NPCs.
+    has_sight_npcs: bool,
+    /// Fast-path guard: `true` iff the current map defines any animated Tiled tiles.
+    has_tile_animations: bool,
     /// Mounted custom `.gui` overlay screens (`showScene` / `hideScene` / `updateUI`).
     mounted_ui: Vec<MountedUiScreen>,
     /// Lazily decoded `gfx/**/*.png` images for `.gui` `image(...)` elements.
     ui_images: OnceCell<dotzuki_renderer::layout_engine::types::ImageRegistry>,
-    /// Cached decoded dialogue portrait PNGs (`gfx/portraits/<id>.png`).
-    portraits: HashMap<String, BattleSprite>,
+    /// Cached dialogue portrait lookups (`gfx/portraits/<id>.png`), including negative misses (`None`).
+    portraits: HashMap<String, Option<BattleSprite>>,
+    /// Cached speaker-prefix (`"Guide"` in `"Guide: Hello!"`) → inferred portrait candidate id.
+    speaker_portraits: HashMap<String, Option<String>>,
     /// Pending portrait id armed by `setPortrait(...)` for the next `ShowText`.
     pending_portrait: Option<String>,
     /// Active visual overworld weather (`"rain"`, `"snow"`, `"sandstorm"`).

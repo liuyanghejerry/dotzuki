@@ -477,6 +477,17 @@ fn render_single_layer<F>(
     }
 }
 
+#[inline]
+fn round_clamp_u8(v: f32) -> u8 {
+    if !(v > 0.0) {
+        0
+    } else if v >= 255.0 {
+        255
+    } else {
+        (v + 0.5) as u8
+    }
+}
+
 /// Straight-alpha Porter-Duff `source-over` composition of one source pixel,
 /// using the exact same arithmetic as [`composite_onto`]'s `BlendMode::Normal`
 /// branch.
@@ -497,16 +508,10 @@ fn blend_normal_pixel(dst: Rgba, src: Rgba) -> Rgba {
     }
     let dst_w = dst_alpha * inv_sa;
     Rgba::new(
-        ((src.r as f32 * src_alpha + dst.r as f32 * dst_w) / out_a_unit)
-            .round()
-            .clamp(0.0, 255.0) as u8,
-        ((src.g as f32 * src_alpha + dst.g as f32 * dst_w) / out_a_unit)
-            .round()
-            .clamp(0.0, 255.0) as u8,
-        ((src.b as f32 * src_alpha + dst.b as f32 * dst_w) / out_a_unit)
-            .round()
-            .clamp(0.0, 255.0) as u8,
-        (out_a_unit * 255.0).round().clamp(0.0, 255.0) as u8,
+        round_clamp_u8((src.r as f32 * src_alpha + dst.r as f32 * dst_w) / out_a_unit),
+        round_clamp_u8((src.g as f32 * src_alpha + dst.g as f32 * dst_w) / out_a_unit),
+        round_clamp_u8((src.b as f32 * src_alpha + dst.b as f32 * dst_w) / out_a_unit),
+        round_clamp_u8(out_a_unit * 255.0),
     )
 }
 
@@ -618,10 +623,10 @@ fn composite_onto(
                 x,
                 y,
                 Rgba::new(
-                    out_r.round().clamp(0.0, 255.0) as u8,
-                    out_g.round().clamp(0.0, 255.0) as u8,
-                    out_b.round().clamp(0.0, 255.0) as u8,
-                    out_a.round().clamp(0.0, 255.0) as u8,
+                    round_clamp_u8(out_r),
+                    round_clamp_u8(out_g),
+                    round_clamp_u8(out_b),
+                    round_clamp_u8(out_a),
                 ),
             );
         }

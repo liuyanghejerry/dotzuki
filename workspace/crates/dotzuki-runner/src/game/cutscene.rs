@@ -583,20 +583,20 @@ impl RunnerGame {
     /// line-of-sight to the stationary player; if so, mark its sight flag, show
     /// an `"!"` bubble, and start [`Mode::Approach`].
     pub(crate) fn check_line_of_sight_encounters(&mut self) -> bool {
-        if self.actor.is_moving() || self.transition.is_some() {
+        if !self.has_sight_npcs || self.actor.is_moving() || self.transition.is_some() {
             return false;
         }
         let Some(map) = &self.map else {
             return false;
         };
-        let map_id = map.id().to_string();
         let player_tile = self.actor.tile();
         let npc_count = map.objects().npcs.len();
 
         let mut spotted: Option<(usize, String, Direction, usize)> = None;
         for i in 0..npc_count {
+            let map_id = self.map.as_ref().map_or("", RuntimeMap::id);
             let Some((flag_name, facing, step_count)) =
-                self.npc_sight_ray_hit(i, &map_id, player_tile, npc_count)
+                self.npc_sight_ray_hit(i, map_id, player_tile, npc_count)
             else {
                 // Once the player is no longer in this NPC's line of sight, lift any
                 // temporary failure suppression so re-entering sight can retry.

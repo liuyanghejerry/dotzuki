@@ -5257,14 +5257,38 @@ fn mid_step_movement_is_transient_for_export_save_and_never_skips_coord_triggers
     // interpolation has NOT finished yet, and trap has NOT fired yet.
     step_frame(&mut game, GbButton::Right.bit_mask());
     assert!(!game.flag("STEPPED_ON_TRAP"));
+    let exported_mid_step = game.export_save().expect(
+        "mid-step overworld save must export using settled origin tile for web/mobile autosaves",
+    );
+    let exported_parsed = dotzuki_runner::GameSave::from_json(&exported_mid_step).unwrap();
     assert_eq!(
-        game.export_save(),
-        None,
-        "mid-step movement must be treated as transient so web/debug saves cannot skip arrival triggers"
+        (exported_parsed.player.x, exported_parsed.player.y),
+        (3, 3),
+        "mid-step export_save must snap to settled origin tile (3, 3) so arrival triggers cannot be skipped"
     );
 
-    // Even if the player opens the Start menu mid-step and saves to a native slot,
-    // `save_to_slot` must record the last completed origin tile (3, 3), NOT (4, 3)!
+    // Restoring `export_save()` via `import_save()` and walking Right must still fire `trap`!
+    let proj_web = LoadedProject::load_with_files(Arc::clone(&mem)).unwrap();
+    let mut web_reloaded = RunnerGame::new(
+        proj_web,
+        RunnerOptions {
+            headless: true,
+            external_saves: true,
+            ..RunnerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(web_reloaded.import_save(&exported_mid_step));
+    assert_eq!(web_reloaded.player_tile(), (3, 3));
+    for _ in 0..10 {
+        step_frame(&mut web_reloaded, GbButton::Right.bit_mask());
+    }
+    assert!(
+        web_reloaded.flag("STEPPED_ON_TRAP"),
+        "completing the step after importing mid-step export_save must trigger coords = [4, 3]"
+    );
+
+    // Likewise, saving to a native slot mid-step records the settled origin tile (3, 3), NOT (4, 3)!
     game.save_to_slot(0);
     let disk_save = dotzuki_runner::GameSave::load_slot(&save_file, 0).unwrap();
     assert_eq!((disk_save.player.x, disk_save.player.y), (3, 3));
@@ -7374,11 +7398,11 @@ fn round39_dialogue_only_slot_load_autosave_mid_step_menu_export_and_npc_sprite_
         );
     }
 
-    // 2. Mid-step pause menu (`Mode::Menu` while `actor.is_moving()`):
-    //    `export_save()` is `None` during ordinary overworld movement, becomes
-    //    `Some(json)` as soon as Start opens the pause menu mid-step (recording
-    //    the step's origin tile and any menu mutations!), and returns to `None`
-    //    when the menu closes while the step is still finishing.
+    // 2. Mid-step overworld & pause menu (`Mode::Overworld` / `Mode::Menu` while `actor.is_moving()`):
+    //    `export_save()` snaps to the step's settled origin tile `(2, 3)` both during
+    //    ordinary mid-step walking (supporting web/mobile/WeChat `TouchEnd` autosaves)
+    //    and while paused in `Mode::Menu` (preserving menu mutations!), advancing to
+    //    `(3, 3)` only once the step settles.
     {
         let mut files = build_wild_test_files();
         files.insert(
@@ -7401,10 +7425,12 @@ fn round39_dialogue_only_slot_load_autosave_mid_step_menu_export_and_npc_sprite_
         // Begin walking Right from (2, 3) toward (3, 3), advancing 1 frame so we remain mid-step.
         step_frame(&mut game, GbButton::Right.bit_mask());
         assert!(game.is_player_moving());
+        let mid_walk_parsed =
+            dotzuki_runner::GameSave::from_json(&game.export_save().unwrap()).unwrap();
         assert_eq!(
-            game.export_save(),
-            None,
-            "ordinary mid-step overworld walk must not export transient state"
+            (mid_walk_parsed.player.x, mid_walk_parsed.player.y),
+            (2, 3),
+            "ordinary mid-step overworld export_save must snap to settled origin tile (2, 3)"
         );
 
         // Open Start menu mid-step, and mutate persistent state while paused (e.g. via Bag or set_var).
@@ -7429,10 +7455,12 @@ fn round39_dialogue_only_slot_load_autosave_mid_step_menu_export_and_npc_sprite_
             Some(&dotzuki_runner::save::SaveVar::Number(77.0))
         );
 
-        // Closing the menu with B resumes the frozen mid-step walk (`export_save() == None` until arrival).
+        // Closing the menu with B resumes the frozen mid-step walk (still snapped to (2, 3) until arrival).
         press_btn(&mut game, GbButton::B);
         if game.is_player_moving() {
-            assert_eq!(game.export_save(), None);
+            let resumed_parsed =
+                dotzuki_runner::GameSave::from_json(&game.export_save().unwrap()).unwrap();
+            assert_eq!((resumed_parsed.player.x, resumed_parsed.player.y), (2, 3));
             while game.is_player_moving() {
                 step_frame(&mut game, 0);
             }

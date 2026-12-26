@@ -55,7 +55,6 @@ impl<'a> Overlay<'a> {
     }
 
     fn bounds(&self, touch_ui: bool, screen_w: u32, screen_h: u32) -> DirtyRegion {
-        let dialog_area = dialog_area_for(screen_w, screen_h);
         match self {
             Self::None => DirtyRegion::empty(),
             Self::Choice(..) | Self::RootMenu(_) if touch_ui => {
@@ -63,6 +62,7 @@ impl<'a> Overlay<'a> {
             }
             Self::Panel(..) => DirtyRegion::full(screen_w, screen_h),
             Self::Text(_) => {
+                let dialog_area = dialog_area_for(screen_w, screen_h);
                 DirtyRegion::new(0, (dialog_area.ty * 8) as i32, screen_w, dialog_area.th * 8)
             }
             Self::Choice(_, choices, cursor) => {
@@ -255,11 +255,14 @@ impl RunnerGame {
                 color,
             )
         });
-        let elapsed_ms = self.frame_count * 1000 / 60;
-        let tile_anim_sig = self
-            .map
-            .as_ref()
-            .map_or(0, |m| m.animation_signature(elapsed_ms));
+        let tile_anim_sig = if self.has_tile_animations {
+            let elapsed_ms = self.frame_count * 1000 / 60;
+            self.map
+                .as_ref()
+                .map_or(0, |m| m.animation_signature(elapsed_ms))
+        } else {
+            0
+        };
         Some(VisualState {
             camera,
             level: self.actor.elevation(),

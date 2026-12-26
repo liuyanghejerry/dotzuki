@@ -958,6 +958,7 @@ impl RunnerGame {
     /// Clear/refresh cached menu layouts (such as `MenuState::party_cache`) and
     /// retained framebuffer pixels when underlying data records hot-reload.
     pub(crate) fn invalidate_menu_record_caches(&mut self) {
+        self.speaker_portraits.clear();
         let rebuilt = if matches!(
             &self.mode,
             Mode::Menu(MenuState {
@@ -1228,12 +1229,25 @@ impl RunnerGame {
                     state.cursor = 0;
                     MenuView::Root
                 } else {
-                    let entries = self.bag_entries();
-                    if entries.is_empty() {
+                    let up_down = input.is_just_pressed(GbButton::Up)
+                        || input.is_just_pressed(GbButton::Down);
+                    if !up_down && !confirmed {
+                        MenuView::Bag
+                    } else if !confirmed {
+                        let len = self
+                            .inventory
+                            .as_ref()
+                            .map_or(0, |inv| inv.values().filter(|&&c| c > 0).count());
+                        if len > 0 {
+                            move_cursor(input, &mut state.cursor, len);
+                        }
                         MenuView::Bag
                     } else {
-                        move_cursor(input, &mut state.cursor, entries.len());
-                        if confirmed {
+                        let entries = self.bag_entries();
+                        if entries.is_empty() {
+                            MenuView::Bag
+                        } else {
+                            move_cursor(input, &mut state.cursor, entries.len());
                             let id = entries[state.cursor % entries.len()].clone();
                             let info = item_info(&self.project, &id);
                             if info.is_usable() || info.is_equippable() {
@@ -1246,8 +1260,6 @@ impl RunnerGame {
                                     back: NoteBack::Bag,
                                 }
                             }
-                        } else {
-                            MenuView::Bag
                         }
                     }
                 }

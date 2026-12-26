@@ -86,10 +86,16 @@ impl RunnerGame {
     }
 
     /// Cancel queued and active navigation; a started tile step still completes.
+    #[inline]
     pub fn cancel_navigation(&mut self) {
-        self.navigation.cancel();
-        self.pending_destination = None;
-        self.navigation_failure = None;
+        if self.pending_destination.is_some()
+            || self.navigation_failure.is_some()
+            || self.navigation.goal().is_some()
+        {
+            self.navigation.cancel();
+            self.pending_destination = None;
+            self.navigation_failure = None;
+        }
     }
 
     /// Requested or active tile destination, excluding rejected destinations.

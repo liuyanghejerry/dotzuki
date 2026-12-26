@@ -111,6 +111,9 @@ impl RunnerGame {
     /// overrides first, then `data/audio/<cue>` and `data/audio/sfx/<cue>`.
     /// Silent no-op when the project ships no matching track.
     pub(crate) fn play_sfx_cue(&mut self, cue: &str) {
+        if self.audio.is_empty() {
+            return;
+        }
         let mapped = self
             .project
             .manifest()
@@ -769,24 +772,41 @@ impl RunnerGame {
                 if trimmed.is_empty() {
                     return None;
                 }
+                if let Some(cached) = self.portraits.get(trimmed) {
+                    return cached.is_some().then(|| trimmed.to_string());
+                }
                 Some(trimmed.to_string())
             }
-            None => self.infer_speaker_portrait_id(dialogue_text),
+            None => {
+                let (speaker_raw, _) = dialogue_text.split_once(": ")?;
+                let speaker = speaker_raw.trim();
+                if speaker.is_empty() || speaker.len() > 32 {
+                    return None;
+                }
+                if let Some(cached_id) = self.speaker_portraits.get(speaker) {
+                    let id = cached_id.as_ref()?;
+                    if let Some(cached) = self.portraits.get(id) {
+                        return cached.is_some().then(|| id.clone());
+                    }
+                    Some(id.clone())
+                } else {
+                    let inferred = self.infer_speaker_portrait_id(speaker);
+                    self.speaker_portraits
+                        .insert(speaker.to_string(), inferred.clone());
+                    inferred
+                }
+            }
         }?;
-        if self.portraits.contains_key(&candidate_id) {
-            return Some(candidate_id);
+        if let Some(cached) = self.portraits.get(&candidate_id) {
+            return cached.is_some().then_some(candidate_id);
         }
-        let sprite = self.load_portrait_png(&candidate_id)?;
+        let sprite = self.load_portrait_png(&candidate_id);
+        let hit = sprite.is_some();
         self.portraits.insert(candidate_id.clone(), sprite);
-        Some(candidate_id)
+        hit.then_some(candidate_id)
     }
 
-    fn infer_speaker_portrait_id(&self, dialogue_text: &str) -> Option<String> {
-        let (speaker, _) = dialogue_text.split_once(": ")?;
-        let speaker = speaker.trim();
-        if speaker.is_empty() || speaker.len() > 32 {
-            return None;
-        }
+    fn infer_speaker_portrait_id(&self, speaker: &str) -> Option<String> {
         // Check party table records for a matching `name` or `id` with a `portrait` field.
         if let Some(party_ref) = self
             .project
@@ -844,7 +864,7 @@ impl RunnerGame {
     }
 
     pub(crate) fn draw_portrait_badge(&self, fb: &mut FrameBuffer, key: &str) -> Option<u32> {
-        let portrait = self.portraits.get(key)?;
+        let portrait = self.portraits.get(key)?.as_ref()?;
         let area = dialog_area_for(fb.width, fb.height);
         let box_y = area.ty * 8;
         let thumb_x = 10u32;
@@ -878,7 +898,7 @@ impl RunnerGame {
             draw_textbox(fb, page);
             return;
         };
-        if !self.portraits.contains_key(key) {
+        if !self.portraits.get(key).is_some_and(Option::is_some) {
             draw_textbox(fb, page);
             return;
         };
