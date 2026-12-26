@@ -14,7 +14,7 @@
 //! unreadable, corrupt or version-mismatched file logs a warning and
 //! returns `None`, and the game boots fresh.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
@@ -68,8 +68,12 @@ impl SaveVar {
 pub struct SaveSlotMeta {
     /// 0-based slot index (`0..SAVE_SLOTS`).
     pub slot: usize,
-    /// Whether this slot currently holds a valid save.
+    /// Whether this slot currently holds a valid, loadable save.
     pub occupied: bool,
+    /// Whether a file already exists on disk for this slot (including
+    /// newer-version, unreadable, or corrupt saves that must not be silently
+    /// overwritten without user confirmation).
+    pub file_exists: bool,
     /// Map id recorded in the save, if any.
     pub map: Option<String>,
     /// Total play time in seconds.
@@ -117,6 +121,106 @@ pub fn slot_path(base: &Path, slot: usize) -> PathBuf {
     parent.join(name)
 }
 
+/// Convert a project display name into a filesystem-safe lowercase slug with a
+/// deterministic 8-hex-digit FNV-1a discriminator (`<slug>-<hash8>`).
+///
+/// Every project name — ASCII or non-ASCII — carries the hash suffix of its
+/// trimmed display name so titles that normalize to the same ASCII words
+/// (such as `"Moon Vale"`, `"Moon-Vale"`, and `"moonvale"`) never collide on
+/// the same fallback user-data save directory when installed read-only.
+pub fn slugify_project_name(name: &str) -> String {
+    let trimmed = name.trim();
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !slug.is_empty() && !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    let base = if slug.is_empty() {
+        "dotzuki-game"
+    } else {
+        slug.as_str()
+    };
+    let hash = trimmed.bytes().fold(0x811C_9DC5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    format!("{base}-{hash:08x}")
+}
+
+/// Platform user-data save directory (`$XDG_DATA_HOME/dotzuki/<slug>` or
+/// `$HOME/.local/share/dotzuki/<slug>` on Linux, `%APPDATA%/dotzuki/<slug>` on
+/// Windows, `~/Library/Application Support/dotzuki/<slug>` on macOS).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn user_data_save_dir(project_name: &str) -> PathBuf {
+    let slug = slugify_project_name(project_name);
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.trim().is_empty() {
+            return PathBuf::from(xdg).join("dotzuki").join(slug);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        if !appdata.trim().is_empty() {
+            return PathBuf::from(appdata).join("dotzuki").join(slug);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("dotzuki")
+                .join(slug);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("dotzuki")
+                .join(slug);
+        }
+    }
+    std::env::temp_dir().join("dotzuki").join(slug)
+}
+
+/// Resolve the save path for a packaged/bundled game (`dotzuki-player`):
+/// prefers `<bundle_dir>/.dotzuki-save.json` when `bundle_dir` is writable, and
+/// falls back to [`user_data_save_dir`] when the bundle directory is read-only
+/// (e.g. macOS `.app` inside `/Applications`, mounted DMG, or read-only dir).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn resolve_bundle_save_path(bundle_dir: &Path, project_name: &str) -> PathBuf {
+    let probe = bundle_dir.join(format!(".dotzuki-write-probe-{}", std::process::id()));
+    let writable = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => true,
+        Err(_) => false,
+    };
+    if writable {
+        return bundle_dir.join(DEFAULT_SAVE_FILE);
+    }
+    let fallback_dir = user_data_save_dir(project_name);
+    let _ = std::fs::create_dir_all(&fallback_dir);
+    fallback_dir.join(DEFAULT_SAVE_FILE)
+}
+
 /// Saved player state (tile coordinates + facing + elevation level).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerSave {
@@ -146,7 +250,8 @@ fn is_ground_level(v: &u8) -> bool {
 /// With a `battle.levels` block, `level`/`exp` ride along as OPTIONAL fields
 /// (the version stays 3: a save without them simply defaults to level 1 /
 /// 0 EXP, and older tooling ignores unknown keys).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "PartyMemberSaveWire", into = "PartyMemberSaveWire")]
 pub struct PartyMemberSave {
     /// Party record id.
     pub id: String,
@@ -155,27 +260,102 @@ pub struct PartyMemberSave {
     /// Current MP (resource pool).
     pub mp: u32,
     /// The persistent status record id, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// Current level (`battle.levels`); absent ⇒ 1.
-    #[serde(default = "default_level", skip_serializing_if = "is_default_level")]
+    /// Current level (`battle.levels` or explicit recruitment override); absent ⇒ 1.
     pub level: u8,
+    /// `true` when `"level"` was explicitly present in the save JSON or
+    /// explicitly assigned at runtime (distinguishing `joinParty(id, 1)` from
+    /// legacy saves that omitted `"level"`).
+    pub level_explicit: bool,
     /// EXP progress toward the next level; absent ⇒ 0.
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub exp: u32,
     /// Equipped item ids by slot (`slot` → `item_id`).
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub equipment: HashMap<String, String>,
 }
 
-fn default_level() -> u8 {
-    1
+impl PartyMemberSave {
+    /// Saved level when explicitly persisted or greater than 1; `None` when a
+    /// legacy save omitted `"level"` (`level == 1 && !level_explicit`),
+    /// allowing project-aware callers to consult `battle.levels` and the
+    /// authored combatant record identically to `PartyMemberState`.
+    #[inline]
+    pub fn explicit_saved_level(&self) -> Option<u8> {
+        (self.level_explicit || self.level > 1).then_some(self.level.max(1))
+    }
 }
-fn is_default_level(v: &u8) -> bool {
-    *v == 1
+
+#[derive(Serialize, Deserialize)]
+struct PartyMemberSaveWire {
+    id: String,
+    hp: u32,
+    mp: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Option<u8>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    exp: u32,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    equipment: HashMap<String, String>,
 }
+
+impl From<PartyMemberSaveWire> for PartyMemberSave {
+    fn from(w: PartyMemberSaveWire) -> Self {
+        let level_explicit = w.level.is_some();
+        Self {
+            id: w.id,
+            hp: w.hp,
+            mp: w.mp,
+            status: w.status,
+            level: w.level.unwrap_or(1).max(1),
+            level_explicit,
+            exp: w.exp,
+            equipment: w.equipment,
+        }
+    }
+}
+
+impl From<PartyMemberSave> for PartyMemberSaveWire {
+    fn from(s: PartyMemberSave) -> Self {
+        let emit_level = s.level != 1 || s.level_explicit;
+        Self {
+            id: s.id,
+            hp: s.hp,
+            mp: s.mp,
+            status: s.status,
+            level: emit_level.then_some(s.level.max(1)),
+            exp: s.exp,
+            equipment: s.equipment,
+        }
+    }
+}
+
 fn is_zero(v: &u32) -> bool {
     *v == 0
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
+/// Persisted live placement of one NPC on [`GameSave::map`] when it has moved
+/// or turned away from its authored `objects.json` definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NpcStateSave {
+    /// NPC `id` in `objects.json`.
+    pub id: u32,
+    /// Optional 0-based index in `objects.json` `npcs` (disambiguates duplicate ids).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+    /// Current tile X coordinate.
+    pub x: i32,
+    /// Current tile Y coordinate.
+    pub y: i32,
+    /// Current facing (`"up"` | `"down"` | `"left"` | `"right"`).
+    pub facing: String,
+    /// Current patrol waypoint cursor (`0` when unused or at start).
+    #[serde(default, rename = "patrolIdx", skip_serializing_if = "is_zero_usize")]
+    pub patrol_idx: usize,
 }
 
 /// Last on-map healing location, including facing and elevation.
@@ -184,6 +364,24 @@ pub struct HealPoint {
     pub map: String,
     #[serde(flatten)]
     pub player: PlayerSave,
+}
+
+/// Persisted snapshot of one mounted `.gui` overlay screen (`showScene` / `updateUI`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MountedUiSave {
+    /// Screen name passed to `showScene`.
+    pub name: String,
+    /// Optional inline layout JSON when mounted with custom inline JSON rather
+    /// than a project `.gui` screen layout.
+    #[serde(
+        default,
+        rename = "layoutJson",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub layout_json: Option<String>,
+    /// Merged key-value data bindings applied via `updateUI`.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub data: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A `dotzuki run` save file.
@@ -234,9 +432,61 @@ pub struct GameSave {
     /// Persistent typed cross-scene variables (`Number` or `Text`).
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub vars: HashMap<String, SaveVar>,
+    /// Currently mounted `.gui` overlay screens (`showScene` / `updateUI`),
+    /// ordered bottom to top so persistent HUDs survive save/continue.
+    #[serde(default, rename = "mountedUi", skip_serializing_if = "Vec::is_empty")]
+    pub mounted_ui: Vec<MountedUiSave>,
+    /// Storylines that have already run to completion, used to satisfy
+    /// `@trigger(..., after = "<storyline>")` prerequisites across sessions.
+    #[serde(
+        default,
+        rename = "completedStorylines",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    pub completed_storylines: BTreeSet<String>,
     /// Total play time in seconds at save time.
     #[serde(default, rename = "playTimeSecs", skip_serializing_if = "is_zero")]
     pub play_time_secs: u32,
+    /// Active scripted overworld weather override (`"rain"`, `"snow"`, `"sandstorm"`),
+    /// persisted so saving after `setWeather(...)` retains atmospheric effects.
+    #[serde(
+        default,
+        rename = "scriptedWeather",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scripted_weather: Option<String>,
+    /// Active scripted ambient tint override (`[r, g, b, a]`), persisted so saving
+    /// after `setAmbientTint(...)` retains color grading across save/continue.
+    #[serde(
+        default,
+        rename = "scriptedAmbientTint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scripted_ambient_tint: Option<[u8; 4]>,
+    /// Effective weather currently displayed on `map` when a script overrode the
+    /// saved map's own declared weather (`objects.json` `weather`), so resuming on
+    /// `map` keeps the active override while subsequent warps retain destination
+    /// map precedence.
+    #[serde(
+        default,
+        rename = "activeWeather",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub active_weather: Option<String>,
+    /// Effective ambient tint currently displayed on `map` when a script overrode
+    /// the saved map's own declared `ambientTint`.
+    #[serde(
+        default,
+        rename = "activeAmbientTint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub active_ambient_tint: Option<[u8; 4]>,
+    /// Non-default live NPC placements on `map` (autonomous wander/patrol or
+    /// scripted `setNpcPosition` / `faceNpc`), persisted so loading a save
+    /// taken on an autonomous NPC's original spawn tile preserves both the
+    /// player's saved position and moved NPC placements.
+    #[serde(default, rename = "npcStates", skip_serializing_if = "Vec::is_empty")]
+    pub npc_states: Vec<NpcStateSave>,
 }
 
 impl GameSave {
@@ -299,11 +549,15 @@ impl GameSave {
     pub fn slot_meta(slot: usize, save: Option<&Self>) -> SaveSlotMeta {
         match save {
             Some(s) => {
-                let lead_level = s
-                    .party
-                    .as_ref()
-                    .and_then(|p| p.first())
-                    .map(|m| m.level.max(1));
+                let lead_member = match &s.party_roster {
+                    Some(roster) => roster.first().and_then(|lead_id| {
+                        s.party
+                            .as_ref()
+                            .and_then(|p| p.iter().find(|m| &m.id == lead_id))
+                    }),
+                    None => s.party.as_ref().and_then(|p| p.first()),
+                };
+                let lead_level = lead_member.and_then(PartyMemberSave::explicit_saved_level);
                 let party_size = s
                     .party_roster
                     .as_ref()
@@ -311,6 +565,7 @@ impl GameSave {
                 SaveSlotMeta {
                     slot,
                     occupied: true,
+                    file_exists: true,
                     map: s.map.clone(),
                     play_time_secs: s.play_time_secs,
                     lead_level,
@@ -320,6 +575,7 @@ impl GameSave {
             None => SaveSlotMeta {
                 slot,
                 occupied: false,
+                file_exists: false,
                 map: None,
                 play_time_secs: 0,
                 lead_level: None,
@@ -397,7 +653,14 @@ mod tests {
             party_roster: None,
             object_states: HashMap::new(),
             vars: HashMap::new(),
+            mounted_ui: Vec::new(),
+            completed_storylines: BTreeSet::new(),
             play_time_secs: 0,
+            scripted_weather: None,
+            scripted_ambient_tint: None,
+            active_weather: None,
+            active_ambient_tint: None,
+            npc_states: Vec::new(),
             heal_point: None,
         }
     }
@@ -413,6 +676,7 @@ mod tests {
                 mp: 20,
                 status: Some("poison".to_string()),
                 level: 1,
+                level_explicit: false,
                 exp: 0,
                 equipment: HashMap::new(),
             },
@@ -422,6 +686,7 @@ mod tests {
                 mp: 55,
                 status: None,
                 level: 1,
+                level_explicit: false,
                 exp: 0,
                 equipment: HashMap::new(),
             },
@@ -518,6 +783,7 @@ mod tests {
             mp: 21,
             status: None,
             level: 2,
+            level_explicit: true,
             exp: 3,
             equipment: HashMap::new(),
         }]);
@@ -587,5 +853,51 @@ mod tests {
         std::fs::write(&path, "{ not json").unwrap();
         assert!(GameSave::load(&path).is_none());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn resolve_bundle_save_path_falls_back_when_dir_unwritable() {
+        let vs_slug = slugify_project_name("Vertical Slice!");
+        assert!(vs_slug.starts_with("vertical-slice-"), "{vs_slug}");
+        // Distinct ASCII titles that normalize to the same words must NOT collide
+        // on the same fallback user-data save directory!
+        assert_ne!(
+            slugify_project_name("Moon Vale"),
+            slugify_project_name("Moon-Vale")
+        );
+        assert_ne!(
+            slugify_project_name("MoonVale"),
+            slugify_project_name("moonvale")
+        );
+        // Distinct non-ASCII / CJK game names must produce distinct deterministic slugs
+        // rather than colliding on a shared `"dotzuki-game"` save directory.
+        let cjk_a = slugify_project_name("月见山谷");
+        let cjk_b = slugify_project_name("仙侠奇缘");
+        assert_ne!(cjk_a, cjk_b);
+        assert_eq!(cjk_a, slugify_project_name("  月见山谷  "));
+        assert!(cjk_a.starts_with("dotzuki-game-"), "{cjk_a}");
+        let mixed_a = slugify_project_name("Project 月");
+        let mixed_b = slugify_project_name("Project 星");
+        assert_ne!(mixed_a, mixed_b);
+        assert!(mixed_a.starts_with("project-"), "{mixed_a}");
+
+        let writable_dir =
+            std::env::temp_dir().join(format!("dotzuki-save-writable-{}", std::process::id()));
+        std::fs::create_dir_all(&writable_dir).unwrap();
+        let resolved = resolve_bundle_save_path(&writable_dir, "Vertical Slice!");
+        assert_eq!(resolved, writable_dir.join(DEFAULT_SAVE_FILE));
+        let _ = std::fs::remove_dir_all(&writable_dir);
+
+        // Non-existent / unwritable bundle directory falls back to user data dir.
+        let missing = Path::new("/nonexistent-dotzuki-readonly-bundle-dir/sub");
+        let fallback = resolve_bundle_save_path(missing, "Vertical Slice!");
+        let expected_unix = format!("dotzuki/{vs_slug}/.dotzuki-save.json");
+        let expected_win = format!("dotzuki\\{vs_slug}\\.dotzuki-save.json");
+        assert!(
+            fallback.to_string_lossy().contains(&expected_unix)
+                || fallback.to_string_lossy().contains(&expected_win),
+            "unexpected fallback path: {}",
+            fallback.display()
+        );
     }
 }

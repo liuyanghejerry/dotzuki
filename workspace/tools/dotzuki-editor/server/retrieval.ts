@@ -27,6 +27,21 @@ export function buildCorpus(project: ProjectContext): Chunk[] {
     const idField = t.idField ?? 'id'
     for (const r of project.listRecords(t.id)) push(`data:${t.id}:${r[idField] ?? ''}`, 'data', JSON.stringify(r))
   }
+  const rulesText = project.readRulesOrNull()
+  if (rulesText) push(`rules:${project.rulesRelPath()}`, 'rules', rulesText)
+  for (const g of project.listGui()) {
+    try {
+      const kind = g.endsWith('.theme') ? 'theme' : g.endsWith('.style') ? 'style' : 'gui'
+      push(`${kind}:${g}`, kind, project.readGui(g))
+    } catch { /* skip */ }
+  }
+  for (const m of project.listMaps()) {
+    const obj = project.readMapSidecarOrNull(m)
+    if (obj) push(`map:${m}:objects.json`, 'map', obj)
+  }
+  for (const a of project.listAudio()) {
+    try { push(`audio:${a.file}`, 'audio', project.readAudio(a.file)) } catch { /* skip */ }
+  }
   return chunks
 }
 

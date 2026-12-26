@@ -1149,16 +1149,23 @@ impl Parser {
         self.expect_peek(&Token::LParen)?;
 
         fn coord_from_expr(e: &Expression) -> Option<(u16, u16)> {
-            if let Expression::ArrayLit(items) = e {
-                if items.len() == 2 {
+            match e {
+                Expression::ArrayLit(items) if items.len() == 2 => {
                     if let (Expression::NumberLit(x), Expression::NumberLit(y)) =
                         (&items[0], &items[1])
                     {
                         return Some((*x as u16, *y as u16));
                     }
+                    None
                 }
+                Expression::StringLit(s) => {
+                    let (xs, ys) = s.split_once(',')?;
+                    let x = xs.trim().parse::<u16>().ok()?;
+                    let y = ys.trim().parse::<u16>().ok()?;
+                    Some((x, y))
+                }
+                _ => None,
             }
-            None
         }
 
         let mut map = String::new();
@@ -1211,13 +1218,10 @@ impl Parser {
                             }
                             _ => {}
                         },
-                        "coord" => {
+                        "coord" | "coords" | "tile" | "tiles" => {
                             if let Some(c) = coord_from_expr(&value) {
                                 coords.push(c);
-                            }
-                        }
-                        "coords" => {
-                            if let Expression::ArrayLit(items) = &value {
+                            } else if let Expression::ArrayLit(items) = &value {
                                 for it in items {
                                     if let Some(c) = coord_from_expr(it) {
                                         coords.push(c);
@@ -1348,9 +1352,10 @@ impl Parser {
     fn parse_speaker_stmt(&mut self) -> Result<StoryStmt, ParseError> {
         let span = self.current_span();
         self.expect_keyword(Token::DirectiveSpeaker)?;
-        let (name, texts, end_span) = self.parse_speech_body(span.clone())?;
+        let (name, portrait, texts, end_span) = self.parse_speech_body(span.clone())?;
         Ok(StoryStmt::Speaker {
             name,
+            portrait,
             texts,
             span: end_span,
         })
@@ -1359,21 +1364,54 @@ impl Parser {
     fn parse_say_stmt(&mut self) -> Result<StoryStmt, ParseError> {
         let span = self.current_span();
         self.expect_keyword(Token::DirectiveSay)?;
-        let (name, texts, end_span) = self.parse_speech_body(span.clone())?;
+        let (name, portrait, texts, end_span) = self.parse_speech_body(span.clone())?;
         Ok(StoryStmt::Say {
             name,
+            portrait,
             texts,
             span: end_span,
         })
     }
 
-    /// Parse the `(name) { "text" ... }` body shared by `@speaker` and `@say`.
+    /// Parse the `(name[, portrait = "id"]) { "text" ... }` body shared by `@speaker` and `@say`.
     fn parse_speech_body(
         &mut self,
         span: SourceSpan,
-    ) -> Result<(Expression, Vec<LocalizedText>, SourceSpan), ParseError> {
+    ) -> Result<
+        (
+            Expression,
+            Option<Expression>,
+            Vec<LocalizedText>,
+            SourceSpan,
+        ),
+        ParseError,
+    > {
         self.expect_peek(&Token::LParen)?;
         let name = self.parse_expression()?;
+        let mut portrait = None;
+        self.skip_noise();
+        while self.peek() == Some(&Token::Comma) {
+            self.advance();
+            self.skip_noise();
+            if matches!(self.peek(), Some(Token::RParen) | Some(Token::Eof) | None) {
+                break;
+            }
+            if matches!(self.peek(), Some(Token::Identifier(k)) if k == "portrait")
+                && self.peek_n(1) == Some(&Token::Equals)
+            {
+                let _key = self.expect_ident()?;
+                self.expect_peek(&Token::Equals)?;
+                portrait = Some(self.parse_expression()?);
+            } else {
+                let found = self.peek().cloned().unwrap_or(Token::Eof);
+                return Err(ParseError::UnexpectedToken {
+                    expected: vec!["portrait = <expr>".into()],
+                    found,
+                    span: self.current_span(),
+                });
+            }
+            self.skip_noise();
+        }
         self.expect_peek(&Token::RParen)?;
         self.expect_peek(&Token::LBrace)?;
         let mut texts: Vec<LocalizedText> = Vec::new();
@@ -1393,7 +1431,7 @@ impl Parser {
         }
         self.expect_peek(&Token::RBrace).ok();
         let end_span = merge_span(&span, &self.current_span());
-        Ok((name, texts, end_span))
+        Ok((name, portrait, texts, end_span))
     }
 
     fn parse_choice_stmt(&mut self) -> Result<StoryStmt, ParseError> {
@@ -2451,7 +2489,7 @@ impl SemanticValidator {
                     }
                 }
             }
-            StoryStmt::Speaker { name, .. } => {
+            StoryStmt::Speaker { name, portrait, .. } | StoryStmt::Say { name, portrait, .. } => {
                 for v in extract_variables(name) {
                     if !declared.contains(&v) {
                         self.errors.push(SemanticError::UndefinedVariable {
@@ -2459,6 +2497,17 @@ impl SemanticValidator {
                             defined_vars: declared.to_vec(),
                             span: value_span(name),
                         });
+                    }
+                }
+                if let Some(p) = portrait {
+                    for v in extract_variables(p) {
+                        if !declared.contains(&v) {
+                            self.errors.push(SemanticError::UndefinedVariable {
+                                name: v,
+                                defined_vars: declared.to_vec(),
+                                span: value_span(p),
+                            });
+                        }
                     }
                 }
             }
@@ -2737,16 +2786,35 @@ pub fn parse_with_components(
     Parser::new(tokens, "").with_components(decls).parse()
 }
 
+pub fn parse_unvalidated(
+    tokens: Vec<SpannedToken>,
+    source: &str,
+) -> (Option<Document>, Vec<ParseError>) {
+    Parser::new(tokens, source).parse()
+}
+
+pub fn parse_unvalidated_with_components(
+    tokens: Vec<SpannedToken>,
+    source: &str,
+    decls: &[ComponentDecl],
+) -> (Option<Document>, Vec<ParseError>) {
+    Parser::new(tokens, source).with_components(decls).parse()
+}
+
+pub fn validate_scene_semantics(scene: &GameScene) -> Vec<SemanticError> {
+    let mut validator = SemanticValidator::new();
+    validator.validate_scene(scene);
+    validator.errors
+}
+
 pub fn parse_and_validate(
     tokens: Vec<SpannedToken>,
     source: &str,
 ) -> (Option<Document>, Vec<ParseError>, Vec<SemanticError>) {
-    let (doc, parse_errors) = Parser::new(tokens, source).parse();
+    let (doc, parse_errors) = parse_unvalidated(tokens, source);
     let mut semantic_errors = Vec::new();
     if let Some(Document::Scene(ref scene)) = doc {
-        let mut validator = SemanticValidator::new();
-        validator.validate_scene(scene);
-        semantic_errors = validator.errors;
+        semantic_errors = validate_scene_semantics(scene);
     }
     (doc, parse_errors, semantic_errors)
 }

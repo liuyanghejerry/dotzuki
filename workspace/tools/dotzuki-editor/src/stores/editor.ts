@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { useProjectStore } from './project'
 
 export const useEditorStore = defineStore('editor', () => {
   const activeActivity = ref<string>('')
@@ -28,7 +29,9 @@ export const useEditorStore = defineStore('editor', () => {
 
   function jumpToCharacter(charId: string) {
     pendingCharacterId.value = charId
-    activeActivity.value = 'characters'
+    const project = useProjectStore()
+    const act = project.enabledActivities.find(a => a.type === 'character-sprite')
+    activeActivity.value = act ? act.id : 'characters'
   }
 
   return { activeActivity, sidebarOpen, assistantOpen, helpOpen, saving, lastSaveTime, pendingCharacterId, setActivity, toggleSidebar, toggleAssistant, toggleHelp, jumpToCharacter }

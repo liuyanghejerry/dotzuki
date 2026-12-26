@@ -1,6 +1,19 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
+/** Derive a valid PascalCase `screen <Name>` identifier from a `.gui` filename. */
+export function deriveGuiScreenIdentifier(fileName: string): string {
+  const stem = fileName
+    .replace(/^.*[\\/]/, '')
+    .replace(/\.(gui|theme|style)$/i, '')
+  const parts = stem.split(/[^A-Za-z0-9]+/).filter(Boolean)
+  if (parts.length === 0) return 'Main'
+  const pascal = parts
+    .map(p => p.charAt(0).toUpperCase() + p.slice(1))
+    .join('')
+  return /^[0-9]/.test(pascal) ? `Screen${pascal}` : pascal
+}
+
 /** Pinia store backing the UI-layout (`.gui`) activity — shared between the
  *  sidebar (file list) and the main editor. Mirrors `useScriptActivity` but
  *  talks to the `/api/gui` endpoints (resolved server-side against `guiRoot`). */
@@ -12,6 +25,8 @@ export const useGuiActivity = defineStore('guiActivity', () => {
   const loading = ref(false)
   const saving = ref(false)
   const error = ref<string | null>(null)
+
+  let loadId = 0
 
   const dirty = computed(() => content.value !== originalContent.value)
 
@@ -34,6 +49,7 @@ export const useGuiActivity = defineStore('guiActivity', () => {
   }
 
   async function loadFile(name: string): Promise<void> {
+    const request = ++loadId
     loading.value = true
     error.value = null
     try {
@@ -43,13 +59,15 @@ export const useGuiActivity = defineStore('guiActivity', () => {
         throw new Error(msg)
       }
       const text = await resp.text()
+      if (request !== loadId) return
       activeFile.value = name
       originalContent.value = text
       content.value = text
     } catch (e) {
+      if (request !== loadId) return
       error.value = e instanceof Error ? e.message : 'Failed to load layout'
     } finally {
-      loading.value = false
+      if (request === loadId) loading.value = false
     }
   }
 
@@ -66,7 +84,11 @@ export const useGuiActivity = defineStore('guiActivity', () => {
         const msg = await resp.json().then(j => j.error).catch(() => 'Unknown error')
         throw new Error(msg)
       }
-      originalContent.value = body
+      // Only update the saved baseline when `name` is still the active document,
+      // and never overwrite newer edits typed while the PUT was in flight.
+      if (activeFile.value === name) {
+        originalContent.value = body
+      }
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to save layout'
     } finally {
@@ -74,8 +96,90 @@ export const useGuiActivity = defineStore('guiActivity', () => {
     }
   }
 
+  async function createFile(rawName: string): Promise<boolean> {
+    let name = rawName.trim().replace(/^\/+/, '')
+    if (!name) return false
+    if (!/\.(gui|theme|style)$/i.test(name)) name += '.gui'
+    const screenId = deriveGuiScreenIdentifier(name)
+    const starter = name.endsWith('.theme')
+      ? '@theme default {\n  bg_color = "#10141c"\n  ink = "#f8fafc"\n  cursor_color = "#38bdf8"\n}\n'
+      : name.endsWith('.style')
+        ? '@style card {\n  padding = 6\n}\n'
+        : `screen ${screenId} {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n`
+    saving.value = true
+    error.value = null
+    try {
+      const resp = await fetch('api/gui-create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, body: starter }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) {
+        throw new Error(body.error ?? 'Failed to create layout')
+      }
+      const createdName: string = body.name ?? name
+      await fetchFiles()
+      await loadFile(createdName)
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to create layout'
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  async function renameFile(from: string, rawTo: string): Promise<boolean> {
+    let to = rawTo.trim().replace(/^\/+/, '')
+    if (!to || to === from) return false
+    if (!/\.(gui|theme|style)$/i.test(to)) {
+      const extMatch = /\.(gui|theme|style)$/i.exec(from)
+      to += extMatch ? extMatch[0] : '.gui'
+    }
+    error.value = null
+    try {
+      const resp = await fetch('api/gui-rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to rename file')
+      await fetchFiles()
+      if (activeFile.value === from) activeFile.value = body.to ?? to
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to rename file'
+      return false
+    }
+  }
+
+  async function deleteFile(name: string): Promise<boolean> {
+    error.value = null
+    try {
+      const resp = await fetch('api/gui-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file: name }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to delete file')
+      if (activeFile.value === name) {
+        activeFile.value = ''
+        content.value = ''
+        originalContent.value = ''
+      }
+      await fetchFiles()
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to delete file'
+      return false
+    }
+  }
+
   return {
     files, activeFile, content, originalContent, dirty, loading, saving, error,
-    fetchFiles, loadFile, saveFile,
+    fetchFiles, loadFile, saveFile, createFile, renameFile, deleteFile,
   }
 })

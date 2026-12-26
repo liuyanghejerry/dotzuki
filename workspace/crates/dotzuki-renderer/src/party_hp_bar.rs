@@ -7,7 +7,6 @@
 
 #[cfg(not(target_os = "none"))]
 use std::sync::Mutex;
-#[cfg(target_os = "none")]
 // thumbv4t has no atomics; single-threaded game loop.
 #[cfg(target_os = "none")]
 mod gba_mutex {
@@ -88,6 +87,7 @@ fn load_tileset(provider: &mut dyn ResourceProvider) -> Result<&'static TileSet,
         .map_err(|e| format!("failed to load {}: {}", ASSET_FILENAME, e))?
         .clone();
     let leaked: &'static TileSet = Box::leak(Box::new(tileset));
+    #[cfg_attr(target_os = "none", allow(unused_mut))]
     let mut guard = HP_BAR_TILESET
         .lock()
         .map_err(|e| format!("HP bar cache lock poisoned: {}", e))?;

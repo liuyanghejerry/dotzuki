@@ -18,22 +18,38 @@
         :key="field.key"
         class="space-y-1"
         :class="field.width ? `col-span-${field.width}` : ''"
+        @focusin="focusedField = field"
       >
-        <label :for="`field-${field.key}`" class="block text-xs font-medium text-ink-muted">
-          {{ localize(field.label) }}
-          <span v-if="field.required" class="text-danger-ink ml-0.5">*</span>
-        </label>
+        <div class="flex items-center justify-between gap-2">
+          <label :for="`field-${field.key}`" class="block text-xs font-medium text-ink-muted">
+            {{ localize(field.label) }}
+            <span v-if="field.required" class="text-danger-ink ml-0.5">*</span>
+          </label>
+          <div v-if="fkTargetFor(field) && field.type === 'array'" class="flex items-center gap-1.5">
+            <span class="text-micro text-accent-ink">{{ $t('data.foreignKeyTable', { table: fkTargetFor(field) }) }}</span>
+            <button
+              type="button"
+              @click="toggleRawJsonMode(field)"
+              class="text-micro px-1.5 py-0.5 rounded-control bg-raised hover:bg-overlay text-ink-secondary"
+            >{{ rawJsonMode[field.key] ? $t('data.pickerMode') : $t('data.rawJsonMode') }}</button>
+          </div>
+        </div>
 
-        <!-- string -->
-        <input
-          v-if="field.type === 'string'"
-          :id="`field-${field.key}`"
-          v-model="local[field.key]"
-          type="text"
-          :required="field.required"
-          class="w-full px-3 py-2 bg-surface border border-border rounded-control text-ink text-sm
-                 placeholder-gray-600 focus:outline-none focus:border-accent-strong focus:ring-1 focus:ring-accent-strong/30"
-        />
+        <!-- string (with optional foreign-key datalist) -->
+        <template v-if="field.type === 'string'">
+          <input
+            :id="`field-${field.key}`"
+            v-model="local[field.key]"
+            type="text"
+            :list="fkTargetFor(field) ? `fk-list-${field.key}` : undefined"
+            :required="field.required"
+            class="w-full px-3 py-2 bg-surface border border-border rounded-control text-ink text-sm
+                   placeholder-ink-faint focus:outline-none focus:border-accent-strong focus:ring-1 focus:ring-accent-strong/30"
+          />
+          <datalist v-if="fkTargetFor(field)" :id="`fk-list-${field.key}`">
+            <option v-for="opt in fkOptionsFor(field)" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+          </datalist>
+        </template>
 
         <!-- number -->
         <input
@@ -43,7 +59,7 @@
           type="number"
           :required="field.required"
           class="w-full px-3 py-2 bg-surface border border-border rounded-control text-ink text-sm
-                 placeholder-gray-600 focus:outline-none focus:border-accent-strong focus:ring-1 focus:ring-accent-strong/30"
+                 placeholder-ink-faint focus:outline-none focus:border-accent-strong focus:ring-1 focus:ring-accent-strong/30"
         />
 
         <!-- boolean -->
@@ -92,15 +108,67 @@
           </label>
         </div>
 
-        <!-- array / object / json → textarea -->
-        <textarea
-          v-else-if="jsonTypes.includes(field.type)"
-          :id="`field-${field.key}`"
-          v-model="local[field.key]"
-          rows="5"
-          class="w-full px-3 py-2 bg-surface border border-border rounded-control text-ink text-sm font-mono
-                 focus:outline-none focus:border-accent-strong focus:ring-1 focus:ring-accent-strong/30 resize-y"
-        />
+        <!-- Foreign-key relational array picker (e.g. skills, enemies) -->
+        <div
+          v-else-if="field.type === 'array' && fkTargetFor(field) && !rawJsonMode[field.key]"
+          class="rounded-control border border-border bg-surface p-2.5 space-y-2"
+          :data-testid="`fk-picker-${field.key}`"
+        >
+          <!-- Current ordered items (supports duplicate entries for encounter enemy lists!) -->
+          <div v-if="fkArrayItems(field.key).length" class="flex flex-wrap gap-1.5">
+            <span
+              v-for="(item, idx) in fkArrayItems(field.key)"
+              :key="`${String(item)}-${idx}`"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-xs font-mono border"
+              :class="isKnownFkId(field, item)
+                ? 'bg-accent-surface border-accent-deep/40 text-accent-ink-strong'
+                : 'bg-warning-surface border-warning-deep/40 text-warning-ink-strong'"
+            >
+              <span>{{ String(item) }}</span>
+              <button
+                type="button"
+                @click="removeFkAt(field.key, idx)"
+                class="text-ink-faint hover:text-danger-ink leading-none"
+                :aria-label="$t('common.delete')"
+              >&times;</button>
+            </span>
+          </div>
+          <div v-else class="text-xs text-ink-faint">{{ $t('common.none') }}</div>
+
+          <!-- Add from linked table -->
+          <div class="flex items-center gap-1.5">
+            <select
+              v-model="pendingFkPick[field.key]"
+              @change="addPendingFk(field)"
+              class="flex-1 bg-inset border border-border rounded-control px-2 py-1 text-xs text-ink focus:outline-none focus:border-accent-strong"
+            >
+              <option value="">{{ $t('data.addRefPlaceholder') }}</option>
+              <option v-for="opt in fkOptionsFor(field)" :key="opt.id" :value="opt.id">
+                {{ opt.id }}{{ opt.label && opt.label !== opt.id ? ` — ${opt.label}` : '' }}
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <!-- array / object / json → validated textarea -->
+        <div v-else-if="jsonTypes.includes(field.type)" class="space-y-1">
+          <textarea
+            :id="`field-${field.key}`"
+            v-model="local[field.key]"
+            rows="5"
+            @input="validateSingleField(field)"
+            class="w-full px-3 py-2 bg-surface border rounded-control text-ink text-sm font-mono
+                   focus:outline-none resize-y"
+            :class="jsonErrors[field.key]
+              ? 'border-danger focus:border-danger'
+              : 'border-border focus:border-accent-strong focus:ring-1 focus:ring-accent-strong/30'"
+          />
+          <p
+            v-if="jsonErrors[field.key]"
+            :data-testid="`json-error-${field.key}`"
+            class="text-xs text-danger-ink"
+          >{{ $t('data.invalidJson', { error: jsonErrors[field.key] }) }}</p>
+        </div>
       </div>
 
       <!-- Field description -->
@@ -132,7 +200,7 @@
         </button>
         <button
           type="submit"
-          :disabled="saving"
+          :disabled="saving || hasJsonErrors"
           class="px-4 py-1.5 text-sm rounded-control bg-accent text-white font-medium
                  hover:bg-accent-strong disabled:opacity-50 disabled:cursor-not-allowed
                  transition-colors inline-flex items-center gap-2"
@@ -149,15 +217,29 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLocalize } from '@/composables/useLocalize'
+import { useProjectStore } from '@/stores/project'
+import { useDataActivity } from '@/composables/useDataActivity'
+import {
+  JSON_FIELD_TYPES,
+  extractForeignKeyOptions,
+  isRuntimeBackedForeignKey,
+  parseAndValidateJsonField,
+  parseRecordForSave,
+  prepareRecordForForm,
+  resolveForeignKeyTable,
+  type FkOption,
+} from './dataRelations'
 import type { FieldDef, FieldType } from '@/types'
 
 const { t } = useI18n()
 const { localize } = useLocalize()
+const project = useProjectStore()
+const { tables, selectedTableId } = useDataActivity()
 
-const jsonTypes: FieldType[] = ['array', 'object', 'json']
+const jsonTypes: readonly FieldType[] = JSON_FIELD_TYPES
 
 const props = withDefaults(defineProps<{
   record: Record<string, unknown>
@@ -176,23 +258,137 @@ const emit = defineEmits<{
 }>()
 
 const local = ref<Record<string, any>>({})
+const jsonErrors = ref<Record<string, string>>({})
+const rawJsonMode = ref<Record<string, boolean>>({})
+const pendingFkPick = ref<Record<string, string>>({})
+const fkOptionsCache = ref<Record<string, FkOption[]>>({})
 const focusedField = ref<FieldDef | null>(null)
 
-function syncLocal() {
-  const copy: Record<string, any> = {}
+const hasJsonErrors = computed(() => Object.keys(jsonErrors.value).length > 0)
+
+function fkTargetFor(field: FieldDef): string | null {
+  return resolveForeignKeyTable(field, tables.value, project.config?.battle, selectedTableId.value)
+}
+
+function fkCacheKeyFor(field: FieldDef, targetTableId: string): string {
+  const preferStem = isRuntimeBackedForeignKey(field, targetTableId, project.config?.battle)
+  return `${targetTableId}:${preferStem ? 'stem' : 'id'}`
+}
+
+function fkOptionsFor(field: FieldDef): FkOption[] {
+  const target = fkTargetFor(field)
+  if (!target) return []
+  return fkOptionsCache.value[fkCacheKeyFor(field, target)] ?? []
+}
+
+function isKnownFkId(field: FieldDef, item: string | number): boolean {
+  const opts = fkOptionsFor(field)
+  return opts.length === 0 || opts.some(o => o.value === item)
+}
+
+async function ensureFkOptionsLoaded() {
+  const requests = new Map<string, { tableId: string; preferStem: boolean }>()
   for (const f of props.fields) {
-    const raw = props.record[f.key]
-    if (jsonTypes.includes(f.type) && typeof raw === 'object' && raw !== null) {
-      copy[f.key] = JSON.stringify(raw, null, 2)
-    } else {
-      copy[f.key] = raw
-    }
+    const target = fkTargetFor(f)
+    if (!target) continue
+    const preferStem = isRuntimeBackedForeignKey(f, target, project.config?.battle)
+    requests.set(`${target}:${preferStem ? 'stem' : 'id'}`, { tableId: target, preferStem })
   }
-  local.value = copy
+  const rowsByTable = new Map<string, Array<Record<string, any>>>()
+  for (const [cacheKey, { tableId, preferStem }] of requests) {
+    if (fkOptionsCache.value[cacheKey]) continue
+    try {
+      let rows = rowsByTable.get(tableId)
+      if (!rows) {
+        const resp = await fetch(`api/data/list/${encodeURIComponent(tableId)}`)
+        if (!resp.ok) continue
+        rows = (await resp.json()) as Array<Record<string, any>>
+        rowsByTable.set(tableId, rows)
+      }
+      const tableDef = tables.value.find(tb => tb.id === tableId)
+      fkOptionsCache.value[cacheKey] = extractForeignKeyOptions(
+        rows,
+        tableDef,
+        preferStem,
+        localize,
+      )
+    } catch { /* best effort */ }
+  }
+}
+
+function syncLocal() {
+  jsonErrors.value = {}
+  const prepared = prepareRecordForForm(
+    props.fields,
+    props.record,
+    f => Boolean(fkTargetFor(f)),
+  )
+  rawJsonMode.value = prepared.rawJsonMode
+  local.value = prepared.values
+  void ensureFkOptionsLoaded()
 }
 
 onMounted(syncLocal)
 watch(() => [props.record, props.fields], syncLocal, { deep: true })
+
+function fkArrayItems(key: string): Array<string | number> {
+  const cur = local.value[key]
+  if (Array.isArray(cur)) {
+    return cur.filter(
+      (x): x is string | number => typeof x === 'string' || typeof x === 'number',
+    )
+  }
+  return []
+}
+
+function addPendingFk(field: FieldDef) {
+  const key = field.key
+  const picked = pendingFkPick.value[key]
+  if (!picked) return
+  const matched = fkOptionsFor(field).find(o => o.id === picked)
+  const nextVal: string | number = matched ? matched.value : picked
+  const cur = fkArrayItems(key)
+  local.value[key] = [...cur, nextVal]
+  pendingFkPick.value[key] = ''
+}
+
+function removeFkAt(key: string, idx: number) {
+  const cur = [...fkArrayItems(key)]
+  cur.splice(idx, 1)
+  local.value[key] = cur
+}
+
+function toggleRawJsonMode(field: FieldDef) {
+  const key = field.key
+  if (rawJsonMode.value[key]) {
+    // Switching Raw JSON -> Picker: only switch if valid string/number array
+    const res = parseAndValidateJsonField(field, local.value[key])
+    if (!res.ok) {
+      jsonErrors.value[key] = res.error
+      return
+    }
+    if (Array.isArray(res.value) && res.value.every(x => typeof x === 'string' || typeof x === 'number')) {
+      local.value[key] = [...res.value]
+      delete jsonErrors.value[key]
+      rawJsonMode.value[key] = false
+    }
+  } else {
+    local.value[key] = JSON.stringify(fkArrayItems(key), null, 2)
+    delete jsonErrors.value[key]
+    rawJsonMode.value[key] = true
+  }
+}
+
+function validateSingleField(field: FieldDef) {
+  const res = parseAndValidateJsonField(field, local.value[field.key])
+  if (!res.ok) {
+    jsonErrors.value = { ...jsonErrors.value, [field.key]: res.error }
+  } else if (jsonErrors.value[field.key]) {
+    const next = { ...jsonErrors.value }
+    delete next[field.key]
+    jsonErrors.value = next
+  }
+}
 
 function toggleMulti(key: string, opt: string) {
   const arr: unknown[] = local.value[key] ?? []
@@ -201,14 +397,12 @@ function toggleMulti(key: string, opt: string) {
 }
 
 function handleSave() {
-  const out: Record<string, unknown> = {}
-  for (const f of props.fields) {
-    let val: unknown = local.value[f.key]
-    if (jsonTypes.includes(f.type) && typeof val === 'string' && val.trim()) {
-      try { val = JSON.parse(val) } catch { /* keep as string */ }
-    }
-    out[f.key] = val
+  const parsed = parseRecordForSave(props.fields, local.value)
+  if (!parsed.ok) {
+    jsonErrors.value = parsed.errors
+    return
   }
-  emit('save', out)
+  jsonErrors.value = {}
+  emit('save', parsed.record)
 }
 </script>

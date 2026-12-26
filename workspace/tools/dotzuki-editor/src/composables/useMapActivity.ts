@@ -75,6 +75,7 @@ export interface NpcDef {
   facing?: string
   sprite?: string
   talk?: string
+  patrol?: Array<[number, number] | { x: number; y: number }>
   [k: string]: unknown
 }
 
@@ -96,12 +97,34 @@ export interface SignDef {
   [k: string]: unknown
 }
 
+/** One weighted entry in a random encounter zone's table. */
+export interface EncounterEntryDef {
+  id: string
+  weight: number
+}
+
+/** A rectangular random encounter zone on a map (`objects.json`). */
+export interface EncounterZoneDef {
+  x: number
+  y: number
+  w: number
+  h: number
+  table: EncounterEntryDef[]
+}
+
+/** Random encounter configuration stored in `objects.json`. */
+export interface MapEncountersDef {
+  rate: number
+  zones: EncounterZoneDef[]
+}
+
 /** The per-map entity sidecar (`objects.json`). Unknown keys (e.g. a legacy
  *  `collision` grid) are preserved untouched on save. */
 export interface MapObjects {
   npcs: NpcDef[]
   warps: WarpDef[]
   signs?: SignDef[]
+  encounters?: MapEncountersDef
   [k: string]: unknown
 }
 
@@ -430,13 +453,110 @@ export const useMapActivity = defineStore('mapActivity', () => {
     }
   }
 
-  // ── Entity sidecar (objects.json) load / save / mutate ──
+  const MIN_I32 = -2147483648
+  const MAX_I32 = 2147483647
+  const MAX_U32 = 4294967295
+
+  function normalizeEncounters(raw: any): MapEncountersDef | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+    const rate = Math.max(0, Math.min(255, Math.floor(Number(raw.rate ?? 0) || 0)))
+    const zones = Array.isArray(raw.zones)
+      ? raw.zones
+          .filter((z: any) => z && typeof z === 'object' && !Array.isArray(z))
+          .map((z: any) => ({
+            ...z,
+            // Preserve signed i32 origins (e.g. partially cropped zones after a
+            // map resize) so reloading never shifts or expands zone coverage.
+            x: Math.max(MIN_I32, Math.min(MAX_I32, Math.trunc(Number(z.x) || 0))),
+            y: Math.max(MIN_I32, Math.min(MAX_I32, Math.trunc(Number(z.y) || 0))),
+            w: Math.max(1, Math.min(MAX_I32, Math.trunc(Number(z.w ?? 1) || 1))),
+            h: Math.max(1, Math.min(MAX_I32, Math.trunc(Number(z.h ?? 1) || 1))),
+            table: Array.isArray(z.table)
+              ? z.table
+                  .filter((e: any) => e && typeof e === 'object' && !Array.isArray(e))
+                  .map((e: any) => ({
+                    ...e,
+                    weight: e.weight === undefined ? 1 : e.weight,
+                  }))
+              : [],
+          }))
+      : []
+    return { ...raw, rate, zones }
+  }
+
+  function isIntInRange(val: unknown, min: number, max: number): val is number {
+    return typeof val === 'number' && Number.isInteger(val) && val >= min && val <= max
+  }
+
+  /**
+   * Validate `objects.value` before persisting `objects.json` so cleared,
+   * fractional, negative, or out-of-range encounter numbers never write an
+   * unloadable sidecar to disk. Returns an error string on failure or `null`.
+   */
+  function validateObjects(): string | null {
+    const enc = objects.value?.encounters
+    if (!enc) return null
+    if (!isIntInRange(enc.rate, 0, 255)) {
+      return 'Encounter rate must be an integer between 0 and 255.'
+    }
+    if (!Array.isArray(enc.zones)) {
+      return 'Encounter zones must be an array.'
+    }
+    for (let zi = 0; zi < enc.zones.length; zi++) {
+      const z = enc.zones[zi] as any
+      const label = `Encounter zone #${zi + 1}`
+      if (!z || typeof z !== 'object') return `${label} is invalid.`
+      if (!isIntInRange(z.x, MIN_I32, MAX_I32) || !isIntInRange(z.y, MIN_I32, MAX_I32)) {
+        return `${label}: x and y must be valid 32-bit integers.`
+      }
+      if (!isIntInRange(z.w, 1, MAX_I32) || !isIntInRange(z.h, 1, MAX_I32)) {
+        return `${label}: width (w) and height (h) must be positive integers (>= 1).`
+      }
+      if (z.x + z.w > MAX_I32 || z.y + z.h > MAX_I32) {
+        return `${label}: zone extent (x + w, y + h) exceeds 32-bit integer tile bounds.`
+      }
+      if (!Array.isArray(z.table)) {
+        return `${label}: encounter table must be an array.`
+      }
+      let totalWeight = 0
+      for (let ei = 0; ei < z.table.length; ei++) {
+        const entry = z.table[ei] as any
+        const entryLabel = `${label} entry #${ei + 1}`
+        if (!entry || typeof entry !== 'object') return `${entryLabel} is invalid.`
+        if (typeof entry.id !== 'string' || !entry.id.trim()) {
+          return `${entryLabel}: enemy/encounter ID cannot be empty.`
+        }
+        if (!isIntInRange(entry.weight, 1, MAX_U32)) {
+          return `${entryLabel}: weight must be a positive integer (1..${MAX_U32}).`
+        }
+        totalWeight += entry.weight
+        if (totalWeight > Number.MAX_SAFE_INTEGER) {
+          return `${label}: combined encounter weights exceed safe integer range.`
+        }
+      }
+    }
+    return null
+  }
+
+  // ── Entity sidecar (objects.json, with legacy map.json fallback) load / save / mutate ──
   async function loadObjects(name: string): Promise<void> {
     try {
-      const resp = await fetch(`api/maps/${encodeURIComponent(name)}/objects.json`)
+      let resp = await fetch(`api/maps/${encodeURIComponent(name)}/objects.json`)
+      if (!resp.ok) {
+        resp = await fetch(`api/maps/${encodeURIComponent(name)}/map.json`)
+      }
       if (resp.ok) {
         const raw = (await resp.json()) as MapObjects
-        objects.value = { ...raw, npcs: raw.npcs ?? [], warps: raw.warps ?? [], signs: raw.signs ?? [] }
+        const encounters = normalizeEncounters(raw.encounters)
+        const next: MapObjects = {
+          ...raw,
+          npcs: Array.isArray(raw.npcs) ? raw.npcs : [],
+          warps: Array.isArray(raw.warps) ? raw.warps : [],
+          signs: Array.isArray(raw.signs) ? raw.signs : [],
+        }
+        if (encounters) next.encounters = encounters
+        else delete next.encounters
+        objects.value = next
       } else {
         objects.value = { npcs: [], warps: [], signs: [] }
       }
@@ -448,6 +568,11 @@ export const useMapActivity = defineStore('mapActivity', () => {
 
   async function saveObjects(): Promise<void> {
     if (!objects.value || !mapName.value) return
+    const validationErr = validateObjects()
+    if (validationErr) {
+      error.value = validationErr
+      return
+    }
     try {
       const resp = await fetch(`api/maps/${encodeURIComponent(mapName.value)}/objects.json`, {
         method: 'PUT',
@@ -505,6 +630,109 @@ export const useMapActivity = defineStore('mapActivity', () => {
   function removeSign(i: number): void {
     objects.value?.signs?.splice(i, 1)
     objectsDirty.value = true
+  }
+
+  // ── Random encounter zones (`objects.encounters`) + `art.json` init ──
+  function ensureEncounters(): MapEncountersDef {
+    if (!objects.value) objects.value = { npcs: [], warps: [], signs: [] }
+    const cur = objects.value.encounters as any
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) {
+      objects.value.encounters = { rate: 16, zones: [] }
+    } else {
+      if (!Array.isArray(cur.zones)) cur.zones = []
+      for (const z of cur.zones) {
+        if (z && typeof z === 'object' && !Array.isArray(z.table)) {
+          z.table = []
+        }
+      }
+    }
+    return objects.value.encounters!
+  }
+
+  function setEncounterRate(rate: number): void {
+    const enc = ensureEncounters()
+    enc.rate = Math.max(0, Math.min(255, Math.floor(Number(rate) || 0)))
+    objectsDirty.value = true
+  }
+
+    function addEncounterZone(x: number, y: number, w = 4, h = 4): number {
+    const enc = ensureEncounters()
+    enc.zones.push({
+      x: Math.max(MIN_I32, Math.min(MAX_I32, Math.trunc(x))),
+      y: Math.max(MIN_I32, Math.min(MAX_I32, Math.trunc(y))),
+      w: Math.max(1, Math.min(MAX_I32, Math.trunc(w))),
+      h: Math.max(1, Math.min(MAX_I32, Math.trunc(h))),
+      table: [],
+    })
+    objectsDirty.value = true
+    return enc.zones.length - 1
+  }
+
+  function removeEncounterZone(i: number): void {
+    if (!objects.value?.encounters) return
+    const enc = ensureEncounters()
+    enc.zones.splice(i, 1)
+    objectsDirty.value = true
+  }
+
+  function addEncounterZoneEntry(zoneIndex: number, id = '', weight = 1): void {
+    if (!objects.value?.encounters) return
+    const enc = ensureEncounters()
+    const zone = enc.zones[zoneIndex]
+    if (!zone) return
+    zone.table.push({ id, weight: Math.max(1, Math.floor(Number(weight) || 1)) })
+    objectsDirty.value = true
+  }
+
+  function removeEncounterZoneEntry(zoneIndex: number, entryIndex: number): void {
+    if (!objects.value?.encounters) return
+    const enc = ensureEncounters()
+    const zone = enc.zones[zoneIndex]
+    if (!zone) return
+    zone.table.splice(entryIndex, 1)
+    objectsDirty.value = true
+  }
+
+  /** Initialize native scenery (`art.json` + baked `ground.png`) for a map,
+   *  persisting any pending unsaved TMX / sidecar edits for that map first so
+   *  the server bakes `ground.png` against the latest dimensions and tiles. */
+  async function initMapArt(name: string, pixelsPerUnit = 1): Promise<boolean> {
+    error.value = null
+    if (mapName.value === name) {
+      if (saving.value) {
+        error.value = 'Map save is in progress'
+        return false
+      }
+      if (objectsDirty.value) {
+        const objErr = validateObjects()
+        if (objErr) {
+          error.value = objErr
+          return false
+        }
+      }
+      if (dirty.value) {
+        await saveMap()
+        if (dirty.value || error.value) return false
+      }
+      if (objectsDirty.value) {
+        await saveObjects()
+        if (objectsDirty.value || error.value) return false
+      }
+    }
+    try {
+      const resp = await fetch(`api/map-art?name=${encodeURIComponent(name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pixels_per_unit: pixelsPerUnit }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to initialize art.json')
+      await fetchList()
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to initialize art.json'
+      return false
+    }
   }
 
   // ── Cell helpers ──
@@ -680,9 +908,27 @@ export const useMapActivity = defineStore('mapActivity', () => {
    *  undo/redo so entities track the tiles they sit on. */
   function shiftEntities(dx: number, dy: number): void {
     if (!objects.value || (dx === 0 && dy === 0)) return
-    for (const n of objects.value.npcs) { n.x += dx; n.y += dy }
+    for (const n of objects.value.npcs) {
+      n.x += dx
+      n.y += dy
+      if (Array.isArray(n.patrol)) {
+        for (const wp of n.patrol) {
+          if (Array.isArray(wp) && wp.length >= 2 && typeof wp[0] === 'number' && typeof wp[1] === 'number') {
+            wp[0] += dx
+            wp[1] += dy
+          } else if (wp && typeof wp === 'object' && !Array.isArray(wp)) {
+            const pt = wp as Record<string, unknown>
+            if (typeof pt.x === 'number' && typeof pt.y === 'number') {
+              pt.x += dx
+              pt.y += dy
+            }
+          }
+        }
+      }
+    }
     for (const w of objects.value.warps) { w.x += dx; w.y += dy }
     for (const s of objects.value.signs ?? []) { s.x += dx; s.y += dy }
+    for (const z of objects.value.encounters?.zones ?? []) { z.x += dx; z.y += dy }
     objectsDirty.value = true
   }
 
@@ -981,6 +1227,7 @@ export const useMapActivity = defineStore('mapActivity', () => {
     objectsDirty,
     loadObjects,
     saveObjects,
+    validateObjects,
     markObjectsDirty,
     addNpc,
     addWarp,
@@ -988,6 +1235,12 @@ export const useMapActivity = defineStore('mapActivity', () => {
     removeNpc,
     removeWarp,
     removeSign,
+    setEncounterRate,
+    addEncounterZone,
+    removeEncounterZone,
+    addEncounterZoneEntry,
+    removeEncounterZoneEntry,
+    initMapArt,
     // layers / selection
     layers,
     activeLayer,

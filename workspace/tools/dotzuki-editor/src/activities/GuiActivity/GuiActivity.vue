@@ -61,8 +61,13 @@
 
       <!-- live preview -->
       <div class="flex-1 flex flex-col items-center justify-start gap-2 p-4 overflow-auto bg-canvas-deep">
+        <!-- .theme / .style stylesheet preview state -->
+        <div v-if="isThemeOrStyle" class="flex-1 flex flex-col items-center justify-center gap-2 text-center max-w-sm">
+          <div class="text-sm font-medium text-ink-secondary">{{ $t('gui.themeOrStyleFile') }}</div>
+          <div class="text-xs text-ink-faint">{{ $t('gui.themeOrStyleHint') }}</div>
+        </div>
         <!-- Declarations-only component prelude: no screen to preview. -->
-        <div v-if="componentLib" class="flex-1 flex flex-col items-center justify-center gap-2 text-center">
+        <div v-else-if="componentLib" class="flex-1 flex flex-col items-center justify-center gap-2 text-center">
           <div class="text-sm text-ink-secondary">{{ $t('gui.componentLibrary') }}</div>
           <div class="text-xs text-ink-faint">{{ componentLib.join(', ') }}</div>
         </div>
@@ -147,6 +152,7 @@ let renderTimer: ReturnType<typeof setTimeout> | null = null
 
 const previewW = computed(() => cfg.width * zoom.value)
 const previewH = computed(() => cfg.height * zoom.value)
+const isThemeOrStyle = computed(() => /\.(theme|style)$/i.test(store.activeFile))
 
 // Variables referenced in the source as `{name}` (top-level key only).
 const vars = computed<string[]>(() => {
@@ -212,6 +218,17 @@ function scheduleRender() {
 
 async function renderPreview() {
   if (!content.value) return
+  if (isThemeOrStyle.value) {
+    componentLib.value = null
+    let depth = 0
+    for (const ch of content.value) {
+      if (ch === '{') depth++
+      else if (ch === '}') depth--
+      if (depth < 0) break
+    }
+    compileError.value = depth === 0 ? null : 'Unbalanced { } braces in stylesheet'
+    return
+  }
 
   // Report compile errors (the render also fails silently on bad source).
   // A declarations-only component prelude is not an error: show an

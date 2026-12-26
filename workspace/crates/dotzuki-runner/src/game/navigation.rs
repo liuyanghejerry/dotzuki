@@ -28,7 +28,7 @@ impl RunnerGame {
     }
 
     fn pixel_tile(&self, x: f32, y: f32) -> Option<(i32, i32)> {
-        if !(0.0..SCREEN_W as f32).contains(&x) || !(0.0..SCREEN_H as f32).contains(&y) {
+        if !(0.0..self.screen_w as f32).contains(&x) || !(0.0..self.screen_h as f32).contains(&y) {
             return None;
         }
         // Match draw(): rounded camera translation, no world zoom in the runner.
@@ -86,10 +86,16 @@ impl RunnerGame {
     }
 
     /// Cancel queued and active navigation; a started tile step still completes.
+    #[inline]
     pub fn cancel_navigation(&mut self) {
-        self.navigation.cancel();
-        self.pending_destination = None;
-        self.navigation_failure = None;
+        if self.pending_destination.is_some()
+            || self.navigation_failure.is_some()
+            || self.navigation.goal().is_some()
+        {
+            self.navigation.cancel();
+            self.pending_destination = None;
+            self.navigation_failure = None;
+        }
     }
 
     /// Requested or active tile destination, excluding rejected destinations.

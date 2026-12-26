@@ -1,11 +1,19 @@
 {
   "id": "aria",
   "name": "Aria",
-  "hp": 60,
-  "atk": 12,
-  "def": 10,
+  "level": 1,
+  "hp": 65,
+  "atk": 13,
+  "def": 11,
   "spd": 15,
-  "mp": 20,
+  "mp": 22,
   "element": "grass",
-  "skills": ["slash", "fire-bolt", "bubble", "heal"]
+  "portrait": "aria",
+  "battleSprite": "battle/aria.png",
+  "backSprite": "battle/aria_back.png",
+  "skills": ["slash", "bubble", "heal"],
+  "learnset": [
+    { "level": 2, "skill": "guard-stance" },
+    { "level": 3, "skill": "fire-bolt" }
+  ]
 }

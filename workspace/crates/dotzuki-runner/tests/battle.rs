@@ -1554,6 +1554,11 @@ fn retained_battle_menu_and_narration_match_full_draws() {
     arm_boss_battle(&mut game);
     assert!(game.battle().unwrap().in_menu());
     let mut frames = frames::Frames::new();
+    // Let the entry wipe play out, verifying retained == full on every frame.
+    while game.battle().unwrap().is_animating() {
+        assert!(frames.check(&mut game).present);
+        frame(&mut game, 0);
+    }
     frames.check(&mut game);
     for mask in [
         GbButton::Down,
@@ -1567,6 +1572,12 @@ fn retained_battle_menu_and_narration_match_full_draws() {
         let damage = frames.check(&mut game);
         if mask != GbButton::A {
             assert!(damage.present && damage.width == 8);
+        }
+        // While attack VFX / HP tweening are playing, every frame matches full draw;
+        // once settled, an idle frame emits zero damage.
+        while game.battle().unwrap().is_animating() {
+            frame(&mut game, 0);
+            assert!(frames.check(&mut game).present);
         }
         frame(&mut game, 0);
         assert!(!frames.check(&mut game).present);

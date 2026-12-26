@@ -7,7 +7,15 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use crate::vfs::{FileRevision, ProjectFiles};
+use crate::vfs::{join_path, FileRevision, ProjectFiles};
+
+fn normalize_record_dir(dir: &str) -> String {
+    join_path(dir, "")
+}
+
+fn record_file_path(norm_dir: &str, id: &str) -> String {
+    join_path(norm_dir, &format!("{id}.json"))
+}
 
 pub(crate) struct Records {
     files: Arc<dyn ProjectFiles>,
@@ -37,27 +45,35 @@ impl Records {
     }
 
     pub(crate) fn invalidate(&self, dir: &str, path: &str) {
-        self.directories.borrow_mut().remove(dir);
-        self.entries.borrow_mut().remove(path);
+        let norm_dir = normalize_record_dir(dir);
+        let norm_path = join_path(path, "");
+        self.directories.borrow_mut().remove(&norm_dir);
+        self.entries.borrow_mut().remove(&norm_path);
     }
 
     pub(crate) fn ids(&self, dir: &str) -> Rc<[String]> {
-        let revision = self.files.revision(dir);
+        let norm_dir = normalize_record_dir(dir);
+        let revision = self.files.revision(&norm_dir);
         let cacheable = self.files.is_immutable() || revision.is_some();
         let mut directories = self.directories.borrow_mut();
-        if let Some(entry) = directories.get(dir) {
+        if let Some(entry) = directories.get(&norm_dir) {
             if cacheable && entry.revision == revision {
                 return Rc::clone(&entry.ids);
             }
         }
-        let prefix = format!("{dir}/");
         let mut ids: Vec<_> = self
             .files
-            .list(dir)
+            .list(&norm_dir)
             .into_iter()
             .filter_map(|path| {
-                let name = path.strip_prefix(&prefix)?.strip_suffix(".json")?;
-                (!name.contains('/')).then(|| name.to_owned())
+                let rel = if norm_dir.is_empty() {
+                    path.as_str()
+                } else {
+                    path.strip_prefix(&norm_dir)?.strip_prefix('/')?
+                };
+                let name = rel.strip_suffix(".json")?;
+                (!name.is_empty() && !name.contains('/') && !name.starts_with('.'))
+                    .then(|| name.to_owned())
             })
             .collect();
         ids.sort();
@@ -65,7 +81,7 @@ impl Records {
         let ids: Rc<[String]> = ids.into();
         if cacheable {
             directories.insert(
-                dir.to_owned(),
+                norm_dir,
                 Directory {
                     ids: Rc::clone(&ids),
                     revision,
@@ -76,17 +92,19 @@ impl Records {
     }
 
     pub(crate) fn contains(&self, dir: &str, id: &str) -> bool {
+        let norm_dir = normalize_record_dir(dir);
         if self.files.is_immutable() && !id.contains('/') {
             return self
-                .ids(dir)
+                .ids(&norm_dir)
                 .binary_search_by(|key| key.as_str().cmp(id))
                 .is_ok();
         }
-        self.files.exists(&format!("{dir}/{id}.json"))
+        self.files.exists(&record_file_path(&norm_dir, id))
     }
 
     pub(crate) fn read(&self, dir: &str, id: &str) -> Result<Rc<Value>> {
-        let path = format!("{dir}/{id}.json");
+        let norm_dir = normalize_record_dir(dir);
+        let path = record_file_path(&norm_dir, id);
         let revision = self.files.revision(&path);
         let check_bytes = !self.files.is_immutable() && revision.is_none();
         let mut entries = self.entries.borrow_mut();

@@ -33,6 +33,13 @@ pub(crate) struct NpcLiveState {
     pub frame_override: Option<u8>,
     pub walk_steps: VecDeque<Direction>,
     pub emotion: Option<(String, u16)>,
+    pub move_timer: u16,
+    pub patrol_idx: usize,
+    pub auto_steps: u32,
+    /// Set when an automatic `sightRange` encounter failed to start its storyline,
+    /// suppressing repeated automatic `"!"` approaches while the player remains in
+    /// sight (manual `A`-button retries still run) and clearing once out of sight.
+    pub sight_suppressed: bool,
 }
 
 impl NpcLiveState {
@@ -44,12 +51,26 @@ impl NpcLiveState {
             frame_override: None,
             walk_steps: VecDeque::new(),
             emotion: None,
+            move_timer: 0,
+            patrol_idx: 0,
+            auto_steps: 0,
+            sight_suppressed: false,
         }
     }
 
     pub fn is_busy(&self) -> bool {
         self.actor.is_moving() || !self.walk_steps.is_empty()
     }
+}
+
+/// Active line-of-sight trainer approach sequence (`sightRange` encounter):
+/// displays `"!"` alert bubble, walks the NPC up adjacent to the player, then
+/// triggers the NPC's storyline.
+pub(crate) struct ApproachState {
+    pub npc_index: usize,
+    pub alert_frames: u16,
+    pub approach_steps: VecDeque<Direction>,
+    pub sight_flag_rollback: Option<(String, Option<bool>)>,
 }
 
 /// What a blocking cutscene step is waiting on before resuming the scene VM.
@@ -135,7 +156,7 @@ impl RunnerGame {
     }
 
     /// Current tile of NPC `index` (live actor position, falling back to sidecar).
-    pub(crate) fn npc_tile(&self, index: usize) -> Option<(i32, i32)> {
+    pub fn npc_tile(&self, index: usize) -> Option<(i32, i32)> {
         if !self.is_npc_visible(index) {
             return None;
         }
@@ -248,7 +269,11 @@ impl RunnerGame {
             if state.actor.is_moving() {
                 state.actor.update(None, &UnblockedCollision);
                 changed = true;
-                if state.actor.is_moving() || !state.walk_steps.is_empty() {
+                if state.actor.is_moving()
+                    || !state.walk_steps.is_empty()
+                    || state.actor.locomotion()
+                        != dotzuki_engine::overworld::actor::Locomotion::Idle
+                {
                     still_active = true;
                 }
             } else if let Some(dir) = state.walk_steps.pop_front() {
@@ -256,6 +281,16 @@ impl RunnerGame {
                 state.actor.update(Some(dir), &UnblockedCollision);
                 changed = true;
                 still_active = true;
+            } else if state.actor.locomotion() != dotzuki_engine::overworld::actor::Locomotion::Idle
+            {
+                // Advance stationary NPCs through `OverworldActor`'s `IDLE_GRACE`
+                // frames after arrival so wandering/patrolling and scripted NPCs
+                // settle back to their neutral idle column and invalidate retained draws.
+                state.actor.update(None, &UnblockedCollision);
+                changed = true;
+                if state.actor.locomotion() != dotzuki_engine::overworld::actor::Locomotion::Idle {
+                    still_active = true;
+                }
             }
         }
         self.has_active_npc_fx = still_active;
@@ -334,6 +369,356 @@ impl RunnerGame {
             }
             state.walk_steps = steps;
             self.retained.invalidate();
+        }
+    }
+
+    /// Tick autonomous NPC movement (`"wander"` / `"patrol"`) during free overworld roam.
+    /// Uses a pure deterministic hash for `"wander"` so `overworld_rng` (random
+    /// encounter byte scripts) is never perturbed.
+    pub(crate) fn tick_autonomous_npcs(&mut self) {
+        let Some(map) = &self.map else {
+            return;
+        };
+        let player_tile = self.actor.tile();
+        let npc_count = map.objects().npcs.len();
+        let mut actions: Vec<(usize, Direction, Option<usize>)> = Vec::new();
+        let mut reserved_tiles: HashSet<(i32, i32)> = HashSet::new();
+
+        for i in 0..npc_count {
+            if !self.is_npc_visible(i) {
+                continue;
+            }
+            let Some(npc) = map.objects().npcs.get(i) else {
+                continue;
+            };
+            let mode = npc.movement.trim();
+            if mode.is_empty() || mode.eq_ignore_ascii_case("still") {
+                continue;
+            }
+            let interval = npc.move_interval.max(12);
+            let (cur, auto_steps, patrol_idx) = {
+                let Some(state) = self.npc_states.get_mut(i) else {
+                    continue;
+                };
+                if state.is_busy() {
+                    continue;
+                }
+                state.move_timer = state.move_timer.saturating_add(1);
+                if state.move_timer < interval {
+                    continue;
+                }
+                if mode.eq_ignore_ascii_case("wander") {
+                    state.move_timer = 0;
+                    state.auto_steps = state.auto_steps.wrapping_add(1);
+                }
+                (state.actor.tile(), state.auto_steps, state.patrol_idx)
+            };
+            if mode.eq_ignore_ascii_case("wander") {
+                let hash = npc
+                    .id
+                    .wrapping_mul(0x9E37_79B9)
+                    .wrapping_add(auto_steps.wrapping_mul(0x85EB_CA6B))
+                    .wrapping_add(self.frame_count as u32);
+                let dirs = [
+                    Direction::Down,
+                    Direction::Left,
+                    Direction::Up,
+                    Direction::Right,
+                ];
+                let radius = npc.radius.max(0);
+                let start_d = (hash as usize) % 4;
+                let mut chosen = None;
+                for off in 0..4 {
+                    let dir = dirs[(start_d + off) % 4];
+                    let (dx, dy) = direction_delta(dir);
+                    let next = (cur.0 + dx, cur.1 + dy);
+                    if (next.0 - npc.x).abs() > radius || (next.1 - npc.y).abs() > radius {
+                        continue;
+                    }
+                    if !reserved_tiles.contains(&next)
+                        && self.tile_free_for_npc(i, next, player_tile)
+                    {
+                        reserved_tiles.insert(next);
+                        chosen = Some(dir);
+                        break;
+                    }
+                }
+                if let Some(dir) = chosen {
+                    actions.push((i, dir, None));
+                }
+            } else if mode.eq_ignore_ascii_case("patrol") && !npc.patrol.is_empty() {
+                let len = npc.patrol.len();
+                let mut idx = patrol_idx % len;
+                if cur == npc.patrol[idx] {
+                    idx = (idx + 1) % len;
+                    if let Some(state) = self.npc_states.get_mut(i) {
+                        state.patrol_idx = idx;
+                    }
+                }
+                let wp = npc.patrol[idx];
+                if cur != wp {
+                    let dir = direction_toward(cur, wp);
+                    let (dx, dy) = direction_delta(dir);
+                    let next = (cur.0 + dx, cur.1 + dy);
+                    if !reserved_tiles.contains(&next)
+                        && self.tile_free_for_npc(i, next, player_tile)
+                    {
+                        reserved_tiles.insert(next);
+                        if let Some(state) = self.npc_states.get_mut(i) {
+                            state.move_timer = 0;
+                        }
+                        actions.push((i, dir, Some(idx)));
+                    }
+                }
+            }
+        }
+
+        for (i, dir, new_patrol) in actions {
+            if let Some(state) = self.npc_states.get_mut(i) {
+                if let Some(pidx) = new_patrol {
+                    state.patrol_idx = pidx;
+                }
+                state.frame_override = None;
+                state.actor.update(Some(dir), &UnblockedCollision);
+                self.has_active_npc_fx = true;
+                self.retained.invalidate();
+            }
+        }
+    }
+
+    fn tile_free_for_npc(
+        &self,
+        npc_index: usize,
+        tile: (i32, i32),
+        player_tile: (i32, i32),
+    ) -> bool {
+        let Some(map) = &self.map else {
+            return false;
+        };
+        if tile == player_tile || map.is_blocked(tile.0, tile.1) {
+            return false;
+        }
+        if map
+            .objects()
+            .warps
+            .iter()
+            .any(|w| (w.x, w.y) == tile && !w.dest_map.is_empty())
+        {
+            return false;
+        }
+        !(0..map.objects().npcs.len()).any(|j| j != npc_index && self.npc_tile(j) == Some(tile))
+    }
+
+    /// Flag key tracking whether a sight-enabled NPC (`sightRange > 0`) at
+    /// `npc_index` on `map_id` has already engaged the player.
+    ///
+    /// Explicit `sightFlag` values are returned verbatim (so authored trainers
+    /// can intentionally share a flag). Generated fallback flags keep the
+    /// legacy `__los_{map_id}_{id}` name when `npc.id` is unique on the map and
+    /// append `_idx_{npc_index}` when two or more NPCs share `npc.id` so one
+    /// NPC's interaction never suppresses another duplicate-ID NPC's encounter.
+    pub(crate) fn npc_sight_flag_name(
+        map_id: &str,
+        npc_index: usize,
+        npc: &crate::map::NpcDef,
+        npcs: &[crate::map::NpcDef],
+    ) -> Option<String> {
+        if npc.sight_range <= 0 {
+            return None;
+        }
+        if !npc.sight_flag.trim().is_empty() {
+            return Some(npc.sight_flag.trim().to_string());
+        }
+        let duplicate_id = npcs
+            .iter()
+            .enumerate()
+            .any(|(idx, other)| idx != npc_index && other.id == npc.id);
+        if duplicate_id {
+            Some(format!("__los_{map_id}_{}_idx_{npc_index}", npc.id))
+        } else {
+            Some(format!("__los_{map_id}_{}", npc.id))
+        }
+    }
+
+    /// Return `Some((flag_name, facing, approach_steps))` when visible NPC `index`
+    /// has `sightRange > 0` and unobstructed line of sight to `player_tile`.
+    fn npc_sight_ray_hit(
+        &self,
+        index: usize,
+        map_id: &str,
+        player_tile: (i32, i32),
+        npc_count: usize,
+    ) -> Option<(String, Direction, usize)> {
+        if !self.is_npc_visible(index) {
+            return None;
+        }
+        let map = self.map.as_ref()?;
+        let npcs = &map.objects().npcs;
+        let npc = npcs.get(index)?;
+        let flag_name = Self::npc_sight_flag_name(map_id, index, npc, npcs)?;
+        let state = self.npc_states.get(index)?;
+        let npc_tile = state.actor.tile();
+        let facing = state.actor.facing();
+        let (dx, dy) = direction_delta(facing);
+        for dist in 1..=npc.sight_range {
+            let probe = (npc_tile.0 + dx * dist, npc_tile.1 + dy * dist);
+            if probe == player_tile {
+                return Some((flag_name, facing, (dist - 1) as usize));
+            }
+            if map.is_blocked(probe.0, probe.1)
+                || map
+                    .objects()
+                    .warps
+                    .iter()
+                    .any(|w| (w.x, w.y) == probe && !w.dest_map.is_empty())
+                || (0..npc_count).any(|j| j != index && self.npc_tile(j) == Some(probe))
+            {
+                break;
+            }
+        }
+        None
+    }
+
+    /// Check if any visible NPC with `sightRange > 0` currently has unobstructed
+    /// line-of-sight to the stationary player; if so, mark its sight flag, show
+    /// an `"!"` bubble, and start [`Mode::Approach`].
+    pub(crate) fn check_line_of_sight_encounters(&mut self) -> bool {
+        if !self.has_sight_npcs || self.actor.is_moving() || self.transition.is_some() {
+            return false;
+        }
+        let Some(map) = &self.map else {
+            return false;
+        };
+        let player_tile = self.actor.tile();
+        let npc_count = map.objects().npcs.len();
+
+        let mut spotted: Option<(usize, String, Direction, usize)> = None;
+        for i in 0..npc_count {
+            let map_id = self.map.as_ref().map_or("", RuntimeMap::id);
+            let Some((flag_name, facing, step_count)) =
+                self.npc_sight_ray_hit(i, map_id, player_tile, npc_count)
+            else {
+                // Once the player is no longer in this NPC's line of sight, lift any
+                // temporary failure suppression so re-entering sight can retry.
+                if let Some(st) = self.npc_states.get_mut(i) {
+                    st.sight_suppressed = false;
+                }
+                continue;
+            };
+            let is_busy_or_suppressed = self
+                .npc_states
+                .get(i)
+                .is_none_or(|st| st.is_busy() || st.sight_suppressed);
+            if is_busy_or_suppressed || self.flag(&flag_name) {
+                continue;
+            }
+            if !self.npc_has_eligible_interaction(i) {
+                continue;
+            }
+            spotted = Some((i, flag_name, facing, step_count));
+            break;
+        }
+
+        let Some((npc_index, flag_name, facing, step_count)) = spotted else {
+            return false;
+        };
+        let prev_flag = self.flags.get(&flag_name).copied();
+        std::rc::Rc::make_mut(&mut self.flags).insert(flag_name.clone(), true);
+        self.cancel_navigation();
+        if let Some(state) = self.npc_states.get_mut(npc_index) {
+            state.emotion = Some(("!".to_string(), EMOTION_FRAMES));
+            self.has_active_npc_fx = true;
+        }
+        self.play_sfx_cue("confirm");
+        self.retained.invalidate();
+        let mut approach_steps = VecDeque::with_capacity(step_count);
+        for _ in 0..step_count {
+            approach_steps.push_back(facing);
+        }
+        self.mode = Mode::Approach(ApproachState {
+            npc_index,
+            alert_frames: EMOTION_FRAMES,
+            approach_steps,
+            sight_flag_rollback: Some((flag_name, prev_flag)),
+        });
+        true
+    }
+
+    /// Cancel an active [`Mode::Approach`] sequence (for example when hot-reload
+    /// replaces the map's NPC list), restoring the pre-encounter `sightFlag`
+    /// state and returning to `Mode::Overworld`.
+    pub(crate) fn cancel_active_approach(&mut self) {
+        if matches!(self.mode, Mode::Approach(_)) {
+            if let Mode::Approach(state) = std::mem::replace(&mut self.mode, Mode::Overworld) {
+                if let Some((flag_name, prev_flag)) = state.sight_flag_rollback {
+                    match prev_flag {
+                        Some(v) => {
+                            std::rc::Rc::make_mut(&mut self.flags).insert(flag_name, v);
+                        }
+                        None => {
+                            std::rc::Rc::make_mut(&mut self.flags).remove(&flag_name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Advance an active [`Mode::Approach`] sequence one frame.
+    pub(crate) fn update_approach(&mut self, mut state: ApproachState) {
+        if state.alert_frames > 0 {
+            state.alert_frames -= 1;
+            if state.alert_frames == 0 && !state.approach_steps.is_empty() {
+                if let Some(mut cur_tile) = self.npc_tile(state.npc_index) {
+                    let player_tile = self.actor.tile();
+                    for &dir in &state.approach_steps {
+                        let (dx, dy) = direction_delta(dir);
+                        cur_tile = (cur_tile.0 + dx, cur_tile.1 + dy);
+                        if !self.tile_free_for_npc(state.npc_index, cur_tile, player_tile) {
+                            self.mode = Mode::Approach(state);
+                            self.cancel_active_approach();
+                            return;
+                        }
+                    }
+                }
+                let steps = std::mem::take(&mut state.approach_steps);
+                self.queue_npc_steps(state.npc_index, steps);
+            }
+            self.mode = Mode::Approach(state);
+            return;
+        }
+        let busy = self
+            .npc_states
+            .get(state.npc_index)
+            .is_some_and(NpcLiveState::is_busy);
+        if busy {
+            self.mode = Mode::Approach(state);
+            return;
+        }
+        if let Some(npc_tile) = self.npc_tile(state.npc_index) {
+            let face = direction_toward(self.actor.tile(), npc_tile);
+            self.actor.set_facing(face);
+            self.retained.invalidate();
+        }
+        self.mode = Mode::Overworld;
+        // Restore the pre-encounter `sight_flag` value while `talk_to` evaluates
+        // `@trigger(..., after = ...)` eligibility; `talk_to` immediately re-arms
+        // `sight_flag` before activating the chosen storyline (and leaves it rolled
+        // back if activation fails), matching manual interaction route selection.
+        if let Some((flag_name, prev_flag)) = state.sight_flag_rollback {
+            match prev_flag {
+                Some(v) => {
+                    std::rc::Rc::make_mut(&mut self.flags).insert(flag_name, v);
+                }
+                None => {
+                    std::rc::Rc::make_mut(&mut self.flags).remove(&flag_name);
+                }
+            }
+        }
+        if !self.talk_to(state.npc_index) {
+            if let Some(npc_state) = self.npc_states.get_mut(state.npc_index) {
+                npc_state.sight_suppressed = true;
+            }
         }
     }
 

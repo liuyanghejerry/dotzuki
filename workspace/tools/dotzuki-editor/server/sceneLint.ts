@@ -15,8 +15,29 @@ export interface LintFinding {
   flag?: string
 }
 
-export function lintScene(project: ProjectContext, content: string): LintFinding[] {
+export interface SceneLintContext {
+  usage: { get: Set<string>; set: Set<string> }
+  knownGameApis: Set<string> | null
+}
+
+export function createSceneLintContext(project: ProjectContext): SceneLintContext {
   const usage = project.scanFlagUsage()
+  const api = project.getApiTypes()
+  let knownGameApis: Set<string> | null = null
+  if (api) {
+    const known = new Set([...api.matchAll(/\bgame\.(\w+)/g)].map(x => x[1]))
+    if (known.size > 0) knownGameApis = known
+  }
+  return { usage, knownGameApis }
+}
+
+export function lintScene(
+  project: ProjectContext,
+  content: string,
+  precomputed?: SceneLintContext,
+): LintFinding[] {
+  const ctx = precomputed ?? createSceneLintContext(project)
+  const { usage, knownGameApis } = ctx
   const findings: LintFinding[] = []
   const lines = content.split('\n')
 
@@ -35,18 +56,20 @@ export function lintScene(project: ProjectContext, content: string): LintFinding
   })
 
   // game.* API check — only when the project ships API typings to validate against.
-  const api = project.getApiTypes()
-  if (api) {
-    const known = new Set([...api.matchAll(/\bgame\.(\w+)/g)].map(x => x[1]))
-    if (known.size) {
-      lines.forEach((line, i) => {
-        let m: RegExpExecArray | null
-        const re = /\bgame\.(\w+)\s*\(/g
-        while ((m = re.exec(line)) !== null) {
-          if (!known.has(m[1])) findings.push({ line: i + 1, severity: 'warn', message: `game.${m[1]}(...) is not in the game API — possible typo or hallucinated call.` })
+  if (knownGameApis) {
+    lines.forEach((line, i) => {
+      let m: RegExpExecArray | null
+      const re = /\bgame\.(\w+)\s*\(/g
+      while ((m = re.exec(line)) !== null) {
+        if (!knownGameApis.has(m[1])) {
+          findings.push({
+            line: i + 1,
+            severity: 'warn',
+            message: `game.${m[1]}(...) is not in the game API — possible typo or hallucinated call.`,
+          })
         }
-      })
-    }
+      }
+    })
   }
 
   return findings

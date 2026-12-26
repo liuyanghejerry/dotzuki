@@ -40,10 +40,62 @@ Inside the braces, these blocks may appear in any order:
 - `ui { ... }` — an inline UI layout
 - `@theme` / `@style` / `@atlas` blocks
 
-There is no import or include statement; every `.scene` file compiles on its
-own. The compiler discovers files by extension (compiler.rs:74). The
-top-level `screen` and `component` forms belong to `.gui` files, not scenes
-(parser.rs:568-596); see [the GUI DSL reference](./gui.md).
+Zero or more `@import "<relative-path>.scene"` directives may appear at top
+level outside `game_scene` (compiler.rs:782-897); see [`@import`](#import)
+below. The compiler discovers files by extension across the project's
+configured DSL directories (compiler.rs:74, 1498-1595). The top-level `screen`
+and `component` forms belong to `.gui` files, not scenes (parser.rs:568-596);
+see [the GUI DSL reference](./gui.md).
+
+### `@import`
+
+`@import "<relative-path>.scene"` brings another scene's `@variables` and
+callable `@storyline` definitions into the importing scene
+(compiler.rs:985-1102):
+
+```dsl
+// assets/scenes/TownHelpers.scene
+game_scene TownHelpers {
+    @variables {
+        welcome_bonus = 50
+    }
+    @storyline("greetVisitor") {
+        @speaker("Guide") { "Welcome to StartTown!" }
+    }
+}
+```
+
+```dsl
+// data/maps/StartTown/script.scene
+@import "../../../assets/scenes/TownHelpers.scene"
+
+game_scene StartTown {
+    @storylines {
+        greetVisitor()
+        giveMoney(welcome_bonus)
+    }
+}
+```
+
+Resolution and merge rules:
+
+- **Relative paths** — the compiler resolves each path relative to the
+  importing `.scene` file within the project's configured DSL directories
+  (compiler.rs:899-957, 1498-1595). Missing targets, absolute paths, `..`
+  segments escaping above the root, and import cycles fail compilation
+  (compiler.rs:990-997).
+- **Diamond deduplication and conflicts** — repeated imports of the same
+  canonical file deduplicate in post-order (compiler.rs:985-1017). Two distinct
+  imported files that declare the same `@variables` or `@storyline` name fail
+  compilation (compiler.rs:1032-1056).
+- **Local precedence** — local `@variables` and `@storyline` declarations in
+  the importing scene override imported declarations of the same name
+  (compiler.rs:1040-1042, 1053-1064).
+- **Trigger ownership** — `@trigger` bindings stay on the scene that declares
+  the storyline. The compiler strips `@trigger` blocks from imported storyline
+  copies so routes do not duplicate, and records
+  `(importing_scene, storyline, declaring_scene)` provenance in
+  `CompileReport.imported_storylines` (compiler.rs:514-518, 1054-1064).
 
 ## Lexical rules
 
@@ -61,13 +113,14 @@ top-level `screen` and `component` forms belong to `.gui` files, not scenes
 - **Identifiers** — letters, digits, `_`, `.`, `-`
   (lexer.rs:438-447). `true` / `false` are boolean literals, and
   `game_scene` / `screen` / `ui` are reserved words (lexer.rs:449-458).
-- **Directives** — `@name` tokens (lexer.rs:460-489). Recognized names:
-  `variables`, `theme`, `style`, `atlas`, `storylines`, `storyline`, `load`,
-  `speaker`, `say`, `choice`, `option`, `run`, `if`, `else`, `each`,
-  `command`, `trigger`, `t`. Any other `@name` lexes as an identifier token
-  whose text is `@name`, so it parses as a bare command with that literal
-  name (lexer.rs:487; parser.rs:1218-1245) — see
-  [Bare commands](#bare-commands).
+- **Directives** — `@name` tokens (lexer.rs:460-489). Top-level `@import`
+  directives resolve before tokenization (compiler.rs:782-897). Recognized
+  lexer directive names: `variables`, `theme`, `style`, `atlas`, `storylines`,
+  `storyline`, `load`, `speaker`, `say`, `choice`, `option`, `run`, `if`,
+  `else`, `each`, `command`, `trigger`, and `t`. Any other `@name` lexes as an
+  identifier token whose text is `@name`, so it parses as a bare command with
+  that literal name (lexer.rs:487; parser.rs:1218-1245) — see
+  [Bare commands and storyline calls](#bare-commands-and-storyline-calls).
 
 ## Expressions
 
@@ -82,9 +135,12 @@ sources, and `@trigger` values.
   (js_storyline.rs:132-138); the native interpreter rejects them with an
   error, so avoid them on the interpreter path (interpreter.rs:670-674).
 - **Variables and calls** — `name` and `name(arg, ...)` (parser.rs:385-393,
-  464-488). Calls compile with a `game.` prefix. The DSL has no member
-  access, so write `getFlag("X")`, not `game.getFlag("X")`
-  (js_storyline.rs:99-109).
+  464-488). Expression calls compile with a `game.` prefix for synchronous
+  queries; the DSL has no member access, so write `getFlag("X")`, not
+  `game.getFlag("X")` (codegen/js_storyline.rs:99-109). Calling a sibling or
+  imported `@storyline` inside an expression (such as `@if (greetVisitor())`,
+  a `@variables` initializer, or another call's argument) fails compilation
+  because storylines run asynchronously (compiler.rs:580-700).
 - **Parentheses** group subexpressions (parser.rs:394-398).
 
 Operator precedence, tightest first:
@@ -358,12 +414,52 @@ assignments inside `@if` / `@choice` branches stay visible after the branch
 (js_storyline.rs:557-571). Assigning a `@variables` name mutates the
 module-scoped variable (js_storyline.rs:543-548).
 
-### Bare commands
+### Bare commands and storyline calls
 
-`name(args)` — or `name` with no arguments — calls a `game` API function.
-Any identifier statement that is not `name = ...` parses as a command
-(parser.rs:1011-1034, 1218-1245) and compiles to
-`await game["name"](args...)` (js_storyline.rs:461-481):
+`name(args)` — or `name` with no arguments — invokes a sibling or imported
+`@storyline("name")` when the scene defines one, or calls a `game` API function
+otherwise. Any identifier statement that is not `name = ...` parses as a
+command statement (parser.rs:1011-1034, 1218-1245).
+
+When `name` matches a `@storyline("name")` in the current scene (declared
+locally or inherited via [`@import`](#import)), the call runs that storyline as
+an awaited subroutine (`await storyline_name(...)` in JS at
+codegen/js_storyline.rs:675-745; a nested call frame on the native interpreter
+at interpreter.rs:754-821):
+
+```dsl
+game_scene StartTown {
+    @storyline("grantStarterPack") {
+        giveItem("POTION", 3)
+        heal()
+    }
+    @storylines {
+        grantStarterPack()
+        @speaker("Guide") { "Your party is ready." }
+    }
+}
+```
+
+Storyline subroutine rules:
+
+- **Statement or assignment position only** — a storyline call is valid as a
+  bare statement (`grantStarterPack()`) or as the direct right-hand side of an
+  assignment (`outcome = grantStarterPack()`, which binds `undefined` when the
+  subroutine finishes). Calling a storyline inside an `@if` condition, `@each`
+  source, `@variables` initializer, `@speaker` header, or argument expression
+  fails compilation (compiler.rs:580-700).
+- **Early exit and recursion guard** — `return` inside a subroutine exits that
+  subroutine and resumes the caller storyline (interpreter.rs:766-783). The
+  native interpreter caps nested storyline calls at depth `32`
+  (interpreter.rs:791-796).
+- **Completion tracking** — when a subroutine returns without error (including
+  an early `return`), both execution backends record its authored storyline
+  name in `GameSave::completed_storylines`, unlocking `@trigger(after = ...)`
+  routes; failed calls are excluded (codegen/js_storyline.rs:688-785;
+  interpreter.rs:577-588, 766-783).
+
+When `name` does not match a storyline in the scene, the statement compiles to
+`await game["name"](args...)` (codegen/js_storyline.rs:718-745):
 
 ```dsl
 game_scene StartTown {
@@ -386,7 +482,7 @@ API does not register.
 ### `@command`
 
 `@command("name", args...)` is the directive escape hatch: the first
-argument must be a string literal giving the `game` API function name, and
+argument must be a string literal giving the command or storyline name, and
 the remaining arguments pass through (parser.rs:1252-1304):
 
 ```dsl
@@ -397,8 +493,8 @@ game_scene StartTown {
 }
 ```
 
-It compiles to the same `await game["name"](args...)` as a bare command
-(js_storyline.rs:461-481).
+It compiles through the same dispatch rule as a bare command
+(codegen/js_storyline.rs:718-745).
 
 ### Device requests
 
@@ -482,8 +578,8 @@ wrong kind is ignored, and unknown keys are ignored (parser.rs:882-959).
 | `hidden` / `defaultHidden` | bool | NPC `defaultHidden` (config_gen.rs:40-42) |
 | `no_talk` / `noTalk` | bool | omits the NPC talk handler (config_gen.rs:31-33) |
 | `on_enter` / `onEnter` | bool | `onEnter` route flag (compiler.rs:271-279) |
-| `after` | string (storyline name) | `after` field on the route; two same-(map, npc) storylines with no `after` chain warn as a conflict (conflict.rs:26-33). The runtime sequencing `after` implies happens in the consuming game <!-- not verified against runtime --> |
-| `priority` | number | stored on the AST (ast.rs:176); no compiler output reads it (compiler.rs:25-34; config_gen.rs:18-99) |
+| `after` | string (storyline or flag name) | `after` prerequisite on the route (`compiler.rs`:271-279); two same-(`map`, `npc`) storylines without an `after` chain warn as a conflict (`conflict.rs`:26-33). `dotzuki-runner` unlocks the route once the named storyline completes (persisted in `GameSave::completed_storylines`) or the named story flag is set, and prefers later links in an `after` chain at equal `priority` |
+| `priority` | number | `priority` field on the route (`ast.rs`:176; `compiler.rs`:271-279). `dotzuki-runner` dispatches `on_enter`, `npc`, and `coord`/`coords` routes in descending `priority` order (default `0`), breaking ties by `after`-chain depth and compilation order |
 
 ```dsl
 game_scene ProfLab {

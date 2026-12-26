@@ -57,8 +57,10 @@ pub struct LoadedProject {
     stem_to_name: HashMap<String, String>,
     /// Compiled scene name → `.scene` file stem.
     name_to_stem: HashMap<String, String>,
-    pub(crate) native_scenes:
-        BTreeMap<String, crate::scene::NativeScene<crate::compiled_scenes::FunctionBody>>,
+    pub(crate) native_scenes: BTreeMap<
+        String,
+        std::rc::Rc<crate::scene::NativeScene<crate::compiled_scenes::FunctionBody>>,
+    >,
 }
 
 impl LoadedProject {
@@ -107,6 +109,10 @@ impl LoadedProject {
 
         let (report, native_scenes) = crate::compiled_scenes::load(files.as_ref(), &manifest)?;
         validate_dsl(&report, &native_scenes, "compile")?;
+        let native_scenes = native_scenes
+            .into_iter()
+            .map(|(k, v)| (k, std::rc::Rc::new(v)))
+            .collect();
 
         let (stem_to_name, name_to_stem) = stem_indexes(&report);
 
@@ -162,7 +168,10 @@ impl LoadedProject {
         self.report = report;
         self.stem_to_name = stem_to_name;
         self.name_to_stem = name_to_stem;
-        self.native_scenes = native_scenes;
+        self.native_scenes = native_scenes
+            .into_iter()
+            .map(|(k, v)| (k, std::rc::Rc::new(v)))
+            .collect();
         Ok(())
     }
 
@@ -281,17 +290,27 @@ impl LoadedProject {
 
     /// Sorted ids of all map directories under [`maps_dir`](Self::maps_dir).
     pub fn map_ids(&self) -> Vec<String> {
-        let prefix = format!("{}/", self.maps_dir_rel());
+        let maps_rel = self.maps_dir_rel();
+        let prefix = if maps_rel.is_empty() {
+            String::new()
+        } else {
+            format!("{maps_rel}/")
+        };
         let mut ids: Vec<String> = self
             .files
-            .list(&self.maps_dir_rel())
+            .list(&maps_rel)
             .iter()
             .filter_map(|p| {
-                // Only files INSIDE a subdirectory name a map (a direct file
-                // under the maps dir is not a map).
-                let rest = p.strip_prefix(&prefix)?;
-                rest.contains('/')
-                    .then(|| rest.split('/').next().unwrap().to_string())
+                // Only direct child directories containing `map.tmx.json` name
+                // playable maps (matching `dotzuki check` and ignoring non-map
+                // directories like `assets/` under root-relative layouts).
+                let rest = if prefix.is_empty() {
+                    p.as_str()
+                } else {
+                    p.strip_prefix(&prefix)?
+                };
+                let map_id = rest.strip_suffix("/map.tmx.json")?;
+                (!map_id.is_empty() && !map_id.contains('/')).then(|| map_id.to_string())
             })
             .collect();
         ids.sort();
@@ -393,13 +412,18 @@ impl LoadedProject {
     /// The path is relative to the project root. Returns whether it belongs
     /// to a declared table. Running battles keep their own live state.
     pub fn invalidate_record_file(&self, path: &str) -> bool {
-        let Some((dir, name)) = path.rsplit_once('/') else {
-            return false;
+        let norm = crate::vfs::join_path(path, "");
+        let (dir, name) = match norm.rsplit_once('/') {
+            Some((d, n)) => (d, n),
+            None => ("", norm.as_str()),
         };
-        if !name.ends_with(".json") || !self.table_dirs.values().any(|table| table == dir) {
+        if name.starts_with('.')
+            || !name.ends_with(".json")
+            || !self.table_dirs.values().any(|table| table == dir)
+        {
             return false;
         }
-        self.records.invalidate(dir, path);
+        self.records.invalidate(dir, &norm);
         true
     }
 
@@ -433,6 +457,7 @@ pub(crate) fn compile_project_dsl(
 ) {
     let mut dsl_files: Vec<(String, String, String)> = Vec::new();
     let mut read_errors: Vec<String> = Vec::new();
+    let mut seen_paths = std::collections::HashSet::new();
     for dir in manifest.dsl_dirs_rel() {
         for path in files.list(&dir) {
             // Mirror the disk scanner: skip hidden files/dirs, node_modules
@@ -445,6 +470,9 @@ pub(crate) fn compile_project_dsl(
             }
             let ext = path.rsplit('.').next().unwrap_or("");
             if !DSL_EXTENSIONS.contains(&ext) {
+                continue;
+            }
+            if !seen_paths.insert(path.clone()) {
                 continue;
             }
             match files.read(&path) {

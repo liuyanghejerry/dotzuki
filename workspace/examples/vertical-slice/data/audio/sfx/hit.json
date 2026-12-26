@@ -1,0 +1,38 @@
+{
+  "id": "hit",
+  "kind": "sfx",
+  "channels": [
+    {
+      "hw": "pulse1",
+      "commands": [
+        {
+          "type": "note_type",
+          "speed": 3,
+          "param": 194
+        },
+        {
+          "type": "octave",
+          "value": 5
+        },
+        {
+          "type": "note",
+          "pitch": 3,
+          "length": 1
+        },
+        {
+          "type": "note",
+          "pitch": 1,
+          "length": 1
+        },
+        {
+          "type": "note",
+          "pitch": 0,
+          "length": 2
+        },
+        {
+          "type": "sound_ret"
+        }
+      ]
+    }
+  ]
+}

@@ -31,6 +31,11 @@ impl SceneFlags {
         }
     }
 
+    /// Non-mutating view of pending flag changes accumulated during this scene.
+    pub fn changes(&self) -> &HashMap<String, bool> {
+        &self.changes
+    }
+
     /// Includes an explicitly reset flag even when it was absent at scene start.
     pub fn into_changes(self) -> HashMap<String, bool> {
         self.changes

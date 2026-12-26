@@ -24,6 +24,7 @@ export interface Artifact {
 // Kind glyphs, aligned with the activity icons in App.vue.
 const KIND_ICON: Record<string, string> = {
   story: '📖', data: '📊', scene: '📝', gui: '🎨', map: '🗺',
+  'map-tiles': '🗺', rules: '⚔', audio: '🎵',
   'map-create': '🗺', 'map-tilemap': '🗑', 'project-config': '⚙', 'project-scaffold': '🏗',
 }
 
@@ -33,7 +34,8 @@ const KIND_ICON: Record<string, string> = {
 // scaffold applies, so its row renders non-clickable.
 const KIND_ACTIVITY: Record<string, string> = {
   story: 'story', data: 'data', scene: 'script', gui: 'ui',
-  map: 'map', 'map-create': 'map', 'map-tilemap': 'map', 'project-config': 'settings',
+  map: 'map', 'map-tiles': 'map', rules: 'data', audio: 'audio',
+  'map-create': 'map', 'map-tilemap': 'map', 'project-config': 'settings',
 }
 
 /**

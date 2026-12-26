@@ -1,0 +1,28 @@
+{
+  "id": "cursor",
+  "kind": "sfx",
+  "channels": [
+    {
+      "hw": "pulse1",
+      "commands": [
+        {
+          "type": "note_type",
+          "speed": 4,
+          "param": 194
+        },
+        {
+          "type": "octave",
+          "value": 2
+        },
+        {
+          "type": "note",
+          "pitch": 7,
+          "length": 1
+        },
+        {
+          "type": "sound_ret"
+        }
+      ]
+    }
+  ]
+}

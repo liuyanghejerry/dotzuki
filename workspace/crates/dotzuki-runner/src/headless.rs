@@ -13,7 +13,7 @@ use dotzuki_engine::render::{FrameBuffer, Rgba};
 use dotzuki_engine::render_config::RenderConfig;
 use dotzuki_renderer::input::{GbButton, InputState};
 
-use crate::game::{RunnerGame, SCREEN_H, SCREEN_W};
+use crate::game::RunnerGame;
 
 /// Options for [`run_headless`].
 #[derive(Debug, Clone)]
@@ -66,10 +66,8 @@ pub fn run_headless(game: &mut RunnerGame, opts: &HeadlessOptions) -> Result<Fra
         input.begin_frame();
     }
 
-    let mut fb = FrameBuffer::new(
-        RenderConfig::new(SCREEN_W as u32, SCREEN_H as u32),
-        Rgba::BLACK,
-    );
+    let (sw, sh) = game.screen_size();
+    let mut fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
     game.draw(&mut fb);
 
     if let Some(path) = &opts.screenshot {

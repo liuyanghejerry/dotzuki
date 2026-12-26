@@ -1,8 +1,11 @@
 screen QuestHud {
   panel {
-    rect = {tx: 0, ty: 0, tw: 20, th: 3}
-    text(@t("QUEST: {questTitle}", "任务：{questTitle}")) {
-      rect = {tx: 1, ty: 1, tw: 18, th: 1}
+    rect = {tx: 0, ty: 0, tw: 25, th: 3}
+    image("icons/quest_scroll") {
+      rect = {tx: 1, ty: 1, tw: 2, th: 1}
+    }
+    text(@t("Q{questStep}: {questTitle}", "任务{questStep}：{questTitle}")) {
+      rect = {tx: 3, ty: 1, tw: 21, th: 1}
     }
   }
 }

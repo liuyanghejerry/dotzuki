@@ -56,7 +56,7 @@ use dotzuki_engine::render_config::RenderConfig;
 use dotzuki_renderer::input::InputState;
 use dotzuki_runner::pack::PackFiles;
 use dotzuki_runner::vfs::{MemoryFiles, ProjectFiles};
-use dotzuki_runner::{LoadedProject, RunnerGame, RunnerOptions, SCREEN_H, SCREEN_W};
+use dotzuki_runner::{LoadedProject, RunnerGame, RunnerOptions};
 use wasm_bindgen::prelude::*;
 
 /// Game Boy frame rate the runner is tuned for (matches dotzuki-app's window
@@ -88,6 +88,10 @@ pub struct WasmRunner {
     /// Fractional-sample accumulator: each tick generates
     /// `SAMPLE_RATE / GB_FRAME_RATE` (≈738.4) audio frames.
     audio_frac: f32,
+    /// `Some(true)` if a non-empty boot `save_json` was restored/staged,
+    /// `Some(false)` if a non-empty boot `save_json` was rejected, or `None`
+    /// when no boot `save_json` was provided.
+    boot_save_restored: Option<bool>,
 }
 
 #[wasm_bindgen]
@@ -318,12 +322,12 @@ impl WasmRunner {
 
     /// Framebuffer width in pixels.
     pub fn width(&self) -> u32 {
-        SCREEN_W as u32
+        self.fb.width()
     }
 
     /// Framebuffer height in pixels.
     pub fn height(&self) -> u32 {
-        SCREEN_H as u32
+        self.fb.height()
     }
 
     /// Visible dialogue or choice menu as JSON for accessible player controls.
@@ -363,7 +367,28 @@ impl WasmRunner {
     /// unparseable, from a newer save version, or names a map that no longer
     /// loads.
     pub fn import_save(&mut self, json: &str) -> bool {
-        self.game.import_save(json)
+        let ok = self.game.import_save(json);
+        if ok {
+            self.game.draw_retained(&mut self.fb);
+            self.pending = DirtyRegion::full(self.fb.width, self.fb.height);
+        }
+        ok
+    }
+
+    /// Heal every persisted party member to their exact level- and
+    /// equipment-adjusted maxima and clear non-volatile status conditions.
+    pub fn heal_party(&mut self) {
+        self.game.heal_party_to_full();
+        self.game.draw_retained(&mut self.fb);
+        self.pending = DirtyRegion::full(self.fb.width, self.fb.height);
+    }
+
+    /// Switch the active UI/story language in place without discarding live
+    /// mid-step, mid-dialogue, or mid-battle runtime state.
+    pub fn set_lang(&mut self, lang: &str) {
+        self.game.set_lang(lang);
+        self.game.draw(&mut self.fb);
+        self.pending = DirtyRegion::full(self.fb.width, self.fb.height);
     }
 }
 
@@ -385,25 +410,24 @@ impl WasmRunner {
         let opts = RunnerOptions {
             // WASM shell: no hot-reload watching (no disk), never open an
             // audio device — PCM is rendered per tick and drained via
-            // `take_audio` instead — and ignore any disk save: saves arrive
-            // via `save_json`/`import_save`.
+            // `take_audio` instead — and ignore any disk save (`external_saves`):
+            // saves arrive via `save_json`/`import_save` and stay staged behind
+            // Title Screen `Continue` when `game.titleScreen` is enabled.
             watch: false,
             headless: true,
             pcm_audio: true,
-            fresh: true,
+            fresh: false,
             external_saves: true,
             lang: language.unwrap_or("en").to_string(),
             ..RunnerOptions::default()
         };
         let mut game =
             RunnerGame::new(project, opts).map_err(|e| format!("game boot failed: {e:#}"))?;
-        if let Some(json) = save_json {
-            game.import_save(json);
-        }
-        let fb = FrameBuffer::new(
-            RenderConfig::new(SCREEN_W as u32, SCREEN_H as u32),
-            Rgba::BLACK,
-        );
+        let boot_save_restored = save_json
+            .filter(|s| !s.trim().is_empty())
+            .map(|json| game.boot_external_save(json));
+        let (sw, sh) = game.screen_size();
+        let fb = FrameBuffer::new(RenderConfig::new(sw, sh), Rgba::BLACK);
         Ok(Self {
             game,
             input: InputState::new(),
@@ -412,7 +436,18 @@ impl WasmRunner {
             fb,
             audio_buf: Vec::new(),
             audio_frac: 0.0,
+            boot_save_restored,
         })
+    }
+}
+
+#[wasm_bindgen]
+impl WasmRunner {
+    /// Whether a non-empty `save_json` passed to the constructor / `from_pack`
+    /// restored (or staged on the Title Screen) cleanly (`Some(true)`), failed
+    /// validation/map decode (`Some(false)`), or was omitted (`None`).
+    pub fn boot_save_restored(&self) -> Option<bool> {
+        self.boot_save_restored
     }
 }
 
@@ -470,5 +505,265 @@ mod tests {
         .expect("boot should fail");
         assert!(err.contains("project load failed"), "{err}");
         assert!(err.contains(".dotzuki-editor.json"), "{err}");
+    }
+
+    #[test]
+    fn title_screen_stays_up_and_offers_continue_with_external_save() {
+        let mut files = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "WebTitleSave",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } }
+                ],
+                "game": { "entryMap": "Town", "titleScreen": true }
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/map.tmx.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "width": 4,
+                "height": 4,
+                "tilewidth": 16,
+                "tileheight": 16,
+                "layers": [
+                    { "name": "ground", "width": 4, "height": 4, "data": vec![1u32; 16], "visible": true, "opacity": 1.0 }
+                ],
+                "tilesets": [{ "firstgid": 1, "name": "ts", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }]
+            }))
+            .unwrap(),
+        );
+        let mut img = image::RgbaImage::new(16, 16);
+        for px in img.pixels_mut() {
+            *px = image::Rgba([0x40, 0x90, 0x50, 0xFF]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        files.insert("data/maps/Town/tileset.png".to_string(), png.into_inner());
+
+        let save_json = serde_json::json!({
+            "version": 3,
+            "map": "Town",
+            "player": { "x": 2, "y": 3, "facing": "up" },
+            "flags": { "WEB_SAVED": true }
+        })
+        .to_string();
+
+        let mut runner =
+            WasmRunner::boot_with_files(Arc::new(MemoryFiles::new(files)), Some(&save_json), None)
+                .expect("boot wasm runner with external save");
+
+        // Must stay on the Title Screen (export_save is None while on Title)
+        // and offer New Game / Continue / Options!
+        assert!(runner.game.in_title_screen());
+        assert_eq!(
+            runner.game.title_lines(),
+            Some(vec![
+                "New Game".to_string(),
+                "Continue".to_string(),
+                "Options".to_string()
+            ])
+        );
+        assert!(runner.export_save().is_none());
+
+        // Press A (bit 0 = 1) on the default cursor (`Continue`) -> resumes external save!
+        runner.advance(1);
+        runner.advance(0);
+        assert!(!runner.game.in_title_screen());
+        assert_eq!(runner.map_id().as_deref(), Some("Town"));
+        assert_eq!(runner.game.player_tile(), (2, 3));
+        assert!(runner.game.flag("WEB_SAVED"));
+        assert_eq!(runner.boot_save_restored(), Some(true));
+    }
+
+    #[test]
+    fn boot_save_restored_reports_false_when_saved_map_fails_to_decode() {
+        let mut files = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "SaveRestoreCheck",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } }
+                ],
+                "game": { "entryMap": "Town", "titleScreen": false }
+            }))
+            .unwrap(),
+        );
+        let tmx_bytes = serde_json::to_vec(&serde_json::json!({
+            "width": 2,
+            "height": 2,
+            "tilewidth": 16,
+            "tileheight": 16,
+            "layers": [
+                { "name": "ground", "width": 2, "height": 2, "data": [1, 1, 1, 1], "visible": true, "opacity": 1.0 }
+            ],
+            "tilesets": [{ "firstgid": 1, "name": "ts", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }]
+        }))
+        .unwrap();
+        files.insert("data/maps/Town/map.tmx.json".to_string(), tmx_bytes.clone());
+        files.insert("data/maps/BrokenCave/map.tmx.json".to_string(), tmx_bytes);
+        let mut img = image::RgbaImage::new(16, 16);
+        for px in img.pixels_mut() {
+            *px = image::Rgba([0x40, 0x90, 0x50, 0xFF]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        files.insert("data/maps/Town/tileset.png".to_string(), png.into_inner());
+        // `BrokenCave` has `map.tmx.json` (so file-listing prechecks see it),
+        // but its `tileset.png` is corrupt so `load_map("BrokenCave")` fails!
+        files.insert(
+            "data/maps/BrokenCave/tileset.png".to_string(),
+            b"not-a-valid-png".to_vec(),
+        );
+
+        let save_json = serde_json::json!({
+            "version": 3,
+            "map": "BrokenCave",
+            "player": { "x": 1, "y": 1, "facing": "down" },
+            "flags": { "PRECIOUS": true }
+        })
+        .to_string();
+
+        let runner =
+            WasmRunner::boot_with_files(Arc::new(MemoryFiles::new(files)), Some(&save_json), None)
+                .expect("entry map Town boots even when saved BrokenCave fails");
+        assert_eq!(
+            runner.boot_save_restored(),
+            Some(false),
+            "failed boot_external_save must surface boot_save_restored() == Some(false)"
+        );
+    }
+
+    #[test]
+    fn heal_party_while_party_menu_open_refreshes_cached_lines_and_retained_framebuffer() {
+        let mut files = HashMap::new();
+        files.insert(
+            ".dotzuki-editor.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "WebPartyHeal",
+                "dataRoot": "./data",
+                "activities": [
+                    { "id": "maps", "type": "map", "enabled": true, "config": { "mapsDir": "maps" } },
+                    {
+                        "id": "data",
+                        "type": "data",
+                        "enabled": true,
+                        "config": {
+                            "tables": [
+                                { "id": "heroes", "dir": "heroes", "fields": [] }
+                            ]
+                        }
+                    }
+                ],
+                "game": { "entryMap": "Town", "titleScreen": false },
+                "battle": {
+                    "party": { "table": "heroes" },
+                    "resource": "mp"
+                }
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/heroes/aria.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "id": "aria",
+                "name": "Aria",
+                "hp": 100,
+                "mp": 30,
+                "atk": 12,
+                "def": 10,
+                "spd": 10
+            }))
+            .unwrap(),
+        );
+        files.insert(
+            "data/maps/Town/map.tmx.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "width": 2,
+                "height": 2,
+                "tilewidth": 16,
+                "tileheight": 16,
+                "layers": [
+                    { "name": "ground", "width": 2, "height": 2, "data": [1, 1, 1, 1], "visible": true, "opacity": 1.0 }
+                ],
+                "tilesets": [{ "firstgid": 1, "name": "ts", "tilewidth": 16, "tileheight": 16, "tilecount": 1 }]
+            }))
+            .unwrap(),
+        );
+        let mut img = image::RgbaImage::new(16, 16);
+        for px in img.pixels_mut() {
+            *px = image::Rgba([0x40, 0x90, 0x50, 0xFF]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        files.insert("data/maps/Town/tileset.png".to_string(), png.into_inner());
+
+        let injured_save = serde_json::json!({
+            "version": 3,
+            "map": "Town",
+            "player": { "x": 0, "y": 0, "facing": "down" },
+            "party": [
+                { "id": "aria", "hp": 12, "mp": 3, "status": "poison" }
+            ]
+        })
+        .to_string();
+
+        let mut runner = WasmRunner::boot_with_files(
+            Arc::new(MemoryFiles::new(files)),
+            Some(&injured_save),
+            None,
+        )
+        .expect("boot wasm runner");
+
+        // Open Start menu (Start = bit 3 => 1 << 3 = 8), then press A (bit 0 => 1) on `Party`.
+        runner.advance(8);
+        runner.advance(0);
+        runner.advance(1);
+        runner.advance(0);
+
+        let before_lines = runner.game.menu_lines().expect("Party view open");
+        let before_joined = before_lines.join("\n");
+        assert!(
+            before_joined.contains("12/100") && before_joined.contains("3/30"),
+            "expected injured party values in open Party menu, got:\n{before_joined}"
+        );
+        let before_fb = runner.fb.data.clone();
+        runner.pending = DirtyRegion::empty();
+
+        // Trigger Debug Drawer full heal while `MenuView::Party` stays open!
+        runner.heal_party();
+
+        let after_lines = runner.game.menu_lines().expect("Party view still open");
+        let after_joined = after_lines.join("\n");
+        assert!(
+            after_joined.contains("100/100")
+                && after_joined.contains("30/30")
+                && !after_joined.to_ascii_lowercase().contains("poison"),
+            "expected open Party menu cache to reflect full heal immediately, got:\n{after_joined}"
+        );
+        assert!(
+            runner.pending.present,
+            "heal_party must mark the WASM canvas dirty region for immediate presentation"
+        );
+        assert_ne!(
+            runner.fb.data, before_fb,
+            "heal_party must redraw the retained framebuffer with healed party stats"
+        );
+
+        // A subsequent idle `advance(0)` must keep displaying the healed pixels.
+        let healed_fb = runner.fb.data.clone();
+        runner.advance(0);
+        assert_eq!(runner.fb.data, healed_fb);
     }
 }

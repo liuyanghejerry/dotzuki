@@ -105,17 +105,43 @@ describe('useMapActivity.resizeMap', () => {
     ])
   })
 
-  it('undo of a resize moves entities back to where they were', () => {
+  it('undo of a resize moves entities and NPC patrol waypoints back to where they were', () => {
     const store = useMapActivity()
     store.tmx = makeMap()
-    store.objects = { npcs: [{ id: 1, x: 0, y: 0 }], warps: [{ x: 1, y: 1 }] }
+    store.objects = {
+      npcs: [
+        {
+          id: 1,
+          x: 0,
+          y: 0,
+          movement: 'patrol',
+          patrol: [[0, 0], [1, 0], { x: 1, y: 1 }],
+        },
+      ],
+      warps: [{ x: 1, y: 1 }],
+      encounters: { rate: 16, zones: [{ x: 0, y: 1, w: 2, h: 1, table: [{ id: 'slime', weight: 1 }] }] },
+    }
     store.resizeMap(4, 4, 'right', 'bottom') // offset (2,2)
-    expect(store.objects!.npcs[0]).toMatchObject({ x: 2, y: 2 })
+    expect(store.objects!.npcs[0]).toMatchObject({
+      x: 2,
+      y: 2,
+      patrol: [[2, 2], [3, 2], { x: 3, y: 3 }],
+    })
+    expect(store.objects!.encounters!.zones[0]).toMatchObject({ x: 2, y: 3 })
     store.undo()
-    expect(store.objects!.npcs[0]).toMatchObject({ x: 0, y: 0 })
+    expect(store.objects!.npcs[0]).toMatchObject({
+      x: 0,
+      y: 0,
+      patrol: [[0, 0], [1, 0], { x: 1, y: 1 }],
+    })
     expect(store.objects!.warps[0]).toMatchObject({ x: 1, y: 1 })
+    expect(store.objects!.encounters!.zones[0]).toMatchObject({ x: 0, y: 1 })
     store.redo()
-    expect(store.objects!.npcs[0]).toMatchObject({ x: 2, y: 2 })
+    expect(store.objects!.npcs[0]).toMatchObject({
+      x: 2,
+      y: 2,
+      patrol: [[2, 2], [3, 2], { x: 3, y: 3 }],
+    })
   })
 
   it('keeps paint-stroke history alongside a resize (independent undo steps)', () => {
@@ -606,5 +632,255 @@ describe('useMapActivity entity sidecar (objects.json) signs', () => {
     expect(store.objects!.signs![0]).toMatchObject({ x: 2, y: 2 })
     store.undo()
     expect(store.objects!.signs![0]).toMatchObject({ x: 0, y: 0 })
+  })
+
+  it('loadObjects falls back to legacy map.json when objects.json returns 404', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: any) => {
+      const url = String(input)
+      if (url.endsWith('/objects.json')) return new Response('{}', { status: 404 })
+      if (url.endsWith('/map.json')) {
+        return new Response(JSON.stringify({
+          npcs: [{ id: 1, x: 4, y: 5, talk: 'Elder' }],
+          warps: [],
+          signs: [{ x: 1, y: 2, text: 'Legacy sign' }],
+        }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+    const store = useMapActivity()
+    await store.loadObjects('LegacyMap')
+    expect(store.objects!.npcs).toHaveLength(1)
+    expect(store.objects!.signs).toEqual([{ x: 1, y: 2, text: 'Legacy sign' }])
+  })
+
+  it('manages random encounter zones and shifts them on resize', () => {
+    const store = useMapActivity()
+    store.tmx = makeMap()
+    store.objects = { npcs: [], warps: [] }
+
+    store.setEncounterRate(24)
+    const zi = store.addEncounterZone(0, 0, 2, 2)
+    expect(zi).toBe(0)
+    store.addEncounterZoneEntry(0, 'slime', 10)
+    expect(store.objects.encounters).toEqual({
+      rate: 24,
+      zones: [{ x: 0, y: 0, w: 2, h: 2, table: [{ id: 'slime', weight: 10 }] }],
+    })
+
+    store.resizeMap(4, 4, 'right', 'bottom') // offset (2,2)
+    expect(store.objects.encounters!.zones[0]).toMatchObject({ x: 2, y: 2, w: 2, h: 2 })
+    store.undo()
+    expect(store.objects.encounters!.zones[0]).toMatchObject({ x: 0, y: 0, w: 2, h: 2 })
+
+    store.removeEncounterZoneEntry(0, 0)
+    expect(store.objects.encounters!.zones[0].table).toEqual([])
+    store.removeEncounterZone(0)
+    expect(store.objects.encounters!.zones).toEqual([])
+  })
+
+  it('normalizes omitted encounter zones/tables and sends pixels_per_unit on initMapArt', async () => {
+    const sentBodies: any[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = String(input)
+      if (url.endsWith('/objects.json')) {
+        return new Response(JSON.stringify({
+          npcs: [],
+          warps: [],
+          // Valid Serde defaults in runner: `encounters` with omitted `zones`,
+          // or zones with omitted `table`!
+          encounters: { rate: 16 },
+        }), { status: 200 })
+      }
+      if (url.startsWith('api/map-art') && init?.method === 'POST') {
+        sentBodies.push(JSON.parse(String(init.body)))
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      if (url === 'api/maps') {
+        return new Response('[]', { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+
+    const store = useMapActivity()
+    await store.loadObjects('SerdeDefaultsMap')
+    expect(store.objects?.encounters).toEqual({ rate: 16, zones: [] })
+
+    // Adding a zone when `zones` was omitted on disk must succeed cleanly!
+    const z0 = store.addEncounterZone(1, 2, 3, 3)
+    expect(z0).toBe(0)
+
+    // Also simulate a directly-assigned zone missing `table`
+    ;(store.objects!.encounters!.zones as any[]).push({ x: 5, y: 5, w: 2, h: 2 })
+    store.addEncounterZoneEntry(1, 'goblin', 8)
+    expect(store.objects!.encounters!.zones[1]!.table).toEqual([{ id: 'goblin', weight: 8 }])
+
+    // `initMapArt` must send `pixels_per_unit` matching `server/api/routes/mapArt.ts`!
+    const ok = await store.initMapArt('SerdeDefaultsMap', 2)
+    expect(ok).toBe(true)
+    expect(sentBodies).toEqual([{ pixels_per_unit: 2 }])
+  })
+
+  it('preserves negative cropped encounter zone coordinates across reload and blocks saving invalid encounter numbers', async () => {
+    const putBodies: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = String(input)
+      if (url.endsWith('/objects.json') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify({
+          npcs: [],
+          warps: [],
+          encounters: {
+            rate: 20,
+            // Partially cropped zone (`x = -2, w = 4` covers tiles x = 0..1 without expanding to 0..3!)
+            zones: [{ x: -2, y: -1, w: 4, h: 3, table: [{ id: 'slime', weight: 5 }] }],
+          },
+        }), { status: 200 })
+      }
+      if (url.endsWith('/objects.json') && init?.method === 'PUT') {
+        putBodies.push(String(init.body))
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+
+    const store = useMapActivity()
+    store.mapName = 'CroppedZoneMap'
+    await store.loadObjects('CroppedZoneMap')
+    expect(store.objects?.encounters?.zones[0]).toMatchObject({ x: -2, y: -1, w: 4, h: 3 })
+
+    // Mutating via `setEncounterRate` / `addEncounterZoneEntry` must ALSO preserve `x = -2, y = -1`!
+    store.setEncounterRate(25)
+    expect(store.objects?.encounters?.zones[0]).toMatchObject({ x: -2, y: -1, w: 4, h: 3 })
+
+    // 1. Cleared weight (`""`), fractional weight (`1.5`), or negative weight (`-1`) MUST block `saveObjects()`!
+    const entry = store.objects!.encounters!.zones[0]!.table[0] as any
+    entry.weight = ''
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(0)
+    expect(store.objectsDirty).toBe(true)
+    expect(store.error).toMatch(/weight must be a positive integer/)
+
+    entry.weight = 1.5
+    store.error = null
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(0)
+    expect(store.error).toMatch(/weight must be a positive integer/)
+
+    entry.weight = -2
+    store.error = null
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(0)
+    expect(store.error).toMatch(/weight must be a positive integer/)
+
+    // 2. Zero/fractional zone width also blocks `saveObjects()`
+    entry.weight = 5
+    ;(store.objects!.encounters!.zones[0] as any).w = 0
+    store.error = null
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(0)
+    expect(store.error).toMatch(/width \(w\) and height \(h\) must be positive integers/)
+
+    // 3. Restoring valid positive integer width saves cleanly with `x: -2, y: -1` preserved!
+    store.objects!.encounters!.zones[0]!.w = 4
+    store.error = null
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(1)
+    expect(store.objectsDirty).toBe(false)
+    const saved = JSON.parse(putBodies[0]!)
+    expect(saved.encounters.zones[0]).toEqual({
+      x: -2,
+      y: -1,
+      w: 4,
+      h: 3,
+      table: [{ id: 'slime', weight: 5 }],
+    })
+  })
+
+  it('defaults omitted encounter entry weights to 1 on load while still rejecting explicit invalid weights and i32 zone extent overflow', async () => {
+    const putBodies: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = String(input)
+      if (url.endsWith('/objects.json') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify({
+          npcs: [{ id: 1, name: 'Guide', x: 2, y: 2, facing: 'down' }],
+          warps: [],
+          encounters: {
+            rate: 15,
+            zones: [{ x: 0, y: 0, w: 4, h: 4, table: [{ id: 'slime' }] }],
+          },
+        }), { status: 200 })
+      }
+      if (url.endsWith('/objects.json') && init?.method === 'PUT') {
+        putBodies.push(String(init.body))
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+
+    const store = useMapActivity()
+    store.mapName = 'OmittedWeightMap'
+    await store.loadObjects('OmittedWeightMap')
+    expect(store.objects?.encounters?.zones[0]?.table[0]).toEqual({ id: 'slime', weight: 1 })
+    expect(store.validateObjects()).toBeNull()
+
+    // Unrelated NPC edits save cleanly without being blocked by the omitted weight!
+    store.objects!.npcs[0]!.x = 3
+    store.objectsDirty = true
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(1)
+    expect(store.error).toBeNull()
+
+    // Zone extent `x + w > i32::MAX` (`x = 1, w = 2147483647`) is rejected cleanly before writing:
+    store.objects!.encounters!.zones[0]!.x = 1
+    store.objects!.encounters!.zones[0]!.w = 2147483647
+    store.objectsDirty = true
+    await store.saveObjects()
+    expect(putBodies).toHaveLength(1)
+    expect(store.error).toMatch(/exceeds 32-bit integer tile bounds/)
+  })
+
+  it('saves pending dirty TMX edits before initializing native map art and aborts when saveMap fails', async () => {
+    const calls: Array<{ method: string; url: string; body?: string }> = []
+    let failSave = true
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = String(input)
+      const method = String(init?.method ?? 'GET')
+      calls.push({ method, url, body: init?.body ? String(init.body) : undefined })
+      if (url.endsWith('/map.tmx.json') && method === 'PUT') {
+        if (failSave) return new Response(JSON.stringify({ error: 'disk full' }), { status: 500 })
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      if (url.startsWith('api/map-art?name=') && method === 'POST') {
+        return new Response(JSON.stringify({ ok: true, art: { version: 1, pixels_per_unit: 1, ground: 'ground.png', components: [] } }), { status: 200 })
+      }
+      if (url === 'api/maps' && method === 'GET') {
+        return new Response(JSON.stringify({ maps: [] }), { status: 200 })
+      }
+      return new Response('{}', { status: 404 })
+    }))
+
+    const store = useMapActivity()
+    store.mapName = 'ArtTown'
+    store.tmx = makeMap()
+    store.beginStroke(0)
+    store.setCell(0, 1, 1, 9)
+    store.endStroke()
+    expect(store.dirty).toBe(true)
+
+    // 1. Failing TMX save blocks `POST api/map-art` so stale on-disk TMX is never baked!
+    expect(await store.initMapArt('ArtTown', 1)).toBe(false)
+    expect(store.dirty).toBe(true)
+    expect(calls.some(c => c.url.startsWith('api/map-art'))).toBe(false)
+
+    // 2. Successful TMX save flushes the painted TMX BEFORE `POST api/map-art` runs!
+    calls.length = 0
+    failSave = false
+    expect(await store.initMapArt('ArtTown', 1)).toBe(true)
+    expect(store.dirty).toBe(false)
+    expect(calls.map(c => `${c.method} ${c.url}`)).toEqual([
+      'PUT api/maps/ArtTown/map.tmx.json',
+      'POST api/map-art?name=ArtTown',
+      'GET api/maps',
+    ])
+    expect(JSON.parse(calls[0]!.body!).layers[0].data[3]).toBe(9)
   })
 })

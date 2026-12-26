@@ -101,6 +101,117 @@ export const useScriptActivity = defineStore('scriptActivity', () => {
     }
   }
 
+  function buildStarterForPath(relPath: string): string | undefined {
+    if (/\.js$/i.test(relPath)) {
+      return [
+        'export async function storyline_main() {',
+        '  await game.showText(game.t("Hello!", "你好！"));',
+        '}',
+        '',
+      ].join('\n')
+    }
+    if (/\.scene$/i.test(relPath)) {
+      const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean)
+      let rawStem = (parts[parts.length - 1] ?? 'NewScene').replace(/\.[^.]+$/, '')
+      if (rawStem.toLowerCase() === 'script' && parts.length >= 2) {
+        rawStem = parts[parts.length - 2]!
+      }
+      const cleaned = rawStem.replace(/[^A-Za-z0-9_]/g, '_') || 'NewScene'
+      const ident = /^[A-Za-z_]/.test(cleaned) ? cleaned : `Scene_${cleaned}`
+      return [
+        `game_scene ${ident} {`,
+        '  @storylines {',
+        '    @speaker("Guide") {',
+        '      @t("Hello!", "你好！")',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    }
+    return undefined
+  }
+
+  async function createFile(rawName: string): Promise<boolean> {
+    const rel = rawName.trim().replace(/^\/+/, '')
+    if (!rel) return false
+    saving.value = true
+    error.value = null
+    try {
+      const starter = buildStarterForPath(rel)
+      const resp = await fetch('api/scripts-create?scope=project', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(starter !== undefined ? { name: rel, body: starter } : { name: rel }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) {
+        throw new Error(body.error ?? 'Failed to create script')
+      }
+      const createdPath: string = body.path
+      await fetchFiles()
+      await loadFile(createdPath)
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to create script'
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  async function renameFile(fromPath: string, rawTo: string): Promise<boolean> {
+    let to = rawTo.trim().replace(/^\/+/, '')
+    if (!to) return false
+    if (!/\.(scene|js)$/i.test(to)) {
+      const ext = /\.js$/i.test(fromPath) ? '.js' : '.scene'
+      to += ext
+    }
+    if (!to.includes('/') && fromPath.includes('/')) {
+      to = fromPath.slice(0, fromPath.lastIndexOf('/') + 1) + to
+    }
+    if (to === fromPath) return false
+    error.value = null
+    try {
+      const resp = await fetch('api/scripts-rename?scope=project', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: fromPath, to }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to rename script')
+      await fetchFiles()
+      if (activeFile.value === fromPath) activeFile.value = body.to ?? to
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to rename script'
+      return false
+    }
+  }
+
+  async function deleteFile(filePath: string): Promise<boolean> {
+    error.value = null
+    try {
+      const resp = await fetch('api/scripts-delete?scope=project', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file: filePath }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) throw new Error(body.error ?? 'Failed to delete script')
+      if (activeFile.value === filePath) {
+        activeFile.value = ''
+        content.value = ''
+        originalContent.value = ''
+      }
+      await fetchFiles()
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to delete script'
+      return false
+    }
+  }
+
   return {
     files,
     activeFile,
@@ -116,5 +227,8 @@ export const useScriptActivity = defineStore('scriptActivity', () => {
     fetchFiles,
     loadFile,
     saveFile,
+    createFile,
+    renameFile,
+    deleteFile,
   }
 })

@@ -13,6 +13,7 @@ fn skill(name: &str, power: u32, accuracy: u32, category: SkillCategory, cost: u
         power,
         accuracy,
         element: None,
+        vfx: None,
         category,
         stat: "attack".to_string(),
         cost,
@@ -29,6 +30,7 @@ fn combatant(
     mp: u32,
     skills: Vec<Skill>,
 ) -> Combatant {
+    let base_skills = skills.clone();
     Combatant {
         id: name.to_lowercase(),
         name: name.to_string(),
@@ -39,6 +41,7 @@ fn combatant(
         defense: def,
         speed: spd,
         level: 1,
+        level_explicit: false,
         base: BaseStats {
             max_hp: hp,
             max_mp: mp,
@@ -52,10 +55,15 @@ fn combatant(
         mp,
         max_mp: mp,
         skills,
+        base_skills,
+        synthetic_basic: false,
         equipment: HashMap::new(),
         status: None,
         ability: None,
         held_item: None,
+        passive_effects: Vec::new(),
+        learnset: Vec::new(),
+        sprite: None,
     }
 }
 
@@ -1909,4 +1917,188 @@ fn run_lines_narrate_in_zh() {
     run(&mut b);
     settle(&mut b);
     assert_eq!(b.log(), &["无法从训练家的战斗中逃走！".to_string()]);
+}
+
+#[test]
+fn battle_queues_second_attack_fx_and_preserves_authored_basic_plus_enemy_level_rebuild() {
+    // 1. Two-attack round: fast Aria casts Fire Bolt (`VfxKind::Fire`) and slow
+    //    Slime survives and replies with Tackle (`VfxKind::Slash`).
+    //    Before advancing narration, Aria's lunge + Fire VFX + Enemy hit flash
+    //    must be visible (not overwritten by Slime's Tackle!); advancing `A`
+    //    onto `"Slime used Tackle!"` then fires Slime's lunge + Slash VFX + Player hit flash!
+    let mut fire_skill = skill("Fire Bolt", 20, 100, SkillCategory::Damage, 0);
+    fire_skill.element = Some("fire".to_string());
+    let aria = combatant("Aria", 80, 12, 10, 20, 20, vec![fire_skill]);
+    let slime = combatant(
+        "Slime",
+        100,
+        10,
+        10,
+        5,
+        0,
+        vec![skill("Tackle", 15, 100, SkillCategory::Damage, 0)],
+    );
+    // [acc=0, var=10, crit=1, acc=0, var=10, crit=1] -> both land non-crit hits
+    let mut b = Battle::new(
+        aria,
+        slime,
+        TypeChart::default(),
+        scripted(&[0, 10, 1, 0, 10, 1]),
+    );
+    confirm(&mut b); // Fight
+    confirm(&mut b); // Fire Bolt -> executes round, opens Phase::Narrate on line 0
+
+    assert_eq!(
+        b.active_vfx(),
+        Some(VfxKind::Fire),
+        "first mover's Fire VFX must be displayed first rather than overwritten by second mover"
+    );
+    assert_eq!(b.active_lunge_side(), Some(Side::Player));
+    assert_eq!(b.active_hit_side(), Some(Side::Enemy));
+
+    // Advance past `"Aria used Fire Bolt!"` (line 0 -> line 1 `"21 damage!"`),
+    // then advance onto `"Slime used Tackle!"` (line 1 -> line 2) -> Slime's FX fires!
+    confirm(&mut b);
+    confirm(&mut b);
+    assert_eq!(
+        b.active_vfx(),
+        Some(VfxKind::Slash),
+        "advancing narration onto second mover's line must play second mover's Slash VFX"
+    );
+    assert_eq!(b.active_lunge_side(), Some(Side::Enemy));
+    assert_eq!(b.active_hit_side(), Some(Side::Player));
+
+    // 2. Explicitly authored skill with id `"basic"` (`synthetic_basic == false`)
+    //    MUST NOT be deleted when unlocking a `learnset` move, whereas a synthesized
+    //    fallback (`synthetic_basic == true`) IS replaced!
+    let authored_basic = skill("Basic", 25, 100, SkillCategory::Damage, 0);
+    assert_eq!(authored_basic.id, "basic");
+    let mut hero_with_authored_basic = combatant("Hero", 60, 12, 10, 12, 20, vec![authored_basic]);
+    hero_with_authored_basic.level = 3;
+    hero_with_authored_basic.learnset =
+        vec![(2, skill("Ember", 40, 100, SkillCategory::Damage, 4))];
+    let _ = hero_with_authored_basic.unlock_skills_up_to_level();
+    let hero_skill_ids: Vec<&str> = hero_with_authored_basic
+        .skills
+        .iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(
+        hero_skill_ids,
+        vec!["basic", "ember"],
+        "explicitly authored `basic` skill must be preserved alongside unlocked learnset move"
+    );
+
+    let mut hero_with_synth = combatant("Synth", 60, 12, 10, 12, 20, vec![basic_attack()]);
+    hero_with_synth.base_skills.clear();
+    hero_with_synth.synthetic_basic = true;
+    hero_with_synth.level = 3;
+    hero_with_synth.learnset = vec![(2, skill("Ember", 40, 100, SkillCategory::Damage, 4))];
+    let _ = hero_with_synth.unlock_skills_up_to_level();
+    let synth_skill_ids: Vec<&str> = hero_with_synth
+        .skills
+        .iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(
+        synth_skill_ids,
+        vec!["ember"],
+        "synthesized fallback `basic` must still be replaced once a learnset move unlocks"
+    );
+
+    // 3. `override_enemy_level` lowering an enemy from level 20 down to level 5
+    //    rebuilds `enemy.skills` from `base_skills` + `learnset <= 5` (dropping level 6..20 moves)!
+    let mut lv20_enemy = combatant(
+        "Drake",
+        200,
+        25,
+        15,
+        15,
+        40,
+        vec![skill("Scratch", 20, 100, SkillCategory::Damage, 0)],
+    );
+    lv20_enemy.level = 20;
+    lv20_enemy.learnset = vec![
+        (4, skill("Ember", 35, 100, SkillCategory::Damage, 4)),
+        (12, skill("Inferno", 90, 100, SkillCategory::Damage, 12)),
+    ];
+    let _ = lv20_enemy.unlock_skills_up_to_level();
+    assert_eq!(lv20_enemy.skills.len(), 3);
+
+    let (p, _) = aria_vs_slime();
+    let mut b_ovr = Battle::new(p, lv20_enemy, TypeChart::default(), scripted(&[0; 8]));
+    b_ovr.override_enemy_level(5);
+    let ovr_ids: Vec<&str> = b_ovr.enemy().skills.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(
+        ovr_ids,
+        vec!["scratch", "ember"],
+        "lowering enemy level to 5 must drop level-12 `inferno`"
+    );
+
+    // 4. Deduplicate innate `ability` against equipped `passive_effects` during
+    //    per-move hook collection so an innate 2× ModifyDamage ability also
+    //    granted by equipment fires ONCE (2× damage), not twice (4× damage)!
+    let dup_rules_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(id: "fury-aura", kind: Ability, hooks: [
+                Hook(on: "ModifyDamage", do: [
+                    ScaleRelay(num: 2, den: 1),
+                ]),
+            ]),
+        ],
+    )"#;
+    let make_aria = |also_passive: bool| {
+        let mut aria = combatant(
+            "Aria",
+            100,
+            20,
+            10,
+            20,
+            20,
+            vec![skill("Slash", 20, 100, SkillCategory::Damage, 0)],
+        );
+        aria.ability = Some("fury-aura".to_string());
+        if also_passive {
+            aria.passive_effects.push("fury-aura".to_string());
+        }
+        aria
+    };
+    let make_target = || {
+        combatant(
+            "Target",
+            200,
+            5,
+            10,
+            5,
+            0,
+            vec![skill("Poke", 5, 100, SkillCategory::Damage, 0)],
+        )
+    };
+    let mut b_single = ron_battle(
+        make_aria(false),
+        make_target(),
+        dup_rules_ron,
+        &[0, 15, 1, 0, 15, 1],
+    );
+    fight(&mut b_single, 0);
+    let dmg_single = 200 - b_single.enemy().hp;
+
+    let mut b_dup = ron_battle(
+        make_aria(true),
+        make_target(),
+        dup_rules_ron,
+        &[0, 15, 1, 0, 15, 1],
+    );
+    fight(&mut b_dup, 0);
+    let dmg_dup = 200 - b_dup.enemy().hp;
+
+    assert!(dmg_single > 0);
+    assert_eq!(
+        dmg_dup, dmg_single,
+        "equipped passive matching innate ability must fire ModifyDamage once ({dmg_single}), got {dmg_dup}"
+    );
 }

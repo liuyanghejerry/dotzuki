@@ -176,10 +176,47 @@ onMounted(startTimer)
 onBeforeUnmount(stopTimer)
 
 function scoreColor(v: number): string {
-  return v >= 0.85 ? 'text-success-ink' : v >= 0.7 ? 'text-lime-400' : v >= 0.5 ? 'text-warning-ink' : 'text-danger-ink'
+  return v >= 0.85 ? 'text-success-ink' : v >= 0.7 ? 'text-success-ink-strong' : v >= 0.5 ? 'text-warning-ink' : 'text-danger-ink'
 }
 function stateResult(name: string) {
   return result.value?.states.find((s) => s.name === name)
+}
+
+// ── Apply directly as dotzuki-runner overworld walk sheet (24×32 × 4 rows) ──
+const walkTargetId = ref('')
+const applyingWalk = ref(false)
+const walkAppliedMsg = ref('')
+const resolvedWalkTargetId = computed(() => walkTargetId.value.trim() || charId.value || 'player')
+
+watch(charId, (id) => {
+  if (!walkTargetId.value) walkTargetId.value = id || 'player'
+}, { immediate: true })
+
+async function applyWalkSheet(target?: string) {
+  if (!result.value?.dir || applyingWalk.value) return
+  const tid = (target ?? resolvedWalkTargetId.value).trim() || 'player'
+  walkTargetId.value = tid
+  applyingWalk.value = true
+  walkAppliedMsg.value = ''
+  error.value = ''
+  try {
+    const resp = await fetch('api/sprites/apply-walk-sheet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sourceDir: result.value.dir, targetId: tid }),
+    })
+    const body = await resp.json().catch(() => ({}))
+    if (!resp.ok || !body.ok) throw new Error(body.error ?? `HTTP ${resp.status}`)
+    walkAppliedMsg.value = t('story.walkSheet.applied', {
+      path: body.spritePath,
+      w: body.width,
+      h: body.height,
+    })
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Failed to apply walk sheet'
+  } finally {
+    applyingWalk.value = false
+  }
 }
 </script>
 
@@ -311,6 +348,37 @@ function stateResult(name: string) {
           <ul v-if="result.states.some(s => s.warnings.length)" class="text-micro text-warning-ink/80 space-y-0.5">
             <li v-for="(w, i) in result.states.flatMap(s => s.warnings.map(x => `${s.name}: ${x}`))" :key="i">⚠ {{ w }}</li>
           </ul>
+
+          <!-- One-click export to dotzuki-runner walk sheet (gfx/overworld/<id>/sheet.png) -->
+          <div class="rounded-control border border-border bg-surface/70 p-2.5 space-y-1.5">
+            <div class="text-micro font-semibold text-ink-secondary">{{ t('story.walkSheet.applyTitle') }}</div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <input
+                v-model="walkTargetId"
+                :placeholder="t('story.walkSheet.targetPlaceholder')"
+                class="w-32 bg-inset border border-border rounded-control px-2 py-1 text-xs text-ink-secondary"
+                @keydown.enter.prevent="applyWalkSheet()"
+              />
+              <button
+                @click="applyWalkSheet()"
+                :disabled="applyingWalk"
+                class="px-2.5 py-1 text-xs rounded-control bg-accent text-white hover:bg-accent-strong disabled:opacity-40"
+              >{{ applyingWalk ? t('story.walkSheet.applying') : t('story.walkSheet.applyTarget', { id: resolvedWalkTargetId }) }}</button>
+              <button
+                v-if="resolvedWalkTargetId !== 'player'"
+                @click="applyWalkSheet('player')"
+                :disabled="applyingWalk"
+                class="px-2.5 py-1 text-xs rounded-control bg-raised text-ink hover:bg-overlay disabled:opacity-40"
+              >{{ t('story.walkSheet.applyPlayer') }}</button>
+              <button
+                v-if="charId && charId !== 'player' && resolvedWalkTargetId !== charId"
+                @click="applyWalkSheet(charId)"
+                :disabled="applyingWalk"
+                class="px-2.5 py-1 text-xs rounded-control bg-raised text-ink hover:bg-overlay disabled:opacity-40"
+              >{{ t('story.walkSheet.applyChar', { id: charId }) }}</button>
+            </div>
+            <p v-if="walkAppliedMsg" class="text-micro text-success-ink font-mono">✓ {{ walkAppliedMsg }}</p>
+          </div>
 
           <!-- regenerate with feedback -->
           <div class="flex items-end gap-2">

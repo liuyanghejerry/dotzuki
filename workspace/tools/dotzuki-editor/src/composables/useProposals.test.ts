@@ -56,3 +56,52 @@ describe('diffHunks / applyHunks', () => {
     expect(applyHunks(diff, new Set([1]))).toBe(['A', 'B', 'C', 'D', 'E'].join('\n'))
   })
 })
+
+describe('useProposals.revertProposal — restore vs delete op', () => {
+  it('sends op="restore" when reverting a proposal with a non-null backup and op="delete" when backup is null', async () => {
+    const calls: any[] = []
+    const origFetch = globalThis.fetch
+    globalThis.fetch = (async (_url: any, init: any) => {
+      calls.push(JSON.parse(String(init?.body ?? '{}')))
+      return {
+        ok: true,
+        json: async () => ({ ok: true, backup: null, path: 'data/rules.ron' }),
+      } as any
+    }) as any
+    try {
+      const tray = useProposals()
+      tray.replace([
+        {
+          uid: 'p1',
+          target: { kind: 'rules', path: 'data/rules.ron' },
+          title: 'Repair rules.ron',
+          diff: [],
+          before: 'Ruleset(broken',
+          after: 'Ruleset()',
+          status: 'applied',
+          backup: 'Ruleset(broken',
+        },
+        {
+          uid: 'p2',
+          target: { kind: 'audio', file: 'music/New.json', path: 'data/audio/music/New.json' },
+          title: 'Create track',
+          diff: [],
+          before: null,
+          after: '{}',
+          status: 'applied',
+          backup: null,
+        },
+      ])
+      await tray.revertProposal(tray.proposals.value[0]!)
+      await tray.revertProposal(tray.proposals.value[1]!)
+      expect(calls).toEqual([
+        { target: { kind: 'rules', path: 'data/rules.ron' }, op: 'restore', after: 'Ruleset(broken' },
+        { target: { kind: 'audio', file: 'music/New.json', path: 'data/audio/music/New.json' }, op: 'delete' },
+      ])
+      expect(tray.proposals.value[0]!.status).toBe('reverted')
+      expect(tray.proposals.value[1]!.status).toBe('reverted')
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+})

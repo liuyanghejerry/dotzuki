@@ -56,6 +56,7 @@ pub mod project;
 mod records;
 pub mod save;
 mod scene;
+pub mod sim;
 pub mod tileset;
 pub mod vfs;
 #[cfg(all(feature = "watch", not(target_arch = "wasm32")))]
@@ -64,6 +65,7 @@ pub mod watch;
 pub use audio::RunnerAudio;
 pub use battle::hooks::validate_ruleset;
 pub use battle::{Battle, BattleOutcome};
+pub use dotzuki_engine_tiled::parse_tmx;
 pub use game::{RunnerGame, RunnerOptions, SCREEN_H, SCREEN_W};
 #[cfg(not(target_arch = "wasm32"))]
 pub use headless::{run_headless, HeadlessOptions};

@@ -1,0 +1,10 @@
+{
+  "id": "guard-stance",
+  "name": "Guard Stance",
+  "type": "buff",
+  "power": 0,
+  "accuracy": 100,
+  "stat": "defense",
+  "vfx": "buff",
+  "mpCost": 3
+}

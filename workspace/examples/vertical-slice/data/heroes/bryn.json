@@ -1,11 +1,19 @@
 {
   "id": "bryn",
   "name": "Bryn",
+  "level": 2,
   "hp": 85,
-  "atk": 14,
+  "atk": 15,
   "def": 13,
-  "spd": 11,
-  "mp": 25,
+  "spd": 12,
+  "mp": 26,
   "element": "fire",
-  "skills": ["slash", "fire-bolt"]
+  "portrait": "bryn",
+  "battleSprite": "battle/bryn.png",
+  "backSprite": "battle/bryn_back.png",
+  "skills": ["slash", "fire-bolt"],
+  "learnset": [
+    { "level": 2, "skill": "guard-stance" },
+    { "level": 3, "skill": "venom-slash" }
+  ]
 }

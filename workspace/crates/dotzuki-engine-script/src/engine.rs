@@ -67,6 +67,10 @@ pub enum EngineState {
     Finished,
 }
 
+/// Maximum active `@storyline` call depth (counting the top-level storyline
+/// frame plus nested subroutine frames), matching the native AST interpreter.
+const MAX_STORYLINE_CALL_DEPTH: usize = 32;
+
 struct PendingResolve {
     resolve_fn: JsFunction,
 }
@@ -87,6 +91,12 @@ pub struct SharedBridge {
     numbers: std::collections::HashMap<String, f64>,
     texts: std::collections::HashMap<String, String>,
     sets: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    /// Authored storyline subroutines that completed without error during the
+    /// active top-level `call_function` invocation.
+    completed_storylines: Vec<String>,
+    /// Current `@storyline` call depth (`1` at top-level entry; incremented on
+    /// nested subroutine calls and capped at [`MAX_STORYLINE_CALL_DEPTH`]).
+    storyline_call_depth: usize,
     player_x: u8,
     player_y: u8,
     pub lang: String,
@@ -107,6 +117,8 @@ impl SharedBridge {
             numbers: std::collections::HashMap::new(),
             texts: std::collections::HashMap::new(),
             sets: std::collections::HashMap::new(),
+            completed_storylines: Vec::new(),
+            storyline_call_depth: 0,
             player_x: 0,
             player_y: 0,
             lang: "en".to_string(),
@@ -149,6 +161,12 @@ pub struct ScriptEngine {
     state: EngineState,
     /// The currently loaded ES6 module (holds exported function bindings).
     current_module: Option<Module>,
+    /// Outer promise returned by the active `async` script function, inspected
+    /// after microtask drains so post-`await` JS rejections record failure.
+    active_promise: Option<JsPromise>,
+    /// True when the most recent `call_function` / `signal_done` execution
+    /// terminated with an unhandled JS promise rejection.
+    last_rejected: bool,
 }
 
 impl ScriptEngine {
@@ -175,7 +193,14 @@ impl ScriptEngine {
             bridge,
             state: EngineState::Idle,
             current_module: None,
+            active_promise: None,
+            last_rejected: false,
         }
+    }
+
+    /// True if the active script call terminated with an unhandled promise rejection.
+    pub fn last_call_rejected(&self) -> bool {
+        self.last_rejected
     }
 
     pub fn state(&self) -> &EngineState {
@@ -212,6 +237,18 @@ impl ScriptEngine {
     /// Finish the transaction and release the snapshot held by JS bridge closures.
     pub fn into_flag_changes(self) -> HashMap<String, bool> {
         std::mem::take(&mut self.bridge.borrow_mut().flags).into_changes()
+    }
+
+    /// Snapshot of authored storyline subroutines completed during the active
+    /// top-level `call_function` invocation.
+    pub fn completed_storylines(&self) -> Vec<String> {
+        self.bridge.borrow().completed_storylines.clone()
+    }
+
+    /// Drain authored storyline subroutines completed during the active
+    /// top-level `call_function` invocation.
+    pub fn take_completed_storylines(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.bridge.borrow_mut().completed_storylines)
     }
 
     /// Bulk-insert flags into the bridge (additive — does not clear existing).
@@ -402,10 +439,20 @@ impl ScriptEngine {
             })?;
 
         log::info!(target: "dotzuki::overworld", "[ScriptEngine] Calling function '{}'...", fn_name);
+        self.active_promise = None;
+        self.last_rejected = false;
+        {
+            let mut b = self.bridge.borrow_mut();
+            b.completed_storylines.clear();
+            b.storyline_call_depth = 1;
+        }
         let result = func_obj.call(&JsValue::undefined(), args, &mut self.context);
 
         match result {
-            Ok(_) => {
+            Ok(val) => {
+                self.active_promise = val
+                    .as_object()
+                    .and_then(|obj| JsPromise::from_object(obj.clone()).ok());
                 log::info!(target: "dotzuki::overworld", "[ScriptEngine] Function '{}' call succeeded", fn_name);
             }
             Err(e) => {
@@ -466,6 +513,27 @@ impl ScriptEngine {
     }
 
     fn check_pending_command(&mut self) -> Result<Option<ScriptCommand>, ScriptEngineError> {
+        if let Some(promise) = &self.active_promise {
+            match promise.state() {
+                PromiseState::Rejected(err) => {
+                    log::warn!(
+                        target: "dotzuki::overworld",
+                        "[ScriptEngine] Async script function rejected: {:?}",
+                        err
+                    );
+                    self.active_promise = None;
+                    self.last_rejected = true;
+                    self.bridge.borrow_mut().pending_command = None;
+                    self.bridge.borrow_mut().pending_resolve = None;
+                    self.state = EngineState::Idle;
+                    return Ok(None);
+                }
+                PromiseState::Fulfilled(_) => {
+                    self.active_promise = None;
+                }
+                PromiseState::Pending => {}
+            }
+        }
         let cmd = self.bridge.borrow().pending_command.clone();
         if cmd.is_some() {
             self.state = EngineState::WaitingForCommand;
@@ -708,6 +776,81 @@ fn register_core_game_api(context: &mut Context, bridge: Rc<RefCell<SharedBridge
             context,
         )
         .expect("failed to register game.t");
+
+    let complete_bridge = bridge.clone();
+    let complete_fn = unsafe {
+        NativeFunction::from_closure(
+            move |_this: &JsValue, args: &[JsValue], ctx: &mut Context| -> JsResult<JsValue> {
+                if let Some(v) = args.first() {
+                    let name = v.to_string(ctx)?.to_std_string_lossy();
+                    if !name.is_empty() {
+                        complete_bridge.borrow_mut().completed_storylines.push(name);
+                    }
+                }
+                Ok(JsValue::undefined())
+            },
+        )
+    };
+    game_obj
+        .set(
+            js_string!("__completeStoryline"),
+            complete_fn.to_js_function(context.realm()),
+            true,
+            context,
+        )
+        .expect("failed to register game.__completeStoryline");
+
+    let enter_bridge = bridge.clone();
+    // SAFETY: captures only `Rc<RefCell<SharedBridge>>` (no Boa GC-traced types).
+    let enter_fn = unsafe {
+        NativeFunction::from_closure(
+            move |_this: &JsValue, args: &[JsValue], ctx: &mut Context| -> JsResult<JsValue> {
+                let name = match args.first() {
+                    Some(v) => v.to_string(ctx)?.to_std_string_lossy(),
+                    None => String::new(),
+                };
+                let mut b = enter_bridge.borrow_mut();
+                let depth = b.storyline_call_depth.max(1);
+                if depth >= MAX_STORYLINE_CALL_DEPTH {
+                    return Err(boa_engine::JsNativeError::error()
+                        .with_message(format!(
+                            "maximum storyline call depth ({MAX_STORYLINE_CALL_DEPTH}) exceeded calling '{name}'"
+                        ))
+                        .into());
+                }
+                b.storyline_call_depth = depth + 1;
+                Ok(JsValue::undefined())
+            },
+        )
+    };
+    game_obj
+        .set(
+            js_string!("__enterStoryline"),
+            enter_fn.to_js_function(context.realm()),
+            true,
+            context,
+        )
+        .expect("failed to register game.__enterStoryline");
+
+    let leave_bridge = bridge.clone();
+    // SAFETY: captures only `Rc<RefCell<SharedBridge>>` (no Boa GC-traced types).
+    let leave_fn = unsafe {
+        NativeFunction::from_closure(
+            move |_this: &JsValue, _args: &[JsValue], _ctx: &mut Context| -> JsResult<JsValue> {
+                let mut b = leave_bridge.borrow_mut();
+                b.storyline_call_depth = b.storyline_call_depth.saturating_sub(1).max(1);
+                Ok(JsValue::undefined())
+            },
+        )
+    };
+    game_obj
+        .set(
+            js_string!("__leaveStoryline"),
+            leave_fn.to_js_function(context.realm()),
+            true,
+            context,
+        )
+        .expect("failed to register game.__leaveStoryline");
 
     // game.showRandomText(a, b, c, ...) OR game.showRandomText([a, b, c])
     //   -> Promise<void>

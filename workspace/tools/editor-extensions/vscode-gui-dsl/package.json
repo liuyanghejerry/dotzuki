@@ -1,8 +1,8 @@
 {
   "name": "vscode-gui-dsl",
-  "displayName": "GUI DSL Syntax Highlighting",
-  "description": "Syntax highlighting for the JRPG engine GUI DSL (.gui files)",
-  "version": "0.1.0",
+  "displayName": "Dotzuki GUI DSL Syntax Highlighting",
+  "description": "Syntax highlighting for the Dotzuki JRPG engine GUI DSL (.gui, .theme, and .style files)",
+  "version": "0.2.0",
   "publisher": "dotzuki-engine",
   "license": "MIT",
   "engines": {
@@ -16,11 +16,14 @@
       {
         "id": "gui",
         "aliases": [
+          "Dotzuki GUI DSL",
           "GUI DSL",
           "gui"
         ],
         "extensions": [
-          ".gui"
+          ".gui",
+          ".theme",
+          ".style"
         ],
         "configuration": "./language-configuration.json"
       }

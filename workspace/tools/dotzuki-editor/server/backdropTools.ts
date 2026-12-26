@@ -108,6 +108,8 @@ export interface TraceOptions {
   colors?: number
   /** Snap to the image's native pixel grid first. */
   pixelize?: boolean
+  /** Overwrite an existing `map.tmx.json` when true (default false). */
+  overwrite?: boolean
 }
 
 export interface TraceResult {
@@ -139,8 +141,8 @@ export function traceBackdropToMap(project: ProjectContext, map: string, opts: T
   const dir = mapDirAbs(project, map)
   const sourceAbs = path.join(dir, 'source.png')
   if (!fs.existsSync(sourceAbs)) throw new Error(`Map "${map}" has no source.png — generate one first (generate_map_backdrop).`)
-  if (fs.existsSync(path.join(dir, 'map.tmx.json'))) {
-    throw new Error(`Map "${map}" already has an authored tilemap (map.tmx.json) — trace only applies to a backdrop-only map.`)
+  if (!opts.overwrite && fs.existsSync(path.join(dir, 'map.tmx.json'))) {
+    throw new Error(`Map "${map}" already has an authored tilemap (map.tmx.json) — pass overwrite: true or delete its tilemap first.`)
   }
   // Preconditions first: trace needs the tile library, so a project without a
   // tiles activity fails fast (before any expensive slicing).

@@ -197,8 +197,9 @@ export function registerAi(server: any) {
   server.middlewares.use('/api/scene-lint', async (req, res) => {
     if (req.method !== 'POST') return nextMiddleware(req, res)
     try {
-      const { content, compile } = JSON.parse(await readBody(req))
-      if (compile === true) return sendJson(res, await sceneDiagnostics(getProjectContext(), String(content ?? '')))
+      const { content, compile, path: scenePath } = JSON.parse(await readBody(req))
+      const targetPath = typeof scenePath === 'string' ? scenePath : undefined
+      if (compile === true) return sendJson(res, await sceneDiagnostics(getProjectContext(), String(content ?? ''), targetPath))
       const { lintScene } = await import('../../sceneLint')
       sendJson(res, { source: 'lint', findings: lintScene(getProjectContext(), String(content ?? '')) })
     } catch (e) {

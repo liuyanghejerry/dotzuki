@@ -33,6 +33,7 @@ enum Panel {
     Target,
     Equip,
     SaveSlots,
+    ConfirmOverwrite,
     Note,
     Shop,
     Battle,
@@ -53,27 +54,30 @@ impl<'a> Overlay<'a> {
         }
     }
 
-    fn bounds(&self, touch_ui: bool) -> DirtyRegion {
+    fn bounds(&self, touch_ui: bool, screen_w: u32, screen_h: u32) -> DirtyRegion {
         match self {
             Self::None => DirtyRegion::empty(),
             Self::Choice(..) | Self::RootMenu(_) if touch_ui => {
-                touch::list_damage(matches!(self, Self::Choice(..)))
+                touch::list_damage_for(matches!(self, Self::Choice(..)), screen_w, screen_h)
             }
-            Self::Panel(..) => DirtyRegion::full(SCREEN_W as u32, SCREEN_H as u32),
-            Self::Text(_) => DirtyRegion::new(
-                0,
-                (DIALOG_AREA.ty * 8) as i32,
-                SCREEN_W as u32,
-                DIALOG_AREA.th * 8,
-            ),
+            Self::Panel(..) => DirtyRegion::full(screen_w, screen_h),
+            Self::Text(_) => {
+                let dialog_area = dialog_area_for(screen_w, screen_h);
+                DirtyRegion::new(0, (dialog_area.ty * 8) as i32, screen_w, dialog_area.th * 8)
+            }
             Self::Choice(_, choices, cursor) => {
-                let top = list::ListLayout::new(choices, *cursor, list::Placement::AboveDialogue)
-                    .area
-                    .ty
-                    * 8;
-                DirtyRegion::new(0, top as i32, SCREEN_W as u32, SCREEN_H as u32 - top)
+                let top = list::ListLayout::new_for(
+                    choices,
+                    *cursor,
+                    list::Placement::AboveDialogue,
+                    screen_w,
+                    screen_h,
+                )
+                .area
+                .ty * 8;
+                DirtyRegion::new(0, top as i32, screen_w, screen_h.saturating_sub(top))
             }
-            Self::RootMenu(_) => DirtyRegion::new(0, 8, SCREEN_W as u32, list::box_height(4) * 8),
+            Self::RootMenu(_) => DirtyRegion::new(0, 8, screen_w, list::box_height(4) * 8),
         }
     }
 }
@@ -88,6 +92,8 @@ struct SpriteImage {
 struct VisualState<'a> {
     camera: (i32, i32),
     level: u8,
+    tile_anim_sig: u64,
+    ambient_tint: Option<Rgba>,
     player: SpriteImage,
     marker: Option<(DirtyRegion, Rgba)>,
     overlay: Overlay<'a>,
@@ -98,6 +104,8 @@ impl VisualState<'_> {
         VisualState {
             camera: self.camera,
             level: self.level,
+            tile_anim_sig: self.tile_anim_sig,
+            ambient_tint: self.ambient_tint,
             player: self.player,
             marker: self.marker,
             overlay: self.overlay.owned(),
@@ -107,6 +115,8 @@ impl VisualState<'_> {
     fn cursor_change(&self, old: &Self) -> Option<usize> {
         if self.camera != old.camera
             || self.level != old.level
+            || self.tile_anim_sig != old.tile_anim_sig
+            || self.ambient_tint != old.ambient_tint
             || self.player != old.player
             || self.marker != old.marker
         {
@@ -143,9 +153,13 @@ impl VisualState<'_> {
         [player, changed]
     }
 
-    fn damage(&self, old: &Self, touch_ui: bool) -> DirtyRegion {
-        if self.camera != old.camera || self.level != old.level {
-            return DirtyRegion::full(SCREEN_W as u32, SCREEN_H as u32);
+    fn damage(&self, old: &Self, touch_ui: bool, screen_w: u32, screen_h: u32) -> DirtyRegion {
+        if self.camera != old.camera
+            || self.level != old.level
+            || self.tile_anim_sig != old.tile_anim_sig
+            || self.ambient_tint != old.ambient_tint
+        {
+            return DirtyRegion::full(screen_w, screen_h);
         }
         // Idle maps and menus need no damage calculation or clipping.
         let overlay_changed = self.overlay != old.overlay;
@@ -156,10 +170,10 @@ impl VisualState<'_> {
         let mut area = player.union(&marker);
         if overlay_changed {
             area = area
-                .union(&self.overlay.bounds(touch_ui))
-                .union(&old.overlay.bounds(touch_ui));
+                .union(&self.overlay.bounds(touch_ui, screen_w, screen_h))
+                .union(&old.overlay.bounds(touch_ui, screen_w, screen_h));
         }
-        area.clipped(SCREEN_W as u32, SCREEN_H as u32)
+        area.clipped(screen_w, screen_h)
     }
 }
 
@@ -169,12 +183,14 @@ impl RunnerGame {
             || self.flash > 0
             || self.has_dynamic_overworld_fx()
             || !self.mounted_ui.is_empty()
+            || self.overworld_weather.is_some()
         {
             return None;
         }
         let overlay = match &self.mode {
             Mode::Overworld | Mode::Delay(_) => Overlay::None,
-            Mode::Cutscene(_) => return None,
+            Mode::Title(_) | Mode::Cutscene(_) | Mode::Approach(_) => return None,
+            Mode::Text(s) if s.portrait.is_some() => return None,
             Mode::Text(s) => Overlay::Text(Cow::Borrowed(
                 s.pages.front().map(String::as_str).unwrap_or(""),
             )),
@@ -184,6 +200,12 @@ impl RunnerGame {
                 s.cursor,
             ),
             Mode::Menu(s) if matches!(s.view, menu::MenuView::Root) => Overlay::RootMenu(s.cursor),
+            Mode::Menu(s)
+                if matches!(s.view, menu::MenuView::Party)
+                    && (s.scroll > 0 || s.party_member > 0) =>
+            {
+                return None
+            }
             Mode::Menu(s) => Overlay::Panel(
                 match s.view {
                     menu::MenuView::Party => Panel::Party,
@@ -191,12 +213,14 @@ impl RunnerGame {
                     menu::MenuView::BagTarget { .. } => Panel::Target,
                     menu::MenuView::Equip { .. } => Panel::Equip,
                     menu::MenuView::SaveSlots { .. } => Panel::SaveSlots,
+                    menu::MenuView::ConfirmOverwriteSave { .. } => Panel::ConfirmOverwrite,
                     menu::MenuView::Note { .. } => Panel::Note,
                     menu::MenuView::Root => unreachable!(),
                 },
                 s.cursor,
             ),
             Mode::Shop(s) => Overlay::Panel(Panel::Shop, s.cursor),
+            Mode::Battle(s) if s.battle.is_animating() => return None,
             Mode::Battle(s) => Overlay::Panel(Panel::Battle, s.battle.cursor()),
             _ => return None,
         };
@@ -231,9 +255,19 @@ impl RunnerGame {
                 color,
             )
         });
+        let tile_anim_sig = if self.has_tile_animations {
+            let elapsed_ms = self.frame_count * 1000 / 60;
+            self.map
+                .as_ref()
+                .map_or(0, |m| m.animation_signature(elapsed_ms))
+        } else {
+            0
+        };
         Some(VisualState {
             camera,
             level: self.actor.elevation(),
+            tile_anim_sig,
+            ambient_tint: self.ambient_tint,
             player,
             marker,
             overlay,
@@ -248,7 +282,7 @@ impl RunnerGame {
         let target = fb.data.as_ptr() as usize;
         let next = self
             .visual_state()
-            .filter(|_| (fb.width, fb.height) == (SCREEN_W as u32, SCREEN_H as u32));
+            .filter(|_| (fb.width, fb.height) == (self.screen_w, self.screen_h));
         let Some(next) = next else {
             self.retained.invalidate();
             self.draw_full(fb);
@@ -259,7 +293,9 @@ impl RunnerGame {
             .previous
             .as_ref()
             .filter(|_| self.retained.target == target);
-        let damage = old.map_or(full, |old| next.damage(old, self.touch_ui));
+        let damage = old.map_or(full, |old| {
+            next.damage(old, self.touch_ui, self.screen_w, self.screen_h)
+        });
         if !damage.present {
             fb.clear_dirty();
             return damage;
@@ -271,6 +307,8 @@ impl RunnerGame {
                 && dx.unsigned_abs() < fb.width
                 && dy.unsigned_abs() < fb.height
                 && old.level == next.level
+                && old.tile_anim_sig == next.tile_anim_sig
+                && old.ambient_tint == next.ambient_tint
                 && matches!(
                     (&old.overlay, &next.overlay),
                     (Overlay::None, Overlay::None)

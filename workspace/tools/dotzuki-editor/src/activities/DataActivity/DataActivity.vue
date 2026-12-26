@@ -1,5 +1,6 @@
 <template>
-  <div class="flex h-full">
+  <BattleRulesEditor v-if="rulesMounted" v-show="isRulesView" :active="isRulesView" />
+  <div v-show="!isRulesView" class="flex h-full">
     <div class="flex-1 flex flex-col min-w-0">
       <!-- Toolbar -->
       <div v-if="currentTable" class="flex items-center gap-3 px-5 py-3 border-b border-border bg-surface-deep shrink-0">
@@ -73,7 +74,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDataActivity } from '@/composables/useDataActivity'
 import { useLocalize } from '@/composables/useLocalize'
@@ -83,6 +84,7 @@ const { localize } = useLocalize()
 import DataTable from '@/components/data/DataTable.vue'
 import DataForm from '@/components/data/DataForm.vue'
 import DataGenerator from './DataGenerator.vue'
+import BattleRulesEditor from './BattleRulesEditor.vue'
 
 const showAi = ref(false)
 
@@ -93,11 +95,19 @@ const {
   saving,
   error,
   currentTable,
+  isRulesView,
   newRecord,
   saveRecord,
   deleteRecord,
   loadRecords,
 } = useDataActivity()
+
+// Keep BattleRulesEditor mounted once visited so switching between data tables
+// preserves its unsaved RON draft, dirty badge, and CodeMirror undo stack.
+const rulesMounted = ref(isRulesView.value)
+watch(isRulesView, (val) => {
+  if (val) rulesMounted.value = true
+})
 
 const hasId = computed(() => {
   if (!selectedRecord.value) return false

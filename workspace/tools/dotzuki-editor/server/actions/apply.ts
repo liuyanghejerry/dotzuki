@@ -26,11 +26,17 @@ import type { ChangeTarget } from './changeSet'
 import { scaffoldProject } from '../scaffold'
 import { createMap, createMapTmx } from '../api/mapCreate'
 import { getProjectRoot, setProjectRootDir, resetConfigCache } from '../api/projectConfig'
+import { validateRulesRonWithRuntime } from '../rulesEngine'
 
 export interface ApplyChangeRequest {
   target: ChangeTarget
-  /** 'write' (default) applies `after`; 'delete' removes the target file (revert of a create). */
-  op?: 'write' | 'delete'
+  /**
+   * 'write' (default) validates and applies `after`;
+   * 'delete' removes the target file (revert of a create);
+   * 'restore' restores an exact `backup` snapshot during Revert without running
+   * new-content validation (so repairing a malformed file remains revertible).
+   */
+  op?: 'write' | 'delete' | 'restore'
   after?: string
   /**
    * The file content the proposal's diff was computed against (`before`): a
@@ -67,6 +73,12 @@ interface ScaffoldPayload {
  *  Deleting a tilemap removes exactly this set; the map dir itself (map.json,
  *  objects.json, script.scene, source.png) is untouched. */
 const TILEMAP_FILES = ['map.tmx.json', 'tileset.png', 'tileset.tiles.json'] as const
+
+/** Hidden provenance marker written exclusively by `applyMapCreate` so Revert
+ *  (`op: 'delete'`) can prove this proposal created the map directory and
+ *  never wipe a pre-existing or re-authored map. */
+const MAP_CREATE_MARKER = '.dotzuki-map-create.json'
+const ALLOWED_MAP_CREATE_FILES = new Set(['map.json', 'map.tmx.json', MAP_CREATE_MARKER])
 
 /**
  * Structured backup payload carried in the result `backup` string of a
@@ -124,15 +136,47 @@ function mapDirAbs(project: ProjectContext, name: string): string {
 function removeCreatedDir(abs: string, t: ChangeTarget): void {
   if (!fs.existsSync(abs)) return
   if (!fs.statSync(abs).isDirectory()) throw new Error('not a directory: ' + abs)
-  const marker = t.kind === 'project-scaffold'
-    ? path.join(abs, '.dotzuki-editor.json')
-    : path.join(abs, 'map.json')
-  if (!fs.existsSync(marker)) throw new Error('refusing to delete: directory was not created by this proposal')
-  if (t.kind === 'project-scaffold' && t.name) {
-    let cfgName: unknown
-    try { cfgName = JSON.parse(fs.readFileSync(marker, 'utf-8'))?.name }
-    catch { throw new Error('refusing to delete: unreadable project config') }
-    if (cfgName !== t.name) throw new Error('refusing to delete: project name mismatch')
+  if (t.kind === 'project-scaffold') {
+    const marker = path.join(abs, '.dotzuki-editor.json')
+    if (!fs.existsSync(marker)) throw new Error('refusing to delete: directory was not created by this proposal')
+    if (t.name) {
+      let cfgName: unknown
+      try { cfgName = JSON.parse(fs.readFileSync(marker, 'utf-8'))?.name }
+      catch { throw new Error('refusing to delete: unreadable project config') }
+      if (cfgName !== t.name) throw new Error('refusing to delete: project name mismatch')
+    }
+  } else {
+    const markerPath = path.join(abs, MAP_CREATE_MARKER)
+    const mapJsonPath = path.join(abs, 'map.json')
+    if (
+      !fs.existsSync(markerPath) ||
+      !fs.statSync(markerPath).isFile() ||
+      !fs.existsSync(mapJsonPath) ||
+      !fs.statSync(mapJsonPath).isFile()
+    ) {
+      throw new Error('refusing to delete: directory was not created by this proposal')
+    }
+    const dirName = path.basename(abs)
+    let marker: any
+    let mapMeta: any
+    try {
+      marker = JSON.parse(fs.readFileSync(markerPath, 'utf-8'))
+      mapMeta = JSON.parse(fs.readFileSync(mapJsonPath, 'utf-8'))
+    } catch {
+      throw new Error('refusing to delete: unreadable map creation marker')
+    }
+    if (
+      marker?.createdBy !== 'applyChange:map-create' ||
+      marker?.name !== dirName ||
+      (t.map && marker?.name !== t.map) ||
+      mapMeta?.name !== dirName
+    ) {
+      throw new Error('refusing to delete: map creation marker mismatch')
+    }
+    const entries = fs.readdirSync(abs)
+    if (entries.some((entry) => !ALLOWED_MAP_CREATE_FILES.has(entry))) {
+      throw new Error('refusing to delete: map directory contains authored files beyond initial creation')
+    }
   }
   fs.rmSync(abs, { recursive: true, force: true })
 }
@@ -154,9 +198,17 @@ function resolveTargetPath(project: ProjectContext, t: ChangeTarget): string {
     case 'map':
       if (!t.map) throw new Error('map target needs map')
       return project.mapObjectsPath(t.map)
+    case 'map-tiles':
+      if (!t.map) throw new Error('map-tiles target needs map')
+      return project.mapTmxPath(t.map)
     case 'map-tilemap':
       if (!t.map) throw new Error('map-tilemap target needs map')
       return project.mapTmxPath(t.map)
+    case 'rules':
+      return project.rulesAbsPath()
+    case 'audio':
+      if (!t.file && !t.path) throw new Error('audio target needs file')
+      return project.audioTrackPath(t.file ?? String(t.path).replace(/^audio\//, ''))
     case 'project-config':
       return project.configFile()
     case 'project-scaffold':
@@ -166,6 +218,125 @@ function resolveTargetPath(project: ProjectContext, t: ChangeTarget): string {
     default:
       throw new Error('unknown target kind: ' + (t as ChangeTarget).kind)
   }
+}
+
+function isPlainObject(v: unknown): v is Record<string, any> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+function isU8(v: unknown): boolean {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 0xff
+}
+
+function isU16(v: unknown): boolean {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 0xffff
+}
+
+const VALID_HW_CHANNELS = new Set(['pulse1', 'pulse2', 'wave', 'noise'])
+
+/**
+ * Validate a parsed JSON value against `dotzuki_audio::format::TrackDef`
+ * (`id`, `kind`, optional `name` & `u16` `tempo`, `channels: ChannelDef[]`,
+ * and every `AudioCommand` variant + integer bounds). Returns `null` when
+ * valid, or a descriptive error message when deserialization would fail in
+ * `dotzuki-runner/src/audio.rs::load_library`.
+ */
+export function validateTrackDefJson(parsed: unknown): string | null {
+  if (!isPlainObject(parsed)) {
+    return 'Audio track must be a JSON object'
+  }
+  if (typeof parsed.id !== 'string' || parsed.id.trim().length === 0) {
+    return 'Audio track requires a non-empty string "id"'
+  }
+  if (parsed.kind !== 'music' && parsed.kind !== 'sfx') {
+    return 'Audio track requires "kind" ("music" | "sfx")'
+  }
+  if (parsed.name !== undefined && parsed.name !== null && typeof parsed.name !== 'string') {
+    return 'Audio track "name" must be a string or null'
+  }
+  if (parsed.tempo !== undefined && !isU16(parsed.tempo)) {
+    return 'Audio track "tempo" must be an integer in 0..65535'
+  }
+  if (!Array.isArray(parsed.channels)) {
+    return 'Audio track requires a "channels" array'
+  }
+  for (let ci = 0; ci < parsed.channels.length; ci++) {
+    const ch = parsed.channels[ci]
+    if (!isPlainObject(ch)) {
+      return `channels[${ci}] must be an object with "hw" and "commands"`
+    }
+    if (typeof ch.hw !== 'string' || !VALID_HW_CHANNELS.has(ch.hw)) {
+      return `channels[${ci}].hw must be one of "pulse1", "pulse2", "wave", "noise"`
+    }
+    if (!Array.isArray(ch.commands)) {
+      return `channels[${ci}].commands must be an array`
+    }
+    for (let ki = 0; ki < ch.commands.length; ki++) {
+      const cmd = ch.commands[ki]
+      const loc = `channels[${ci}].commands[${ki}]`
+      if (!isPlainObject(cmd) || typeof cmd.type !== 'string') {
+        return `${loc} must be an object with a string "type"`
+      }
+      switch (cmd.type) {
+        case 'note':
+          if (!isU8(cmd.pitch) || !isU8(cmd.length)) return `${loc} ("note") requires u8 "pitch" and u8 "length"`
+          break
+        case 'drum_note':
+          if (!isU8(cmd.length) || !isU8(cmd.instrument)) return `${loc} ("drum_note") requires u8 "length" and u8 "instrument"`
+          break
+        case 'rest':
+          if (!isU8(cmd.length)) return `${loc} ("rest") requires u8 "length"`
+          break
+        case 'note_type':
+          if (!isU8(cmd.speed) || !isU8(cmd.param)) return `${loc} ("note_type") requires u8 "speed" and u8 "param"`
+          break
+        case 'octave':
+        case 'duty_cycle':
+        case 'stereo_panning':
+        case 'unknown_ef':
+        case 'volume':
+        case 'duty_cycle_pattern':
+          if (!isU8(cmd.value)) return `${loc} ("${cmd.type}") requires u8 "value"`
+          break
+        case 'tempo':
+          if (!isU16(cmd.value)) return `${loc} ("tempo") requires u16 "value"`
+          break
+        case 'vibrato':
+          if (!isU8(cmd.delay) || !isU8(cmd.depth_rate)) return `${loc} ("vibrato") requires u8 "delay" and u8 "depth_rate"`
+          break
+        case 'pitch_slide':
+          if (!isU8(cmd.length_modifier) || !isU8(cmd.octave_pitch)) return `${loc} ("pitch_slide") requires u8 "length_modifier" and u8 "octave_pitch"`
+          break
+        case 'sound_call':
+          if (!isU16(cmd.offset)) return `${loc} ("sound_call") requires u16 "offset"`
+          break
+        case 'sound_loop':
+          if (!isU8(cmd.count) || !isU16(cmd.offset)) return `${loc} ("sound_loop") requires u8 "count" and u16 "offset"`
+          break
+        case 'pitch_sweep':
+          if (!isU8(cmd.param)) return `${loc} ("pitch_sweep") requires u8 "param"`
+          break
+        case 'sfx_square_note':
+          if (!isU8(cmd.length) || !isU8(cmd.volume_envelope) || !isU16(cmd.frequency)) {
+            return `${loc} ("sfx_square_note") requires u8 "length", u8 "volume_envelope", and u16 "frequency"`
+          }
+          break
+        case 'sfx_noise_note':
+          if (!isU8(cmd.length) || !isU8(cmd.volume_envelope) || !isU8(cmd.noise_params)) {
+            return `${loc} ("sfx_noise_note") requires u8 "length", u8 "volume_envelope", and u8 "noise_params"`
+          }
+          break
+        case 'toggle_perfect_pitch':
+        case 'execute_music':
+        case 'sound_ret':
+        case 'end_of_data':
+          break
+        default:
+          return `${loc}: unknown AudioCommand type "${cmd.type}"`
+      }
+    }
+  }
+  return null
 }
 
 export function applyChange(project: ProjectContext, req: ApplyChangeRequest): ApplyChangeResult {
@@ -199,9 +370,37 @@ export function applyChange(project: ProjectContext, req: ApplyChangeRequest): A
 
   if (typeof req.after !== 'string') throw new Error('after content is required for a write')
 
+  if (req.op === 'restore') {
+    if (req.target.kind === 'map-tilemap') return restoreMapTilemap(project, req.target, req.after)
+    if (req.target.kind === 'project-scaffold' || req.target.kind === 'map-create') {
+      throw new Error(`cannot restore directory creation target "${req.target.kind}" with op="restore"; use op="delete"`)
+    }
+    const prev = fs.existsSync(abs) && fs.statSync(abs).isFile() ? fs.readFileSync(abs, 'utf-8') : null
+    const relPath = path.relative(project.root, abs)
+    fs.mkdirSync(path.dirname(abs), { recursive: true })
+    fs.writeFileSync(abs, req.after, 'utf-8')
+    if (req.target.kind === 'project-config') { resetConfigCache(); project.resetConfigCache() }
+    return { ok: true, backup: prev, path: relPath }
+  }
+
   if (req.target.kind === 'project-scaffold') return applyScaffold(abs, req)
   if (req.target.kind === 'map-create') return applyMapCreate(project, abs, req)
   if (req.target.kind === 'map-tilemap') return restoreMapTilemap(project, req.target, req.after)
+
+  if (req.target.kind === 'rules') {
+    const diags = validateRulesRonWithRuntime(req.after)
+    if (diags.length > 0) {
+      throw new Error(`Invalid rules.ron: ${diags.join('; ')}`)
+    }
+  }
+  if (req.target.kind === 'audio') {
+    let parsed: unknown
+    try { parsed = JSON.parse(req.after) } catch { throw new Error('Audio track must be valid JSON') }
+    const trackErr = validateTrackDefJson(parsed)
+    if (trackErr) {
+      throw new Error(trackErr)
+    }
+  }
 
   const backup = fs.existsSync(abs) && fs.statSync(abs).isFile() ? fs.readFileSync(abs, 'utf-8') : null
   const relPath = path.relative(project.root, abs)
@@ -242,20 +441,31 @@ function applyScaffold(abs: string, req: ApplyChangeRequest): ApplyChangeResult 
 
 /** Apply a map-create proposal: create the map dir via the shared helper. */
 function applyMapCreate(project: ProjectContext, abs: string, req: ApplyChangeRequest): ApplyChangeResult {
+  const dirExistedNonEmpty =
+    fs.existsSync(abs) && (!fs.statSync(abs).isDirectory() || fs.readdirSync(abs).length > 0)
   // Stale-proposal guard: the proposal expected to CREATE the map (before=null),
-  // so an existing map.json is a collision, not something to overwrite.
-  if (!req.force && req.expect === null && fs.existsSync(path.join(abs, 'map.json'))) {
+  // so any non-empty existing map directory (map.json, objects.json, map.tmx.json,
+  // script.scene, etc.) is a collision, not something to overwrite.
+  if (!req.force && req.expect === null && dirExistedNonEmpty) {
     return { ok: false, conflict: true, backup: null, path: path.relative(project.root, abs) }
   }
-  createMap(project, { name: path.basename(abs) })
+  const mapName = path.basename(abs)
+  createMap(project, { name: mapName })
   // Optional blank tilemap: the proposal's payload may carry width/height.
   try {
     const payload = req.after ? JSON.parse(req.after) : null
     if (payload && (Number(payload.width) > 0 || Number(payload.height) > 0)) {
-      createMapTmx(project, { name: path.basename(abs), width: Number(payload.width), height: Number(payload.height) })
+      createMapTmx(project, { name: mapName, width: Number(payload.width), height: Number(payload.height) })
     }
   } catch (e) {
     throw new Error('map-create tilemap failed: ' + (e as Error).message)
+  }
+  if (!dirExistedNonEmpty) {
+    fs.writeFileSync(
+      path.join(abs, MAP_CREATE_MARKER),
+      JSON.stringify({ createdBy: 'applyChange:map-create', name: mapName }, null, 2) + '\n',
+      'utf-8',
+    )
   }
   return { ok: true, backup: null, path: path.relative(project.root, abs) }
 }

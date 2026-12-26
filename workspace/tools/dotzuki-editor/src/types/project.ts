@@ -31,6 +31,8 @@ export interface FieldDef {
   options?: string[]
   /** Default value when creating new records */
   default?: unknown
+  /** Optional explicit foreign-key target table id (e.g. "skills", "monsters") */
+  refTable?: string
   /** Whether this field is required */
   required?: boolean
   /** Hint for display width (1-12 grid columns) */
@@ -81,11 +83,11 @@ export interface MapActivityConfig {
   /** Default passable tile indices per tileset */
   defaultPassableTiles?: Record<string, number[]>
   /**
-   * Enables the NPC/warp entity overlay on the map canvas, backed by a per-map
-   * JSON sidecar (`{ npcs:[{id,x,y,…}], warps:[{x,y,dest_map,…}] }`). Omit to
-   * disable the overlay (other games unaffected).
+   * Enables the NPC/warp/sign/encounter entity overlay on the map canvas, backed
+   * by a per-map JSON sidecar (`objects.json`). Accepts `"objects.json"`, `true`,
+   * or `{ file?: string }`. Omit to disable the overlay.
    */
-  objects?: { file?: string }
+  objects?: string | boolean | { file?: string }
 }
 
 /** Script activity configuration */
@@ -328,6 +330,8 @@ export interface ProjectConfig {
   dataRoot: string
   /** Root directory for graphics assets, relative to project root */
   gfxRoot?: string
+  /** Optional zero-Rust runner battle wiring (rules.ron + party/enemies/skills/items/encounters tables) */
+  battle?: Record<string, any>
   /** Activities to enable */
   activities: ActivityDef[]
 }

@@ -1,5 +1,5 @@
 //! Layout and cursor rendering shared by story, battle, shop and pause menus.
-use super::{DIALOG_AREA, SCREEN_H, SCREEN_W};
+use super::{dialog_area_for, SCREEN_H, SCREEN_W};
 use dotzuki_engine::render::{DirtyRegion, FrameBuffer, Rgba, TileRect, Ui};
 use dotzuki_renderer::embedded_font;
 use dotzuki_ui::{widgets::wrap_lines, FrameBufferPainter};
@@ -29,8 +29,21 @@ pub(super) struct ListLayout<'a> {
 }
 
 impl<'a> ListLayout<'a> {
+    #[allow(dead_code)]
     pub fn new(items: &'a [String], cursor: usize, placement: Placement) -> Self {
-        let cols = SCREEN_W as u32 / TILE;
+        Self::new_for(items, cursor, placement, SCREEN_W as u32, SCREEN_H as u32)
+    }
+
+    pub fn new_for(
+        items: &'a [String],
+        cursor: usize,
+        placement: Placement,
+        screen_w: u32,
+        screen_h: u32,
+    ) -> Self {
+        let dialog_area = dialog_area_for(screen_w, screen_h);
+        let cols = (screen_w / TILE).max(16);
+        let rows = (screen_h / TILE).max(12);
         let padding = 2 + LABEL_COLUMN;
         let widest = items
             .iter()
@@ -56,17 +69,19 @@ impl<'a> ListLayout<'a> {
             lines = Cow::Owned(wrapped);
         }
         let available = match placement {
-            Placement::Corner => SCREEN_H as u32 / TILE - 1,
-            Placement::CornerWithPrompt => DIALOG_AREA.ty - 1,
-            Placement::AboveDialogue => DIALOG_AREA.ty,
+            Placement::Corner => rows.saturating_sub(1),
+            Placement::CornerWithPrompt => dialog_area.ty.saturating_sub(1),
+            Placement::AboveDialogue => dialog_area.ty,
         };
-        let visible = lines.len().min(((available - 1) / ROW_STEP) as usize);
+        let visible = lines
+            .len()
+            .min(((available.saturating_sub(1)) / ROW_STEP).max(1) as usize);
         let first = (selected + selected_len)
             .saturating_sub(visible)
             .min(selected);
         let height = box_height(visible as u32);
         let top = if matches!(placement, Placement::AboveDialogue) {
-            DIALOG_AREA.ty - height
+            dialog_area.ty.saturating_sub(height)
         } else {
             1
         };
@@ -130,7 +145,7 @@ pub(crate) fn draw_list(
     if items.is_empty() {
         return None;
     }
-    let layout = ListLayout::new(items, cursor, placement);
+    let layout = ListLayout::new_for(items, cursor, placement, fb.width, fb.height);
     // Scrolling or wrapping can move multiple labels when the selection changes.
     let capture =
         retain && layout.visible == items.len() && matches!(layout.lines, Cow::Borrowed(_));
@@ -202,6 +217,9 @@ mod tests {
         let layout = ListLayout::new(&options, 17, Placement::AboveDialogue);
         assert!(layout.lines.len() > options.len());
         assert!((layout.first..layout.first + layout.visible).contains(&layout.selected));
-        assert_eq!(layout.area.ty + layout.area.th, DIALOG_AREA.ty);
+        assert_eq!(
+            layout.area.ty + layout.area.th,
+            super::super::DIALOG_AREA.ty
+        );
     }
 }

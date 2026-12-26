@@ -18,6 +18,7 @@
 
 use dotzuki_renderer::layer_renderer::LayerCompositor;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 mod cache;
@@ -26,7 +27,9 @@ pub(crate) use cache::MapCache;
 use anyhow::{bail, Context, Result};
 use dotzuki_engine::overworld::actor::OverworldCollision;
 use dotzuki_engine::render::{FrameBuffer, MapRenderState, Rgba};
-use dotzuki_engine_tiled::{clean_gid, parse_tmx, tmx_to_map_state};
+use dotzuki_engine_tiled::{
+    clean_gid, extract_tile_animations, map_property, parse_tmx, tmx_to_map_state,
+};
 use serde::Deserialize;
 
 use crate::tileset::PngTileset;
@@ -64,10 +67,58 @@ pub struct NpcDef {
     /// Whether the NPC starts hidden until revealed with `showObject`.
     #[serde(default, alias = "defaultHidden")]
     pub hidden: bool,
+    /// Autonomous movement mode: `"still"` (default), `"wander"`, or `"patrol"`.
+    #[serde(default)]
+    pub movement: String,
+    /// Maximum Chebyshev/Manhattan radius from `(x, y)` for `"wander"` (default `2`).
+    #[serde(default = "default_wander_radius")]
+    pub radius: i32,
+    /// Ordered tile waypoints `[(x, y), ...]` for `"patrol"`.
+    #[serde(default, deserialize_with = "deserialize_patrol")]
+    pub patrol: Vec<(i32, i32)>,
+    /// Frames between autonomous movement steps (default `90`).
+    #[serde(default = "default_move_interval", alias = "moveInterval")]
+    pub move_interval: u16,
+    /// Optional trainer line-of-sight range in tiles (`0` = disabled).
+    #[serde(default, alias = "sightRange")]
+    pub sight_range: i32,
+    /// Optional persistent flag marking that this NPC's line-of-sight encounter
+    /// has already triggered (defaults to an internal per-map/per-npc flag).
+    #[serde(default, alias = "sightFlag")]
+    pub sight_flag: String,
 }
 
 fn default_facing() -> String {
     "down".to_string()
+}
+
+fn default_wander_radius() -> i32 {
+    2
+}
+
+fn default_move_interval() -> u16 {
+    90
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PatrolWaypoint {
+    Pair([i32; 2]),
+    Obj { x: i32, y: i32 },
+}
+
+fn deserialize_patrol<'de, D>(deserializer: D) -> std::result::Result<Vec<(i32, i32)>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let pts = Vec::<PatrolWaypoint>::deserialize(deserializer)?;
+    Ok(pts
+        .into_iter()
+        .map(|p| match p {
+            PatrolWaypoint::Pair([x, y]) => (x, y),
+            PatrolWaypoint::Obj { x, y } => (x, y),
+        })
+        .collect())
 }
 
 /// A warp tile in the objects sidecar.
@@ -141,7 +192,12 @@ impl EncounterZone {
     /// `true` when tile `(x, y)` lies inside the rectangle (inclusive).
     #[inline]
     pub fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+        if self.w <= 0 || self.h <= 0 {
+            return false;
+        }
+        let (px, py) = (i64::from(x), i64::from(y));
+        let (zx, zy) = (i64::from(self.x), i64::from(self.y));
+        px >= zx && px < zx + i64::from(self.w) && py >= zy && py < zy + i64::from(self.h)
     }
 }
 
@@ -176,6 +232,16 @@ pub struct MapObjects {
     /// the map never triggers wild battles from walking.
     #[serde(default)]
     pub encounters: Option<EncounterConfig>,
+    /// Optional map BGM track id (auto-played on map entry, deduped across
+    /// adjacent maps sharing the same track).
+    #[serde(default)]
+    pub music: Option<String>,
+    /// Optional map-default overworld weather (`"rain"`, `"snow"`, `"sandstorm"`).
+    #[serde(default)]
+    pub weather: Option<String>,
+    /// Optional map-default ambient tint (`"night"`, `"sunset"`, or `#RRGGBBAA`).
+    #[serde(default, alias = "ambientTint")]
+    pub ambient_tint: Option<String>,
 }
 
 impl MapObjects {
@@ -270,6 +336,10 @@ struct MapData {
     /// `width * height` stair GIDs (flip flags stripped; 0 = no stair) when
     /// the map has a `stairs` layer.
     stairs: Option<Vec<u32>>,
+    /// Optional custom map-level `music` property from Tiled `map.tmx.json`.
+    tmx_music: Option<String>,
+    /// Per-tile animation sequences `base_gid → [(frame_gid, duration_ms), ...]`.
+    tile_animations: HashMap<u16, Vec<(u16, u32)>>,
     tileset: PngTileset,
     objects: MapObjects,
 }
@@ -362,6 +432,12 @@ impl RuntimeMap {
             collision_levels[level] = grid;
         }
 
+        let tmx_music = map_property(&tmx, "music")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let tile_animations = extract_tile_animations(&tmx);
+
         // Visual layers = everything except the collision*/stairs data layers.
         tmx.layers
             .retain(|l| collision_layer_level(&l.name).is_none() && l.name != "stairs");
@@ -382,6 +458,8 @@ impl RuntimeMap {
             draw_order,
             collision_levels,
             stairs,
+            tmx_music,
+            tile_animations,
             tileset,
             objects,
         })))
@@ -440,6 +518,64 @@ impl RuntimeMap {
     #[inline]
     pub fn objects(&self) -> &MapObjects {
         &self.data.objects
+    }
+
+    /// Map BGM track id (`objects.json` `"music"` takes precedence over Tiled
+    /// map property `"music"`).
+    pub fn music(&self) -> Option<&str> {
+        self.data
+            .objects
+            .music
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(self.data.tmx_music.as_deref())
+    }
+
+    /// Whether this map defines any Tiled tile animations.
+    #[inline]
+    pub fn has_animations(&self) -> bool {
+        !self.data.tile_animations.is_empty()
+    }
+
+    /// Resolve a 1-based Tiled `gid` to its active animation frame at
+    /// `elapsed_ms` milliseconds since boot.
+    #[inline]
+    pub fn resolve_animated_gid(&self, gid: u16, elapsed_ms: u64) -> u16 {
+        let Some(frames) = self.data.tile_animations.get(&gid) else {
+            return gid;
+        };
+        let total_ms: u64 = frames.iter().map(|(_, d)| (*d).max(1) as u64).sum();
+        if total_ms == 0 {
+            return gid;
+        }
+        let mut t = elapsed_ms % total_ms;
+        for &(frame_gid, dur) in frames {
+            let d = dur.max(1) as u64;
+            if t < d {
+                return frame_gid;
+            }
+            t -= d;
+        }
+        gid
+    }
+
+    /// Compact signature of all active tile animation frames at `elapsed_ms`
+    /// (`0` when the map has no animated tiles). Used by retained rendering to
+    /// redraw whenever an animated tile advances.
+    pub fn animation_signature(&self, elapsed_ms: u64) -> u64 {
+        if self.data.tile_animations.is_empty() {
+            return 0;
+        }
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut keys: Vec<u16> = self.data.tile_animations.keys().copied().collect();
+        keys.sort_unstable();
+        for base in keys {
+            let resolved = self.resolve_animated_gid(base, elapsed_ms);
+            hash ^= ((base as u64) << 16) | (resolved as u64);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        hash
     }
 
     /// `true` if walking onto tile `(x, y)` is blocked at ground level.
@@ -581,6 +717,19 @@ impl RuntimeMap {
         size: (u32, u32),
         keep: impl Fn(i32) -> bool,
     ) -> Result<()> {
+        self.render_filtered_at(fb, camera, origin, size, 0, keep)
+    }
+
+    /// Stamp an elevation group at `elapsed_ms` (resolving animated tiles).
+    pub(crate) fn render_filtered_at(
+        &self,
+        fb: &mut FrameBuffer,
+        camera: (i32, i32),
+        origin: (i32, i32),
+        size: (u32, u32),
+        elapsed_ms: u64,
+        keep: impl Fn(i32) -> bool,
+    ) -> Result<()> {
         self.check_square_tiles()?;
         let layers = self
             .data
@@ -588,6 +737,18 @@ impl RuntimeMap {
             .iter()
             .map(|&i| &self.data.state.layers[i])
             .filter(|l| keep(l.level));
+        // Pre-resolve all animated tile base GIDs once per render pass into an
+        // O(1) lookup table instead of hashing & summing frame durations per pixel.
+        let anim_lut: Option<Vec<u16>> = if self.data.tile_animations.is_empty() {
+            None
+        } else {
+            let max_gid = self.data.tile_animations.keys().copied().max().unwrap_or(0) as usize;
+            let mut lut: Vec<u16> = (0..=max_gid).map(|g| g as u16).collect();
+            for &base_gid in self.data.tile_animations.keys() {
+                lut[base_gid as usize] = self.resolve_animated_gid(base_gid, elapsed_ms);
+            }
+            Some(lut)
+        };
         self.compositor
             .lock()
             .unwrap_or_else(|err| err.into_inner())
@@ -598,7 +759,13 @@ impl RuntimeMap {
                 origin,
                 size,
                 self.data.tile_w,
-                |gid, _pal, px, py| self.gid_pixel(gid, px, py),
+                |gid, _pal, px, py| {
+                    let g = match &anim_lut {
+                        Some(lut) => lut.get(gid as usize).copied().unwrap_or(gid),
+                        None => gid,
+                    };
+                    self.gid_pixel(g, px, py)
+                },
             );
         Ok(())
     }

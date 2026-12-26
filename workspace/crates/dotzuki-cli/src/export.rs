@@ -377,6 +377,11 @@ mod tests {
         let html = fs::read_to_string(out.join("index.html")).unwrap();
         assert!(html.contains("Loading…"), "{html}");
         assert!(html.contains("\"dotzuki-save:Your First Game\""), "{html}");
+        assert!(html.contains("var(--game-aspect, 4 / 3)"), "{html}");
+        assert!(
+            html.contains("setProperty('--game-aspect', aspect)"),
+            "{html}"
+        );
         assert!(
             !html.contains("__DOTZUKI_"),
             "unreplaced placeholder: {html}"

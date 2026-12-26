@@ -460,10 +460,27 @@ const mapTabs = computed(() => subTabs.value.filter(t => t.type === 'map'))
 const buildingTabs = computed(() => subTabs.value.filter(t => t.type === 'building'))
 const artTabs = computed(() => subTabs.value.filter(t => t.type === 'art'))
 const artDirty = ref<Record<string, boolean>>({})
+const initializingArt = ref(false)
 function openArtTab(name: string): void {
   const id = `art:${name}`
   if (!subTabs.value.some(t => t.id === id)) subTabs.value.push({ id, type: 'art', label: name })
   activeSubTab.value = id
+}
+async function initAndOpenArt(name: string): Promise<void> {
+  if (!name || initializingArt.value || store.saving) return
+  initializingArt.value = true
+  try {
+    if (
+      currentMapName.value !== name &&
+      (mapCache.value.get(name)?.dirty || mapCache.value.get(name)?.objectsDirty)
+    ) {
+      await openMapTab(name)
+    }
+    const ok = await store.initMapArt(name, 1)
+    if (ok) openArtTab(name)
+  } finally {
+    initializingArt.value = false
+  }
 }
 function editArtAsset(id: string): void {
   const group = tilesStore.groups.find(g => g.id === id)
@@ -972,6 +989,81 @@ function afterObjectEdit(): void {
   drawMap()
 }
 
+// ── Random encounter zone selection & candidate IDs ──
+const selectedZoneIndex = ref<number>(0)
+const encounterCandidates = ref<string[]>([])
+
+const encounterZones = computed(() => objects.value?.encounters?.zones ?? [])
+const selectedEncounterZone = computed(() =>
+  encounterZones.value[selectedZoneIndex.value] ?? null,
+)
+const encounterRateValue = computed({
+  get: () => objects.value?.encounters?.rate ?? 16,
+  set: (v: number) => store.setEncounterRate(v),
+})
+
+function addZoneHere(): void {
+  const map = tmx.value
+  if (!map) return
+  const w = Math.min(4, map.width)
+  const h = Math.min(4, map.height)
+  const x = Math.max(0, Math.floor((map.width - w) / 2))
+  const y = Math.max(0, Math.floor((map.height - h) / 2))
+  const idx = store.addEncounterZone(x, y, w, h)
+  if (idx >= 0) {
+    selectedZoneIndex.value = idx
+    if (encounterCandidates.value.length > 0) {
+      store.addEncounterZoneEntry(idx, encounterCandidates.value[0], 10)
+    }
+    afterEdit()
+  }
+}
+
+function removeZoneAt(idx: number): void {
+  store.removeEncounterZone(idx)
+  if (selectedZoneIndex.value >= encounterZones.value.length) {
+    selectedZoneIndex.value = Math.max(0, encounterZones.value.length - 1)
+  }
+  afterEdit()
+}
+
+let encounterLoadGen = 0
+
+async function loadEncounterCandidates(): Promise<void> {
+  const reqGen = ++encounterLoadGen
+  const battle = project.config?.battle
+  const dataAct = project.config?.activities.find(a => a.type === 'data')
+  const tables =
+    ((dataAct?.config as { tables?: Array<{ id: string; idField?: string }> } | undefined)
+      ?.tables ?? [])
+  const tableById = new Map(tables.map(t => [t.id, t]))
+  const tableCandidates = [
+    battle?.encounters?.table,
+    battle?.enemies?.table,
+    'encounters',
+    'enemies',
+    'monsters',
+  ].filter((x): x is string => typeof x === 'string' && tableById.has(x))
+  const uniqTables = [...new Set(tableCandidates)]
+  const ids = new Set<string>()
+  const { extractRuntimeRecordIds } = await import('@/components/data/dataRelations')
+  for (const tid of uniqTables) {
+    try {
+      const resp = await fetch(`api/data/list/${encodeURIComponent(tid)}`)
+      if (reqGen !== encounterLoadGen) return
+      if (!resp.ok) continue
+      const recs = (await resp.json()) as Array<Record<string, unknown>>
+      if (reqGen !== encounterLoadGen) return
+      const idField = tableById.get(tid)?.idField ?? 'id'
+      for (const candidate of extractRuntimeRecordIds(recs, idField)) {
+        ids.add(candidate)
+      }
+    } catch { /* best-effort */ }
+  }
+  if (reqGen !== encounterLoadGen) return
+  encounterCandidates.value = [...ids]
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // Tileset
 // ───────────────────────────────────────────────────────────────────────────
@@ -1358,6 +1450,22 @@ function drawMap(): void {
 function drawEntities(ctx: CanvasRenderingContext2D, cell: number, cellH: number): void {
   const o = objects.value
   if (!o) return
+  const zones = o.encounters?.zones ?? []
+  zones.forEach((z, zi) => {
+    const zx = z.x * cell
+    const zy = z.y * cellH
+    const zw = Math.max(1, z.w) * cell
+    const zh = Math.max(1, z.h) * cellH
+    const isSel = zi === selectedZoneIndex.value
+    ctx.fillStyle = isSel ? 'rgba(16, 185, 129, 0.28)' : 'rgba(16, 185, 129, 0.14)'
+    ctx.fillRect(zx, zy, zw, zh)
+    ctx.save()
+    ctx.setLineDash([4, 3])
+    ctx.lineWidth = isSel ? 2.5 : 1.5
+    ctx.strokeStyle = isSel ? '#34d399' : 'rgba(16, 185, 129, 0.75)'
+    ctx.strokeRect(zx + 1, zy + 1, Math.max(1, zw - 2), Math.max(1, zh - 2))
+    ctx.restore()
+  })
   const fontPx = Math.max(8, Math.floor(Math.min(cell, cellH) * 0.5))
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
@@ -1850,6 +1958,13 @@ function commitRenameLayer(i: number): void {
 
 // ── Save / undo / redo ──
 async function handleSave(): Promise<void> {
+  if (objectsEnabled.value) {
+    const err = store.validateObjects()
+    if (err) {
+      store.error = err
+      return
+    }
+  }
   await store.saveMap()
   if (objectsEnabled.value) await store.saveObjects()
 }
@@ -1926,6 +2041,7 @@ onMounted(async () => {
   // via sidebar clicks, which go through openMapTab() with save/restore.
   store.fetchList()
   tilesStore.loadGroups()
+  void loadEncounterCandidates()
   try {
     const response = await fetch('api/connection-sets')
     const data = await response.json()

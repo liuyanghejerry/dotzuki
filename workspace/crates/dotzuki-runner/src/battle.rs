@@ -145,7 +145,7 @@
 //! heal living members. Scenes arm battle-local weather. A lost battle returns
 //! `"lose"` to the scene and triggers the whiteout after its dialogue finishes.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
@@ -161,7 +161,7 @@ use dotzuki_renderer::embedded_font;
 use dotzuki_renderer::input::{GbButton, InputState};
 use dotzuki_rules::{HookHolder, ResolverKind};
 
-use crate::game::{draw_textbox, SCREEN_H, SCREEN_W};
+use crate::game::draw_textbox;
 use crate::manifest::{BattleLevels, BattleStats, DEFAULT_RULES_FILE};
 use crate::project::LoadedProject;
 use crate::vfs::join_path;
@@ -295,6 +295,211 @@ pub enum SkillCategory {
     Debuff,
 }
 
+/// Procedural elemental / action VFX archetype rendered during battle turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VfxKind {
+    Slash,
+    Fire,
+    Water,
+    Lightning,
+    Grass,
+    Shadow,
+    Heal,
+    Buff,
+    Debuff,
+}
+
+impl VfxKind {
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag.trim().to_ascii_lowercase().as_str() {
+            "slash" | "strike" | "physical" | "normal" | "cut" => Some(Self::Slash),
+            "fire" | "flame" | "ember" | "burn" => Some(Self::Fire),
+            "water" | "aqua" | "bubble" | "ice" | "frost" => Some(Self::Water),
+            "lightning" | "electric" | "thunder" | "spark" | "bolt" => Some(Self::Lightning),
+            "grass" | "leaf" | "nature" | "wind" | "earth" => Some(Self::Grass),
+            "shadow" | "dark" | "void" | "poison" | "venom" | "ghost" => Some(Self::Shadow),
+            "heal" | "cure" | "recover" | "light" | "holy" => Some(Self::Heal),
+            "buff" | "aura" | "guard" | "boost" => Some(Self::Buff),
+            "debuff" | "curse" | "weaken" => Some(Self::Debuff),
+            _ => None,
+        }
+    }
+
+    pub fn for_skill(skill: &Skill) -> Self {
+        if let Some(tag) = skill.vfx.as_deref().and_then(Self::from_tag) {
+            return tag;
+        }
+        match skill.category {
+            SkillCategory::Heal => return Self::Heal,
+            SkillCategory::Buff => return Self::Buff,
+            SkillCategory::Debuff => return Self::Debuff,
+            SkillCategory::Damage => {}
+        }
+        if let Some(elem) = skill.element.as_deref().and_then(Self::from_tag) {
+            return elem;
+        }
+        Self::Slash
+    }
+}
+
+/// Decoded RGBA battle sprite (single-frame PNG or horizontal multi-frame strip).
+#[derive(Debug, Clone)]
+pub struct BattleSprite {
+    pub frame_w: u32,
+    pub frame_h: u32,
+    pub frame_count: u32,
+    pub sheet_w: u32,
+    /// Row-major RGBA8 pixels (`sheet_w * frame_h * 4`).
+    pub pixels: Arc<Vec<u8>>,
+}
+
+impl BattleSprite {
+    /// Decode a PNG buffer into a single-frame or horizontal-strip [`BattleSprite`].
+    pub fn from_png_bytes(bytes: &[u8], explicit_frames: Option<u32>) -> Result<Self> {
+        let rgba = image::load_from_memory(bytes)
+            .context("failed to decode battle sprite PNG")?
+            .to_rgba8();
+        let (sheet_w, sheet_h) = rgba.dimensions();
+        anyhow::ensure!(sheet_w > 0 && sheet_h > 0, "empty battle sprite PNG");
+        let frame_count = match explicit_frames.filter(|&n| n >= 1 && sheet_w >= n) {
+            Some(n) => n,
+            None if sheet_w > sheet_h
+                && sheet_w.is_multiple_of(sheet_h)
+                && sheet_w / sheet_h <= 8 =>
+            {
+                sheet_w / sheet_h
+            }
+            None => 1,
+        };
+        let frame_w = (sheet_w / frame_count).max(1);
+        Ok(Self {
+            frame_w,
+            frame_h: sheet_h,
+            frame_count,
+            sheet_w,
+            pixels: Arc::new(rgba.into_raw()),
+        })
+    }
+
+    /// Blit `frame_idx` centered inside `(slot_x, slot_y, slot_w, slot_h)` with
+    /// integer pixel-art upscaling for small sprites, alpha blending, and an
+    /// optional hit-flash white tint.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        fb: &mut FrameBuffer,
+        frame_idx: u32,
+        slot_x: i32,
+        slot_y: i32,
+        slot_w: i32,
+        slot_h: i32,
+        flash_white: bool,
+    ) {
+        let frame = frame_idx % self.frame_count.max(1);
+        let scale = if self.frame_w <= 28 && self.frame_h <= 28 {
+            2i32
+        } else {
+            1i32
+        };
+        let draw_w = self.frame_w as i32 * scale;
+        let draw_h = self.frame_h as i32 * scale;
+        let dst_x0 = slot_x + (slot_w - draw_w) / 2;
+        // Anchor near bottom of combatant slot so feet rest on the shadow.
+        let dst_y0 = slot_y + slot_h - draw_h;
+        let fb_w = fb.width() as i32;
+        let fb_h = fb.height() as i32;
+
+        // Subtle ground shadow ellipse beneath sprite.
+        let shadow_rx = (draw_w * 2 / 5).max(10);
+        let shadow_ry = (shadow_rx / 4).max(3);
+        let shadow_cx = slot_x + slot_w / 2;
+        let shadow_cy = slot_y + slot_h - 2;
+        draw_shadow_ellipse(fb, shadow_cx, shadow_cy, shadow_rx, shadow_ry);
+
+        let src_x_base = frame * self.frame_w;
+        for sy in 0..self.frame_h {
+            for sx in 0..self.frame_w {
+                let idx = ((sy * self.sheet_w + (src_x_base + sx)) * 4) as usize;
+                let Some(px) = self.pixels.get(idx..idx + 4) else {
+                    continue;
+                };
+                let sa = px[3];
+                if sa == 0 {
+                    continue;
+                }
+                let (sr, sg, sb) = if flash_white {
+                    (
+                        px[0].saturating_add(180),
+                        px[1].saturating_add(180),
+                        px[2].saturating_add(180),
+                    )
+                } else {
+                    (px[0], px[1], px[2])
+                };
+                for oy in 0..scale {
+                    let py = dst_y0 + sy as i32 * scale + oy;
+                    if py < 0 || py >= fb_h {
+                        continue;
+                    }
+                    for ox in 0..scale {
+                        let px_x = dst_x0 + sx as i32 * scale + ox;
+                        if px_x < 0 || px_x >= fb_w {
+                            continue;
+                        }
+                        blend_pixel(fb, px_x as u32, py as u32, Rgba::new(sr, sg, sb, sa));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Alpha-blend `src` onto `fb` at `(x, y)`.
+pub(crate) fn blend_pixel(fb: &mut FrameBuffer, x: u32, y: u32, src: Rgba) {
+    if src.a == 0 {
+        return;
+    }
+    if src.a == 255 {
+        fb.set_pixel(x, y, src);
+        return;
+    }
+    if let Some(dst) = fb.get_pixel(x, y) {
+        let a = u16::from(src.a);
+        let inv = 255 - a;
+        let r = ((u16::from(src.r) * a + u16::from(dst.r) * inv + 127) / 255) as u8;
+        let g = ((u16::from(src.g) * a + u16::from(dst.g) * inv + 127) / 255) as u8;
+        let b = ((u16::from(src.b) * a + u16::from(dst.b) * inv + 127) / 255) as u8;
+        fb.set_pixel(x, y, Rgba::new(r, g, b, 255));
+    }
+}
+
+fn draw_shadow_ellipse(fb: &mut FrameBuffer, cx: i32, cy: i32, rx: i32, ry: i32) {
+    if rx <= 0 || ry <= 0 {
+        return;
+    }
+    let fb_w = fb.width() as i32;
+    let fb_h = fb.height() as i32;
+    let rx2 = i64::from(rx) * i64::from(rx);
+    let ry2 = i64::from(ry) * i64::from(ry);
+    let rhs = rx2 * ry2;
+    for dy in -ry..=ry {
+        let py = cy + dy;
+        if py < 0 || py >= fb_h {
+            continue;
+        }
+        for dx in -rx..=rx {
+            let px = cx + dx;
+            if px < 0 || px >= fb_w {
+                continue;
+            }
+            let lhs = i64::from(dx) * i64::from(dx) * ry2 + i64::from(dy) * i64::from(dy) * rx2;
+            if lhs <= rhs {
+                blend_pixel(fb, px as u32, py as u32, Rgba::new(0x08, 0x0A, 0x10, 110));
+            }
+        }
+    }
+}
+
 /// A usable skill (a record of the skills table, or the built-in Attack).
 #[derive(Debug, Clone)]
 pub struct Skill {
@@ -308,6 +513,9 @@ pub struct Skill {
     pub accuracy: u32,
     /// Optional attacking element (type-chart lookups).
     pub element: Option<String>,
+    /// Optional explicit visual effect tag (`"slash"`, `"fire"`, `"water"`,
+    /// `"lightning"`, `"heal"`, `"buff"`, `"debuff"`).
+    pub vfx: Option<String>,
     /// What the skill does (v1 built-in behavior; unused when `ron` is set).
     pub category: SkillCategory,
     /// Stat key (`"attack"` / `"defense"` / `"speed"` / `"hp"`) a buff/debuff
@@ -328,6 +536,7 @@ pub fn basic_attack() -> Skill {
         power: BASIC_ATTACK_POWER,
         accuracy: BASIC_ATTACK_ACCURACY,
         element: None,
+        vfx: None,
         category: SkillCategory::Damage,
         stat: "attack".to_string(),
         cost: 0,
@@ -359,6 +568,7 @@ fn skill_from_record(id: &str, record: &serde_json::Value, setup: &BattleSetup) 
         power: get_num(record, "power").unwrap_or(0),
         accuracy: get_num(record, "accuracy").unwrap_or(100),
         element: get_str(record, "element").map(str::to_string),
+        vfx: get_str(record, "vfx").map(str::to_string),
         category,
         stat,
         cost: get_num(record, &setup.cost_field).unwrap_or(0),
@@ -523,6 +733,9 @@ pub struct Combatant {
     /// and the `LevelGE` predicate). With a `levels` block it also drives
     /// the stat-growth multiplier and level-ups; the v1 formula ignores it.
     pub level: u8,
+    /// Whether `level` was explicitly assigned/persisted (preserving e.g.
+    /// `joinParty(id, 1)` across battles even without a `battle.levels` block).
+    pub level_explicit: bool,
     /// Raw record stats (pre-growth), for the level-up recompute.
     pub base: BaseStats,
     /// EXP progress toward the next level (v2-c; persists on party members).
@@ -538,6 +751,13 @@ pub struct Combatant {
     pub max_mp: u32,
     /// Move list (never empty: falls back to the built-in Attack).
     pub skills: Vec<Skill>,
+    /// Explicitly authored base skills from the combatant's record (empty when
+    /// no starting skills were authored and `basic_attack()` was synthesized),
+    /// used to rebuild `skills` on downward level overrides and to preserve
+    /// explicitly authored `"basic"` skills when unlocking `learnset` moves.
+    pub base_skills: Vec<Skill>,
+    /// True while `skills` holds only the synthesized `basic_attack()` fallback.
+    pub synthetic_basic: bool,
     /// Equipped item ids keyed by slot id (carried through battle into save).
     pub equipment: HashMap<String, String>,
     /// The persistent non-volatile status (a `kind: Status` RON record id),
@@ -553,6 +773,16 @@ pub struct Combatant {
     /// run after each of the holder's actions (Leftovers-style). Items are
     /// persistent flags: nothing consumes them (no berries).
     pub held_item: Option<String>,
+    /// Passive `rules.ron` effect ids granted by equipped items (filtered to
+    /// verified RON effect ids so free-text `"effect": "ATK +6"` descriptions
+    /// never pollute hook execution; supports multiple equipped passives).
+    pub passive_effects: Vec<String>,
+    /// Level-gated skills `[(required_level, skill), ...]` learned upon
+    /// reaching `required_level`.
+    pub learnset: Vec<(u8, Skill)>,
+    /// Optional decoded PNG sprite (single-frame or horizontal multi-frame
+    /// strip); `None` falls back to `draw_blob`.
+    pub sprite: Option<BattleSprite>,
 }
 
 impl Combatant {
@@ -583,6 +813,43 @@ impl Combatant {
         self.hp = (self.hp + self.max_hp.saturating_sub(old_hp)).min(self.max_hp);
         self.mp = (self.mp + self.max_mp.saturating_sub(old_mp)).min(self.max_mp);
     }
+
+    /// Ensure any `learnset` skills with `req_level <= self.level` are present
+    /// in `self.skills` (returning the newly unlocked skills in order).
+    /// Only replaces `"basic"` when it was synthesized as an empty-list fallback
+    /// (`self.synthetic_basic == true`); an explicitly authored `"basic"` skill
+    /// is always preserved.
+    pub fn unlock_skills_up_to_level(&mut self) -> Vec<Skill> {
+        let mut unlocked = Vec::new();
+        for (req_lv, skill) in &self.learnset {
+            if *req_lv <= self.level
+                && (self.synthetic_basic || !self.skills.iter().any(|s| s.id == skill.id))
+            {
+                if self.synthetic_basic {
+                    self.skills.clear();
+                    self.synthetic_basic = false;
+                }
+                self.skills.push(skill.clone());
+                unlocked.push(skill.clone());
+            }
+        }
+        unlocked
+    }
+
+    /// Rebuild `self.skills` from `self.base_skills` (or the synthesized
+    /// `basic_attack()` fallback when `base_skills` is empty) and unlock all
+    /// `learnset` skills up to `self.level`. Used when `override_enemy_level`
+    /// lowers a combatant's level below its initial construction level.
+    pub fn rebuild_skills_for_level(&mut self) {
+        if self.base_skills.is_empty() {
+            self.skills = vec![basic_attack()];
+            self.synthetic_basic = true;
+        } else {
+            self.skills = self.base_skills.clone();
+            self.synthetic_basic = false;
+        }
+        let _ = self.unlock_skills_up_to_level();
+    }
 }
 
 // ── persistent party state + items (v2-b) ───────────────────────────────────
@@ -603,10 +870,24 @@ pub struct PartyMemberState {
     pub status: Option<String>,
     /// Current level (v2-c; 1 when levels are off or the save predates them).
     pub level: u8,
+    /// `true` when `level` came from an explicit assignment (`joinParty(id, lv)`,
+    /// battle progression, or a save carrying `"level"`), distinguishing an
+    /// explicit level-1 override from a legacy save that omitted `"level"`.
+    pub level_explicit: bool,
     /// EXP progress toward the next level (v2-c).
     pub exp: u32,
     /// Equipped item ids keyed by slot id (`slot` → `item_id`).
     pub equipment: HashMap<String, String>,
+}
+
+impl PartyMemberState {
+    /// Effective saved level to pass to [`resolve_combatant_level`], or `None`
+    /// when `level == 1` came from a legacy save without an explicit `"level"`
+    /// field on a project that has no `battle.levels` growth block.
+    #[inline]
+    pub fn effective_saved_level(&self, has_levels_block: bool) -> Option<u8> {
+        (has_levels_block || self.level_explicit || self.level > 1).then_some(self.level)
+    }
 }
 
 /// Stat deltas and optional passive `rules.ron` effect granted by an equippable item.
@@ -618,6 +899,7 @@ pub struct EquipBonuses {
     pub defense: i32,
     pub speed: i32,
     pub effect: Option<String>,
+    pub effects: Vec<String>,
 }
 
 impl EquipBonuses {
@@ -630,6 +912,16 @@ impl EquipBonuses {
         self.speed = self.speed.saturating_add(other.speed);
         if self.effect.is_none() {
             self.effect = other.effect.clone();
+        }
+        for eff in &other.effects {
+            if !self.effects.contains(eff) {
+                self.effects.push(eff.clone());
+            }
+        }
+        if let Some(eff) = &other.effect {
+            if !self.effects.contains(eff) {
+                self.effects.push(eff.clone());
+            }
         }
     }
 }
@@ -687,9 +979,106 @@ pub fn parse_equip_item(
                 &["def", "defense"],
             ),
             speed: read(&["spdBonus", "speedBonus", "bonusSpd"], &["spd", "speed"]),
+            effects: effect.iter().cloned().collect(),
             effect,
         },
     ))
+}
+
+/// Resolve a combatant's effective level (`1..=255`), shared by battle setup,
+/// Party menu inspection, and `joinParty` initialization so `learnset` skills
+/// unlock identically across battle and menu views.
+///
+/// - Explicit `level_override` (`> 0`, e.g. `joinParty(id, lv)` or simulation
+///   overrides) always wins.
+/// - When `levels_level_field` is `Some(field)` (`battle.levels` configured),
+///   persistent `saved_level` wins over `record[field]` (defaulting to 1).
+/// - When `levels_level_field` is `None` (no `battle.levels` block),
+///   `record["level"]` is used (defaulting to 1), unless `saved_level` carries
+///   an explicit non-default (`> 1`) override.
+pub fn resolve_combatant_level(
+    record: &serde_json::Value,
+    levels_level_field: Option<&str>,
+    saved_level: Option<u8>,
+    level_override: Option<u8>,
+) -> u8 {
+    if let Some(ovr) = level_override.filter(|&lv| lv > 0) {
+        return ovr;
+    }
+    let field = levels_level_field.unwrap_or("level");
+    let record_level = get_num(record, field).unwrap_or(1).clamp(1, 255) as u8;
+    saved_level
+        .filter(|&lv| lv > 0)
+        .unwrap_or(record_level)
+        .max(1)
+}
+
+/// Parse a combatant record's `learnset` field into ordered `(level, skill_id)`
+/// pairs. Accepts both `[{"level": 2, "skill": "fire-bolt"}]` (or `"skills": [...]`)
+/// and `{"2": ["fire-bolt"]}` / `{"2": "fire-bolt"}`.
+pub fn parse_learnset_entries(record: &serde_json::Value) -> Vec<(u8, String)> {
+    let Some(val) = record.get("learnset") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    match val {
+        serde_json::Value::Array(arr) => {
+            for entry in arr {
+                let Some(lv) = get_num(entry, "level").map(|n| n.clamp(1, 255) as u8) else {
+                    continue;
+                };
+                if let Some(id) = get_str(entry, "skill")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    out.push((lv, id.to_string()));
+                }
+                if let Some(list) = entry.get("skills").and_then(|v| v.as_array()) {
+                    for s in list.iter().filter_map(|v| v.as_str()) {
+                        let trimmed = s.trim();
+                        if !trimmed.is_empty() {
+                            out.push((lv, trimmed.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+        serde_json::Value::Object(map) => {
+            let mut pairs: Vec<(u8, Vec<String>)> = Vec::new();
+            for (k, v) in map {
+                let Ok(lv) = k.trim().parse::<u32>() else {
+                    continue;
+                };
+                let lv = lv.clamp(1, 255) as u8;
+                let mut ids = Vec::new();
+                if let Some(s) = v.as_str() {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        ids.push(trimmed.to_string());
+                    }
+                } else if let Some(arr) = v.as_array() {
+                    for item in arr.iter().filter_map(|x| x.as_str()) {
+                        let trimmed = item.trim();
+                        if !trimmed.is_empty() {
+                            ids.push(trimmed.to_string());
+                        }
+                    }
+                }
+                if !ids.is_empty() {
+                    pairs.push((lv, ids));
+                }
+            }
+            pairs.sort_by_key(|(lv, _)| *lv);
+            for (lv, ids) in pairs {
+                for id in ids {
+                    out.push((lv, id));
+                }
+            }
+        }
+        _ => {}
+    }
+    out.sort_by_key(|(lv, _)| *lv);
+    out
 }
 
 /// Apply signed equipment bonus to a positive base stat (clamped to >= `floor`).
@@ -820,6 +1209,10 @@ impl BattleItem {
 pub struct BattleSetup {
     /// The project file backend every record read goes through.
     records: std::rc::Rc<crate::records::Records>,
+    /// VFS access for loading combatant battle sprites from `gfx/`.
+    files: Arc<dyn crate::vfs::ProjectFiles>,
+    /// Project-relative graphics root (default `"gfx"`).
+    gfx_root: String,
     /// Record dirs are project-relative POSIX paths (VFS key prefixes).
     party_dir: String,
     enemies_dir: String,
@@ -830,16 +1223,28 @@ pub struct BattleSetup {
     skills_field: String,
     category_field: String,
     cost_field: String,
+    equip_slot_field: String,
+    equip_effect_field: String,
     stats: BattleStats,
     resource: Option<String>,
     chart: TypeChart,
     ron: Option<Arc<BattleRules>>,
+    /// Effect ids actually defined in `rules.ron` (`ruleset.effects`), used to
+    /// distinguish passive RON effect ids on equipment from human-readable
+    /// `"effect": "ATK +6"` descriptions.
+    known_effect_ids: Arc<HashSet<String>>,
     /// Battle-usable items (v2-b): `None` when the manifest has no `items`
     /// block (no Item menu).
     items: Option<ItemsSetup>,
     /// EXP/level growth (v2-c): `None` when the manifest has no `levels`
     /// block (v1 behavior — no EXP, stats never grow).
     levels: Option<LevelsSetup>,
+    /// When `true` (headless Monte Carlo simulation), skip combatant sprite PNG
+    /// file reads and decoding entirely.
+    skip_sprites: bool,
+    /// Per-(dir, id, is_party) decoded sprite cache across multiple battles on
+    /// the same [`BattleSetup`].
+    sprite_cache: std::sync::Mutex<HashMap<(String, String, bool), Option<BattleSprite>>>,
 }
 
 /// The resolved levels half of a [`BattleSetup`] (v2-c).
@@ -910,6 +1315,8 @@ struct Encounter {
     trainer: bool,
     /// The money reward on a win (0 default; paid only when `trainer`).
     money: u32,
+    /// Optional per-encounter BGM override (`"music"` field).
+    music: Option<String>,
 }
 
 /// Content comparison also detects disk edits made without a file watcher.
@@ -917,6 +1324,7 @@ pub(crate) struct CachedRules {
     bytes: Vec<u8>,
     chart: TypeChart,
     ron: Option<Arc<BattleRules>>,
+    effect_ids: Arc<HashSet<String>>,
 }
 
 impl BattleSetup {
@@ -1010,7 +1418,7 @@ impl BattleSetup {
         // error at battle start (and a `dotzuki check` diagnostic).
         let rules_rel = section.rules.as_deref().unwrap_or(DEFAULT_RULES_FILE);
         let rules_rel = join_path("", rules_rel);
-        let (chart, ron) = match project.files().read_bytes(&rules_rel) {
+        let (chart, ron, known_effect_ids) = match project.files().read_bytes(&rules_rel) {
             Ok(bytes) => {
                 let mut cache = project
                     .battle_rules
@@ -1024,6 +1432,8 @@ impl BattleSetup {
                         .with_context(|| format!("{rules_rel} is not UTF-8"))?;
                     let ruleset = dotzuki_rules::Ruleset::from_ron(text)
                         .map_err(|e| anyhow::anyhow!("failed to parse {rules_rel}: {e}"))?;
+                    let effect_ids: HashSet<String> =
+                        ruleset.effects.iter().map(|e| e.id.clone()).collect();
                     let ron = if ruleset.effects.is_empty() {
                         None
                     } else {
@@ -1037,10 +1447,15 @@ impl BattleSetup {
                         bytes: bytes.into_owned(),
                         chart: TypeChart::from_ruleset(&ruleset),
                         ron,
+                        effect_ids: Arc::new(effect_ids),
                     });
                 }
                 let cached = cache.as_ref().expect("initialized rule cache");
-                (cached.chart.clone(), cached.ron.clone())
+                (
+                    cached.chart.clone(),
+                    cached.ron.clone(),
+                    Arc::clone(&cached.effect_ids),
+                )
             }
             Err(e) => {
                 // An absent default file (battle.rules unset) is a legal
@@ -1057,12 +1472,23 @@ impl BattleSetup {
                         "battle.rules '{rules_rel}' could not be read ({e:#}); battles run with an empty type chart"
                     );
                 }
-                (TypeChart::default(), None)
+                (TypeChart::default(), None, Arc::new(HashSet::new()))
             }
+        };
+
+        let gfx_root = join_path("", project.manifest().gfx_root.as_deref().unwrap_or("gfx"));
+        let (equip_slot_field, equip_effect_field) = match &section.equipment {
+            Some(eq) => (eq.slot_field.clone(), eq.effect_field.clone()),
+            None => (
+                crate::manifest::DEFAULT_EQUIP_SLOT_FIELD.to_string(),
+                crate::manifest::DEFAULT_EQUIP_EFFECT_FIELD.to_string(),
+            ),
         };
 
         Ok(Self {
             records: project.records.clone(),
+            files: Arc::clone(project.files()),
+            gfx_root,
             party_dir,
             enemies_dir,
             encounters_dir,
@@ -1070,13 +1496,26 @@ impl BattleSetup {
             skills_field,
             category_field,
             cost_field,
+            equip_slot_field,
+            equip_effect_field,
             stats: section.stats.clone().unwrap_or_default(),
             resource: section.resource.clone(),
             chart,
             ron,
+            known_effect_ids,
             items,
             levels: section.levels.as_ref().map(LevelsSetup::from_manifest),
+            skip_sprites: false,
+            sprite_cache: std::sync::Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Resolve the manifest's `battle` section in headless simulation mode,
+    /// skipping presentation-only combatant sprite PNG reads and decoding.
+    pub fn from_project_headless(project: &LoadedProject) -> Result<Self> {
+        let mut setup = Self::from_project(project)?;
+        setup.skip_sprites = true;
+        Ok(setup)
     }
 
     /// Build a battle with a FRESH party state (every member at full HP/MP,
@@ -1128,6 +1567,24 @@ impl BattleSetup {
         inventory: Option<&HashMap<String, u32>>,
         roster: Option<&[String]>,
     ) -> Result<Battle> {
+        self.start_with_roster_and_levels(enemy_id, rng, party_state, inventory, roster, None, None)
+    }
+
+    /// Build a battle using optional `roster`, explicit per-member level
+    /// overrides (`party_level_overrides`, resolved before `learnset` skill
+    /// unlocking even when lowering below a record's authored level), and an
+    /// optional wild-enemy level override (`enemy_level_override`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_roster_and_levels(
+        &self,
+        enemy_id: &str,
+        rng: Box<dyn BattleRng>,
+        party_state: Option<&[PartyMemberState]>,
+        inventory: Option<&HashMap<String, u32>>,
+        roster: Option<&[String]>,
+        party_level_overrides: Option<&HashMap<String, u8>>,
+        enemy_level_override: Option<u8>,
+    ) -> Result<Battle> {
         let table_ids;
         let ids: &[String] = match roster {
             Some(custom) => custom,
@@ -1141,15 +1598,24 @@ impl BattleSetup {
         }
         let mut party = Vec::with_capacity(ids.len());
         for id in ids.iter() {
-            let mut c = self.load_combatant(&self.party_dir, id)?;
-            if let Some(state) = party_state.and_then(|states| states.iter().find(|s| &s.id == id))
-            {
-                // v2-c: the persistent level/exp overrides the record's —
-                // the stats are re-grown first, then the pools clamp in.
-                if let Some(levels) = &self.levels {
-                    c.level = state.level.max(1);
+            let state = party_state.and_then(|states| states.iter().find(|s| &s.id == id));
+            let level_override = party_level_overrides.and_then(|m| m.get(id).copied());
+            let saved_level = state.and_then(|s| s.effective_saved_level(self.levels.is_some()));
+            let mut c = self.load_combatant_with_side_and_level(
+                &self.party_dir,
+                id,
+                true,
+                saved_level,
+                level_override,
+            )?;
+            c.level_explicit = self.levels.is_some()
+                || state.is_some_and(|s| s.level_explicit)
+                || level_override.is_some_and(|lv| lv > 0);
+            if let Some(state) = state {
+                // v2-c: effective level + grown stats + learnset skills were
+                // already resolved above before unlocking; sync persistent EXP.
+                if self.levels.is_some() {
                     c.exp = state.exp;
-                    c.recompute_stats(levels);
                 }
                 if !state.equipment.is_empty() {
                     c.equipment = state.equipment.clone();
@@ -1159,8 +1625,10 @@ impl BattleSetup {
                     c.attack = apply_stat_bonus(c.attack, bonuses.attack, 1);
                     c.defense = apply_stat_bonus(c.defense, bonuses.defense, 1);
                     c.speed = apply_stat_bonus(c.speed, bonuses.speed, 1);
-                    if c.held_item.is_none() {
-                        c.held_item = bonuses.effect;
+                    for eff in bonuses.effects {
+                        if !c.passive_effects.contains(&eff) {
+                            c.passive_effects.push(eff);
+                        }
                     }
                 }
                 c.hp = state.hp.min(c.max_hp);
@@ -1173,11 +1641,18 @@ impl BattleSetup {
 
         // v2-d: an encounter record takes precedence over a single-enemy
         // lookup; both miss ⇒ the v1 first-record fallback.
-        let (enemy, rest, trainer, money) = match self.load_encounter(enemy_id)? {
+        let (enemy, rest, trainer, money, encounter_music) = match self.load_encounter(enemy_id)? {
             Some(encounter) => {
                 let mut enemies = Vec::with_capacity(encounter.enemy_ids.len());
-                for id in &encounter.enemy_ids {
-                    enemies.push(self.load_combatant(&self.enemies_dir, id)?);
+                for (idx, id) in encounter.enemy_ids.iter().enumerate() {
+                    let lv_ovr = if idx == 0 { enemy_level_override } else { None };
+                    enemies.push(self.load_combatant_with_side_and_level(
+                        &self.enemies_dir,
+                        id,
+                        false,
+                        None,
+                        lv_ovr,
+                    )?);
                 }
                 let mut enemies = enemies.into_iter();
                 let first = enemies.next().expect("encounter enemies non-empty");
@@ -1193,7 +1668,13 @@ impl BattleSetup {
                     encounter.enemy_ids.len(),
                     encounter.trainer
                 );
-                (first, enemies.collect(), encounter.trainer, money)
+                (
+                    first,
+                    enemies.collect(),
+                    encounter.trainer,
+                    money,
+                    encounter.music,
+                )
             }
             None => {
                 let enemy_id = if self.records.contains(&self.enemies_dir, enemy_id) {
@@ -1213,10 +1694,17 @@ impl BattleSetup {
                     fallback
                 };
                 (
-                    self.load_combatant(&self.enemies_dir, &enemy_id)?,
+                    self.load_combatant_with_side_and_level(
+                        &self.enemies_dir,
+                        &enemy_id,
+                        false,
+                        None,
+                        enemy_level_override,
+                    )?,
                     Vec::new(),
                     false,
                     0,
+                    None,
                 )
             }
         };
@@ -1253,6 +1741,10 @@ impl BattleSetup {
         );
         battle.set_levels(self.levels.clone());
         battle.set_enemy_party(rest, trainer, money);
+        battle.set_encounter_music(encounter_music);
+        if battle.has_custom_sprites() {
+            battle.start_entry_transition();
+        }
         if battle.party.iter().all(|c| c.hp == 0) {
             battle.arm_loss();
         }
@@ -1299,6 +1791,10 @@ impl BattleSetup {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             money: get_num(&record, "money").unwrap_or(0),
+            music: get_str(&record, "music")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
         }))
     }
 
@@ -1347,14 +1843,30 @@ impl BattleSetup {
     /// skills via the skills table; full HP/MP). With a `levels` block the
     /// stats carry the level-growth multiplier (the record's `levelField`,
     /// default 1 ⇒ ×1) and the enemy side reads its `expField` reward.
+    #[allow(dead_code)]
     fn load_combatant(&self, dir: &str, id: &str) -> Result<Combatant> {
+        self.load_combatant_with_side(dir, id, false)
+    }
+
+    fn load_combatant_with_side(&self, dir: &str, id: &str, is_party: bool) -> Result<Combatant> {
+        self.load_combatant_with_side_and_level(dir, id, is_party, None, None)
+    }
+
+    fn load_combatant_with_side_and_level(
+        &self,
+        dir: &str,
+        id: &str,
+        is_party: bool,
+        saved_level: Option<u8>,
+        level_override: Option<u8>,
+    ) -> Result<Combatant> {
         let record = self.records.read(dir, id)?;
-        let level_field = self
-            .levels
-            .as_ref()
-            .map(|l| l.level_field.as_str())
-            .unwrap_or("level");
-        let level = get_num(&record, level_field).unwrap_or(1).min(255) as u8;
+        let level = resolve_combatant_level(
+            &record,
+            self.levels.as_ref().map(|l| l.level_field.as_str()),
+            saved_level,
+            level_override,
+        );
         let stat = |field: &str| get_num(&record, field).unwrap_or(1);
         let base = BaseStats {
             max_hp: stat(&self.stats.hp),
@@ -1377,7 +1889,16 @@ impl BattleSetup {
             .as_ref()
             .and_then(|l| get_num(&record, &l.exp_field))
             .unwrap_or(0);
-        Ok(Combatant {
+        let learnset = self.load_learnset(&record);
+        let sprite = self.load_battle_sprite(dir, id, &record, is_party);
+        let base_skills = self.load_authored_skills(&record);
+        let synthetic_basic = base_skills.is_empty();
+        let skills = if synthetic_basic {
+            vec![basic_attack()]
+        } else {
+            base_skills.clone()
+        };
+        let mut combatant = Combatant {
             id: id.to_string(),
             name: get_str(&record, "name").unwrap_or(id).to_string(),
             element: get_str(&record, "element").map(str::to_string),
@@ -1387,34 +1908,171 @@ impl BattleSetup {
             defense: grown(base.defense),
             speed: grown(base.speed),
             level,
+            level_explicit: false,
             base,
             exp: 0,
             exp_reward,
             stages: Stages::default(),
             mp,
             max_mp: mp,
-            skills: self.load_skills(&record),
+            skills,
+            base_skills,
+            synthetic_basic,
             equipment: HashMap::new(),
             status: None,
             ability: get_str(&record, "ability").map(str::to_string),
             held_item: get_str(&record, "heldItem").map(str::to_string),
-        })
+            passive_effects: Vec::new(),
+            learnset,
+            sprite,
+        };
+        let _ = combatant.unlock_skills_up_to_level();
+        Ok(combatant)
     }
 
-    /// Sum stat bonuses and passive effect from a member's equipped items.
+    fn load_learnset(&self, record: &serde_json::Value) -> Vec<(u8, Skill)> {
+        let Some(skills_dir) = &self.skills_dir else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (lv, skill_id) in parse_learnset_entries(record) {
+            match self.records.read(skills_dir, &skill_id) {
+                Ok(rec) => out.push((lv, skill_from_record(&skill_id, &rec, self))),
+                Err(e) => log::warn!("unknown learnset skill id '{skill_id}' skipped: {e:#}"),
+            }
+        }
+        out
+    }
+
+    fn load_battle_sprite(
+        &self,
+        dir: &str,
+        id: &str,
+        record: &serde_json::Value,
+        is_party: bool,
+    ) -> Option<BattleSprite> {
+        if self.skip_sprites {
+            return None;
+        }
+        let cache_key = (dir.to_string(), id.to_string(), is_party);
+        if let Some(cached) = self
+            .sprite_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&cache_key)
+            .cloned()
+        {
+            return cached;
+        }
+        let explicit_frames = get_num(record, "battleFrames").filter(|&n| n >= 1);
+        let slug = id.replace('-', "_");
+        let mut candidates: Vec<String> = Vec::new();
+        let field_keys: &[&str] = if is_party {
+            &["backSprite", "battleSprite", "sprite", "portrait"]
+        } else {
+            &["battleSprite", "frontSprite", "sprite", "portrait"]
+        };
+        for &key in field_keys {
+            if let Some(val) = get_str(record, key)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                self.push_sprite_candidates(&mut candidates, val, key == "portrait");
+            }
+        }
+        if is_party {
+            for stem in [id, slug.as_str()] {
+                candidates.push(join_path(
+                    &self.gfx_root,
+                    &format!("battle/{stem}_back.png"),
+                ));
+                candidates.push(join_path(
+                    &self.gfx_root,
+                    &format!("heroes/{stem}_back.png"),
+                ));
+                candidates.push(join_path(&self.gfx_root, &format!("battle/{stem}.png")));
+                candidates.push(join_path(&self.gfx_root, &format!("heroes/{stem}.png")));
+                candidates.push(join_path(&self.gfx_root, &format!("monsters/{stem}.png")));
+                candidates.push(join_path(&self.gfx_root, &format!("portraits/{stem}.png")));
+            }
+        } else {
+            for stem in [id, slug.as_str()] {
+                candidates.push(join_path(&self.gfx_root, &format!("battle/{stem}.png")));
+                candidates.push(join_path(&self.gfx_root, &format!("monsters/{stem}.png")));
+                candidates.push(join_path(&self.gfx_root, &format!("heroes/{stem}.png")));
+                candidates.push(join_path(&self.gfx_root, &format!("portraits/{stem}.png")));
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut decoded = None;
+        for path in candidates {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            if let Ok(bytes) = self.files.read_bytes(&path) {
+                match BattleSprite::from_png_bytes(&bytes, explicit_frames) {
+                    Ok(sprite) => {
+                        decoded = Some(sprite);
+                        break;
+                    }
+                    Err(e) => log::warn!("invalid battle sprite '{path}': {e:#}"),
+                }
+            }
+        }
+        self.sprite_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(cache_key, decoded.clone());
+        decoded
+    }
+
+    fn push_sprite_candidates(&self, out: &mut Vec<String>, raw: &str, is_portrait_field: bool) {
+        let clean = raw.trim_start_matches("./").trim_start_matches('/');
+        let has_png = clean.to_ascii_lowercase().ends_with(".png");
+        if has_png {
+            out.push(clean.to_string());
+            out.push(join_path(&self.gfx_root, clean));
+        } else {
+            out.push(format!("{clean}.png"));
+            out.push(join_path(&self.gfx_root, &format!("{clean}.png")));
+            if is_portrait_field {
+                out.push(join_path(&self.gfx_root, &format!("portraits/{clean}.png")));
+            }
+            out.push(join_path(&self.gfx_root, &format!("battle/{clean}.png")));
+            out.push(join_path(&self.gfx_root, &format!("monsters/{clean}.png")));
+            out.push(join_path(&self.gfx_root, &format!("heroes/{clean}.png")));
+            out.push(join_path(&self.gfx_root, &format!("{clean}/sheet.png")));
+        }
+    }
+
+    /// Sum stat bonuses and verified passive RON effects from a member's equipped items.
     fn equipment_bonuses(&self, equipment: &HashMap<String, String>) -> EquipBonuses {
         let mut total = EquipBonuses::default();
         let Some(items) = &self.items else {
             return total;
         };
-        let slot_field = crate::manifest::DEFAULT_EQUIP_SLOT_FIELD;
-        let effect_field = crate::manifest::DEFAULT_EQUIP_EFFECT_FIELD;
+        let slot_field = &self.equip_slot_field;
+        let effect_field = &self.equip_effect_field;
         let mut slots: Vec<&String> = equipment.keys().collect();
         slots.sort();
         for slot in slots {
             if let Some(item_id) = equipment.get(slot) {
                 if let Ok(rec) = self.records.read(&items.dir, item_id) {
-                    if let Some((_, bonuses)) = parse_equip_item(&rec, slot_field, effect_field) {
+                    if let Some((_, mut bonuses)) = parse_equip_item(&rec, slot_field, effect_field)
+                    {
+                        // Only treat `effect` as a passive RON effect if that ID
+                        // actually exists in `ruleset.effects`; human-readable
+                        // strings like `"ATK +6"` stay UI-only.
+                        bonuses
+                            .effects
+                            .retain(|id| self.known_effect_ids.contains(id));
+                        if bonuses
+                            .effect
+                            .as_ref()
+                            .is_some_and(|id| !self.known_effect_ids.contains(id))
+                        {
+                            bonuses.effect = None;
+                        }
                         total.add(&bonuses);
                     }
                 }
@@ -1423,13 +2081,13 @@ impl BattleSetup {
         total
     }
 
-    /// A combatant's move list: the configured skills field (an array of
-    /// skill ids looked up in the skills table; unknown ids are skipped with
-    /// a warning) — or just the built-in Attack when no skills table is
-    /// configured or the list is empty/missing.
-    fn load_skills(&self, record: &serde_json::Value) -> Vec<Skill> {
+    /// Explicitly authored starting skills from the configured `skills` field
+    /// (empty when no skills table is configured or no valid skill IDs are listed,
+    /// allowing `Combatant` to distinguish synthesized `basic_attack()` fallbacks
+    /// from an explicitly authored `"basic"` skill record).
+    fn load_authored_skills(&self, record: &serde_json::Value) -> Vec<Skill> {
         let Some(skills_dir) = &self.skills_dir else {
-            return vec![basic_attack()];
+            return Vec::new();
         };
         let mut skills = Vec::new();
         if let Some(ids) = record.get(&self.skills_field).and_then(|v| v.as_array()) {
@@ -1442,9 +2100,6 @@ impl BattleSetup {
                     Err(e) => log::warn!("unknown skill id '{id}' skipped: {e:#}"),
                 }
             }
-        }
-        if skills.is_empty() {
-            skills.push(basic_attack());
         }
         skills
     }
@@ -1594,6 +2249,113 @@ enum FaintFlow {
     End(BattleOutcome),
 }
 
+#[derive(Debug, Clone)]
+struct HitFx {
+    side: Side,
+    timer: u8,
+}
+
+#[derive(Debug, Clone)]
+struct LungeFx {
+    side: Side,
+    timer: u8,
+}
+
+#[derive(Debug, Clone)]
+struct ElementVfx {
+    kind: VfxKind,
+    target: Side,
+    timer: u8,
+    duration: u8,
+}
+
+#[derive(Debug, Clone)]
+struct PopupFx {
+    side: Side,
+    text: String,
+    color: Rgba,
+    timer: u8,
+    duration: u8,
+    y_bias: i32,
+}
+
+#[derive(Debug, Clone)]
+enum QueuedBattleFx {
+    Attack {
+        attacker: Side,
+        target: Side,
+        vfx_kind: VfxKind,
+        damage: Option<u32>,
+        crit: bool,
+        effectiveness: i8,
+    },
+    Heal {
+        target: Side,
+        amount: u32,
+        is_mp: bool,
+    },
+}
+
+/// Non-blocking visual presentation state for battle juice (entry transition,
+/// smooth HP/MP bar tweening + damage trail, hit shake/flash, attacker lunge,
+/// elemental VFX, floating damage/heal/crit callouts, and per-action queued FX
+/// synchronized with narration lines).
+#[derive(Debug, Clone, Default)]
+struct BattleAnimState {
+    tick: u32,
+    entry_frames: u8,
+    shown_player_id: String,
+    shown_enemy_id: String,
+    player_disp_hp: f32,
+    player_trail_hp: f32,
+    player_trail_hold: u8,
+    player_disp_mp: f32,
+    enemy_disp_hp: f32,
+    enemy_trail_hp: f32,
+    enemy_trail_hold: u8,
+    hit_fx: Option<HitFx>,
+    lunge_fx: Option<LungeFx>,
+    vfx: Option<ElementVfx>,
+    popups: Vec<PopupFx>,
+    action_line_anchor: usize,
+    narrate_line_idx: usize,
+    queued_fx: VecDeque<(usize, QueuedBattleFx)>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct BattleSfxQueue {
+    buf: [&'static str; 8],
+    len: u8,
+}
+
+impl BattleSfxQueue {
+    #[inline]
+    fn push(&mut self, cue: &'static str) {
+        let idx = self.len as usize;
+        if idx < self.buf.len() {
+            self.buf[idx] = cue;
+            self.len += 1;
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    #[inline]
+    fn take_vec(&mut self) -> Vec<&'static str> {
+        let n = self.len as usize;
+        self.len = 0;
+        self.buf[..n].to_vec()
+    }
+}
+
 /// A live battle: the player's party (the active member fights) against one
 /// enemy, the item inventory, the type chart, and the phase machine. Drive
 /// with [`update`](Self::update) + [`draw`](Self::draw);
@@ -1612,6 +2374,8 @@ pub struct Battle {
     trainer: bool,
     /// The money the runner pays the player on a win (0 for wild battles).
     trainer_money: u32,
+    /// Optional per-encounter BGM track id.
+    encounter_music: Option<String>,
     /// The SUM of every defeated enemy's EXP reward (v2-d; equals the single
     /// enemy's `expField` in a wild battle — identical to v1).
     exp_pool: u32,
@@ -1646,6 +2410,11 @@ pub struct Battle {
     pending_enemy: Option<RoundAction>,
     /// Every narration line produced so far (acceptance log, tests).
     log: Vec<String>,
+    /// Non-blocking visual animation & VFX state.
+    anim: BattleAnimState,
+    /// Queued one-shot SFX cues (`"cursor"`, `"confirm"`, `"cancel"`, `"hit"`,
+    /// `"heal"`, `"level_up"`), drained per frame by `RunnerGame` without heap allocation.
+    sfx_queue: BattleSfxQueue,
 }
 
 include!("battle/runtime.rs");
@@ -1656,7 +2425,8 @@ include!("battle/runtime.rs");
 /// `Heal` skill exists; otherwise maximizes type-chart-weighted power against
 /// `target` (preserving exact highest-power order for untyped skills).
 fn ai_pick(combatant: &Combatant, target: &Combatant, chart: &TypeChart) -> Skill {
-    let low_hp = combatant.max_hp > 0 && combatant.hp * 100 < combatant.max_hp * 40;
+    let low_hp =
+        combatant.max_hp > 0 && u64::from(combatant.hp) * 100 < u64::from(combatant.max_hp) * 40;
     if low_hp {
         if let Some(heal) = combatant
             .skills
@@ -1704,6 +2474,15 @@ fn level_up_line(lang: &str, name: &str, level: u8) -> String {
         format!("{name} 升到了 {level} 级！")
     } else {
         format!("{name} grew to level {level}!")
+    }
+}
+
+/// "<name> learned <skill>!" (interpolated).
+fn learned_skill_line(lang: &str, name: &str, skill_name: &str) -> String {
+    if lang == "zh" {
+        format!("{name} 学会了 {skill_name}！")
+    } else {
+        format!("{name} learned {skill_name}!")
     }
 }
 
@@ -1877,22 +2656,69 @@ pub(crate) fn draw_panel(fb: &mut FrameBuffer, x: u32, y: u32, w: u32, h: u32) {
     fb.fill_rect(x + 1, y + 1, w - 2, h - 2, Rgba::rgb(0x28, 0x28, 0x38));
 }
 
-/// A proportional HP bar (green, turning red below a quarter).
-fn draw_bar(fb: &mut FrameBuffer, x: u32, y: u32, w: u32, h: u32, hp: u32, max_hp: u32) {
+/// A proportional HP bar with smooth tweening and a damage-trail highlight.
+#[allow(clippy::too_many_arguments)]
+fn draw_bar_animated(
+    fb: &mut FrameBuffer,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    disp_hp: f32,
+    trail_hp: f32,
+    max_hp: u32,
+) {
+    let max_f = (max_hp.max(1)) as f32;
     let frac = if max_hp == 0 {
         0.0
     } else {
-        hp as f32 / max_hp as f32
+        (disp_hp / max_f).clamp(0.0, 1.0)
+    };
+    let trail_frac = if max_hp == 0 {
+        0.0
+    } else {
+        (trail_hp / max_f).clamp(frac, 1.0)
     };
     fb.fill_rect(x, y, w, h, Rgba::rgb(0x10, 0x10, 0x18));
+    let trail_w = ((w.saturating_sub(2)) as f32 * trail_frac).round() as u32;
+    let inner = ((w.saturating_sub(2)) as f32 * frac).round() as u32;
+    if trail_w > inner {
+        fb.fill_rect(
+            x + 1 + inner,
+            y + 1,
+            trail_w - inner,
+            h.saturating_sub(2),
+            Rgba::rgb(0xF0, 0x98, 0x38),
+        );
+    }
     let fill = if frac < 0.25 {
         Rgba::rgb(0xD0, 0x40, 0x38)
+    } else if frac < 0.50 {
+        Rgba::rgb(0xE0, 0xB8, 0x38)
     } else {
         Rgba::rgb(0x40, 0xC0, 0x58)
     };
-    let inner = ((w - 2) as f32 * frac.clamp(0.0, 1.0)) as u32;
     if inner > 0 {
-        fb.fill_rect(x + 1, y + 1, inner, h - 2, fill);
+        fb.fill_rect(x + 1, y + 1, inner, h.saturating_sub(2), fill);
+    }
+}
+
+/// A proportional MP / resource bar.
+fn draw_mp_bar(fb: &mut FrameBuffer, x: u32, y: u32, w: u32, h: u32, disp_mp: f32, max_mp: u32) {
+    fb.fill_rect(x, y, w, h, Rgba::rgb(0x10, 0x10, 0x18));
+    if max_mp == 0 {
+        return;
+    }
+    let frac = (disp_mp / max_mp as f32).clamp(0.0, 1.0);
+    let inner = ((w.saturating_sub(2)) as f32 * frac).round() as u32;
+    if inner > 0 {
+        fb.fill_rect(
+            x + 1,
+            y + 1,
+            inner,
+            h.saturating_sub(2),
+            Rgba::rgb(0x48, 0x90, 0xE8),
+        );
     }
 }
 
@@ -1911,17 +2737,223 @@ fn blob_color(id: &str) -> Rgba {
 
 /// A round-ish solid placeholder combatant blob.
 fn draw_blob(fb: &mut FrameBuffer, x: i32, y: i32, size: i32, color: Rgba) {
+    let fb_w = fb.width() as i32;
+    let fb_h = fb.height() as i32;
     let r = (size / 7).max(2);
     for dy in 0..size {
         for dx in 0..size {
             let (px, py) = (x + dx, y + dy);
-            if px < 0 || py < 0 || px >= SCREEN_W || py >= SCREEN_H {
+            if px < 0 || py < 0 || px >= fb_w || py >= fb_h {
                 continue;
             }
             if (dx < r || dx >= size - r) && (dy < r || dy >= size - r) {
                 continue;
             }
             fb.set_pixel(px as u32, py as u32, color);
+        }
+    }
+}
+
+fn draw_line_blended(fb: &mut FrameBuffer, x0: i32, y0: i32, x1: i32, y1: i32, color: Rgba) {
+    let fb_w = fb.width() as i32;
+    let fb_h = fb.height() as i32;
+    let mut x = x0;
+    let mut y = y0;
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    loop {
+        if x >= 0 && x < fb_w && y >= 0 && y < fb_h {
+            blend_pixel(fb, x as u32, y as u32, color);
+        }
+        if x == x1 && y == y1 {
+            break;
+        }
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y += sy;
+        }
+    }
+}
+
+fn draw_circle_ring(fb: &mut FrameBuffer, cx: i32, cy: i32, radius: i32, color: Rgba) {
+    if radius <= 0 {
+        return;
+    }
+    let fb_w = fb.width() as i32;
+    let fb_h = fb.height() as i32;
+    let r_in = (radius - 2).max(0);
+    let r_out2 = radius * radius;
+    let r_in2 = r_in * r_in;
+    for dy in -radius..=radius {
+        let py = cy + dy;
+        if py < 0 || py >= fb_h {
+            continue;
+        }
+        for dx in -radius..=radius {
+            let d2 = dx * dx + dy * dy;
+            if d2 >= r_in2 && d2 <= r_out2 {
+                let px = cx + dx;
+                if px >= 0 && px < fb_w {
+                    blend_pixel(fb, px as u32, py as u32, color);
+                }
+            }
+        }
+    }
+}
+
+fn draw_element_vfx(fb: &mut FrameBuffer, vfx: &ElementVfx, cx: i32, cy: i32, box_size: i32) {
+    let elapsed = vfx.duration.saturating_sub(vfx.timer) as i32;
+    let dur = vfx.duration.max(1) as i32;
+    let half = box_size / 2;
+    let alpha = ((vfx.timer as u16 * 235) / vfx.duration.max(1) as u16).clamp(40, 235) as u8;
+    match vfx.kind {
+        VfxKind::Slash => {
+            let span = (half * 2 * (elapsed + 2) / dur).clamp(8, box_size + 8);
+            let x0 = cx - half + 4;
+            let y0 = cy - half + 4;
+            let x1 = (x0 + span).min(cx + half - 2);
+            let y1 = (y0 + span).min(cy + half - 2);
+            for off in -2..=2i32 {
+                let c = if off == 0 {
+                    Rgba::new(0xFF, 0xFF, 0xFF, alpha)
+                } else {
+                    Rgba::new(0x78, 0xE4, 0xFF, alpha / 2)
+                };
+                draw_line_blended(fb, x0 + off, y0, x1 + off, y1, c);
+            }
+        }
+        VfxKind::Fire => {
+            for i in 0..7i32 {
+                let phase = elapsed + i * 3;
+                let ox = ((i * 11 - 33) + ((phase * 5) % 9 - 4)).clamp(-half, half);
+                let oy = half - ((phase * 3) % (box_size.max(16)));
+                let col = if i % 2 == 0 {
+                    Rgba::new(0xFF, 0x64, 0x20, alpha)
+                } else {
+                    Rgba::new(0xFF, 0xCC, 0x38, alpha)
+                };
+                for dy in -2..=2 {
+                    for dx in -2..=2 {
+                        if dx * dx + dy * dy <= 4 {
+                            let (px, py) = (cx + ox + dx, cy + oy + dy);
+                            if px >= 0
+                                && py >= 0
+                                && px < fb.width() as i32
+                                && py < fb.height() as i32
+                            {
+                                blend_pixel(fb, px as u32, py as u32, col);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        VfxKind::Water => {
+            let r1 = 6 + (elapsed * half) / dur;
+            let r2 = (r1 - 8).max(3);
+            draw_circle_ring(fb, cx, cy, r1, Rgba::new(0x50, 0xC8, 0xFF, alpha));
+            draw_circle_ring(
+                fb,
+                cx - 6,
+                cy - 4,
+                r2 / 2,
+                Rgba::new(0xB8, 0xF0, 0xFF, alpha),
+            );
+            draw_circle_ring(
+                fb,
+                cx + 8,
+                cy + 5,
+                r2 / 2,
+                Rgba::new(0x68, 0xD8, 0xFF, alpha),
+            );
+        }
+        VfxKind::Lightning => {
+            let top_y = (cy - half - 14).max(2);
+            let segs = [
+                (cx + 4, top_y),
+                (cx - 6, top_y + 14),
+                (cx + 7, top_y + 26),
+                (cx - 4, cy),
+                (cx + 2, cy + half / 2),
+            ];
+            for w in segs.windows(2) {
+                let (x0, y0) = w[0];
+                let (x1, y1) = w[1];
+                draw_line_blended(
+                    fb,
+                    x0 - 1,
+                    y0,
+                    x1 - 1,
+                    y1,
+                    Rgba::new(0xFF, 0xE8, 0x48, alpha),
+                );
+                draw_line_blended(fb, x0, y0, x1, y1, Rgba::new(0xFF, 0xFF, 0xFF, alpha));
+                draw_line_blended(
+                    fb,
+                    x0 + 1,
+                    y0,
+                    x1 + 1,
+                    y1,
+                    Rgba::new(0x88, 0xE0, 0xFF, alpha),
+                );
+            }
+        }
+        VfxKind::Grass => {
+            for i in 0..5i32 {
+                let ox = -half + ((elapsed * 3 + i * 13) % (box_size.max(12)));
+                let oy = -half / 2 + ((i * 9 + elapsed * 2) % (half.max(8) + 8));
+                let col = Rgba::new(0x58, 0xE0, 0x68, alpha);
+                draw_line_blended(fb, cx + ox - 3, cy + oy - 2, cx + ox + 3, cy + oy + 2, col);
+                draw_line_blended(fb, cx + ox - 2, cy + oy - 2, cx + ox + 2, cy + oy + 2, col);
+            }
+        }
+        VfxKind::Shadow => {
+            let r = 8 + ((elapsed * (half - 4).max(6)) / dur);
+            draw_circle_ring(fb, cx, cy, r, Rgba::new(0xA8, 0x48, 0xE8, alpha));
+            draw_circle_ring(fb, cx, cy, r / 2, Rgba::new(0x38, 0x10, 0x58, alpha));
+        }
+        VfxKind::Heal => {
+            for i in 0..5i32 {
+                let ox = (i - 2) * 10;
+                let oy = half / 2 - ((elapsed * 2 + i * 5) % (box_size.max(16)));
+                let col = if i % 2 == 0 {
+                    Rgba::new(0x60, 0xF8, 0x98, alpha)
+                } else {
+                    Rgba::new(0xFF, 0xF4, 0x88, alpha)
+                };
+                draw_line_blended(fb, cx + ox - 3, cy + oy, cx + ox + 3, cy + oy, col);
+                draw_line_blended(fb, cx + ox, cy + oy - 3, cx + ox, cy + oy + 3, col);
+            }
+        }
+        VfxKind::Buff => {
+            let rise = (elapsed * 2) % 18;
+            for ox in [-16i32, -6, 6, 16] {
+                let y1 = cy + half - rise;
+                let y0 = y1 - 14;
+                draw_line_blended(
+                    fb,
+                    cx + ox,
+                    y0,
+                    cx + ox,
+                    y1,
+                    Rgba::new(0xFF, 0xDC, 0x58, alpha),
+                );
+            }
+        }
+        VfxKind::Debuff => {
+            let drop = (elapsed * 2) % 16;
+            let y = cy - half / 2 + drop;
+            let col = Rgba::new(0xD8, 0x58, 0xB8, alpha);
+            draw_line_blended(fb, cx - 10, y - 4, cx, y + 4, col);
+            draw_line_blended(fb, cx + 10, y - 4, cx, y + 4, col);
         }
     }
 }

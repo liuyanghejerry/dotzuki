@@ -59,9 +59,9 @@ Run `dotzuki check <this folder>` to compile-check every DSL file in the project
     )
 }
 
-/// Activity list written into `.dotzuki-editor.json` — the same six the editor
-/// scaffolds (map/script/data/story/assets/tiles), with the same config
-/// shapes and order.
+/// Activity list written into `.dotzuki-editor.json` — the same twelve the
+/// editor scaffolds (`tools/dotzuki-editor/server/scaffold.ts`), with the same
+/// config shapes and order.
 fn activities() -> Vec<Activity> {
     let activity =
         |id: &str, kind: &str, label: &str, icon: &str, config: serde_json::Value| Activity {
@@ -73,7 +73,20 @@ fn activities() -> Vec<Activity> {
             config,
         };
     vec![
-        activity("maps", "map", "Maps", "map", json!({ "mapsDir": "maps" })),
+        activity(
+            "maps",
+            "map",
+            "Maps",
+            "map",
+            json!({ "mapsDir": "maps", "objects": "objects.json" }),
+        ),
+        activity(
+            "story",
+            "story",
+            "Story",
+            "book",
+            json!({ "storiesDir": "stories", "scenesDir": "maps", "locales": ["en", "zh"] }),
+        ),
         activity(
             "scripts",
             "script",
@@ -81,14 +94,40 @@ fn activities() -> Vec<Activity> {
             "code",
             json!({ "scriptsDir": "maps", "extension": ".scene" }),
         ),
-        activity("play", "play", "Play", "play", json!({})),
         activity("data", "data", "Data", "database", json!({ "tables": [] })),
         activity(
-            "story",
-            "story",
-            "Story",
-            "book",
-            json!({ "storiesDir": "stories", "scenesDir": "maps", "locales": ["en", "zh"] }),
+            "characters",
+            "character-sprite",
+            "Characters",
+            "user",
+            json!({}),
+        ),
+        activity(
+            "ui",
+            "ui",
+            "UI",
+            "layout",
+            json!({ "guiRoot": "assets/ui", "width": 320, "height": 240 }),
+        ),
+        activity(
+            "title-screen",
+            "title-screen",
+            "Title Screen",
+            "titlescreen",
+            json!({
+                "guiRoot": "assets/ui",
+                "layoutFile": "title.gui",
+                "bgImage": "gfx/title/background.png",
+                "width": 320,
+                "height": 240
+            }),
+        ),
+        activity(
+            "audio",
+            "audio",
+            "Audio",
+            "audio",
+            json!({ "audioDir": "audio", "musicSubdir": "music", "sfxSubdir": "sfx" }),
         ),
         activity(
             "assets",
@@ -104,6 +143,8 @@ fn activities() -> Vec<Activity> {
             "tiles",
             json!({ "tilesDir": "tiles", "tileSize": 16, "backdropMapsDir": "maps" }),
         ),
+        activity("play", "play", "Play", "play", json!({})),
+        activity("settings", "settings", "Settings", "settings", json!({})),
     ]
 }
 
@@ -117,6 +158,7 @@ fn manifest(title: &str) -> Manifest {
             entry_scene: Some("main".to_string()),
             entry_map: None,
             scenes_dir: Some("assets/scenes".to_string()),
+            ..GameSection::default()
         }),
         battle: None,
         shop: None,
@@ -165,7 +207,8 @@ pub fn run(
     let title = title.unwrap_or(name);
     match template.unwrap_or("empty") {
         "empty" => scaffold_empty(&target, &title)?,
-        "your-first-game" => scaffold_template(&target, &title)?,
+        "your-first-game" => scaffold_template(&target, &title, templates::YOUR_FIRST_GAME)?,
+        "vertical-slice" => scaffold_template(&target, &title, templates::VERTICAL_SLICE)?,
         other => bail!(
             "unknown template '{}': available templates are {}",
             other,
@@ -215,10 +258,10 @@ fn scaffold_empty(target: &Path, title: &str) -> Result<()> {
     Ok(())
 }
 
-/// Write the embedded `your-first-game` template into `target`, substituting
-/// the project name into its manifest.
-fn scaffold_template(target: &Path, title: &str) -> Result<()> {
-    for (rel, bytes) in templates::YOUR_FIRST_GAME {
+/// Write an embedded project template into `target`, substituting the project
+/// name into its manifest.
+fn scaffold_template(target: &Path, title: &str, entries: &[(&str, &[u8])]) -> Result<()> {
+    for (rel, bytes) in entries {
         let path = target.join(rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
@@ -353,5 +396,60 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("unknown template"), "{msg}");
         assert!(msg.contains("your-first-game"), "{msg}");
+        assert!(msg.contains("vertical-slice"), "{msg}");
+    }
+
+    #[test]
+    fn vendored_vertical_slice_matches_examples() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/vertical-slice");
+        if !examples.is_dir() {
+            eprintln!("skipping: examples/vertical-slice not present next to the crate");
+            return;
+        }
+        let mut missing = Vec::new();
+        let mut drifted = Vec::new();
+        for (rel, bytes) in templates::VERTICAL_SLICE {
+            let src = examples.join(rel);
+            match fs::read(&src) {
+                Ok(d) if d == *bytes => {}
+                Ok(_) => drifted.push(*rel),
+                Err(_) => missing.push(*rel),
+            }
+        }
+        let mut example_files = Vec::new();
+        collect_files(&examples, &examples, &mut example_files);
+        let vendored: Vec<&str> = templates::VERTICAL_SLICE.iter().map(|(r, _)| *r).collect();
+        let extra: Vec<&String> = example_files
+            .iter()
+            .filter(|f| !vendored.contains(&f.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "vendored vertical-slice files missing from examples/: {missing:?}"
+        );
+        assert!(
+            drifted.is_empty(),
+            "vendored vertical-slice files drifted from examples/: {drifted:?}"
+        );
+        assert!(
+            extra.is_empty(),
+            "examples/vertical-slice files not vendored: {extra:?}"
+        );
+    }
+
+    #[test]
+    fn vertical_slice_template_scaffolds_and_checks() {
+        let tmp = TestDir::new("tpl-vs");
+        let target = run("flagship-demo", Some(&tmp.0), None, Some("vertical-slice")).unwrap();
+        assert!(target.join(".dotzuki-editor.json").is_file());
+        assert!(target.join("gfx/title.png").is_file());
+        assert!(target.join("gfx/battle/slime.png").is_file());
+        assert!(target.join("data/audio/music/hometown.json").is_file());
+        assert!(target.join("assets/scenes/quest_hud.gui").is_file());
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(target.join(".dotzuki-editor.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["name"], "flagship-demo");
+        crate::check::run(&target).unwrap();
     }
 }

@@ -1,11 +1,14 @@
 {
   "id": "slime",
   "name": "Slime",
-  "hp": 40,
+  "level": 1,
+  "hp": 38,
   "atk": 8,
   "def": 8,
-  "spd": 5,
-  "mp": 0,
+  "spd": 6,
+  "mp": 10,
+  "exp": 12,
   "element": "grass",
-  "skills": ["slash"]
+  "battleSprite": "battle/slime.png",
+  "skills": ["slash", "venom-slash"]
 }

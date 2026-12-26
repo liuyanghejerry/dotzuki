@@ -3,6 +3,8 @@ import { useProjectStore } from '@/stores/project'
 import { useEditorStore } from '@/stores/editor'
 import type { TableDef, FieldDef } from '@/types'
 
+export const RULES_VIEW_ID = '__battle_rules__'
+
 // ── Module-level singleton state (shared across all callers) ──────────────
 const selectedTableId = ref<string | null>(null)
 const selectedRecord = ref<any | null>(null)
@@ -48,10 +50,18 @@ export function useDataActivity() {
     return cfg?.tables ?? []
   })
 
+  const isRulesView = computed(() => selectedTableId.value === RULES_VIEW_ID)
+
   const currentTable = computed<TableDef | undefined>(() => {
-    if (!selectedTableId.value) return undefined
+    if (!selectedTableId.value || selectedTableId.value === RULES_VIEW_ID) return undefined
     return tables.value.find((t: TableDef) => t.id === selectedTableId.value)
   })
+
+  function selectRulesView() {
+    selectedTableId.value = RULES_VIEW_ID
+    selectedRecord.value = null
+    error.value = null
+  }
 
   // ── Actions ───────────────────────────────────────────────────────────
 
@@ -152,7 +162,9 @@ export function useDataActivity() {
     error,
     tables,
     currentTable,
+    isRulesView,
     selectTable,
+    selectRulesView,
     loadRecords,
     newRecord,
     saveRecord,

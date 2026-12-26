@@ -6,6 +6,7 @@ import { storeToRefs } from 'pinia'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { javascript } from '@codemirror/lang-javascript'
+import { sceneLanguage, sceneFold } from '@/composables/useSceneMode'
 import { lightCodeTheme } from '@/composables/codeTheme'
 import { basicSetup } from 'codemirror'
 import { useScriptActivity } from '@/composables/useScriptActivity'
@@ -46,11 +47,15 @@ function createEditor(doc: string) {
     }
   })
 
+  const langExts = activeFile.value.endsWith('.scene')
+    ? [sceneLanguage(), sceneFold()]
+    : [javascript()]
+
   const st = EditorState.create({
     doc,
     extensions: [
       basicSetup,
-      javascript(),
+      ...langExts,
       lightCodeTheme,
       updateListener,
       EditorView.theme({
@@ -133,7 +138,7 @@ async function runLint() {
   try {
     const resp = await fetch('api/scene-lint', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: draft, compile: isScene.value }),
+      body: JSON.stringify({ content: draft, compile: isScene.value, path: file }),
     })
     if (!resp.ok) throw new Error(String(resp.status))
     const data = await resp.json()

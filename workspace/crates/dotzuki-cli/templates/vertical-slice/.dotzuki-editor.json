@@ -1,0 +1,283 @@
+{
+  "name": "Moonvale Vertical Slice",
+  "dataRoot": "./data",
+  "gfxRoot": "./gfx",
+  "activities": [
+    {
+      "id": "maps",
+      "type": "map",
+      "label": "Maps",
+      "icon": "map",
+      "enabled": true,
+      "config": {
+        "mapsDir": "maps",
+        "tileSize": 16,
+        "blockSize": 4,
+        "objects": "objects.json"
+      }
+    },
+    {
+      "id": "story",
+      "type": "story",
+      "label": "Story",
+      "icon": "book",
+      "enabled": true,
+      "config": {
+        "locales": [
+          "en",
+          "zh"
+        ],
+        "scenesDir": "maps",
+        "storiesDir": "stories"
+      }
+    },
+    {
+      "id": "scripts",
+      "type": "script",
+      "label": "Scripts",
+      "icon": "code",
+      "enabled": true,
+      "config": {
+        "extension": ".scene",
+        "scriptsDir": "maps"
+      }
+    },
+    {
+      "id": "data",
+      "type": "data",
+      "label": "Data",
+      "icon": "database",
+      "enabled": true,
+      "config": {
+        "tables": [
+          {
+            "id": "heroes",
+            "label": "Heroes",
+            "dir": "heroes",
+            "icon": "user",
+            "idField": "id",
+            "fields": [
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "level", "label": "Level", "type": "number" },
+              { "key": "hp", "label": "HP", "type": "number" },
+              { "key": "atk", "label": "Attack", "type": "number" },
+              { "key": "def", "label": "Defense", "type": "number" },
+              { "key": "spd", "label": "Speed", "type": "number" },
+              { "key": "mp", "label": "MP", "type": "number" },
+              { "key": "element", "label": "Element", "type": "string" },
+              { "key": "ability", "label": "Ability", "type": "string" },
+              { "key": "heldItem", "label": "Held Item", "type": "string" },
+              { "key": "portrait", "label": "Portrait", "type": "string" },
+              { "key": "battleSprite", "label": "Battle Sprite", "type": "string" },
+              { "key": "backSprite", "label": "Back Sprite", "type": "string" },
+              { "key": "skills", "label": "Skills", "type": "array" },
+              { "key": "learnset", "label": "Learnset", "type": "array" }
+            ]
+          },
+          {
+            "id": "monsters",
+            "label": "Monsters",
+            "dir": "monsters",
+            "icon": "bug",
+            "idField": "id",
+            "fields": [
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "level", "label": "Level", "type": "number" },
+              { "key": "hp", "label": "HP", "type": "number" },
+              { "key": "atk", "label": "Attack", "type": "number" },
+              { "key": "def", "label": "Defense", "type": "number" },
+              { "key": "spd", "label": "Speed", "type": "number" },
+              { "key": "mp", "label": "MP", "type": "number" },
+              { "key": "exp", "label": "EXP", "type": "number" },
+              { "key": "element", "label": "Element", "type": "string" },
+              { "key": "ability", "label": "Ability", "type": "string" },
+              { "key": "heldItem", "label": "Held Item", "type": "string" },
+              { "key": "battleSprite", "label": "Battle Sprite", "type": "string" },
+              { "key": "skills", "label": "Skills", "type": "array" }
+            ]
+          },
+          {
+            "id": "encounters",
+            "label": "Encounters",
+            "dir": "encounters",
+            "icon": "crosshair",
+            "idField": "id",
+            "fields": [
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "enemies", "label": "Enemies", "type": "array" },
+              { "key": "trainer", "label": "Trainer", "type": "boolean" },
+              { "key": "money", "label": "Money", "type": "number" },
+              { "key": "music", "label": "Music", "type": "string" }
+            ]
+          },
+          {
+            "id": "spells",
+            "label": "Spells",
+            "dir": "spells",
+            "icon": "sparkles",
+            "idField": "id",
+            "fields": [
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "type", "label": "Category", "type": "string" },
+              { "key": "power", "label": "Power", "type": "number" },
+              { "key": "accuracy", "label": "Accuracy", "type": "number" },
+              { "key": "element", "label": "Element", "type": "string" },
+              { "key": "vfx", "label": "VFX", "type": "string" },
+              { "key": "stat", "label": "Stat", "type": "string" },
+              { "key": "mpCost", "label": "MP Cost", "type": "number" }
+            ]
+          },
+          {
+            "id": "items",
+            "label": "Items",
+            "dir": "items",
+            "icon": "package",
+            "idField": "id",
+            "fields": [
+              { "key": "id", "label": "ID", "type": "string", "required": true },
+              { "key": "name", "label": "Name", "type": "string", "required": true },
+              { "key": "healHp", "label": "Heal HP", "type": "number" },
+              { "key": "healMp", "label": "Heal MP", "type": "number" },
+              { "key": "revive", "label": "Revive", "type": "boolean" },
+              { "key": "cureStatus", "label": "Cure Status", "type": "string" },
+              { "key": "equipSlot", "label": "Equip Slot", "type": "string" },
+              { "key": "atkBonus", "label": "ATK Bonus", "type": "number" },
+              { "key": "defBonus", "label": "DEF Bonus", "type": "number" },
+              { "key": "price", "label": "Price", "type": "number" },
+              { "key": "effect", "label": "Effect", "type": "string" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "characters",
+      "type": "character-sprite",
+      "label": "Characters",
+      "icon": "user",
+      "enabled": true,
+      "config": {}
+    },
+    {
+      "id": "ui",
+      "type": "ui",
+      "label": "UI",
+      "icon": "layout",
+      "enabled": true,
+      "config": {
+        "guiRoot": "assets/scenes",
+        "width": 320,
+        "height": 240
+      }
+    },
+    {
+      "id": "title-screen",
+      "type": "title-screen",
+      "label": "Title Screen",
+      "icon": "titlescreen",
+      "enabled": true,
+      "config": {
+        "guiRoot": "assets/scenes",
+        "layoutFile": "title.gui",
+        "bgImage": "gfx/title.png",
+        "width": 320,
+        "height": 240
+      }
+    },
+    {
+      "id": "audio",
+      "type": "audio",
+      "label": "Audio",
+      "icon": "audio",
+      "enabled": true,
+      "config": {
+        "audioDir": "audio",
+        "musicSubdir": "music",
+        "sfxSubdir": "sfx"
+      }
+    },
+    {
+      "id": "assets",
+      "type": "assets",
+      "label": "Assets",
+      "icon": "image",
+      "enabled": true,
+      "config": {
+        "roots": [
+          "gfx"
+        ]
+      }
+    },
+    {
+      "id": "tiles",
+      "type": "tiles",
+      "label": "Tiles",
+      "icon": "tiles",
+      "enabled": true,
+      "config": {
+        "backdropMapsDir": "maps",
+        "tileSize": 16,
+        "tilesDir": "tiles"
+      }
+    },
+    {
+      "id": "play",
+      "type": "play",
+      "label": "Play",
+      "icon": "play",
+      "enabled": true,
+      "config": {}
+    },
+    {
+      "id": "settings",
+      "type": "settings",
+      "label": "Settings",
+      "icon": "settings",
+      "enabled": true,
+      "config": {}
+    }
+  ],
+  "game": {
+    "entryScene": "main",
+    "entryMap": "Hometown",
+    "scenesDir": "assets/scenes",
+    "titleScreen": true,
+    "titleMusic": "hometown"
+  },
+  "battle": {
+    "party": { "table": "heroes", "starting": ["aria"] },
+    "enemies": { "table": "monsters" },
+    "encounters": { "table": "encounters" },
+    "skills": { "table": "spells", "field": "skills", "categoryField": "type", "costField": "mpCost" },
+    "stats": { "hp": "hp", "attack": "atk", "defense": "def", "speed": "spd" },
+    "resource": "mp",
+    "rules": "data/rules.ron",
+    "items": {
+      "table": "items",
+      "healField": "healHp",
+      "mpField": "healMp",
+      "reviveField": "revive",
+      "cureField": "cureStatus",
+      "starting": { "potion": 3, "ether": 1, "antidote": 1 }
+    },
+    "levels": {
+      "expField": "exp",
+      "levelField": "level",
+      "curve": { "base": 10, "exponent": 2 },
+      "growth": 0.08,
+      "maxLevel": 20
+    },
+    "equipment": {
+      "slots": ["weapon", "head", "body", "accessory"],
+      "slotField": "equipSlot",
+      "effectField": "effect"
+    },
+    "music": "battle",
+    "victoryMusic": "victory"
+  },
+  "shop": { "currency": "G", "startMoney": 120 }
+}

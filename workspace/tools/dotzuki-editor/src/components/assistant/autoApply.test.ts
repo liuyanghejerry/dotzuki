@@ -5,14 +5,20 @@ import {
 } from './autoApply'
 
 describe('auto-apply kind gates', () => {
-  it('covers the five content kinds and the four meta kinds', () => {
-    expect([...CONTENT_KINDS]).toEqual(['story', 'data', 'scene', 'gui', 'map'])
+  it('covers the content kinds and the four meta kinds', () => {
+    expect([...CONTENT_KINDS]).toEqual(['story', 'data', 'scene', 'gui', 'map', 'map-tiles', 'rules', 'audio'])
     expect([...META_KINDS]).toEqual(['project-config', 'project-scaffold', 'map-create', 'map-tilemap'])
   })
 
   it('defaults to everything off, or all content kinds on', () => {
-    expect(defaultAutoApplySettings()).toEqual({ story: false, data: false, scene: false, gui: false, map: false })
-    expect(defaultAutoApplySettings(true)).toEqual({ story: true, data: true, scene: true, gui: true, map: true })
+    expect(defaultAutoApplySettings()).toEqual({
+      story: false, data: false, scene: false, gui: false, map: false,
+      'map-tiles': false, rules: false, audio: false,
+    })
+    expect(defaultAutoApplySettings(true)).toEqual({
+      story: true, data: true, scene: true, gui: true, map: true,
+      'map-tiles': true, rules: true, audio: true,
+    })
   })
 
   it('auto-applies a content kind only when its switch is on', () => {

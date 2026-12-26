@@ -44,6 +44,11 @@ impl Battle {
         rng: Box<dyn BattleRng>,
         hooks: Option<HookState>,
     ) -> Self {
+        let p_hp = party.get(active).map_or(0.0, |c| c.hp as f32);
+        let p_mp = party.get(active).map_or(0.0, |c| c.mp as f32);
+        let p_id = party.get(active).map(|c| c.id.clone()).unwrap_or_default();
+        let e_hp = enemy.hp as f32;
+        let e_id = enemy.id.clone();
         Self {
             party,
             active,
@@ -51,6 +56,7 @@ impl Battle {
             enemies: VecDeque::new(),
             trainer: false,
             trainer_money: 0,
+            encounter_music: None,
             exp_pool: 0,
             currency: "G".to_string(),
             items,
@@ -66,7 +72,334 @@ impl Battle {
             outcome: None,
             pending_enemy: None,
             log: Vec::new(),
+            anim: BattleAnimState {
+                shown_player_id: p_id,
+                shown_enemy_id: e_id,
+                player_disp_hp: p_hp,
+                player_trail_hp: p_hp,
+                player_disp_mp: p_mp,
+                enemy_disp_hp: e_hp,
+                enemy_trail_hp: e_hp,
+                ..BattleAnimState::default()
+            },
+            sfx_queue: BattleSfxQueue::default(),
         }
+    }
+
+    /// Whether any active/party or enemy combatant uses a custom decoded battle sprite PNG.
+    pub fn has_custom_sprites(&self) -> bool {
+        self.party.iter().any(|c| c.sprite.is_some())
+            || self.enemy.sprite.is_some()
+            || self.enemies.iter().any(|c| c.sprite.is_some())
+    }
+
+    /// Arm the overworld → battle shutter/flash entry transition.
+    pub fn start_entry_transition(&mut self) {
+        self.anim.entry_frames = 18;
+    }
+
+    /// Set optional per-encounter BGM track id.
+    pub fn set_encounter_music(&mut self, music: Option<String>) {
+        self.encounter_music = music;
+    }
+
+    /// Optional per-encounter BGM track id (`"music"` on the encounter record).
+    pub fn encounter_music(&self) -> Option<&str> {
+        self.encounter_music.as_deref()
+    }
+
+    /// Discard queued SFX cues without allocating (used when audio library is empty).
+    #[inline]
+    pub(crate) fn clear_sfx(&mut self) {
+        self.sfx_queue.clear();
+    }
+
+    /// Drain one-shot SFX cues emitted since the previous frame.
+    pub fn take_sfx(&mut self) -> Vec<&'static str> {
+        self.sfx_queue.take_vec()
+    }
+
+    /// Whether the battle is currently narrating victory/EXP rewards.
+    pub fn is_victory_narration(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Narrate {
+                after: After::End(BattleOutcome::Win),
+                ..
+            }
+        )
+    }
+
+    /// Whether any non-blocking battle animation (entry wipe, HP/MP tween,
+    /// hit flash/shake, lunge, elemental VFX, floating numbers, or multi-frame
+    /// idle sprite) is currently active so retained rendering keeps redrawing.
+    pub fn is_animating(&self) -> bool {
+        let p = self.player();
+        let hp_moving = (self.anim.player_disp_hp - p.hp as f32).abs() > 0.1
+            || (self.anim.player_trail_hp - p.hp as f32).abs() > 0.1
+            || (self.anim.player_disp_mp - p.mp as f32).abs() > 0.1
+            || (self.anim.enemy_disp_hp - self.enemy.hp as f32).abs() > 0.1
+            || (self.anim.enemy_trail_hp - self.enemy.hp as f32).abs() > 0.1;
+        let multi_frame_sprite = p.sprite.as_ref().is_some_and(|s| s.frame_count > 1)
+            || self.enemy.sprite.as_ref().is_some_and(|s| s.frame_count > 1);
+        self.anim.entry_frames > 0
+            || hp_moving
+            || self.anim.hit_fx.is_some()
+            || self.anim.lunge_fx.is_some()
+            || self.anim.vfx.is_some()
+            || !self.anim.popups.is_empty()
+            || multi_frame_sprite
+    }
+
+    /// Current tweened HP value shown on the HUD for `side` (tests / introspection).
+    pub fn displayed_hp(&self, side: Side) -> f32 {
+        match side {
+            Side::Player => self.anim.player_disp_hp,
+            Side::Enemy => self.anim.enemy_disp_hp,
+        }
+    }
+
+    /// Current active elemental VFX kind, if one is mid-animation (tests).
+    pub fn active_vfx(&self) -> Option<VfxKind> {
+        self.anim.vfx.as_ref().map(|v| v.kind)
+    }
+
+    /// Side currently performing an attack lunge animation, if any (tests).
+    pub fn active_lunge_side(&self) -> Option<Side> {
+        self.anim.lunge_fx.as_ref().map(|l| l.side)
+    }
+
+    /// Side currently flashing/shaking from a landed hit, if any (tests).
+    pub fn active_hit_side(&self) -> Option<Side> {
+        self.anim.hit_fx.as_ref().map(|h| h.side)
+    }
+
+    /// Whether any UI/combat SFX cues are currently queued to play.
+    #[inline]
+    pub fn has_pending_sfx(&self) -> bool {
+        !self.sfx_queue.is_empty()
+    }
+
+    /// Remaining entry transition frames (`0` once finished).
+    pub fn entry_transition_frames(&self) -> u8 {
+        self.anim.entry_frames
+    }
+
+    fn tick_animations(&mut self) {
+        self.anim.tick = self.anim.tick.wrapping_add(1);
+        if self.anim.entry_frames > 0 {
+            self.anim.entry_frames -= 1;
+        }
+        // Snap bars if the active combatant on either side changed (switch / send_out).
+        let p_hp = self.party[self.active].hp as f32;
+        let p_mp = self.party[self.active].mp as f32;
+        if self.anim.shown_player_id != self.party[self.active].id {
+            self.anim
+                .shown_player_id
+                .clone_from(&self.party[self.active].id);
+            self.anim.player_disp_hp = p_hp;
+            self.anim.player_trail_hp = p_hp;
+            self.anim.player_trail_hold = 0;
+            self.anim.player_disp_mp = p_mp;
+        } else {
+            tween_bar(
+                &mut self.anim.player_disp_hp,
+                &mut self.anim.player_trail_hp,
+                &mut self.anim.player_trail_hold,
+                p_hp,
+            );
+            let mp_diff = p_mp - self.anim.player_disp_mp;
+            if mp_diff.abs() <= 0.35 {
+                self.anim.player_disp_mp = p_mp;
+            } else {
+                self.anim.player_disp_mp += mp_diff * 0.25;
+            }
+        }
+
+        let e_hp = self.enemy.hp as f32;
+        if self.anim.shown_enemy_id != self.enemy.id {
+            self.anim.shown_enemy_id.clone_from(&self.enemy.id);
+            self.anim.enemy_disp_hp = e_hp;
+            self.anim.enemy_trail_hp = e_hp;
+            self.anim.enemy_trail_hold = 0;
+        } else {
+            tween_bar(
+                &mut self.anim.enemy_disp_hp,
+                &mut self.anim.enemy_trail_hp,
+                &mut self.anim.enemy_trail_hold,
+                e_hp,
+            );
+        }
+
+        if let Some(hit) = &mut self.anim.hit_fx {
+            hit.timer = hit.timer.saturating_sub(1);
+            if hit.timer == 0 {
+                self.anim.hit_fx = None;
+            }
+        }
+        if let Some(lunge) = &mut self.anim.lunge_fx {
+            lunge.timer = lunge.timer.saturating_sub(1);
+            if lunge.timer == 0 {
+                self.anim.lunge_fx = None;
+            }
+        }
+        if let Some(vfx) = &mut self.anim.vfx {
+            vfx.timer = vfx.timer.saturating_sub(1);
+            if vfx.timer == 0 {
+                self.anim.vfx = None;
+            }
+        }
+        if !self.anim.popups.is_empty() {
+            self.anim.popups.retain_mut(|p| {
+                p.timer = p.timer.saturating_sub(1);
+                p.timer > 0
+            });
+        }
+    }
+
+    fn spawn_popup(&mut self, side: Side, text: String, color: Rgba, y_bias: i32) {
+        self.anim.popups.push(PopupFx {
+            side,
+            text,
+            color,
+            timer: 28,
+            duration: 28,
+            y_bias,
+        });
+    }
+
+    fn apply_queued_fx(&mut self, fx: QueuedBattleFx) {
+        match fx {
+            QueuedBattleFx::Attack {
+                attacker,
+                target,
+                vfx_kind,
+                damage,
+                crit,
+                effectiveness,
+            } => {
+                self.anim.lunge_fx = Some(LungeFx {
+                    side: attacker,
+                    timer: 12,
+                });
+                self.anim.vfx = Some(ElementVfx {
+                    kind: vfx_kind,
+                    target,
+                    timer: 18,
+                    duration: 18,
+                });
+                if let Some(dmg) = damage {
+                    self.anim.hit_fx = Some(HitFx {
+                        side: target,
+                        timer: 16,
+                    });
+                    match target {
+                        Side::Player => self.anim.player_trail_hold = 10,
+                        Side::Enemy => self.anim.enemy_trail_hold = 10,
+                    }
+                    self.sfx_queue.push("hit");
+                    self.spawn_popup(
+                        target,
+                        format!("-{dmg}"),
+                        if crit {
+                            Rgba::rgb(0xFF, 0xE0, 0x48)
+                        } else {
+                            Rgba::rgb(0xFF, 0x68, 0x60)
+                        },
+                        0,
+                    );
+                    if crit {
+                        self.spawn_popup(
+                            target,
+                            "CRIT!".to_string(),
+                            Rgba::rgb(0xFF, 0xE8, 0x58),
+                            -12,
+                        );
+                    } else if effectiveness > 0 {
+                        self.spawn_popup(
+                            target,
+                            "SUPER!".to_string(),
+                            Rgba::rgb(0xFF, 0xA8, 0x38),
+                            -12,
+                        );
+                    }
+                }
+            }
+            QueuedBattleFx::Heal {
+                target,
+                amount,
+                is_mp,
+            } => {
+                self.anim.vfx = Some(ElementVfx {
+                    kind: VfxKind::Heal,
+                    target,
+                    timer: 18,
+                    duration: 18,
+                });
+                self.sfx_queue.push("heal");
+                if amount > 0 {
+                    let (label, color) = if is_mp {
+                        (format!("+{amount}MP"), Rgba::rgb(0x68, 0xB8, 0xFF))
+                    } else {
+                        (format!("+{amount}"), Rgba::rgb(0x58, 0xF0, 0x88))
+                    };
+                    self.spawn_popup(target, label, color, 0);
+                }
+            }
+        }
+    }
+
+    fn enqueue_or_apply_fx(&mut self, fx: QueuedBattleFx) {
+        let can_fire_now = self.anim.queued_fx.is_empty()
+            && self.anim.action_line_anchor <= self.anim.narrate_line_idx
+            && self.anim.vfx.is_none()
+            && self.anim.lunge_fx.is_none()
+            && self.anim.hit_fx.is_none();
+        if can_fire_now {
+            self.apply_queued_fx(fx);
+        } else {
+            self.anim
+                .queued_fx
+                .push_back((self.anim.action_line_anchor, fx));
+        }
+    }
+
+    fn drain_ready_queued_fx(&mut self, flush_all: bool) {
+        while let Some((trigger_idx, _)) = self.anim.queued_fx.front() {
+            if flush_all || *trigger_idx <= self.anim.narrate_line_idx {
+                let (_, fx) = self.anim.queued_fx.pop_front().unwrap();
+                self.apply_queued_fx(fx);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn trigger_attack_fx(
+        &mut self,
+        attacker: Side,
+        target: Side,
+        vfx_kind: VfxKind,
+        damage: Option<u32>,
+        crit: bool,
+        effectiveness: i8,
+    ) {
+        self.enqueue_or_apply_fx(QueuedBattleFx::Attack {
+            attacker,
+            target,
+            vfx_kind,
+            damage,
+            crit,
+            effectiveness,
+        });
+    }
+
+    fn trigger_heal_fx(&mut self, target: Side, amount: u32, is_mp: bool) {
+        self.enqueue_or_apply_fx(QueuedBattleFx::Heal {
+            target,
+            amount,
+            is_mp,
+        });
     }
 
     /// A party with no living member loses before the first frame.
@@ -165,28 +498,38 @@ impl Battle {
         if self.hooks.is_none() {
             return;
         }
-        let combatant = match side {
-            Side::Player => &self.party[self.active],
-            Side::Enemy => &self.enemy,
-        };
-        let Some(ability) = combatant.ability.clone() else {
+        let Some(combatant) = (match side {
+            Side::Player => Some(&self.party[self.active]),
+            Side::Enemy => Some(&self.enemy),
+        }) else {
             return;
         };
-        if !self.subscribes(&ability, Event::SwitchIn) {
-            return;
+        let mut switch_ids: Vec<String> = Vec::new();
+        if let Some(ab) = &combatant.ability {
+            switch_ids.push(ab.clone());
+        }
+        for eff in &combatant.passive_effects {
+            if !switch_ids.contains(eff) {
+                switch_ids.push(eff.clone());
+            }
         }
         let name = combatant.name.clone();
-        narrate(
-            &mut self.log,
-            lines,
-            ability_intro_line(&self.lang, &name, &ability),
-        );
-        self.sync_to_mirrors();
-        let who = HookState::battler_ref(side);
-        let before = snap_mirrors(self.hooks.as_ref().unwrap());
-        self.fire_record(&ability, Event::SwitchIn, who);
-        self.narrate_diffs(&before, lines, false);
-        self.sync_from_mirrors();
+        for ability in switch_ids {
+            if !self.subscribes(&ability, Event::SwitchIn) {
+                continue;
+            }
+            narrate(
+                &mut self.log,
+                lines,
+                ability_intro_line(&self.lang, &name, &ability),
+            );
+            self.sync_to_mirrors();
+            let who = HookState::battler_ref(side);
+            let before = snap_mirrors(self.hooks.as_ref().unwrap());
+            self.fire_record(&ability, Event::SwitchIn, who);
+            self.narrate_diffs(&before, lines, false);
+            self.sync_from_mirrors();
+        }
     }
 
     // ── introspection (runner, tests) ───────────────────────────────────────
@@ -236,6 +579,14 @@ impl Battle {
     pub fn inventory(&self) -> &HashMap<String, u32> {
         &self.inventory
     }
+    /// The currently stocked battle-usable items in the exact order shown by
+    /// `Phase::Items` [`menu_items`](Self::menu_items).
+    pub fn usable_battle_items(&self) -> Vec<&BattleItem> {
+        self.usable_items()
+            .into_iter()
+            .map(|i| &self.items[i])
+            .collect()
+    }
     /// The persistent party state (v2-b) for the runner to keep between
     /// battles: every member's current HP/MP and status — plus level/exp
     /// (v2-c).
@@ -248,6 +599,7 @@ impl Battle {
                 mp: c.mp,
                 status: c.status.clone(),
                 level: c.level,
+                level_explicit: c.level_explicit,
                 exp: c.exp,
                 equipment: c.equipment.clone(),
             })
@@ -271,7 +623,7 @@ impl Battle {
             Phase::Skills => self.skill_items(),
             Phase::Party | Phase::ForcedSwitch => self.party_items(),
             Phase::Items => self.item_items(),
-            Phase::ItemTarget { .. } => self.revive_target_items(),
+            Phase::ItemTarget { item_idx } => self.item_target_items(*item_idx),
             Phase::Narrate { .. } => Vec::new(),
         }
     }
@@ -339,17 +691,60 @@ impl Battle {
             .collect()
     }
 
-    /// The target-list labels for a battle revive item (fainted allies are
-    /// selectable; living allies are marked `×`).
-    fn revive_target_items(&self) -> Vec<String> {
+    /// Whether `item` may target `member` in the battle party target picker.
+    fn item_can_target(&self, item: &BattleItem, member: &Combatant) -> bool {
+        if item.revive {
+            member.hp == 0
+        } else {
+            member.hp > 0
+        }
+    }
+
+    /// Default initial cursor index when opening the party target picker for `item`.
+    fn default_item_target(&self, item: &BattleItem) -> usize {
+        if item.revive {
+            return self.first_fainted();
+        }
+        // Prefer the first living ally who actually benefits from the item,
+        // falling back to the active fighter (or first living ally).
+        if let Some(idx) = self.party.iter().position(|c| {
+            c.hp > 0
+                && ((item.heal > 0 && c.hp < c.max_hp)
+                    || (item.heal_mp > 0 && c.mp < c.max_mp)
+                    || item
+                        .cure_status
+                        .as_ref()
+                        .is_some_and(|cure| cure.matches(c.status.as_deref())))
+        }) {
+            return idx;
+        }
+        if self.party.get(self.active).is_some_and(|c| c.hp > 0) {
+            self.active
+        } else {
+            self.party.iter().position(|c| c.hp > 0).unwrap_or(0)
+        }
+    }
+
+    /// The target-list labels for a battle item (revive items highlight fainted
+    /// allies; HP/MP/cure items highlight living allies and show relevant pools).
+    fn item_target_items(&self, item_idx: usize) -> Vec<String> {
+        let Some(item) = self.items.get(item_idx) else {
+            return Vec::new();
+        };
         self.party
             .iter()
             .map(|c| {
-                let label = format!("{} {}/{}", c.name, c.hp, c.max_hp);
-                if c.hp > 0 {
-                    format!("× {label}")
-                } else {
+                let mut label = format!("{} {}/{}", c.name, c.hp, c.max_hp);
+                if item.heal_mp > 0 && c.max_mp > 0 {
+                    label.push_str(&format!(" {}MP", c.mp));
+                }
+                if let Some(st) = &c.status {
+                    label.push_str(&format!(" ({st})"));
+                }
+                if self.item_can_target(item, c) {
                     label
+                } else {
+                    format!("× {label}")
                 }
             })
             .collect()
@@ -384,8 +779,14 @@ impl Battle {
         let n = n.max(1);
         if input.is_just_pressed(GbButton::Up) {
             self.cursor = (self.cursor + n - 1) % n;
+            if n > 1 {
+                self.sfx_queue.push("cursor");
+            }
         } else if input.is_just_pressed(GbButton::Down) {
             self.cursor = (self.cursor + 1) % n;
+            if n > 1 {
+                self.sfx_queue.push("cursor");
+            }
         }
     }
 
@@ -395,11 +796,13 @@ impl Battle {
     /// narration paging. Sets [`outcome`](Self::outcome) when the battle
     /// resolves.
     pub fn update(&mut self, input: &InputState) {
+        self.tick_animations();
         match std::mem::replace(&mut self.phase, Phase::Root) {
             Phase::Root => {
-                let n = self.root_items().len();
+                let n = if self.items.is_empty() { 3 } else { 4 };
                 self.move_cursor(input, n);
                 if input.is_just_pressed(GbButton::A) {
+                    self.sfx_queue.push("confirm");
                     if self.cursor == n - 1 {
                         // The last entry is always Run (v2-d).
                         self.try_run();
@@ -420,6 +823,7 @@ impl Battle {
             }
             Phase::Skills => {
                 if input.is_just_pressed(GbButton::B) {
+                    self.sfx_queue.push("cancel");
                     self.phase = Phase::Root;
                     self.cursor = 0;
                     return;
@@ -429,6 +833,7 @@ impl Battle {
                 if input.is_just_pressed(GbButton::A) {
                     // Unaffordable skills are unselectable.
                     if self.player().skills[self.cursor].cost <= self.player().mp {
+                        self.sfx_queue.push("confirm");
                         let pick = self.cursor;
                         self.execute_round(pick);
                         return;
@@ -438,6 +843,7 @@ impl Battle {
             }
             Phase::Party => {
                 if input.is_just_pressed(GbButton::B) {
+                    self.sfx_queue.push("cancel");
                     self.phase = Phase::Root;
                     self.cursor = 0;
                     return;
@@ -445,6 +851,7 @@ impl Battle {
                 let n = self.party.len();
                 self.move_cursor(input, n);
                 if input.is_just_pressed(GbButton::A) && self.switch_legal(self.cursor) {
+                    self.sfx_queue.push("confirm");
                     let pick = self.cursor;
                     self.execute_switch_round(pick);
                     return;
@@ -453,6 +860,7 @@ impl Battle {
             }
             Phase::Items => {
                 if input.is_just_pressed(GbButton::B) {
+                    self.sfx_queue.push("cancel");
                     self.phase = Phase::Root;
                     self.cursor = 0;
                     return;
@@ -465,9 +873,11 @@ impl Battle {
                     let item_idx = usable[pick];
                     if self.items[item_idx].revive {
                         if self.party.iter().any(|c| c.hp == 0) {
+                            self.sfx_queue.push("confirm");
                             self.cursor = self.first_fainted();
                             self.phase = Phase::ItemTarget { item_idx };
                         } else {
+                            self.sfx_queue.push("cancel");
                             let line = if self.lang == "zh" {
                                 "没有任何效果。".to_string()
                             } else {
@@ -482,6 +892,15 @@ impl Battle {
                         }
                         return;
                     }
+                    // Multi-member party: open party target picker so healing,
+                    // MP restore, and cure items can target any living ally!
+                    if self.party.len() > 1 {
+                        self.sfx_queue.push("confirm");
+                        self.cursor = self.default_item_target(&self.items[item_idx]);
+                        self.phase = Phase::ItemTarget { item_idx };
+                        return;
+                    }
+                    self.sfx_queue.push("confirm");
                     self.execute_item_round(pick);
                     return;
                 }
@@ -489,15 +908,20 @@ impl Battle {
             }
             Phase::ItemTarget { item_idx } => {
                 if input.is_just_pressed(GbButton::B) {
+                    self.sfx_queue.push("cancel");
                     self.phase = Phase::Items;
                     self.cursor = 0;
                     return;
                 }
                 let n = self.party.len();
                 self.move_cursor(input, n);
-                if input.is_just_pressed(GbButton::A)
-                    && self.party.get(self.cursor).is_some_and(|c| c.hp == 0)
-                {
+                let legal = self
+                    .items
+                    .get(item_idx)
+                    .zip(self.party.get(self.cursor))
+                    .is_some_and(|(it, c)| self.item_can_target(it, c));
+                if input.is_just_pressed(GbButton::A) && legal {
+                    self.sfx_queue.push("confirm");
                     let target = self.cursor;
                     let item = self.items[item_idx].clone();
                     self.play_round(
@@ -513,6 +937,7 @@ impl Battle {
                 let n = self.party.len();
                 self.move_cursor(input, n);
                 if input.is_just_pressed(GbButton::A) && self.switch_legal(self.cursor) {
+                    self.sfx_queue.push("confirm");
                     let pick = self.cursor;
                     self.forced_switch_to(pick);
                     return;
@@ -521,9 +946,16 @@ impl Battle {
             }
             Phase::Narrate { mut lines, after } => {
                 if input.is_just_pressed(GbButton::A) {
+                    self.sfx_queue.push("confirm");
                     lines.pop_front();
+                    self.anim.narrate_line_idx = self.anim.narrate_line_idx.saturating_add(1);
+                    self.drain_ready_queued_fx(lines.is_empty());
                 }
                 if lines.is_empty() && input.is_just_pressed(GbButton::A) {
+                    // Once opening narration has been dismissed into an interactive
+                    // command menu, snap any remaining entry-wipe frames so retained
+                    // menu cursor blits can take over immediately.
+                    self.anim.entry_frames = 0;
                     match after {
                         After::Menu => {
                             self.phase = Phase::Root;
@@ -581,8 +1013,15 @@ impl Battle {
         player: Option<RoundAction>,
         enemy: Option<RoundAction>,
     ) {
+        self.anim.queued_fx.clear();
+        self.anim.action_line_anchor = 0;
+        self.anim.narrate_line_idx = 0;
+        self.anim.hit_fx = None;
+        self.anim.lunge_fx = None;
+        self.anim.vfx = None;
         let mut lines = VecDeque::new();
         let after = self.drive_round(first, player, enemy, &mut lines);
+        self.drain_ready_queued_fx(lines.is_empty());
         self.phase = Phase::Narrate { lines, after };
     }
 
@@ -730,6 +1169,7 @@ impl Battle {
         };
         let reward = self.exp_pool;
         let lang = self.lang.clone();
+        let mut leveled_any = false;
         for i in 0..self.party.len() {
             if self.party[i].hp == 0 {
                 continue; // fainted members gain nothing
@@ -746,8 +1186,16 @@ impl Battle {
                 c.exp -= need;
                 c.level += 1;
                 c.recompute_stats(&levels);
+                leveled_any = true;
                 narrate(&mut self.log, lines, level_up_line(&lang, &name, c.level));
+                let unlocked = c.unlock_skills_up_to_level();
+                for skill in unlocked {
+                    narrate(&mut self.log, lines, learned_skill_line(&lang, &name, &skill.name));
+                }
             }
+        }
+        if leveled_any {
+            self.sfx_queue.push("level_up");
         }
     }
 
@@ -787,8 +1235,9 @@ impl Battle {
     }
 
     /// Override the active enemy's level (`startWildBattle(species, level)`),
-    /// recomputing grown stats when a `levels` block is configured and syncing
-    /// the RON opponent mirror.
+    /// recomputing grown stats when a `levels` block is configured, rebuilding
+    /// the enemy's skill list from its base record + `learnset` up to `level`,
+    /// and syncing the RON opponent mirror.
     pub fn override_enemy_level(&mut self, level: u8) {
         if level == 0 {
             return;
@@ -799,6 +1248,9 @@ impl Battle {
             self.enemy.hp = self.enemy.max_hp;
             self.enemy.mp = self.enemy.max_mp;
         }
+        self.enemy.rebuild_skills_for_level();
+        self.anim.enemy_disp_hp = self.enemy.hp as f32;
+        self.anim.enemy_trail_hp = self.enemy.hp as f32;
         if let Some(hooks) = &mut self.hooks {
             hooks.state.opponent_battlers[0] = hooks::mirror_of(
                 &self.enemy,
@@ -810,6 +1262,7 @@ impl Battle {
     }
 
     fn use_item_on(&mut self, target_idx: usize, item: &BattleItem, lines: &mut VecDeque<String>) {
+        self.anim.action_line_anchor = lines.len();
         if let Some(count) = self.inventory.get_mut(&item.id) {
             *count = count.saturating_sub(1);
             if *count == 0 {
@@ -843,6 +1296,11 @@ impl Battle {
                     format!("{target_name} was revived ({hp} HP)!")
                 };
                 narrate(&mut self.log, lines, line);
+                if target_idx == self.active {
+                    self.trigger_heal_fx(Side::Player, hp, false);
+                } else {
+                    self.sfx_queue.push("heal");
+                }
             } else {
                 let line = if self.lang == "zh" {
                     "没有任何效果。".to_string()
@@ -853,10 +1311,13 @@ impl Battle {
             }
         } else {
             let mut any_effect = false;
+            let mut healed_hp_delta = 0u32;
+            let mut healed_mp_delta = 0u32;
             if item.heal > 0 {
                 let before = target.hp;
                 let healed = before.saturating_add(item.heal).min(target.max_hp);
                 target.hp = healed;
+                healed_hp_delta = healed - before;
                 narrate(
                     &mut self.log,
                     lines,
@@ -868,6 +1329,7 @@ impl Battle {
                 let before_mp = target.mp;
                 let healed_mp = before_mp.saturating_add(item.heal_mp).min(target.max_mp);
                 target.mp = healed_mp;
+                healed_mp_delta = healed_mp - before_mp;
                 let line = if self.lang == "zh" {
                     format!("{target_name} 恢复了 {} 点 MP！", healed_mp - before_mp)
                 } else {
@@ -888,7 +1350,19 @@ impl Battle {
                     any_effect = true;
                 }
             }
-            if !any_effect {
+            if any_effect {
+                if target_idx == self.active {
+                    if healed_hp_delta > 0 {
+                        self.trigger_heal_fx(Side::Player, healed_hp_delta, false);
+                    } else if healed_mp_delta > 0 {
+                        self.trigger_heal_fx(Side::Player, healed_mp_delta, true);
+                    } else {
+                        self.trigger_heal_fx(Side::Player, 0, false);
+                    }
+                } else {
+                    self.sfx_queue.push("heal");
+                }
+            } else {
                 let line = if self.lang == "zh" {
                     "没有任何效果。".to_string()
                 } else {
@@ -937,6 +1411,7 @@ impl Battle {
     /// A RON-taken-over skill runs through the stack interpreter instead
     /// ([`perform_ron`](Self::perform_ron)).
     fn perform(&mut self, side: Side, skill: &Skill, lines: &mut VecDeque<String>) {
+        self.anim.action_line_anchor = lines.len();
         let attacker = match side {
             Side::Player => &mut self.party[self.active],
             Side::Enemy => &mut self.enemy,
@@ -986,25 +1461,47 @@ impl Battle {
                 (attacker, HookHolder::Attacker),
                 (defender, HookHolder::Defender),
             ] {
-                for (id, kind) in [
-                    (owner.ability.as_deref(), ResolverKind::Ability),
-                    (owner.held_item.as_deref(), ResolverKind::Item),
-                ] {
-                    if let Some(id) = id {
-                        effects.extend(rules.record(id).filter(|h| {
-                            h.resolver == kind
-                                && h.holder == holder
-                                && matches!(
-                                    h.event,
-                                    Event::BeforeMove
-                                        | Event::ModifyDamage
-                                        | Event::Effectiveness
-                                        | Event::Damage
-                                        | Event::DamagingHit
-                                        | Event::AfterMove
-                                )
-                        }));
+                if let Some(id) = owner.ability.as_deref() {
+                    effects.extend(rules.record(id).filter(|h| {
+                        h.resolver == ResolverKind::Ability
+                            && h.holder == holder
+                            && matches!(
+                                h.event,
+                                Event::BeforeMove
+                                    | Event::ModifyDamage
+                                    | Event::Effectiveness
+                                    | Event::Damage
+                                    | Event::DamagingHit
+                                    | Event::AfterMove
+                            )
+                    }));
+                }
+                let innate_ability = owner.ability.as_deref();
+                let mut passive_ids: Vec<&str> = Vec::new();
+                if let Some(held) = owner.held_item.as_deref() {
+                    if Some(held) != innate_ability {
+                        passive_ids.push(held);
                     }
+                }
+                for p in &owner.passive_effects {
+                    if Some(p.as_str()) != innate_ability && !passive_ids.contains(&p.as_str()) {
+                        passive_ids.push(p.as_str());
+                    }
+                }
+                for id in passive_ids {
+                    effects.extend(rules.record(id).filter(|h| {
+                        matches!(h.resolver, ResolverKind::Item | ResolverKind::Ability)
+                            && h.holder == holder
+                            && matches!(
+                                h.event,
+                                Event::BeforeMove
+                                    | Event::ModifyDamage
+                                    | Event::Effectiveness
+                                    | Event::Damage
+                                    | Event::DamagingHit
+                                    | Event::AfterMove
+                            )
+                    }));
                 }
             }
             if skill.ron || !effects.is_empty() {
@@ -1016,23 +1513,53 @@ impl Battle {
     }
 
     fn apply_table_skill(&mut self, side: Side, skill: &Skill, lines: &mut VecDeque<String>) {
-        let (attacker, defender) = match side {
-            Side::Player => (&mut self.party[self.active], &mut self.enemy),
-            Side::Enemy => (&mut self.enemy, &mut self.party[self.active]),
+        let target_side = match side {
+            Side::Player => Side::Enemy,
+            Side::Enemy => Side::Player,
         };
+        let vfx_kind = VfxKind::for_skill(skill);
         match skill.category {
             SkillCategory::Damage => {
+                let (eff_atk, eff_def, def_elem) = match side {
+                    Side::Player => (
+                        self.party[self.active].eff_attack(),
+                        self.enemy.eff_defense(),
+                        self.enemy.element.clone(),
+                    ),
+                    Side::Enemy => (
+                        self.enemy.eff_attack(),
+                        self.party[self.active].eff_defense(),
+                        self.party[self.active].element.clone(),
+                    ),
+                };
                 let mult = self
                     .chart
-                    .mult(skill.element.as_deref(), defender.element.as_deref());
-                let roll = damage_roll(
-                    skill.power,
-                    attacker.eff_attack(),
-                    defender.eff_defense(),
-                    mult,
-                    self.rng.as_mut(),
+                    .mult(skill.element.as_deref(), def_elem.as_deref());
+                let roll = damage_roll(skill.power, eff_atk, eff_def, mult, self.rng.as_mut());
+                match target_side {
+                    Side::Player => {
+                        self.party[self.active].hp =
+                            self.party[self.active].hp.saturating_sub(roll.damage);
+                    }
+                    Side::Enemy => {
+                        self.enemy.hp = self.enemy.hp.saturating_sub(roll.damage);
+                    }
+                }
+                let eff_sign = if roll.mult_num > roll.mult_den {
+                    1
+                } else if roll.mult_num < roll.mult_den {
+                    -1
+                } else {
+                    0
+                };
+                self.trigger_attack_fx(
+                    side,
+                    target_side,
+                    vfx_kind,
+                    Some(roll.damage),
+                    roll.crit,
+                    eff_sign,
                 );
-                defender.hp = defender.hp.saturating_sub(roll.damage);
                 if roll.crit {
                     narrate(&mut self.log, lines, "Critical hit!".to_string());
                 }
@@ -1044,28 +1571,52 @@ impl Battle {
                 narrate(&mut self.log, lines, format!("{} damage!", roll.damage));
             }
             SkillCategory::Heal => {
-                let before = attacker.hp;
-                attacker.hp = (attacker.hp + skill.power).min(attacker.max_hp);
+                let (name, delta) = {
+                    let attacker = match side {
+                        Side::Player => &mut self.party[self.active],
+                        Side::Enemy => &mut self.enemy,
+                    };
+                    let before = attacker.hp;
+                    attacker.hp = (attacker.hp + skill.power).min(attacker.max_hp);
+                    (attacker.name.clone(), attacker.hp - before)
+                };
+                self.trigger_heal_fx(side, delta, false);
                 narrate(
                     &mut self.log,
                     lines,
-                    format!("{} recovered {} HP!", attacker.name, attacker.hp - before),
+                    format!("{name} recovered {delta} HP!"),
                 );
             }
             SkillCategory::Buff => {
-                attacker.stages.bump(&skill.stat, 1);
+                let name = {
+                    let attacker = match side {
+                        Side::Player => &mut self.party[self.active],
+                        Side::Enemy => &mut self.enemy,
+                    };
+                    attacker.stages.bump(&skill.stat, 1);
+                    attacker.name.clone()
+                };
+                self.trigger_attack_fx(side, side, VfxKind::Buff, None, false, 0);
                 narrate(
                     &mut self.log,
                     lines,
-                    format!("{}'s {} rose!", attacker.name, stat_label(&skill.stat)),
+                    format!("{name}'s {} rose!", stat_label(&skill.stat)),
                 );
             }
             SkillCategory::Debuff => {
-                defender.stages.bump(&skill.stat, -1);
+                let name = {
+                    let defender = match target_side {
+                        Side::Player => &mut self.party[self.active],
+                        Side::Enemy => &mut self.enemy,
+                    };
+                    defender.stages.bump(&skill.stat, -1);
+                    defender.name.clone()
+                };
+                self.trigger_attack_fx(side, target_side, VfxKind::Debuff, None, false, 0);
                 narrate(
                     &mut self.log,
                     lines,
-                    format!("{}'s {} fell!", defender.name, stat_label(&skill.stat)),
+                    format!("{name}'s {} fell!", stat_label(&skill.stat)),
                 );
             }
         }
@@ -1260,6 +1811,14 @@ impl Battle {
                     .mult(skill.element.as_deref(), def_element.as_deref())
             };
             let roll = damage_roll(skill.power, eff_atk, eff_def, mult, self.rng.as_mut());
+            let was_crit = roll.crit;
+            let mut eff_sign: i8 = if !has_effectiveness_hooks && roll.mult_num > roll.mult_den {
+                1
+            } else if !has_effectiveness_hooks && roll.mult_num < roll.mult_den {
+                -1
+            } else {
+                0
+            };
             self.hooks.as_mut().unwrap().mv.damage = roll.damage.min(u32::from(u16::MAX)) as u16;
             if roll.crit {
                 narrate(&mut self.log, lines, "Critical hit!".to_string());
@@ -1314,8 +1873,10 @@ impl Battle {
                     RelayVar::Damage(d) => {
                         self.hooks.as_mut().unwrap().mv.damage = d;
                         if d > in_damage {
+                            eff_sign = 1;
                             narrate(&mut self.log, lines, "It's super effective!".to_string());
                         } else if d < in_damage {
+                            eff_sign = -1;
                             narrate(&mut self.log, lines, "It's not very effective…".to_string());
                         }
                     }
@@ -1366,9 +1927,32 @@ impl Battle {
                 b.take_damage(final_damage);
                 hooks.mv.last_damage = final_damage;
             }
+            let target_side = match side {
+                Side::Player => Side::Enemy,
+                Side::Enemy => Side::Player,
+            };
+            self.trigger_attack_fx(
+                side,
+                target_side,
+                VfxKind::for_skill(skill),
+                Some(u32::from(final_damage)),
+                was_crit,
+                eff_sign,
+            );
             narrate(&mut self.log, lines, format!("{final_damage} damage!"));
             // Keep the pools synced so the faint checks read live HP.
             self.sync_from_mirrors();
+        } else if skill.ron {
+            let target_side = match side {
+                Side::Player => Side::Enemy,
+                Side::Enemy => Side::Player,
+            };
+            let vfx_kind = VfxKind::for_skill(skill);
+            let fx_target = match vfx_kind {
+                VfxKind::Heal | VfxKind::Buff => side,
+                _ => target_side,
+            };
+            self.trigger_attack_fx(side, fx_target, vfx_kind, None, false, 0);
         }
 
         if !skill.ron && !matches!(skill.category, SkillCategory::Damage) {
@@ -1442,12 +2026,23 @@ impl Battle {
             self.narrate_diffs(&before, lines, true);
         }
 
-        // 2. The held item's residual (v2-e): persistent — never consumed.
-        let held_item = match side {
-            Side::Player => self.party[self.active].held_item.clone(),
-            Side::Enemy => self.enemy.held_item.clone(),
-        };
-        if let Some(item_id) = held_item {
+        // 2. The held item's + equipped passive items' residuals (v2-e).
+        let mut item_ids: Vec<String> = Vec::new();
+        {
+            let owner = match side {
+                Side::Player => &self.party[self.active],
+                Side::Enemy => &self.enemy,
+            };
+            if let Some(held) = &owner.held_item {
+                item_ids.push(held.clone());
+            }
+            for eff in &owner.passive_effects {
+                if !item_ids.contains(eff) {
+                    item_ids.push(eff.clone());
+                }
+            }
+        }
+        for item_id in item_ids {
             let before = snap_mirrors(self.hooks.as_ref().unwrap());
             self.fire_record(&item_id, Event::Residual, who);
             self.narrate_diffs(&before, lines, false);
@@ -1510,6 +2105,73 @@ impl Battle {
         }
     }
 
+    fn combatant_anim_offset_and_frame(&self, side: Side, combatant: &Combatant) -> (i32, i32, bool, u32) {
+        let mut dx = 0i32;
+        let dy = 0i32;
+        let mut flash = false;
+        let mut lunging = false;
+        if let Some(lunge) = &self.anim.lunge_fx {
+            if lunge.side == side {
+                lunging = true;
+                let phase = 12i32.saturating_sub(lunge.timer as i32);
+                let dist = if phase <= 4 {
+                    phase * 3
+                } else {
+                    ((12 - phase) * 12 / 8).max(0)
+                };
+                match side {
+                    Side::Player => dx += dist,
+                    Side::Enemy => dx -= dist,
+                }
+            }
+        }
+        if let Some(hit) = &self.anim.hit_fx {
+            if hit.side == side {
+                let amp = ((hit.timer as i32 + 1) / 3).max(1);
+                dx += if (hit.timer / 2).is_multiple_of(2) {
+                    amp
+                } else {
+                    -amp
+                };
+                flash = (hit.timer / 2) % 2 == 1;
+            }
+        }
+        let frame = match &combatant.sprite {
+            Some(spr) if spr.frame_count >= 2 => {
+                if lunging {
+                    1
+                } else {
+                    (self.anim.tick / 24) % spr.frame_count
+                }
+            }
+            _ => 0,
+        };
+        (dx, dy, flash, frame)
+    }
+
+    fn draw_combatant_visual(
+        &self,
+        fb: &mut FrameBuffer,
+        side: Side,
+        combatant: &Combatant,
+        x: i32,
+        y: i32,
+        size: i32,
+    ) {
+        let (ox, oy, flash, frame) = self.combatant_anim_offset_and_frame(side, combatant);
+        let (cx, cy) = (x + ox, y + oy);
+        if let Some(sprite) = &combatant.sprite {
+            sprite.draw(fb, frame, cx, cy, size, size, flash);
+        } else {
+            let color = if flash {
+                Rgba::rgb(0xF8, 0xF8, 0xF8)
+            } else {
+                blob_color(&combatant.id)
+            };
+            draw_blob(fb, cx, cy, size, color);
+        }
+    }
+
     pub(crate) fn draw_with_cursor(
         &self,
         fb: &mut FrameBuffer,
@@ -1517,70 +2179,246 @@ impl Battle {
         touch_ui: bool,
         external_panel: bool,
     ) -> Option<ListCursor> {
-        // Field.
-        fb.fill_rect(
-            0,
-            0,
-            SCREEN_W as u32,
-            SCREEN_H as u32,
-            Rgba::rgb(0x18, 0x18, 0x28),
-        );
-        fb.fill_rect(
-            0,
-            130,
-            SCREEN_W as u32,
-            SCREEN_H as u32 - 130,
-            Rgba::rgb(0x20, 0x2A, 0x20),
-        );
+        let sw = fb.width();
+        let sh = fb.height();
+        let compact = sw < 240 || sh < 200;
+        let dialog_h = (crate::game::dialog_area_for(sw, sh).th * 8).min(sh);
+        let avail_h = sh.saturating_sub(dialog_h);
+        let horizon = if compact {
+            (avail_h * 3 / 5).max(24)
+        } else {
+            (sh * 130 / 240).max(64)
+        };
+        // Field backdrop with subtle horizon band.
+        fb.fill_rect(0, 0, sw, sh, Rgba::rgb(0x18, 0x18, 0x28));
+        fb.fill_rect(0, horizon.saturating_sub(4), sw, 4, Rgba::rgb(0x26, 0x2A, 0x3C));
+        fb.fill_rect(0, horizon, sw, sh - horizon, Rgba::rgb(0x20, 0x2A, 0x20));
 
         let prompt = self.command_prompt();
+        let (enemy_spr, player_spr) = if compact {
+            let sz = (avail_h / 2).clamp(20, 40) as i32;
+            (sz, sz)
+        } else {
+            (56i32, 64i32)
+        };
+        let enemy_x = if compact {
+            (sw as i32 - enemy_spr - 4).max(0)
+        } else if touch_ui && !external_panel {
+            sw as i32 - 64
+        } else {
+            sw as i32 - 92
+        };
+        let enemy_y = if compact { 4i32 } else { 28i32 };
+        let player_x = if compact || (touch_ui && !external_panel) {
+            4i32
+        } else {
+            24i32
+        };
+        let player_y = if compact {
+            (horizon as i32 - player_spr / 2).max(0)
+        } else {
+            horizon as i32 - 22
+        };
+
         // Keep the fighters in place when commands give way to narration.
         if touch_ui && !external_panel {
-            draw_blob(fb, 256, 28, 56, blob_color(&self.enemy.id));
-            draw_blob(fb, 4, 108, 64, blob_color(&self.player().id));
+            self.draw_combatant_visual(fb, Side::Enemy, &self.enemy, enemy_x, enemy_y, enemy_spr);
+            self.draw_combatant_visual(
+                fb,
+                Side::Player,
+                self.player(),
+                player_x,
+                player_y,
+                player_spr,
+            );
+            self.draw_vfx_and_popups(
+                fb,
+                (player_x, player_y, player_spr),
+                (enemy_x, enemy_y, enemy_spr),
+            );
             if self.in_menu() {
                 self.draw_touch_status(fb, prompt);
+                self.draw_entry_wipe(fb);
                 return None;
             }
         } else {
-            draw_blob(fb, 228, 28, 56, blob_color(&self.enemy.id));
-            draw_blob(fb, 52, 108, 64, blob_color(&self.player().id));
+            self.draw_combatant_visual(fb, Side::Enemy, &self.enemy, enemy_x, enemy_y, enemy_spr);
+            self.draw_combatant_visual(
+                fb,
+                Side::Player,
+                self.player(),
+                player_x,
+                player_y,
+                player_spr,
+            );
+            self.draw_vfx_and_popups(
+                fb,
+                (player_x, player_y, player_spr),
+                (enemy_x, enemy_y, enemy_spr),
+            );
         }
 
-        // Enemy panel: name + element + HP bar.
-        draw_panel(fb, 8, 8, 184, 46);
-        text(fb, &self.enemy.name, 16, 14, Rgba::rgb(0xF0, 0xF0, 0xF0));
-        if let Some(element) = &self.enemy.element {
-            text(fb, element, 16, 26, Rgba::rgb(0x90, 0xA8, 0xC8));
-        }
-        draw_bar(fb, 80, 28, 104, 6, self.enemy.hp, self.enemy.max_hp);
+        if compact {
+            // Compact HUD for narrow/short viewports (e.g. 160×144 or 128×96):
+            // stack enemy panel (top-left) and player panel (lower-right) strictly
+            // within `avail_h` above the dialogue box without horizontal overflow
+            // or vertical overlap.
+            let panel_h = (avail_h.saturating_sub(4) / 2).clamp(18, 36);
+            let enemy_pw = (sw * 3 / 5).clamp(72, sw.saturating_sub(6)).min(sw);
+            let enemy_px = 3u32.min(sw.saturating_sub(enemy_pw));
+            let enemy_py = 2u32;
+            draw_panel(fb, enemy_px, enemy_py, enemy_pw, panel_h);
+            let enemy_header = if self.levels.is_some() {
+                format!("{} L{}", self.enemy.name, self.enemy.level)
+            } else {
+                self.enemy.name.clone()
+            };
+            text(
+                fb,
+                &enemy_header,
+                enemy_px + 4,
+                enemy_py + 3,
+                Rgba::rgb(0xF0, 0xF0, 0xF0),
+            );
+            let e_bar_w = enemy_pw.saturating_sub(10).max(16);
+            let e_bar_y = (enemy_py + panel_h.saturating_sub(7)).max(enemy_py + 12);
+            draw_bar_animated(
+                fb,
+                enemy_px + 5,
+                e_bar_y,
+                e_bar_w,
+                4,
+                self.anim.enemy_disp_hp,
+                self.anim.enemy_trail_hp,
+                self.enemy.max_hp,
+            );
 
-        // Player panel (the ACTIVE member): name + HP bar + numbers + MP.
-        draw_panel(fb, 132, 136, 180, 46);
-        text(
-            fb,
-            &self.player().name,
-            140,
-            142,
-            Rgba::rgb(0xF0, 0xF0, 0xF0),
-        );
-        draw_bar(fb, 140, 156, 104, 6, self.player().hp, self.player().max_hp);
-        text(
-            fb,
-            &format!("{}/{}", self.player().hp, self.player().max_hp),
-            250,
-            154,
-            Rgba::rgb(0xC8, 0xC8, 0xC8),
-        );
-        text(
-            fb,
-            &format!("MP {}/{}", self.player().mp, self.player().max_mp),
-            140,
-            168,
-            Rgba::rgb(0x90, 0xA8, 0xC8),
-        );
+            let player_pw = (sw * 2 / 3).clamp(76, sw.saturating_sub(6)).min(sw);
+            let player_px = sw.saturating_sub(player_pw + 3);
+            let player_py = avail_h
+                .saturating_sub(panel_h + 2)
+                .max(enemy_py + panel_h + 2)
+                .min(avail_h.saturating_sub(panel_h));
+            draw_panel(fb, player_px, player_py, player_pw, panel_h);
+            let shown_hp = (self.anim.player_disp_hp.round() as u32).min(self.player().max_hp);
+            let player_header = format!("{} {shown_hp}", self.player().name);
+            text(
+                fb,
+                &player_header,
+                player_px + 4,
+                player_py + 3,
+                Rgba::rgb(0xF0, 0xF0, 0xF0),
+            );
+            let p_bar_w = player_pw.saturating_sub(10).max(16);
+            let p_bar_y = (player_py + panel_h.saturating_sub(7)).max(player_py + 12);
+            draw_bar_animated(
+                fb,
+                player_px + 5,
+                p_bar_y,
+                p_bar_w,
+                4,
+                self.anim.player_disp_hp,
+                self.anim.player_trail_hp,
+                self.player().max_hp,
+            );
+        } else {
+            // Enemy panel: name + level/status + element + animated HP bar.
+            draw_panel(fb, 8, 8, 184, 46);
+            let enemy_header = if self.levels.is_some() {
+                format!("{} Lv{}", self.enemy.name, self.enemy.level)
+            } else {
+                self.enemy.name.clone()
+            };
+            text(fb, &enemy_header, 16, 14, Rgba::rgb(0xF0, 0xF0, 0xF0));
+            if let Some(st) = &self.enemy.status {
+                text(
+                    fb,
+                    &st.to_ascii_uppercase(),
+                    152,
+                    14,
+                    Rgba::rgb(0xF0, 0x90, 0xD8),
+                );
+            }
+            if let Some(element) = &self.enemy.element {
+                text(fb, element, 16, 26, Rgba::rgb(0x90, 0xA8, 0xC8));
+            }
+            draw_bar_animated(
+                fb,
+                80,
+                28,
+                104,
+                6,
+                self.anim.enemy_disp_hp,
+                self.anim.enemy_trail_hp,
+                self.enemy.max_hp,
+            );
+
+            // Player panel (the ACTIVE member): name + HP bar + numbers + MP + MP bar.
+            let panel_x = sw.saturating_sub(228).max(8);
+            let panel_y = sh.saturating_sub(104);
+            draw_panel(fb, panel_x, panel_y, 160, 46);
+            let player_header = if self.levels.is_some() {
+                format!("{} Lv{}", self.player().name, self.player().level)
+            } else {
+                self.player().name.clone()
+            };
+            text(
+                fb,
+                &player_header,
+                panel_x + 8,
+                panel_y + 6,
+                Rgba::rgb(0xF0, 0xF0, 0xF0),
+            );
+            if let Some(st) = &self.player().status {
+                text(
+                    fb,
+                    &st.to_ascii_uppercase(),
+                    panel_x + 120,
+                    panel_y + 6,
+                    Rgba::rgb(0xF0, 0x90, 0xD8),
+                );
+            }
+            draw_bar_animated(
+                fb,
+                panel_x + 8,
+                panel_y + 20,
+                88,
+                6,
+                self.anim.player_disp_hp,
+                self.anim.player_trail_hp,
+                self.player().max_hp,
+            );
+            let shown_hp = (self.anim.player_disp_hp.round() as u32).min(self.player().max_hp);
+            text(
+                fb,
+                &format!("{}/{}", shown_hp, self.player().max_hp),
+                panel_x + 102,
+                panel_y + 18,
+                Rgba::rgb(0xC8, 0xC8, 0xC8),
+            );
+            let shown_mp = (self.anim.player_disp_mp.round() as u32).min(self.player().max_mp);
+            text(
+                fb,
+                &format!("MP {}/{}", shown_mp, self.player().max_mp),
+                panel_x + 8,
+                panel_y + 32,
+                Rgba::rgb(0x90, 0xA8, 0xC8),
+            );
+            if self.player().max_mp > 0 {
+                draw_mp_bar(
+                    fb,
+                    panel_x + 76,
+                    panel_y + 35,
+                    76,
+                    5,
+                    self.anim.player_disp_mp,
+                    self.player().max_mp,
+                );
+            }
+        }
 
         if external_panel {
+            self.draw_entry_wipe(fb);
             return None;
         }
         // Bottom: the current menu (+prompt) or the current narration line.
@@ -1588,35 +2426,149 @@ impl Battle {
             if let Some(line) = lines.front() {
                 draw_textbox(fb, line);
             }
+            self.draw_entry_wipe(fb);
             return None;
         }
         draw_textbox(fb, prompt);
-        draw_list(
+        let cursor = draw_list(
             fb,
             &self.menu_items(),
             self.cursor,
             Placement::AboveDialogue,
             retain,
-        )
+        );
+        self.draw_entry_wipe(fb);
+        cursor
+    }
+
+    fn draw_vfx_and_popups(
+        &self,
+        fb: &mut FrameBuffer,
+        player_slot: (i32, i32, i32),
+        enemy_slot: (i32, i32, i32),
+    ) {
+        if let Some(vfx) = &self.anim.vfx {
+            let (sx, sy, sz) = match vfx.target {
+                Side::Player => player_slot,
+                Side::Enemy => enemy_slot,
+            };
+            draw_element_vfx(fb, vfx, sx + sz / 2, sy + sz / 2, sz);
+        }
+        for p in &self.anim.popups {
+            let (sx, sy, sz) = match p.side {
+                Side::Player => player_slot,
+                Side::Enemy => enemy_slot,
+            };
+            let elapsed = p.duration.saturating_sub(p.timer) as i32;
+            let rise = (elapsed * 18) / p.duration.max(1) as i32;
+            let tw = embedded_font::measure_text(&p.text) as i32;
+            let max_tx = (fb.width() as i32 - tw - 2).max(2);
+            let max_ty = (fb.height() as i32 - 14).max(2);
+            let tx = (sx + sz / 2 - tw / 2).clamp(2, max_tx);
+            let ty = (sy + 4 + p.y_bias - rise).clamp(2, max_ty);
+            text(fb, &p.text, (tx + 1) as u32, (ty + 1) as u32, Rgba::rgb(0x08, 0x08, 0x10));
+            text(fb, &p.text, tx as u32, ty as u32, p.color);
+        }
+    }
+
+    fn draw_entry_wipe(&self, fb: &mut FrameBuffer) {
+        let frames = self.anim.entry_frames;
+        if frames == 0 {
+            return;
+        }
+        let sw = fb.width();
+        let sh = fb.height();
+        if frames >= 15 {
+            // Brief bright flash at the moment combat triggers.
+            let alpha = ((frames - 14) as u16 * 55).min(220) as u8;
+            for y in 0..sh {
+                for x in 0..sw {
+                    blend_pixel(fb, x, y, Rgba::new(0xF8, 0xF8, 0xFF, alpha));
+                }
+            }
+            return;
+        }
+        // Horizontal Venetian-blind shutters parting smoothly over frames 14..1.
+        let bands = 8u32;
+        let band_h = (sh / bands).max(1);
+        let closed_h = (band_h * u32::from(frames)) / 14;
+        if closed_h > 0 {
+            for b in 0..bands {
+                let y0 = b * band_h;
+                let h = closed_h.min(sh.saturating_sub(y0));
+                if h > 0 {
+                    fb.fill_rect(0, y0, sw, h, Rgba::rgb(0x08, 0x08, 0x12));
+                }
+            }
+        }
     }
 
     // Both health bars stay visible below the centered touch commands.
     fn draw_touch_status(&self, fb: &mut FrameBuffer, prompt: &str) {
-        let x = (SCREEN_W as u32 - embedded_font::measure_text(prompt)) / 2;
+        let sw = fb.width();
+        let sh = fb.height();
+        let x = sw.saturating_sub(embedded_font::measure_text(prompt)) / 2;
         text(fb, prompt, x, 6, Rgba::WHITE);
         let player = self.player();
         let stats = format!(
             "HP {}/{}   MP {}/{}",
             player.hp, player.max_hp, player.mp, player.max_mp
         );
-        for (x, fighter, detail) in [
-            (0, player, stats.as_str()),
-            (160, self.enemy(), self.enemy.element.as_deref().unwrap_or("")),
+        let half_w = sw / 2;
+        let y0 = sh.saturating_sub(48);
+        for (x, fighter, disp, trail, detail) in [
+            (
+                0,
+                player,
+                self.anim.player_disp_hp,
+                self.anim.player_trail_hp,
+                stats.as_str(),
+            ),
+            (
+                half_w,
+                self.enemy(),
+                self.anim.enemy_disp_hp,
+                self.anim.enemy_trail_hp,
+                self.enemy.element.as_deref().unwrap_or(""),
+            ),
         ] {
-            draw_panel(fb, x, 192, 160, 48);
-            text(fb, &fighter.name, x + 8, 196, Rgba::WHITE);
-            draw_bar(fb, x + 8, 211, 144, 6, fighter.hp, fighter.max_hp);
-            text(fb, detail, x + 8, 221, Rgba::WHITE);
+            draw_panel(fb, x, y0, half_w, 48);
+            text(fb, &fighter.name, x + 8, y0 + 4, Rgba::WHITE);
+            draw_bar_animated(
+                fb,
+                x + 8,
+                y0 + 19,
+                half_w.saturating_sub(16),
+                6,
+                disp,
+                trail,
+                fighter.max_hp,
+            );
+            text(fb, detail, x + 8, y0 + 29, Rgba::WHITE);
+        }
+    }
+}
+
+fn tween_bar(disp: &mut f32, trail: &mut f32, trail_hold: &mut u8, target: f32) {
+    let diff = target - *disp;
+    if diff.abs() <= 0.35 {
+        *disp = target;
+    } else {
+        *disp += diff * 0.25;
+    }
+    if *trail < *disp {
+        *trail = *disp;
+        *trail_hold = 0;
+    } else if *trail > *disp {
+        if *trail_hold > 0 {
+            *trail_hold -= 1;
+        } else {
+            let tdiff = *disp - *trail;
+            if tdiff.abs() <= 0.35 {
+                *trail = *disp;
+            } else {
+                *trail += tdiff * 0.16;
+            }
         }
     }
 }

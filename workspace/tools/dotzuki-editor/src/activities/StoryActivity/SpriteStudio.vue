@@ -67,6 +67,38 @@ const generating = ref(false)
 const genOutput = ref('')
 const genError = ref('')
 const saving = ref(false)
+const applyingWalk = ref(false)
+const walkAppliedMsg = ref('')
+
+async function applyStudioWalkSheet(targetId: string) {
+  const c = activeCat.value
+  if (!c || applyingWalk.value) return
+  const canvas = sheetCanvas ?? (sheetImg.value ? sheetCanvasFrom(sheetImg.value, c.rows, gridCols.value, c.cellW, c.cellH) : null)
+  if (!canvas) return
+  applyingWalk.value = true
+  walkAppliedMsg.value = ''
+  error.value = ''
+  try {
+    const sheetBase64 = canvas.toDataURL('image/png')
+    const resp = await fetch('api/sprites/apply-walk-sheet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetId, sheetBase64 }),
+    })
+    const body = await resp.json().catch(() => ({}))
+    if (!resp.ok || !body.ok) throw new Error(body.error ?? `HTTP ${resp.status}`)
+    walkAppliedMsg.value = t('story.walkSheet.applied', {
+      path: body.spritePath,
+      w: body.width,
+      h: body.height,
+    })
+    if (targetId === charId.value) await reload()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Failed to apply walk sheet'
+  } finally {
+    applyingWalk.value = false
+  }
+}
 
 const charId = computed<string>(() => props.record?.id ?? '')
 const activeCat = computed<SpriteCategory | null>(() => cats.value.find(c => c.id === activeId.value) ?? null)
@@ -440,9 +472,23 @@ async function onGenerate() {
               <input type="file" accept="image/png,image/*" class="hidden" @change="onImport" />
             </label>
 
+            <button
+              v-if="meta?.sheet.exists || sheetImg"
+              @click="applyStudioWalkSheet('player')"
+              :disabled="applyingWalk || saving"
+              class="px-2.5 py-1 text-xs rounded-control bg-raised text-ink hover:bg-overlay disabled:opacity-40"
+            >{{ applyingWalk ? t('story.walkSheet.applying') : t('story.walkSheet.applyPlayer') }}</button>
+            <button
+              v-if="(meta?.sheet.exists || sheetImg) && charId && charId !== 'player'"
+              @click="applyStudioWalkSheet(charId)"
+              :disabled="applyingWalk || saving"
+              class="px-2.5 py-1 text-xs rounded-control bg-raised text-ink hover:bg-overlay disabled:opacity-40"
+            >{{ t('story.walkSheet.applyChar', { id: charId }) }}</button>
+
             <span v-if="saving" class="text-micro text-ink-faint">{{ t('story.spriteStudio.saving') }}</span>
             <span v-if="loading" class="text-micro text-ink-faint">…</span>
           </div>
+          <p v-if="walkAppliedMsg" class="text-micro text-success-ink font-mono mt-1.5">✓ {{ walkAppliedMsg }}</p>
 
           <p v-if="genError" class="text-xs text-danger-ink mt-2">{{ genError }}</p>
           <pre

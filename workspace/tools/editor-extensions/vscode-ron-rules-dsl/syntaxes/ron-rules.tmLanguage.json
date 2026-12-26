@@ -12,7 +12,7 @@
       "name": "string.quoted.double.ron-rules"
     },
     {
-      "match": "\\b(id|kind|category|power|type|accuracy|cost|hooks|on|order|chance|do|stats|resources|types|type_chart|effects|status|target|source|of|stages|num|den|cond|when|unless|value|count|final_hit|ops|resource|amount|atk|def|mult)\\b",
+      "match": "\\b(id|kind|category|power|type|accuracy|cost|hooks|holder|on|order|priority|chance|do|stats|resources|types|type_chart|effects|status|target|source|of|stages|num|den|cond|when|unless|value|count|final_hit|ops|resource|amount|atk|def|mult|key|delta|lo|hi|mask|plus|silent)\\b",
       "name": "support.constant.ron-rules"
     },
     {
@@ -28,27 +28,27 @@
       }
     },
     {
-      "match": "\\b(Move|Status|Ability|Item|Weather|Physical|Special)\\b",
+      "match": "\\b(Move|Status|Ability|Item|Weather|Physical|Special|Attacker|Defender)\\b",
       "name": "keyword.other.ron-rules"
     },
     {
-      "match": "\\b(DealMoveDamage|ApplyTypeChart|InflictStatus|DamageFraction|HealFraction|Boost|VetoIf|ScaleRelay|SetDamage|DamageCurrentHpFraction|SetHp|RepeatHits|RemoveStatus)\\b",
+      "match": "\\b(DealMoveDamage|ApplyTypeChart|InflictStatus|InflictVolatile|PayResource|DamageFraction|HealFraction|Boost|VetoIf|ScaleRelay|SetRelay|AddRelay|ClampRelay|SetDamage|DamageCurrentHpFraction|SetHp|RepeatHits|RemoveStatus|SetCounter|AddCounter|QueueTryBoost)\\b",
       "name": "support.function.ron-rules"
     },
     {
-      "match": "\\b(HasType|HasVolatile|StatIs|RelayIntLt|TargetHasStatus|SourceHasStatus|MoveTypeIsDefenderType|LevelGE|SelfHpBelow)\\b",
+      "match": "\\b(HasType|HasVolatile|StatIs|RelayIntLt|TargetHasStatus|TargetHasAnyStatus|SourceHasStatus|MoveTypeIsDefenderType|LevelGE|SelfHpBelow|CounterGE|CounterEQ|Not)\\b",
       "name": "entity.name.function.ron-rules"
     },
     {
-      "match": "\\b(ModifyDamage|Effectiveness|DamagingHit|Residual|FieldResidual|SwitchIn|TryBoost|BeforeMove|AfterMove|Heal|ModifyCritRatio|ModifyStat|Accuracy|WeatherModifyStat|Custom)\\b",
+      "match": "\\b(BeforeTurn|ResidualOrder|AfterTurn|BeforeMove|ModifyMove|ModifyType|ModifyCritRatio|Accuracy|Invulnerability|ModifyDamage|Effectiveness|AfterMove|TryHit|Damage|DamagingHit|Heal|AfterFaint|TrySetStatus|AfterSetStatus|TryBoost|AfterBoost|ModifyStat|WeatherModifyStat|Start|End|Faint|SwitchIn|SwitchOut|SetWeather|FieldResidual|SideResidual|Residual|Custom)\\b",
       "name": "entity.name.tag.ron-rules"
     },
     {
-      "match": "\\b(TwoToFive|Fixed)\\b",
+      "match": "\\b(TwoToFive|Fixed|RngMask|RngRange)\\b",
       "name": "support.type.ron-rules"
     },
     {
-      "match": "\\b(Target|Source|Foe|Host|MaxHp|LastDamage|UserLevel|Const|RngScaledLevel)\\b",
+      "match": "\\b(Target|Source|Foe|Host|MaxHp|CurHp|LastDamage|UserLevel|Const|RngScaledLevel)\\b",
       "name": "variable.other.ron-rules"
     },
     {

@@ -58,6 +58,15 @@ impl RunnerGame {
     pub(super) fn refresh_panel(&mut self, consumed: bool) {
         let mut next = self.touch_menu().unwrap_or_default();
         next.kind = match &self.mode {
+            Mode::Title(s) => {
+                if let Some(note) = &s.note {
+                    next.text.clone_from(note);
+                    next.advance = true;
+                } else {
+                    next.text = self.project.manifest().name.clone();
+                }
+                "title"
+            }
             Mode::Choice(s) => {
                 next.text.clone_from(&s.context_text);
                 "choice"
@@ -163,13 +172,14 @@ impl RunnerGame {
             || self.transition.is_some()
             || self.flash > 0
             || self.pending_tap.is_some()
-            || !(0.0..SCREEN_W as f32).contains(&x)
-            || !(0.0..SCREEN_H as f32).contains(&y)
+            || !(0.0..self.screen_w as f32).contains(&x)
+            || !(0.0..self.screen_h as f32).contains(&y)
         {
             return false;
         }
         let (px, py) = (x as u32, y as u32);
-        let advance = (py >= DIALOG_AREA.ty * 8).then_some(Tap::Advance);
+        let dialog_ty = dialog_area_for(self.screen_w, self.screen_h).ty;
+        let advance = (py >= dialog_ty * 8).then_some(Tap::Advance);
         self.pending_tap = match &self.mode {
             Mode::Overworld => {
                 let talk = self
@@ -184,6 +194,7 @@ impl RunnerGame {
             Mode::Whiteout(s) if s.blackout == 0 => advance,
             Mode::Menu(s) if matches!(s.view, MenuView::Note { .. }) => advance,
             Mode::Shop(s) if s.note.is_some() => advance,
+            Mode::Title(s) if s.note.is_some() => advance,
             Mode::Battle(s) if !s.battle.in_menu() => advance,
             _ => self.touch_list().and_then(|list| list.hit(px, py)),
         };
@@ -218,8 +229,22 @@ impl RunnerGame {
             Tap::Right => GbButton::Right,
             Tap::Choose(row) | Tap::Page(row) => {
                 match &mut self.mode {
+                    Mode::Title(s) => s.cursor = row,
                     Mode::Choice(s) => s.cursor = row,
-                    Mode::Menu(s) => s.cursor = row,
+                    Mode::Menu(s) => {
+                        s.cursor = row;
+                        if matches!(s.view, super::menu::MenuView::Party) {
+                            if let Some(cache) = &s.party_cache {
+                                if let Some(idx) = cache
+                                    .member_spans
+                                    .iter()
+                                    .position(|&(start, end)| row >= start && row < end)
+                                {
+                                    s.party_member = idx;
+                                }
+                            }
+                        }
+                    }
                     Mode::Shop(s) => s.cursor = row,
                     Mode::Battle(s) => s.battle.set_menu_cursor(row),
                     _ => return None,
@@ -242,19 +267,25 @@ impl RunnerGame {
             return None;
         }
         let menu = self.touch_menu()?;
-        let mut list = TouchList::new(
+        let mut list = TouchList::new_for(
             &menu.rows,
             menu.selected,
             menu.back,
             menu.enabled,
             &self.lang,
+            self.screen_w,
+            self.screen_h,
         );
         if let Some(label) = menu.extra {
+            let box_w = WIDTH.min(self.screen_w.saturating_sub(8)).max(64);
+            let left = self.screen_w.saturating_sub(box_w) / 2;
+            let dialog_ty = dialog_area_for(self.screen_w, self.screen_h).ty;
+            let row_h = ROW.min(self.screen_h.saturating_sub(dialog_ty * 8 + 8).max(12));
             list.buttons.push(Button {
-                x: LEFT,
-                y: DIALOG_AREA.ty * 8 + 8,
-                w: WIDTH,
-                h: ROW,
+                x: left,
+                y: dialog_ty * 8 + 8,
+                w: box_w,
+                h: row_h,
                 lines: vec![label.into()],
                 action: Some(Tap::Right),
             });
@@ -278,10 +309,19 @@ impl RunnerGame {
                 .is_some_and(|inv| inv.values().any(|&n| n > 0))
         };
         match &self.mode {
+            Mode::Title(s) if s.note.is_none() => make(
+                self.title_lines_for(s),
+                s.cursor,
+                s.view != super::title::TitleSubView::Root,
+                true,
+            ),
             Mode::Choice(s) => make(s.options.clone(), s.cursor, false, true),
             Mode::Menu(s) => {
                 let enabled = match s.view {
-                    MenuView::Root | MenuView::SaveSlots { .. } | MenuView::Equip { .. } => true,
+                    MenuView::Root
+                    | MenuView::SaveSlots { .. }
+                    | MenuView::ConfirmOverwriteSave { .. }
+                    | MenuView::Equip { .. } => true,
                     MenuView::Party => false,
                     MenuView::Bag => has_items(),
                     MenuView::BagTarget { .. } => !self.active_party_ids().is_empty(),
@@ -350,7 +390,7 @@ impl RunnerGame {
 
     // Reserve the dialogue arrow for boxes that can advance.
     pub(super) fn draw_prompt(&self, fb: &mut FrameBuffer, text: &str) {
-        let mut config = dialog_config();
+        let mut config = dialog_config_for(fb.width, fb.height);
         if self.touch_ui {
             config.cursor.tile = None;
         }
@@ -361,34 +401,43 @@ impl RunnerGame {
 // Stay between the thumb clusters and leave room for the money header and
 // dialogue. Up to four rows, plus a shared strip for Back and page controls.
 const WIDTH: u32 = 180;
+#[allow(dead_code)]
 const LEFT: u32 = (SCREEN_W as u32 - WIDTH) / 2;
+#[allow(dead_code)]
 const BOTTOM: u32 = DIALOG_AREA.ty * 8 - 8;
 const ROW: u32 = 32;
 const PAGE: u32 = ROW * 4;
 const MAX_LINES: usize = (PAGE / ROW * 2) as usize;
-const LABEL: u32 = WIDTH - 36;
 // In a compact landscape window the pad and B key can cover the ends of
 // the list. Keep the separate page controls closer to the center.
 const PAGER_WIDTH: u32 = 120;
 
 pub(super) fn draw_header(fb: &mut FrameBuffer, title: &str) {
     let w = embedded_font::measure_text(title);
-    fb.fill_rect(LEFT, 2, WIDTH, 20, Rgba::rgb(25, 38, 51));
-    embedded_font::draw_text(
-        title,
-        (SCREEN_W as u32).saturating_sub(w) / 2,
-        6,
-        Rgba::WHITE,
-        fb,
-    );
+    let box_w = WIDTH.min(fb.width.saturating_sub(8)).max(64);
+    let left = fb.width.saturating_sub(box_w) / 2;
+    fb.fill_rect(left, 2, box_w, 20, Rgba::rgb(25, 38, 51));
+    embedded_font::draw_text(title, fb.width.saturating_sub(w) / 2, 6, Rgba::WHITE, fb);
 }
 
+#[allow(dead_code)]
 pub(super) fn list_damage(with_dialogue: bool) -> DirtyRegion {
-    let top = BOTTOM - PAGE - ROW;
-    if with_dialogue {
-        DirtyRegion::new(0, top as i32, SCREEN_W as u32, SCREEN_H as u32 - top)
+    list_damage_for(with_dialogue, SCREEN_W as u32, SCREEN_H as u32)
+}
+
+pub(super) fn list_damage_for(with_dialogue: bool, screen_w: u32, screen_h: u32) -> DirtyRegion {
+    let bottom = (dialog_area_for(screen_w, screen_h).ty * 8).saturating_sub(8);
+    let top = if bottom >= PAGE + ROW {
+        bottom.saturating_sub(PAGE + ROW)
     } else {
-        DirtyRegion::new(LEFT as i32, top as i32, WIDTH, BOTTOM - top)
+        0
+    };
+    let box_w = WIDTH.min(screen_w.saturating_sub(8)).max(64);
+    let left = screen_w.saturating_sub(box_w) / 2;
+    if with_dialogue {
+        DirtyRegion::new(0, top as i32, screen_w, screen_h.saturating_sub(top))
+    } else {
+        DirtyRegion::new(left as i32, top as i32, box_w, bottom.saturating_sub(top))
     }
 }
 
@@ -408,28 +457,72 @@ pub(super) struct TouchList {
 }
 
 impl TouchList {
+    #[cfg(test)]
     fn new(items: &[String], cursor: usize, back: bool, enabled: bool, lang: &str) -> Self {
+        Self::new_for(
+            items,
+            cursor,
+            back,
+            enabled,
+            lang,
+            SCREEN_W as u32,
+            SCREEN_H as u32,
+        )
+    }
+
+    fn new_for(
+        items: &[String],
+        cursor: usize,
+        back: bool,
+        enabled: bool,
+        lang: &str,
+        screen_w: u32,
+        screen_h: u32,
+    ) -> Self {
+        let box_w = WIDTH.min(screen_w.saturating_sub(8)).max(64);
+        let label_w = box_w.saturating_sub(36).max(24);
+        let left = screen_w.saturating_sub(box_w) / 2;
+        let bottom = (dialog_area_for(screen_w, screen_h).ty * 8).saturating_sub(8);
+        // At 320×240 (`bottom = 184 >= 160`) keep exact `ROW = 32, PAGE = 128`
+        // geometry; on compact viewports (e.g. 160×144 where `bottom = 88`),
+        // scale row height & page budget so content rows never overlap the footer.
+        let (row_h, page_cap) = if bottom >= PAGE + ROW {
+            (ROW, PAGE)
+        } else {
+            let rh = (bottom / 4).clamp(14, ROW);
+            let reserve = if back || items.len() > 1 { rh } else { 0 };
+            (rh, bottom.saturating_sub(reserve).max(rh))
+        };
         let cursor = cursor.min(items.len().saturating_sub(1));
-        let large = items
-            .iter()
-            .all(|s| !s.contains('\n') && embedded_font::measure_text(s) * 2 <= LABEL);
+        let large = row_h >= ROW
+            && items
+                .iter()
+                .all(|s| !s.contains('\n') && embedded_font::measure_text(s) * 2 <= label_w);
+        let scale = if large { 2 } else { 1 };
+        let line_h = 12 * scale;
+        let max_lines = ((page_cap.saturating_sub(6) / line_h).max(1) as usize).min(MAX_LINES);
         let mut buttons = Vec::new();
         let mut first = 0;
         let mut height = 0;
         let mut next = None;
         for (index, item) in items.iter().enumerate() {
-            let mut lines = wrap_lines(item, LABEL as usize, MAX_LINES + 1);
-            if lines.len() > MAX_LINES {
-                lines.truncate(MAX_LINES);
-                let last = &mut lines[MAX_LINES - 1];
-                while embedded_font::measure_text(last) + embedded_font::char_advance('…') > LABEL
+            let mut lines = wrap_lines(item, label_w as usize, max_lines + 1);
+            if lines.len() > max_lines {
+                lines.truncate(max_lines);
+                let last = &mut lines[max_lines - 1];
+                while embedded_font::measure_text(last) + embedded_font::char_advance('…') > label_w
                 {
                     last.pop();
                 }
                 last.push('…');
             }
-            let h = ROW * (lines.len() as u32).div_ceil(2);
-            if height + h > PAGE {
+            let min_text_h = line_h * lines.len() as u32 + 6;
+            let rows_needed = (lines.len() as u32)
+                .div_ceil(2)
+                .max(min_text_h.div_ceil(row_h))
+                .max(1);
+            let h = (row_h * rows_needed).max(min_text_h).min(page_cap);
+            if height + h > page_cap {
                 if index > cursor {
                     next = Some(index);
                     break;
@@ -439,9 +532,9 @@ impl TouchList {
                 first = index;
             }
             buttons.push(Button {
-                x: LEFT,
+                x: left,
                 y: height,
-                w: WIDTH,
+                w: box_w,
                 h,
                 lines,
                 action: enabled.then_some(Tap::Choose(index)),
@@ -449,39 +542,41 @@ impl TouchList {
             height += h;
         }
         let paged = first > 0 || next.is_some();
-        let footer = if paged || back { ROW } else { 0 };
+        let footer = if paged || back { row_h } else { 0 };
+        let offset_y = bottom.saturating_sub(footer + height);
         for b in &mut buttons {
-            b.y += BOTTOM - footer - height;
+            b.y += offset_y;
         }
         let zh = lang == "zh";
         let mut add = |x, w, text: &str, action| {
             buttons.push(Button {
                 x,
-                y: BOTTOM - ROW,
+                y: bottom.saturating_sub(row_h),
                 w,
-                h: ROW,
+                h: row_h,
                 lines: vec![text.to_owned()],
                 action,
             })
         };
-        let center = LEFT + WIDTH / 2;
+        let center = left + box_w / 2;
+        let pager_w = PAGER_WIDTH.min(box_w);
         if paged {
-            let w = PAGER_WIDTH / if back { 3 } else { 2 };
+            let w = pager_w / if back { 3 } else { 2 };
             add(
-                center - PAGER_WIDTH / 2,
+                center - pager_w / 2,
                 w,
                 if zh { "上一页" } else { "Prev" },
                 first.checked_sub(1).map(Tap::Page),
             );
             add(
-                center + PAGER_WIDTH / 2 - w,
+                center + pager_w / 2 - w,
                 w,
                 if zh { "下一页" } else { "Next" },
                 next.map(Tap::Page),
             );
         }
         if back {
-            let w = if paged { PAGER_WIDTH / 3 } else { WIDTH };
+            let w = if paged { pager_w / 3 } else { box_w };
             add(
                 center - w / 2,
                 w,
@@ -492,7 +587,7 @@ impl TouchList {
         Self {
             buttons,
             cursor,
-            scale: if large { 2 } else { 1 },
+            scale,
         }
     }
 
@@ -522,7 +617,13 @@ impl TouchList {
             fb.fill_rect(b.x + 3, b.y + 2, b.w - 6, b.h - 5, fill);
             fb.fill_rect(b.x + 2, b.y + 4, b.w - 4, b.h - 9, fill);
             if selected {
-                embedded_font::draw_char('▶', b.x + 8, b.y + b.h / 2 - 7, color, fb);
+                embedded_font::draw_char(
+                    '▶',
+                    b.x + 8,
+                    b.y + (b.h / 2).saturating_sub(7),
+                    color,
+                    fb,
+                );
             }
             let scale = if matches!(b.action, Some(Tap::Choose(_))) {
                 self.scale
@@ -530,7 +631,8 @@ impl TouchList {
                 1
             };
             let line_h = 12 * scale;
-            let mut y = b.y + (b.h - line_h * b.lines.len() as u32) / 2 - 1;
+            let text_h = line_h * b.lines.len() as u32;
+            let mut y = (b.y + b.h.saturating_sub(text_h) / 2).saturating_sub(1);
             for line in &b.lines {
                 let w = embedded_font::measure_text_scaled(line, scale);
                 embedded_font::draw_text_scaled(
@@ -575,5 +677,111 @@ mod tests {
         assert_eq!(last.hit(200, 168), None);
         assert_eq!(last.hit(160, 136), Some(Tap::Choose(3)));
         assert_eq!(last.hit(160, 104), None);
+    }
+
+    #[test]
+    fn compact_160x144_viewport_keeps_footer_clear_of_content_rows() {
+        let items = vec![
+            "One".to_string(),
+            "Two".to_string(),
+            "Three".to_string(),
+            "Four".to_string(),
+        ];
+        let list = TouchList::new_for(&items, 0, true, true, "en", 160, 144);
+        let footer_btns: Vec<&Button> = list
+            .buttons
+            .iter()
+            .filter(|b| !matches!(b.action, Some(Tap::Choose(_))))
+            .collect();
+        let row_btns: Vec<&Button> = list
+            .buttons
+            .iter()
+            .filter(|b| matches!(b.action, Some(Tap::Choose(_))))
+            .collect();
+        assert!(!footer_btns.is_empty());
+        assert!(!row_btns.is_empty());
+        for r in &row_btns {
+            for f in &footer_btns {
+                assert!(
+                    r.y + r.h <= f.y,
+                    "row ({}..{}) overlaps footer ({}..{}) on 160x144",
+                    r.y,
+                    r.y + r.h,
+                    f.y,
+                    f.y + f.h
+                );
+            }
+        }
+        // Back button must be directly clickable!
+        let back_btn = footer_btns
+            .iter()
+            .find(|b| b.action == Some(Tap::Back))
+            .expect("Back button present");
+        assert_eq!(
+            list.hit(back_btn.x + back_btn.w / 2, back_btn.y + back_btn.h / 2),
+            Some(Tap::Back)
+        );
+    }
+
+    #[test]
+    fn compact_viewports_size_and_draw_wrapped_labels_without_underflow() {
+        let items = vec![
+            "A wrapped two-line menu label on compact GB viewport".to_string(),
+            "信".repeat(28),
+            "Short".to_string(),
+        ];
+        for (sw, sh) in [(160u32, 144u32), (128u32, 96u32)] {
+            let list = TouchList::new_for(&items, 0, true, true, "en", sw, sh);
+            for b in &list.buttons {
+                if matches!(b.action, Some(Tap::Choose(_))) && b.lines.len() >= 2 {
+                    assert!(
+                        b.h >= 12 * b.lines.len() as u32,
+                        "button height {} must hold {} wrapped lines on {sw}x{sh}",
+                        b.h,
+                        b.lines.len()
+                    );
+                }
+            }
+            let mut fb = FrameBuffer::new(
+                dotzuki_engine::render_config::RenderConfig::new(sw, sh),
+                Rgba::BLACK,
+            );
+            list.draw(&mut fb);
+        }
+    }
+
+    #[test]
+    fn canonical_24x32_walk_sheets_preserve_4col_and_5col_frame_boundaries() {
+        use crate::game::{detect_walk_frame_size, WalkSheetMeta};
+        assert_eq!(
+            detect_walk_frame_size(72, 128, WalkSheetMeta::default()),
+            (24, 32)
+        );
+        assert_eq!(
+            detect_walk_frame_size(96, 128, WalkSheetMeta::default()),
+            (24, 32)
+        );
+        assert_eq!(
+            detect_walk_frame_size(120, 128, WalkSheetMeta::default()),
+            (24, 32)
+        );
+        // 5-column square walk+run sheets (16×16, 24×24, 32×32, 48×48) must
+        // resolve to square frames before 3-col / 4-col divisibility fallbacks.
+        assert_eq!(
+            detect_walk_frame_size(80, 64, WalkSheetMeta::default()),
+            (16, 16)
+        );
+        assert_eq!(
+            detect_walk_frame_size(120, 96, WalkSheetMeta::default()),
+            (24, 24)
+        );
+        assert_eq!(
+            detect_walk_frame_size(160, 128, WalkSheetMeta::default()),
+            (32, 32)
+        );
+        assert_eq!(
+            detect_walk_frame_size(240, 192, WalkSheetMeta::default()),
+            (48, 48)
+        );
     }
 }

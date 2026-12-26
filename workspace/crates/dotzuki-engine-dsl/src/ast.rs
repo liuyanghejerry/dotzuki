@@ -224,6 +224,8 @@ pub enum StoryStmt {
     /// interactive talk; it does NOT express cutscene speech.
     Speaker {
         name: Expression,
+        #[serde(default)]
+        portrait: Option<Expression>,
         texts: Vec<LocalizedText>,
         span: SourceSpan,
     },
@@ -233,6 +235,8 @@ pub enum StoryStmt {
     /// the author marks it explicitly so `@speaker` stays unambiguous.
     Say {
         name: Expression,
+        #[serde(default)]
+        portrait: Option<Expression>,
         texts: Vec<LocalizedText>,
         span: SourceSpan,
     },
@@ -591,6 +595,55 @@ pub(crate) fn collect_assign_names(stmts: &[StoryStmt], out: &mut Vec<String>) {
             StoryStmt::Choice { options, .. } => {
                 for opt in options {
                     collect_assign_names(&opt.body, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Collect every authored variable binding (`@variables`, `Assign`, and `@each`
+/// loop variable) declared anywhere in `scene`.
+pub(crate) fn collect_scene_binding_names(scene: &GameScene) -> crate::hash::HashSet<String> {
+    let mut out = crate::hash::HashSet::default();
+    if let Some(vars) = &scene.variables {
+        for decl in &vars.decls {
+            out.insert(decl.name.clone());
+        }
+    }
+    if let Some(on_load) = &scene.on_load {
+        collect_stmt_binding_names(&on_load.statements, &mut out);
+    }
+    for story in &scene.storylines {
+        collect_stmt_binding_names(&story.statements, &mut out);
+    }
+    out
+}
+
+pub(crate) fn collect_stmt_binding_names(
+    stmts: &[StoryStmt],
+    out: &mut crate::hash::HashSet<String>,
+) {
+    for stmt in stmts {
+        match stmt {
+            StoryStmt::Assign { name, .. } => {
+                out.insert(name.clone());
+            }
+            StoryStmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_stmt_binding_names(then_branch, out);
+                collect_stmt_binding_names(else_branch, out);
+            }
+            StoryStmt::Each { item_var, body, .. } => {
+                out.insert(item_var.clone());
+                collect_stmt_binding_names(body, out);
+            }
+            StoryStmt::Choice { options, .. } => {
+                for opt in options {
+                    collect_stmt_binding_names(&opt.body, out);
                 }
             }
             _ => {}

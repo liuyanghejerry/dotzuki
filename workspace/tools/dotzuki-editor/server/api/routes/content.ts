@@ -61,10 +61,175 @@ function listScripts(dir: string, extension: string, relativeTo: string) {
   return entries
 }
 
+function sanitizeSceneIdentifier(filePath: string): string {
+  const norm = filePath.replace(/\\/g, '/')
+  const parts = norm.split('/').filter(Boolean)
+  let rawStem = (parts[parts.length - 1] ?? 'NewScene').replace(/\.[^.]+$/, '')
+  if (rawStem.toLowerCase() === 'script' && parts.length >= 2) {
+    rawStem = parts[parts.length - 2]!
+  }
+  const cleaned = rawStem.replace(/[^A-Za-z0-9_]/g, '_')
+  if (!cleaned) return 'NewScene'
+  return /^[A-Za-z_]/.test(cleaned) ? cleaned : `Scene_${cleaned}`
+}
+
+export function buildDefaultScriptStarter(filePath: string, extension: string): string {
+  if (extension.toLowerCase() === '.js' || /\.js$/i.test(filePath)) {
+    return [
+      'export async function storyline_main() {',
+      '  await game.showText(game.t("Hello!", "你好！"));',
+      '}',
+      '',
+    ].join('\n')
+  }
+  const ident = sanitizeSceneIdentifier(filePath)
+  return [
+    `game_scene ${ident} {`,
+    '  @storylines {',
+    '    @speaker("Guide") {',
+    '      @t("Hello!", "你好！")',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n')
+}
+
 export function registerContent(server: any) {
   function nextMiddleware(_req: IncomingMessage, res: ServerResponse) {
     res.writeHead(405); res.end('Method Not Allowed')
   }
+
+  function resolveScriptPathAndRoot(
+    cfg: ReturnType<typeof loadConfig>,
+    relPath: string,
+  ): { abs: string; root: ScriptRoot | undefined } {
+    const base = getProjectRoot()
+    const roots = scriptRoots(cfg)
+    const directAbs = path.resolve(base, relPath)
+    const directRoot = roots.find(r => inside(r.dir, directAbs) && relPath.endsWith(r.extension))
+    if (directRoot) return { abs: directAbs, root: directRoot }
+
+    const primary = cfg.activities.find(a => a.type === 'script')
+    if (primary) {
+      const pDir = resolveDataPath(primary.config.scriptsDir ?? 'scripts')
+      const pExt = primary.config.extension ?? '.js'
+      const pAbs = path.resolve(pDir, relPath)
+      if (inside(pDir, pAbs) && relPath.endsWith(pExt)) {
+        return { abs: pAbs, root: { dir: pDir, extension: pExt } }
+      }
+    }
+    return { abs: directAbs, root: undefined }
+  }
+
+  // ── POST /api/scripts-create, /api/scripts-rename & /api/scripts-delete ──
+  server.middlewares.use('/api/scripts-create', async (req, res) => {
+    if (req.method !== 'POST') return nextMiddleware(req, res)
+    try {
+      const cfg = loadConfig()
+      const base = getProjectRoot()
+      const payload = JSON.parse(await readBody(req))
+      let raw = String(payload.name ?? payload.file ?? payload.path ?? '').trim().replace(/^\/+/, '')
+      if (!raw || path.isAbsolute(raw)) {
+        return sendError(res, 'Valid relative script path or filename is required', 400)
+      }
+
+      const primary = cfg.activities.find(a => a.type === 'script')
+      const defaultRoot: ScriptRoot = primary
+        ? { dir: resolveDataPath(primary.config.scriptsDir ?? 'scripts'), extension: primary.config.extension ?? '.js' }
+        : { dir: path.resolve(base, cfg.game?.scenesDir ?? 'assets/scenes'), extension: '.scene' }
+
+      if (!/\.(scene|js)$/i.test(raw)) {
+        raw += defaultRoot.extension
+      }
+
+      let dstAbs: string
+      let dstRoot: ScriptRoot | undefined
+      const direct = resolveScriptPathAndRoot(cfg, raw)
+      if (direct.root) {
+        dstAbs = direct.abs
+        dstRoot = direct.root
+      } else {
+        // Bare or root-relative name (e.g. `NewScene.scene` or `SubMap/script.scene`):
+        // resolve against the matching configured script/scene root by extension.
+        const matchingRoot = raw.endsWith(defaultRoot.extension)
+          ? defaultRoot
+          : (scriptRoots(cfg).find(r => raw.endsWith(r.extension)) ?? defaultRoot)
+        const candidateAbs = path.resolve(matchingRoot.dir, raw)
+        if (inside(matchingRoot.dir, candidateAbs) && raw.endsWith(matchingRoot.extension)) {
+          dstAbs = candidateAbs
+          dstRoot = matchingRoot
+        } else {
+          dstAbs = direct.abs
+          dstRoot = undefined
+        }
+      }
+
+      if (!dstRoot || !inside(dstRoot.dir, dstAbs) || !inside(physicalPath(dstRoot.dir), physicalPath(dstAbs))) {
+        return sendError(res, 'Access denied', 403)
+      }
+
+      const starter = typeof payload.body === 'string'
+        ? payload.body
+        : buildDefaultScriptStarter(dstAbs, dstRoot.extension)
+      fs.mkdirSync(path.dirname(dstAbs), { recursive: true })
+      try {
+        fs.writeFileSync(dstAbs, starter, { encoding: 'utf-8', flag: 'wx' })
+      } catch (err: any) {
+        if (err && err.code === 'EEXIST') {
+          return sendError(res, 'Target file already exists', 409)
+        }
+        throw err
+      }
+      const relOut = path.relative(base, dstAbs).split(path.sep).join('/')
+      sendJson(res, { ok: true, path: relOut })
+    } catch (e) {
+      sendError(res, (e as Error).message, 500)
+    }
+  })
+
+  server.middlewares.use('/api/scripts-rename', async (req, res) => {
+    if (req.method !== 'POST') return nextMiddleware(req, res)
+    try {
+      const cfg = loadConfig()
+      const base = getProjectRoot()
+      const { from, to } = JSON.parse(await readBody(req))
+      if (!from || !to || path.isAbsolute(from) || path.isAbsolute(to)) {
+        return sendError(res, 'Valid relative from and to script paths are required', 400)
+      }
+      const { abs: srcAbs, root: srcRoot } = resolveScriptPathAndRoot(cfg, String(from))
+      const { abs: dstAbs, root: dstRoot } = resolveScriptPathAndRoot(cfg, String(to))
+      if (!srcRoot || !dstRoot || !inside(physicalPath(srcRoot.dir), physicalPath(srcAbs)) || !inside(physicalPath(dstRoot.dir), physicalPath(dstAbs))) {
+        return sendError(res, 'Access denied', 403)
+      }
+      if (!fs.existsSync(srcAbs) || !fs.statSync(srcAbs).isFile()) return sendError(res, 'File not found', 404)
+      if (fs.existsSync(dstAbs)) return sendError(res, 'Target file already exists', 409)
+      fs.mkdirSync(path.dirname(dstAbs), { recursive: true })
+      fs.renameSync(srcAbs, dstAbs)
+      const relOut = path.relative(base, dstAbs).split(path.sep).join('/')
+      sendJson(res, { ok: true, path: relOut, to: relOut })
+    } catch (e) {
+      sendError(res, (e as Error).message, 500)
+    }
+  })
+
+  server.middlewares.use('/api/scripts-delete', async (req, res) => {
+    if (req.method !== 'POST') return nextMiddleware(req, res)
+    try {
+      const cfg = loadConfig()
+      const { file } = JSON.parse(await readBody(req))
+      if (!file || path.isAbsolute(file)) return sendError(res, 'Invalid script path', 400)
+      const { abs: resolved, root } = resolveScriptPathAndRoot(cfg, String(file))
+      if (!root || !inside(physicalPath(root.dir), physicalPath(resolved))) {
+        return sendError(res, 'Access denied', 403)
+      }
+      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return sendError(res, 'File not found', 404)
+      fs.unlinkSync(resolved)
+      sendJson(res, { ok: true })
+    } catch (e) {
+      sendError(res, (e as Error).message, 500)
+    }
+  })
 
   // ── GET/PUT /api/scripts/* — script file read/write ──
   server.middlewares.use('/api/scripts', async (req, res) => {
@@ -123,17 +288,157 @@ export function registerContent(server: any) {
     }
   })
 
-  // ── GET (list / read) + PUT /api/gui/* — `.gui` UI layouts ──
+  function resolveGuiBase(cfg: ReturnType<typeof loadConfig>): { base: string; exts: string[] } {
+    const uiAct = cfg.activities.find(a => a.type === 'ui' && a.enabled !== false)
+      ?? cfg.activities.find(a => a.type === 'ui')
+    const titleAct = cfg.activities.find(a => a.type === 'title-screen' && a.enabled !== false)
+      ?? cfg.activities.find(a => a.type === 'title-screen')
+    const uiCfg = (uiAct?.config ?? {}) as { guiRoot?: string; extension?: string }
+    const titleCfg = (titleAct?.config ?? {}) as { guiRoot?: string; extension?: string }
+    const guiRoot =
+      (typeof uiCfg.guiRoot === 'string' && uiCfg.guiRoot.length > 0 ? uiCfg.guiRoot : '') ||
+      (typeof titleCfg.guiRoot === 'string' && titleCfg.guiRoot.length > 0 ? titleCfg.guiRoot : '') ||
+      'assets/ui'
+    const primaryExt = uiCfg.extension || titleCfg.extension || '.gui'
+    const exts = [...new Set([primaryExt, '.gui', '.theme', '.style'])]
+    return { base: path.resolve(getProjectRoot(), guiRoot), exts }
+  }
+
+  server.middlewares.use('/api/gui-create', async (req, res) => {
+    if (req.method !== 'POST') return nextMiddleware(req, res)
+    try {
+      const { base, exts } = resolveGuiBase(loadConfig())
+      const payload = JSON.parse(await readBody(req))
+      let name = String(payload.name ?? payload.file ?? '').trim().replace(/^\/+/, '')
+      if (!name || path.isAbsolute(name)) {
+        return sendError(res, 'Valid relative UI filename is required', 400)
+      }
+      if (name.includes('/') || name.includes('\\')) {
+        return sendError(res, 'GUI layout filenames must reside directly in guiRoot without subdirectories', 400)
+      }
+      if (!exts.some(e => name.endsWith(e))) {
+        name += exts[0] ?? '.gui'
+      }
+      const dstAbs = path.resolve(base, name)
+      if (dstAbs === base || !inside(base, dstAbs) || !inside(physicalPath(base), physicalPath(dstAbs))) {
+        return sendError(res, 'Access denied', 403)
+      }
+      const stem = name.replace(/^.*[\\/]/, '').replace(/\.(gui|theme|style)$/i, '')
+      const parts = stem.split(/[^A-Za-z0-9]+/).filter(Boolean)
+      const rawScreenId = parts.length > 0
+        ? parts.map(p => p.charAt(0).toUpperCase() + p.slice(1)).join('')
+        : 'Main'
+      const screenId = /^[0-9]/.test(rawScreenId) ? `Screen${rawScreenId}` : rawScreenId
+      const starter = typeof payload.body === 'string'
+        ? payload.body
+        : name.endsWith('.theme')
+          ? '@theme default {\n  bg_color = "#10141c"\n  ink = "#f8fafc"\n  cursor_color = "#38bdf8"\n}'
+          : name.endsWith('.style')
+            ? '@style card {\n  padding = 6\n}'
+            : `screen ${screenId} {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n`
+      fs.mkdirSync(path.dirname(dstAbs), { recursive: true })
+      try {
+        fs.writeFileSync(dstAbs, starter, { encoding: 'utf-8', flag: 'wx' })
+      } catch (err: any) {
+        if (err && err.code === 'EEXIST') {
+          return sendError(res, 'Target file already exists', 409)
+        }
+        throw err
+      }
+      sendJson(res, { ok: true, name: path.relative(base, dstAbs).split(path.sep).join('/') })
+    } catch (e) {
+      sendError(res, (e as Error).message, 500)
+    }
+  })
+
+  function validateExistingGuiTarget(
+    rawName: unknown,
+    base: string,
+    exts: string[],
+    label: string,
+  ): { ok: true; abs: string } | { ok: false; status: number; error: string } {
+    const str = String(rawName ?? '').trim()
+    if (!str) {
+      return { ok: false, status: 400, error: `${label} is required` }
+    }
+    if (path.isAbsolute(str)) {
+      return { ok: false, status: 403, error: 'Access denied' }
+    }
+    const resolved = path.resolve(base, str)
+    if (
+      resolved === base ||
+      !inside(base, resolved) ||
+      !inside(physicalPath(base), physicalPath(resolved))
+    ) {
+      return { ok: false, status: 403, error: 'Access denied' }
+    }
+    const clean = str.replace(/^\/+/, '')
+    if (clean.includes('/') || clean.includes('\\') || path.dirname(resolved) !== base) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'GUI layout filenames must reside directly in guiRoot without subdirectories',
+      }
+    }
+    if (!exts.some(e => clean.endsWith(e))) {
+      return {
+        ok: false,
+        status: 400,
+        error: `${label} must end with ${exts.join(', ')}`,
+      }
+    }
+    return { ok: true, abs: resolved }
+  }
+
+  server.middlewares.use('/api/gui-rename', async (req, res) => {
+    if (req.method !== 'POST') return nextMiddleware(req, res)
+    try {
+      const { base, exts } = resolveGuiBase(loadConfig())
+      const { from, to } = JSON.parse(await readBody(req))
+      if (!from || !to) return sendError(res, 'from and to are required', 400)
+      const srcCheck = validateExistingGuiTarget(from, base, exts, 'Source filename')
+      if (!srcCheck.ok) return sendError(res, srcCheck.error, srcCheck.status)
+      const dstCheck = validateExistingGuiTarget(to, base, exts, 'Target filename')
+      if (!dstCheck.ok) return sendError(res, dstCheck.error, dstCheck.status)
+      const srcAbs = srcCheck.abs
+      const dstAbs = dstCheck.abs
+      if (!fs.existsSync(srcAbs) || !fs.statSync(srcAbs).isFile()) return sendError(res, 'File not found', 404)
+      if (fs.existsSync(dstAbs)) return sendError(res, 'Target file already exists', 409)
+      fs.mkdirSync(path.dirname(dstAbs), { recursive: true })
+      fs.renameSync(srcAbs, dstAbs)
+      sendJson(res, { ok: true, name: path.relative(base, dstAbs).split(path.sep).join('/') })
+    } catch (e) {
+      sendError(res, (e as Error).message, 500)
+    }
+  })
+
+  server.middlewares.use('/api/gui-delete', async (req, res) => {
+    if (req.method !== 'POST') return nextMiddleware(req, res)
+    try {
+      const { base, exts } = resolveGuiBase(loadConfig())
+      const body = JSON.parse(await readBody(req))
+      const targetName = body.file ?? body.name
+      if (!targetName) return sendError(res, 'file or name is required', 400)
+      const targetCheck = validateExistingGuiTarget(targetName, base, exts, 'GUI filename')
+      if (!targetCheck.ok) return sendError(res, targetCheck.error, targetCheck.status)
+      const resolved = targetCheck.abs
+      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return sendError(res, 'File not found', 404)
+      fs.unlinkSync(resolved)
+      sendJson(res, { ok: true })
+    } catch (e) {
+      sendError(res, (e as Error).message, 500)
+    }
+  })
+
+  // ── GET (list / read) + PUT /api/gui/* — `.gui`, `.theme`, `.style` UI layouts ──
   // Resolved against the activity's `guiRoot` RELATIVE TO PROJECT_ROOT (game
   // UI layouts often live outside dataRoot, e.g. a crate's ui_layouts/).
+  // Gracefully falls back to `title-screen` guiRoot or `assets/ui` when `ui`
+  // activity config is absent so TitleActivity never hits a 500 error.
   server.middlewares.use('/api/gui', (req, res) => {
     try {
       const cfg = loadConfig()
-      const uiActivity = cfg.activities.find(a => a.type === 'ui')
-      if (!uiActivity) return sendError(res, 'No ui activity configured', 500)
-      const gc = uiActivity.config as { guiRoot: string; extension?: string }
-      const ext = gc.extension ?? '.gui'
-      const base = path.resolve(getProjectRoot(), gc.guiRoot)
+      const { base, exts } = resolveGuiBase(cfg)
       const urlPath = decodeURIComponent(parseUrl(req).pathname.replace('/api/gui', ''))
       const resolved = path.resolve(base, '.' + (urlPath || '/'))
       // `startsWith(base)` alone would also pass sibling dirs that share the
@@ -146,7 +451,7 @@ export function registerContent(server: any) {
       if (req.method === 'GET') {
         if (urlPath === '' || urlPath === '/') {
           if (!fs.existsSync(base)) return sendJson(res, [])
-          const names = fs.readdirSync(base).filter(f => f.endsWith(ext))
+          const names = fs.readdirSync(base).filter(f => exts.some(ext => f.endsWith(ext)))
           return sendJson(res, names)
         }
         if (!fs.existsSync(resolved)) return sendError(res, 'File not found')

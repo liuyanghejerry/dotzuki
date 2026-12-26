@@ -100,7 +100,9 @@ export function useProposals(persistKey?: string) {
 
   async function revertProposal(p: AssistantProposal): Promise<void> {
     try {
-      const body = p.backup == null ? { target: p.target, op: 'delete' } : { target: p.target, after: p.backup }
+      const body = p.backup == null
+        ? { target: p.target, op: 'delete' as const }
+        : { target: p.target, op: 'restore' as const, after: p.backup }
       await apiApply(body)
       p.status = 'reverted'; p.error = undefined
     } catch (e: any) { p.error = e?.message || 'revert failed' }

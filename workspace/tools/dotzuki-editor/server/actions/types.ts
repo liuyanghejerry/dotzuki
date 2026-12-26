@@ -21,6 +21,7 @@ export type AiEventType =
   | 'proposal'     // { id, target, op?, diff, rationale } — a reviewable edit (M2); op 'delete' removes the target (map-tilemap: whole tilemap set)
   | 'plan'         // { steps: {title, status}[] } — the agent's working plan/todo
   | 'backdrop'     // { map?, rel?, kind } — an ACT image skill rewrote map art (source.png / traced tilemap / title bg)
+  | 'playtest'     // { screenshotBase64, frames, map?, player?, nonBlackRatio? } — headless playtest oracle rendered a frame
   | 'progress'     // { label, pct? }
   | 'usage'        // { inputTokens?, outputTokens?, totalTokens? }
   | 'done'         // { result }
