@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-9a3fb00f.js";
+            window.path_to_searchindex_js = "../../searchindex-27623046.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-8f77cf8d.js"></script>
@@ -183,7 +183,7 @@
                         <h1 id="scene-dsl-参考scene"><a class="header" href="#scene-dsl-参考scene">Scene DSL 参考（<code>.scene</code>）</a></h1>
 <blockquote>
 <p>本文是 <code>reference/dsl/scene.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 9116914b104e9873b39609a50870d0d2a6910c5d）。
+（源文档 commit 9c1ddc72a5c31f9f98fa9ccb83b171b598169031）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p><code>.scene</code> 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -218,9 +218,48 @@
 <li><code>ui { ... }</code>——内联 UI 布局</li>
 <li><code>@theme</code> / <code>@style</code> / <code>@atlas</code> 块</li>
 </ul>
-<p>没有 import 或 include 语句；每个 <code>.scene</code> 文件独立编译。编译器按扩展名发现文件
-（compiler.rs:74）。顶层的 <code>screen</code> 与 <code>component</code> 形式属于 <code>.gui</code> 文件而非场景
-（parser.rs:568-596）；见 <a href="./gui.html">GUI DSL 参考</a>。</p>
+<p><code>game_scene</code> 外部的顶层可以出现零条或多条 <code>@import "&lt;relative-path&gt;.scene"</code> 指令
+（compiler.rs:782-897）；见下文 <a href="#import"><code>@import</code></a>。编译器在项目配置的 DSL 目录中
+按扩展名发现文件（compiler.rs:74、1498-1595）。顶层的 <code>screen</code> 与 <code>component</code> 形式属于
+<code>.gui</code> 文件而非场景（parser.rs:568-596）；见 <a href="./gui.zh-CN.html">GUI DSL 参考</a>。</p>
+<h3 id="import"><a class="header" href="#import"><code>@import</code></a></h3>
+<p><code>@import "&lt;relative-path&gt;.scene"</code> 将另一场景的 <code>@variables</code> 与可调用 <code>@storyline</code>
+定义引入当前场景（compiler.rs:985-1102）：</p>
+<pre><code class="language-dsl">// assets/scenes/TownHelpers.scene
+game_scene TownHelpers {
+    @variables {
+        welcome_bonus = 50
+    }
+    @storyline("greetVisitor") {
+        @speaker("Guide") { "Welcome to StartTown!" }
+    }
+}
+</code></pre>
+<pre><code class="language-dsl">// data/maps/StartTown/script.scene
+@import "../../../assets/scenes/TownHelpers.scene"
+
+game_scene StartTown {
+    @storylines {
+        greetVisitor()
+        giveMoney(welcome_bonus)
+    }
+}
+</code></pre>
+<p>路径解析与合并规则：</p>
+<ul>
+<li><strong>相对路径</strong>——编译器在项目配置的 DSL 目录范围内，相对于发起导入的 <code>.scene</code> 文件解析
+路径（compiler.rs:899-957、1498-1595）。目标缺失、绝对路径、逃出根目录的 <code>..</code> 路径段
+以及循环导入都会使编译失败（compiler.rs:990-997）。</li>
+<li><strong>菱形去重与命名冲突</strong>——对同一规范路径的重复导入按后序遍历去重
+（compiler.rs:985-1017）。两个不同的被导入文件若声明同名的 <code>@variables</code> 或
+<code>@storyline</code>，编译会报错（compiler.rs:1032-1056）。</li>
+<li><strong>本地优先</strong>——导入方场景本地声明的 <code>@variables</code> 与 <code>@storyline</code> 会覆盖同名导入项
+（compiler.rs:1040-1042、1053-1064）。</li>
+<li><strong>触发器归属</strong>——<code>@trigger</code> 绑定保留在声明该剧情线的原场景上。编译器会剥离导入副本上的
+<code>@trigger</code> 块以避免路由重复，并在 <code>CompileReport.imported_storylines</code> 中记录
+<code>(importing_scene, storyline, declaring_scene)</code> 来源三元组
+（compiler.rs:514-518、1054-1064）。</li>
+</ul>
 <h2 id="词法规则"><a class="header" href="#词法规则">词法规则</a></h2>
 <ul>
 <li><strong>注释</strong>——<code>//</code> 到行尾，<code>/* ... */</code> 跨行（lexer.rs:348-374）。</li>
@@ -233,11 +272,12 @@
 （lexer.rs:402-436）。</li>
 <li><strong>标识符</strong>——字母、数字、<code>_</code>、<code>.</code>、<code>-</code>（lexer.rs:438-447）。<code>true</code> / <code>false</code> 是布尔
 字面量，<code>game_scene</code> / <code>screen</code> / <code>ui</code> 是保留字（lexer.rs:449-458）。</li>
-<li><strong>指令</strong>——<code>@name</code> token（lexer.rs:460-489）。可识别的名字：<code>variables</code>、<code>theme</code>、
-<code>style</code>、<code>atlas</code>、<code>storylines</code>、<code>storyline</code>、<code>load</code>、<code>speaker</code>、<code>say</code>、<code>choice</code>、
-<code>option</code>、<code>run</code>、<code>if</code>、<code>else</code>、<code>each</code>、<code>command</code>、<code>trigger</code>、<code>t</code>。任何其他 <code>@name</code>
-会词法化为文本为 <code>@name</code> 的标识符 token，从而解析为以该字面量为名字的裸命令
-（lexer.rs:487；parser.rs:1218-1245）——见<a href="#裸命令">裸命令</a>。</li>
+<li><strong>指令</strong>——<code>@name</code> token（lexer.rs:460-489）。顶层 <code>@import</code> 指令在词法分析前先行解析
+（compiler.rs:782-897）。词法器识别的指令名：<code>variables</code>、<code>theme</code>、<code>style</code>、<code>atlas</code>、
+<code>storylines</code>、<code>storyline</code>、<code>load</code>、<code>speaker</code>、<code>say</code>、<code>choice</code>、<code>option</code>、<code>run</code>、<code>if</code>、
+<code>else</code>、<code>each</code>、<code>command</code>、<code>trigger</code> 与 <code>t</code>。任何其他 <code>@name</code> 会词法化为文本为 <code>@name</code>
+的标识符 token，从而解析为以该字面量为名字的裸命令
+（lexer.rs:487；parser.rs:1218-1245）——见<a href="#裸命令与剧情线调用">裸命令与剧情线调用</a>。</li>
 </ul>
 <h2 id="表达式"><a class="header" href="#表达式">表达式</a></h2>
 <p>表达式出现在 <code>@variables</code> 初始化器、<code>@if</code> 条件、赋值、命令实参、<code>@speaker</code> / <code>@say</code>
@@ -248,9 +288,12 @@
 <li><strong>对象</strong>——<code>{ key: value, ... }</code> 解析为对象字面量（parser.rs:424-451）。JS codegen
 原样输出它们（js_storyline.rs:132-138）；原生解释器会报错拒绝它们，所以在解释器
 路径上不要使用（interpreter.rs:670-674）。</li>
-<li><strong>变量与调用</strong>——<code>name</code> 与 <code>name(arg, ...)</code>（parser.rs:385-393、464-488）。调用编译
-时带 <code>game.</code> 前缀。DSL 没有成员访问，所以要写 <code>getFlag("X")</code> 而不是
-<code>game.getFlag("X")</code>（js_storyline.rs:99-109）。</li>
+<li><strong>变量与调用</strong>——<code>name</code> 与 <code>name(arg, ...)</code>（parser.rs:385-393、464-488）。表达式中的
+调用面向同步查询编译并冠以 <code>game.</code> 前缀；DSL 没有成员访问，所以要写 <code>getFlag("X")</code>
+而不是 <code>game.getFlag("X")</code>（codegen/js_storyline.rs:99-109）。由于剧情线以异步方式
+执行，在表达式内部调用同场景或经 <code>@import</code> 引入的 <code>@storyline</code>（如
+<code>@if (greetVisitor())</code>、<code>@variables</code> 初始化器或另一调用的实参）会使编译失败
+（compiler.rs:580-700）。</li>
 <li><strong>圆括号</strong>用于分组子表达式（parser.rs:394-398）。</li>
 </ul>
 <p>运算符优先级，从最高到最低：</p>
@@ -454,10 +497,40 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 （js_storyline.rs:398-428）。每个被赋值的名字都会预先声明，因此 <code>@if</code> / <code>@choice</code>
 分支内的赋值在分支结束后仍然可见（js_storyline.rs:557-571）。给 <code>@variables</code> 名字
 赋值会修改模块作用域的变量（js_storyline.rs:543-548）。</p>
-<h3 id="裸命令"><a class="header" href="#裸命令">裸命令</a></h3>
-<p><code>name(args)</code>——或带空实参的 <code>name</code>——调用 <code>game</code> API 函数。任何不是 <code>name = ...</code> 的
-标识符语句都解析为命令（parser.rs:1011-1034、1218-1245），并编译为
-<code>await game["name"](args...)</code>（js_storyline.rs:461-481）：</p>
+<h3 id="裸命令与剧情线调用"><a class="header" href="#裸命令与剧情线调用">裸命令与剧情线调用</a></h3>
+<p><code>name(args)</code>——或无实参的 <code>name</code>——在当前场景定义了同名 <code>@storyline("name")</code> 时调用该
+同场景或导入的剧情线，否则调用 <code>game</code> API 函数。任何不是 <code>name = ...</code> 的标识符语句都
+解析为命令语句（parser.rs:1011-1034、1218-1245）。</p>
+<p>当 <code>name</code> 匹配当前场景中的 <code>@storyline("name")</code>（本地声明或经 <a href="#import"><code>@import</code></a>
+继承）时，该调用会以异步子程序方式执行目标剧情线（JS 侧生成 <code>await storyline_name(...)</code>，
+见 codegen/js_storyline.rs:675-745；原生解释器推入嵌套调用帧，见
+interpreter.rs:754-821）：</p>
+<pre><code class="language-dsl">game_scene StartTown {
+    @storyline("grantStarterPack") {
+        giveItem("POTION", 3)
+        heal()
+    }
+    @storylines {
+        grantStarterPack()
+        @speaker("Guide") { "Your party is ready." }
+    }
+}
+</code></pre>
+<p>剧情线子程序规则：</p>
+<ul>
+<li><strong>仅限语句或直接赋值右侧</strong>——剧情线调用可以作为独立语句（<code>grantStarterPack()</code>），或作为
+赋值的直接右侧（<code>outcome = grantStarterPack()</code>，子程序结束时绑定 <code>undefined</code>）。在
+<code>@if</code> 条件、<code>@each</code> 数据源、<code>@variables</code> 初始化器、<code>@speaker</code> 头部或实参表达式内部调用
+剧情线都会使编译失败（compiler.rs:580-700）。</li>
+<li><strong>提前返回与递归深度上限</strong>——子程序内的 <code>return</code> 退出当前子程序并回到调用方剧情线继续
+执行（interpreter.rs:766-783）。原生解释器将嵌套剧情线调用深度限制为 <code>32</code> 层
+（interpreter.rs:791-796）。</li>
+<li><strong>完成记录</strong>——子程序无错返回时（包括提前 <code>return</code>），两种执行后端都会把它的原始剧情线名
+记入 <code>GameSave::completed_storylines</code>，从而解锁 <code>@trigger(after = ...)</code> 路由；出错终止
+的调用不会记录（codegen/js_storyline.rs:688-785；interpreter.rs:577-588、766-783）。</li>
+</ul>
+<p>当 <code>name</code> 不匹配场景内的剧情线时，语句编译为 <code>await game["name"](args...)</code>
+（codegen/js_storyline.rs:718-745）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         giveItem("POTION", 3)
@@ -470,15 +543,15 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 给调用赋值。无法识别的 <code>@name(...)</code> 形式（例如旧式的 <code>@goto(...)</code>）也会落到这里，成为
 名字包含 <code>@</code> 的命令（lexer.rs:487），而 game API 并没有注册这些名字。</p>
 <h3 id="command"><a class="header" href="#command"><code>@command</code></a></h3>
-<p><code>@command("name", args...)</code> 是指令形式的逃生通道：第一个实参必须是给出 <code>game</code> API
-函数名的字符串字面量，其余实参原样传递（parser.rs:1252-1304）：</p>
+<p><code>@command("name", args...)</code> 是指令形式的逃生通道：第一个实参必须是给出命令名或剧情线名的
+字符串字面量，其余实参原样传递（parser.rs:1252-1304）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @command("giveItem", "POTION", 3)
     }
 }
 </code></pre>
-<p>它编译为与裸命令相同的 <code>await game["name"](args...)</code>（js_storyline.rs:461-481）。</p>
+<p>它按与裸命令一致的派发规则编译（codegen/js_storyline.rs:718-745）。</p>
 <h3 id="设备请求"><a class="header" href="#设备请求">设备请求</a></h3>
 <p>零 Rust 运行器支持在剧情线中调用 <code>@command("device", "text:name")</code>。
 <a href="../glossary.html#scenes--ui">窗口宿主</a>负责输入法组词期间的编辑。场景等待输入结果。
@@ -542,8 +615,8 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 <tr><td><code>hidden</code> / <code>defaultHidden</code></td><td>布尔值</td><td>NPC <code>defaultHidden</code>（config_gen.rs:40-42）</td></tr>
 <tr><td><code>no_talk</code> / <code>noTalk</code></td><td>布尔值</td><td>省略 NPC talk 处理器（config_gen.rs:31-33）</td></tr>
 <tr><td><code>on_enter</code> / <code>onEnter</code></td><td>布尔值</td><td><code>onEnter</code> 路由标志（compiler.rs:271-279）</td></tr>
-<tr><td><code>after</code></td><td>字符串（剧情线名字）</td><td>路由上的 <code>after</code> 字段；两条位于同一（map, npc）且没有 <code>after</code> 链的剧情线会产生冲突警告（conflict.rs:26-33）。<code>after</code> 所隐含的运行时顺序由消费方游戏实现 <!-- not verified against runtime --></td></tr>
-<tr><td><code>priority</code></td><td>数字</td><td>存储在 AST 上（ast.rs:176）；没有任何编译输出读取它（compiler.rs:25-34；config_gen.rs:18-99）</td></tr>
+<tr><td><code>after</code></td><td>字符串（剧情线名或标记名）</td><td>路由上的 <code>after</code> 前置条件（<code>compiler.rs</code>:271-279）；两条位于同一（<code>map</code>, <code>npc</code>）且没有 <code>after</code> 链的剧情线会产生冲突警告（<code>conflict.rs</code>:26-33）。<code>dotzuki-runner</code> 在具名剧情线执行完毕（持久化于 <code>GameSave::completed_storylines</code>）或同名剧情标记为真时解锁该路由，并在相同 <code>priority</code> 下优先匹配 <code>after</code> 链中更靠后的阶段</td></tr>
+<tr><td><code>priority</code></td><td>数字</td><td>路由上的 <code>priority</code> 字段（<code>ast.rs</code>:176；<code>compiler.rs</code>:271-279）。<code>dotzuki-runner</code> 按 <code>priority</code> 降序（默认为 <code>0</code>）派发 <code>on_enter</code>、<code>npc</code> 与 <code>coord</code>/<code>coords</code> 路由，优先级相同时按 <code>after</code> 链深度与编译顺序决胜</td></tr>
 </tbody>
 </table>
 </div>

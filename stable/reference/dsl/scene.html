@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-9a3fb00f.js";
+            window.path_to_searchindex_js = "../../searchindex-27623046.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-8f77cf8d.js"></script>
@@ -218,10 +218,56 @@ walkthrough, see <a href="../../tutorials/quickstart.html">the quickstart</a>.</
 <li><code>ui { ... }</code> — an inline UI layout</li>
 <li><code>@theme</code> / <code>@style</code> / <code>@atlas</code> blocks</li>
 </ul>
-<p>There is no import or include statement; every <code>.scene</code> file compiles on its
-own. The compiler discovers files by extension (compiler.rs:74). The
-top-level <code>screen</code> and <code>component</code> forms belong to <code>.gui</code> files, not scenes
-(parser.rs:568-596); see <a href="./gui.html">the GUI DSL reference</a>.</p>
+<p>Zero or more <code>@import "&lt;relative-path&gt;.scene"</code> directives may appear at top
+level outside <code>game_scene</code> (compiler.rs:782-897); see <a href="#import"><code>@import</code></a>
+below. The compiler discovers files by extension across the project’s
+configured DSL directories (compiler.rs:74, 1498-1595). The top-level <code>screen</code>
+and <code>component</code> forms belong to <code>.gui</code> files, not scenes (parser.rs:568-596);
+see <a href="./gui.html">the GUI DSL reference</a>.</p>
+<h3 id="import"><a class="header" href="#import"><code>@import</code></a></h3>
+<p><code>@import "&lt;relative-path&gt;.scene"</code> brings another scene’s <code>@variables</code> and
+callable <code>@storyline</code> definitions into the importing scene
+(compiler.rs:985-1102):</p>
+<pre><code class="language-dsl">// assets/scenes/TownHelpers.scene
+game_scene TownHelpers {
+    @variables {
+        welcome_bonus = 50
+    }
+    @storyline("greetVisitor") {
+        @speaker("Guide") { "Welcome to StartTown!" }
+    }
+}
+</code></pre>
+<pre><code class="language-dsl">// data/maps/StartTown/script.scene
+@import "../../../assets/scenes/TownHelpers.scene"
+
+game_scene StartTown {
+    @storylines {
+        greetVisitor()
+        giveMoney(welcome_bonus)
+    }
+}
+</code></pre>
+<p>Resolution and merge rules:</p>
+<ul>
+<li><strong>Relative paths</strong> — the compiler resolves each path relative to the
+importing <code>.scene</code> file within the project’s configured DSL directories
+(compiler.rs:899-957, 1498-1595). Missing targets, absolute paths, <code>..</code>
+segments escaping above the root, and import cycles fail compilation
+(compiler.rs:990-997).</li>
+<li><strong>Diamond deduplication and conflicts</strong> — repeated imports of the same
+canonical file deduplicate in post-order (compiler.rs:985-1017). Two distinct
+imported files that declare the same <code>@variables</code> or <code>@storyline</code> name fail
+compilation (compiler.rs:1032-1056).</li>
+<li><strong>Local precedence</strong> — local <code>@variables</code> and <code>@storyline</code> declarations in
+the importing scene override imported declarations of the same name
+(compiler.rs:1040-1042, 1053-1064).</li>
+<li><strong>Trigger ownership</strong> — <code>@trigger</code> bindings stay on the scene that declares
+the storyline. The compiler strips <code>@trigger</code> blocks from imported storyline
+copies so routes do not duplicate, and records
+<code>(importing_scene, storyline, declaring_scene)</code> provenance in
+<code>CompileReport.imported_storylines</code> (compiler.rs:514-518, 1054-1064).</li>
+</ul>
 <h2 id="lexical-rules"><a class="header" href="#lexical-rules">Lexical rules</a></h2>
 <ul>
 <li><strong>Comments</strong> — <code>//</code> to end of line, <code>/* ... */</code> across lines
@@ -238,13 +284,14 @@ lexes into the literal (lexer.rs:402-436).</li>
 <li><strong>Identifiers</strong> — letters, digits, <code>_</code>, <code>.</code>, <code>-</code>
 (lexer.rs:438-447). <code>true</code> / <code>false</code> are boolean literals, and
 <code>game_scene</code> / <code>screen</code> / <code>ui</code> are reserved words (lexer.rs:449-458).</li>
-<li><strong>Directives</strong> — <code>@name</code> tokens (lexer.rs:460-489). Recognized names:
-<code>variables</code>, <code>theme</code>, <code>style</code>, <code>atlas</code>, <code>storylines</code>, <code>storyline</code>, <code>load</code>,
-<code>speaker</code>, <code>say</code>, <code>choice</code>, <code>option</code>, <code>run</code>, <code>if</code>, <code>else</code>, <code>each</code>,
-<code>command</code>, <code>trigger</code>, <code>t</code>. Any other <code>@name</code> lexes as an identifier token
-whose text is <code>@name</code>, so it parses as a bare command with that literal
-name (lexer.rs:487; parser.rs:1218-1245) — see
-<a href="#bare-commands">Bare commands</a>.</li>
+<li><strong>Directives</strong> — <code>@name</code> tokens (lexer.rs:460-489). Top-level <code>@import</code>
+directives resolve before tokenization (compiler.rs:782-897). Recognized
+lexer directive names: <code>variables</code>, <code>theme</code>, <code>style</code>, <code>atlas</code>, <code>storylines</code>,
+<code>storyline</code>, <code>load</code>, <code>speaker</code>, <code>say</code>, <code>choice</code>, <code>option</code>, <code>run</code>, <code>if</code>,
+<code>else</code>, <code>each</code>, <code>command</code>, <code>trigger</code>, and <code>t</code>. Any other <code>@name</code> lexes as an
+identifier token whose text is <code>@name</code>, so it parses as a bare command with
+that literal name (lexer.rs:487; parser.rs:1218-1245) — see
+<a href="#bare-commands-and-storyline-calls">Bare commands and storyline calls</a>.</li>
 </ul>
 <h2 id="expressions"><a class="header" href="#expressions">Expressions</a></h2>
 <p>Expressions appear as <code>@variables</code> initializers, <code>@if</code> conditions,
@@ -258,9 +305,12 @@ sources, and <code>@trigger</code> values.</p>
 (js_storyline.rs:132-138); the native interpreter rejects them with an
 error, so avoid them on the interpreter path (interpreter.rs:670-674).</li>
 <li><strong>Variables and calls</strong> — <code>name</code> and <code>name(arg, ...)</code> (parser.rs:385-393,
-464-488). Calls compile with a <code>game.</code> prefix. The DSL has no member
-access, so write <code>getFlag("X")</code>, not <code>game.getFlag("X")</code>
-(js_storyline.rs:99-109).</li>
+464-488). Expression calls compile with a <code>game.</code> prefix for synchronous
+queries; the DSL has no member access, so write <code>getFlag("X")</code>, not
+<code>game.getFlag("X")</code> (codegen/js_storyline.rs:99-109). Calling a sibling or
+imported <code>@storyline</code> inside an expression (such as <code>@if (greetVisitor())</code>,
+a <code>@variables</code> initializer, or another call’s argument) fails compilation
+because storylines run asynchronously (compiler.rs:580-700).</li>
 <li><strong>Parentheses</strong> group subexpressions (parser.rs:394-398).</li>
 </ul>
 <p>Operator precedence, tightest first:</p>
@@ -484,11 +534,47 @@ awaited, so <code>result = startBattle(...)</code> binds the battle outcome
 assignments inside <code>@if</code> / <code>@choice</code> branches stay visible after the branch
 (js_storyline.rs:557-571). Assigning a <code>@variables</code> name mutates the
 module-scoped variable (js_storyline.rs:543-548).</p>
-<h3 id="bare-commands"><a class="header" href="#bare-commands">Bare commands</a></h3>
-<p><code>name(args)</code> — or <code>name</code> with no arguments — calls a <code>game</code> API function.
-Any identifier statement that is not <code>name = ...</code> parses as a command
-(parser.rs:1011-1034, 1218-1245) and compiles to
-<code>await game["name"](args...)</code> (js_storyline.rs:461-481):</p>
+<h3 id="bare-commands-and-storyline-calls"><a class="header" href="#bare-commands-and-storyline-calls">Bare commands and storyline calls</a></h3>
+<p><code>name(args)</code> — or <code>name</code> with no arguments — invokes a sibling or imported
+<code>@storyline("name")</code> when the scene defines one, or calls a <code>game</code> API function
+otherwise. Any identifier statement that is not <code>name = ...</code> parses as a
+command statement (parser.rs:1011-1034, 1218-1245).</p>
+<p>When <code>name</code> matches a <code>@storyline("name")</code> in the current scene (declared
+locally or inherited via <a href="#import"><code>@import</code></a>), the call runs that storyline as
+an awaited subroutine (<code>await storyline_name(...)</code> in JS at
+codegen/js_storyline.rs:675-745; a nested call frame on the native interpreter
+at interpreter.rs:754-821):</p>
+<pre><code class="language-dsl">game_scene StartTown {
+    @storyline("grantStarterPack") {
+        giveItem("POTION", 3)
+        heal()
+    }
+    @storylines {
+        grantStarterPack()
+        @speaker("Guide") { "Your party is ready." }
+    }
+}
+</code></pre>
+<p>Storyline subroutine rules:</p>
+<ul>
+<li><strong>Statement or assignment position only</strong> — a storyline call is valid as a
+bare statement (<code>grantStarterPack()</code>) or as the direct right-hand side of an
+assignment (<code>outcome = grantStarterPack()</code>, which binds <code>undefined</code> when the
+subroutine finishes). Calling a storyline inside an <code>@if</code> condition, <code>@each</code>
+source, <code>@variables</code> initializer, <code>@speaker</code> header, or argument expression
+fails compilation (compiler.rs:580-700).</li>
+<li><strong>Early exit and recursion guard</strong> — <code>return</code> inside a subroutine exits that
+subroutine and resumes the caller storyline (interpreter.rs:766-783). The
+native interpreter caps nested storyline calls at depth <code>32</code>
+(interpreter.rs:791-796).</li>
+<li><strong>Completion tracking</strong> — when a subroutine returns without error (including
+an early <code>return</code>), both execution backends record its authored storyline
+name in <code>GameSave::completed_storylines</code>, unlocking <code>@trigger(after = ...)</code>
+routes; failed calls are excluded (codegen/js_storyline.rs:688-785;
+interpreter.rs:577-588, 766-783).</li>
+</ul>
+<p>When <code>name</code> does not match a storyline in the scene, the statement compiles to
+<code>await game["name"](args...)</code> (codegen/js_storyline.rs:718-745):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         giveItem("POTION", 3)
@@ -505,7 +591,7 @@ here as commands whose name includes the <code>@</code> (lexer.rs:487), which th
 API does not register.</p>
 <h3 id="command"><a class="header" href="#command"><code>@command</code></a></h3>
 <p><code>@command("name", args...)</code> is the directive escape hatch: the first
-argument must be a string literal giving the <code>game</code> API function name, and
+argument must be a string literal giving the command or storyline name, and
 the remaining arguments pass through (parser.rs:1252-1304):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
@@ -513,8 +599,8 @@ the remaining arguments pass through (parser.rs:1252-1304):</p>
     }
 }
 </code></pre>
-<p>It compiles to the same <code>await game["name"](args...)</code> as a bare command
-(js_storyline.rs:461-481).</p>
+<p>It compiles through the same dispatch rule as a bare command
+(codegen/js_storyline.rs:718-745).</p>
 <h3 id="device-requests"><a class="header" href="#device-requests">Device requests</a></h3>
 <p>The zero-Rust runner accepts <code>@command("device", "text:name")</code> in a storyline.
 The <a href="../glossary.html#scenes--ui">window host</a> owns input method composition.
@@ -586,8 +672,8 @@ wrong kind is ignored, and unknown keys are ignored (parser.rs:882-959).</p>
 <tr><td><code>hidden</code> / <code>defaultHidden</code></td><td>bool</td><td>NPC <code>defaultHidden</code> (config_gen.rs:40-42)</td></tr>
 <tr><td><code>no_talk</code> / <code>noTalk</code></td><td>bool</td><td>omits the NPC talk handler (config_gen.rs:31-33)</td></tr>
 <tr><td><code>on_enter</code> / <code>onEnter</code></td><td>bool</td><td><code>onEnter</code> route flag (compiler.rs:271-279)</td></tr>
-<tr><td><code>after</code></td><td>string (storyline name)</td><td><code>after</code> field on the route; two same-(map, npc) storylines with no <code>after</code> chain warn as a conflict (conflict.rs:26-33). The runtime sequencing <code>after</code> implies happens in the consuming game <!-- not verified against runtime --></td></tr>
-<tr><td><code>priority</code></td><td>number</td><td>stored on the AST (ast.rs:176); no compiler output reads it (compiler.rs:25-34; config_gen.rs:18-99)</td></tr>
+<tr><td><code>after</code></td><td>string (storyline or flag name)</td><td><code>after</code> prerequisite on the route (<code>compiler.rs</code>:271-279); two same-(<code>map</code>, <code>npc</code>) storylines without an <code>after</code> chain warn as a conflict (<code>conflict.rs</code>:26-33). <code>dotzuki-runner</code> unlocks the route once the named storyline completes (persisted in <code>GameSave::completed_storylines</code>) or the named story flag is set, and prefers later links in an <code>after</code> chain at equal <code>priority</code></td></tr>
+<tr><td><code>priority</code></td><td>number</td><td><code>priority</code> field on the route (<code>ast.rs</code>:176; <code>compiler.rs</code>:271-279). <code>dotzuki-runner</code> dispatches <code>on_enter</code>, <code>npc</code>, and <code>coord</code>/<code>coords</code> routes in descending <code>priority</code> order (default <code>0</code>), breaking ties by <code>after</code>-chain depth and compilation order</td></tr>
 </tbody>
 </table>
 </div>
