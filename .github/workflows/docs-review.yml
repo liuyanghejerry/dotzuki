@@ -146,10 +146,11 @@ jobs:
 
       - name: Install Clausura
         run: |
-          curl -fsSL https://raw.githubusercontent.com/liuyanghejerry/Clausura/main/install.sh | bash
+          curl -fsSL https://raw.githubusercontent.com/liuyanghejerry/Clausura/v2.0.1/install.sh | bash -s -- 2.0.1
           # install.sh prefers /usr/local/bin and falls back to ~/.local/bin;
           # make sure the fallback location is on PATH.
           export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           clausura --version
 
       - name: Run docs gate (Clausura)
@@ -160,7 +161,15 @@ jobs:
           # Unset empty overrides: Clausura treats a set-but-empty env var as
           # an override, which would blank out the model/vendor from YAML.
           [ -n "$CLAUSURA_MODEL" ] || unset CLAUSURA_MODEL
-          clausura run --config .clausura.yaml
+          clausura run --config .clausura.yaml \
+            --log-format pretty \
+            --summary clausura-summary.json \
+            --markdown clausura-review.md
+
+      - name: Publish review summary
+        if: always() && hashFiles('clausura-review.md') != ''
+        run: |
+          cat clausura-review.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload SARIF findings
         # always(): keep the audit trail even when the gate fails.
