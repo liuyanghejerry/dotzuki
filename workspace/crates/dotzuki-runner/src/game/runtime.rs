@@ -3030,8 +3030,12 @@ impl RunnerGame {
             Mode::Battle(mut state) => {
                 state.battle.update(input);
                 if state.battle.has_pending_sfx() {
-                    for cue in state.battle.take_sfx() {
-                        self.play_sfx_cue(cue);
+                    if self.audio.is_empty() {
+                        state.battle.clear_sfx();
+                    } else {
+                        for cue in state.battle.take_sfx() {
+                            self.play_sfx_cue(cue);
+                        }
                     }
                 }
                 if !state.victory_music_played && state.battle.is_victory_narration() {

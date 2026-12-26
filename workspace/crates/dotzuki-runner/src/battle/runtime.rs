@@ -82,8 +82,15 @@ impl Battle {
                 enemy_trail_hp: e_hp,
                 ..BattleAnimState::default()
             },
-            sfx_queue: Vec::new(),
+            sfx_queue: BattleSfxQueue::default(),
         }
+    }
+
+    /// Whether any active/party or enemy combatant uses a custom decoded battle sprite PNG.
+    pub fn has_custom_sprites(&self) -> bool {
+        self.party.iter().any(|c| c.sprite.is_some())
+            || self.enemy.sprite.is_some()
+            || self.enemies.iter().any(|c| c.sprite.is_some())
     }
 
     /// Arm the overworld → battle shutter/flash entry transition.
@@ -101,9 +108,15 @@ impl Battle {
         self.encounter_music.as_deref()
     }
 
+    /// Discard queued SFX cues without allocating (used when audio library is empty).
+    #[inline]
+    pub(crate) fn clear_sfx(&mut self) {
+        self.sfx_queue.clear();
+    }
+
     /// Drain one-shot SFX cues emitted since the previous frame.
     pub fn take_sfx(&mut self) -> Vec<&'static str> {
-        std::mem::take(&mut self.sfx_queue)
+        self.sfx_queue.take_vec()
     }
 
     /// Whether the battle is currently narrating victory/EXP rewards.

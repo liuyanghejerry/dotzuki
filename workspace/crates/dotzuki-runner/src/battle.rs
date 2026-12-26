@@ -1742,7 +1742,9 @@ impl BattleSetup {
         battle.set_levels(self.levels.clone());
         battle.set_enemy_party(rest, trainer, money);
         battle.set_encounter_music(encounter_music);
-        battle.start_entry_transition();
+        if battle.has_custom_sprites() {
+            battle.start_entry_transition();
+        }
         if battle.party.iter().all(|c| c.hp == 0) {
             battle.arm_loss();
         }
@@ -2320,6 +2322,40 @@ struct BattleAnimState {
     queued_fx: VecDeque<(usize, QueuedBattleFx)>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct BattleSfxQueue {
+    buf: [&'static str; 8],
+    len: u8,
+}
+
+impl BattleSfxQueue {
+    #[inline]
+    fn push(&mut self, cue: &'static str) {
+        let idx = self.len as usize;
+        if idx < self.buf.len() {
+            self.buf[idx] = cue;
+            self.len += 1;
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    #[inline]
+    fn take_vec(&mut self) -> Vec<&'static str> {
+        let n = self.len as usize;
+        self.len = 0;
+        self.buf[..n].to_vec()
+    }
+}
+
 /// A live battle: the player's party (the active member fights) against one
 /// enemy, the item inventory, the type chart, and the phase machine. Drive
 /// with [`update`](Self::update) + [`draw`](Self::draw);
@@ -2377,8 +2413,8 @@ pub struct Battle {
     /// Non-blocking visual animation & VFX state.
     anim: BattleAnimState,
     /// Queued one-shot SFX cues (`"cursor"`, `"confirm"`, `"cancel"`, `"hit"`,
-    /// `"heal"`, `"level_up"`), drained per frame by `RunnerGame`.
-    sfx_queue: Vec<&'static str>,
+    /// `"heal"`, `"level_up"`), drained per frame by `RunnerGame` without heap allocation.
+    sfx_queue: BattleSfxQueue,
 }
 
 include!("battle/runtime.rs");
