@@ -1780,7 +1780,6 @@ fn has_ignored_dsl_component(path: &Path) -> bool {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug)]
 pub(crate) struct DiskDependencyMeta {
     pub path: PathBuf,
@@ -1792,13 +1791,35 @@ pub(crate) struct DiskDependencyMeta {
 /// `@import` `.scene` files across single-file or batch disk compilations
 /// (`SceneAstProvider`, `SceneScriptProvider`, `scene_check`, `compile_dsl_file`),
 /// avoiding `O(N²)` full-directory rescans.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(crate) struct DiskImportCache {
+    #[cfg(not(target_arch = "wasm32"))]
     roots_by_parent: std::collections::HashMap<(PathBuf, Option<PathBuf>), (PathBuf, Vec<PathBuf>)>,
+    #[cfg(not(target_arch = "wasm32"))]
     files_by_canon_path: std::collections::HashMap<PathBuf, (String, std::time::SystemTime, u64)>,
     #[cfg(test)]
     pub(crate) disk_reads: usize,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl DiskImportCache {
+    pub(crate) fn seed_file(
+        &mut self,
+        _path: &Path,
+        _text: &str,
+        _modified: std::time::SystemTime,
+        _hash: u64,
+    ) {
+    }
+
+    pub(crate) fn collect_transitive_imports(
+        &mut self,
+        _source: &str,
+        file_path: &str,
+        _explicit_root: Option<&Path>,
+    ) -> (String, Vec<(String, String)>, Vec<DiskDependencyMeta>) {
+        (file_path.to_string(), Vec::new(), Vec::new())
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2119,7 +2140,6 @@ pub fn compile_scene_to_ast(source: &str, file_path: &str) -> Result<ast::GameSc
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn compile_scene_to_ast_with_disk_cache(
     source: &str,
     file_path: &str,
@@ -2138,7 +2158,6 @@ pub(crate) fn compile_scene_to_ast_with_disk_cache(
     ))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn compile_scene_to_js_with_disk_cache(
     source: &str,
     file_path: &str,

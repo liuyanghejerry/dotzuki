@@ -1,7 +1,7 @@
 # Scene DSL 参考（`.scene`）
 
 > 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 9116914b104e9873b39609a50870d0d2a6910c5d）。
+>（源文档 commit 9c1ddc72a5c31f9f98fa9ccb83b171b598169031）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.scene` 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger

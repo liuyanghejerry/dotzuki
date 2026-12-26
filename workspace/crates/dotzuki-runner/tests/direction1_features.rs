@@ -2369,6 +2369,7 @@ fn round8_incompatible_save_overwrite_protection_and_clear_weather_battle_separa
     );
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn round9_title_continue_32px_tile_size_and_portrait_inline_precedence() {
     // 1. Project with `titleScreen: true` and a 32×32 tile map (`tilewidth: 32, tileheight: 32`):
@@ -2589,6 +2590,7 @@ fn round9_title_continue_32px_tile_size_and_portrait_inline_precedence() {
     );
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn round10_title_music_stops_on_unscored_exit_and_portrait_var_interpolation_parity() {
     // 1. Exiting a Title Screen with `game.titleMusic = "title_bgm"` into an
@@ -2922,6 +2924,7 @@ fn round11_coord_trigger_declaring_scene_and_priority_plus_import_save_weather_t
     );
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn round14_persisted_mounted_ui_vertical_slice_quest_hud_and_boa_storyline_var_no_shadow() {
     // 1. Verify `examples/vertical-slice` retains `QuestHud` across save + continue
@@ -3461,6 +3464,7 @@ fn round16_external_save_title_staging_on_enter_priority_after_party_cursor_cach
     );
 }
 
+#[cfg(feature = "modern-audio")]
 #[test]
 fn round17_regressions_menu_learnset_without_levels_block_and_mid_battle_import_bgm_unwind() {
     fn tiny_wav(freq_hz: f32) -> Vec<u8> {
@@ -3852,6 +3856,7 @@ fn round19_storyline_after_chains_and_above_player_single_layer_additive_blend()
     assert_eq!(game.dialogue_text(), Some("Prof: Coord unlocked!"));
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn round20_failed_storyline_blocks_after_on_enter_depth_oversized_party_scroll_and_touch_title_note(
 ) {
@@ -4630,6 +4635,7 @@ fn native_save_slots_hide_continue_for_deleted_maps_while_retaining_overwrite_pr
     );
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn dialogue_only_boa_throwing_entry_scene_fails_new_game_preflight_and_preserves_continue_save() {
     // Map-less dialogue-only project with `titleScreen: true` whose `Main.scene`
@@ -4947,6 +4953,7 @@ fn routed_main_on_enter_and_npc_talk_respect_after_and_priority_gates() {
     assert!(game.flag("ELDER_LATE_RAN"));
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn diamond_scene_imports_execute_identically_in_native_and_boa() {
     for force_boa in [false, true] {
@@ -5282,6 +5289,7 @@ fn mid_step_movement_is_transient_for_export_save_and_never_skips_coord_triggers
     );
 }
 
+#[cfg(feature = "modern-audio")]
 #[test]
 fn unscored_map_warp_stops_previous_bgm_and_scripted_weather_tint_survive_save_restore() {
     fn tiny_wav(freq_hz: f32) -> Vec<u8> {
@@ -5516,6 +5524,7 @@ fn manual_talk_consumes_npc_sight_flag_without_retriggering_los_approach() {
     );
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn set_lang_updates_suspended_native_and_boa_scene_vms_mid_storyline() {
     for force_boa in [false, true] {
@@ -5708,6 +5717,7 @@ fn scripted_weather_and_tint_override_saved_map_defaults_across_restore_while_ke
     );
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn routed_storyline_named_scene_onload_respects_after_gate_in_native_and_boa() {
     for force_boa in [false, true] {
@@ -5747,6 +5757,7 @@ fn routed_storyline_named_scene_onload_respects_after_gate_in_native_and_boa() {
     }
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn exported_storyline_prefix_in_npc_talk_respects_after_gates_and_explicit_dual_names() {
     for force_boa in [false, true] {
@@ -5998,6 +6009,7 @@ fn failed_overwrite_save_reports_error_and_preserves_previous_active_save_slot()
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn subroutine_completions_unlock_after_gates_in_native_and_boa_while_excluding_failed_calls() {
     for force_boa in [false, true] {
@@ -6125,6 +6137,7 @@ fn subroutine_completions_unlock_after_gates_in_native_and_boa_while_excluding_f
     }
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn failed_sight_encounter_suppresses_auto_retrigger_until_player_leaves_sight_while_allowing_manual_retry(
 ) {
@@ -6549,6 +6562,7 @@ fn autonomous_npc_spawn_save_reload_and_transparent_ambient_tint_override_round_
     assert_eq!(legacy_loaded.ambient_tint(), Some(Rgba::new(0, 0, 0, 0)));
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn sight_encounter_selects_intro_route_before_arming_sight_flag_and_enforces_subroutine_depth_in_native_and_boa(
 ) {
@@ -6688,6 +6702,7 @@ fn sight_encounter_selects_intro_route_before_arming_sight_flag_and_enforces_sub
     }
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn round36_title_and_transient_save_guards_touch_panel_portraits_gfx_reload_and_dsl_dunder_a_subroutine_calls(
 ) {
@@ -6928,6 +6943,7 @@ fn round36_title_and_transient_save_guards_touch_panel_portraits_gfx_reload_and_
     }
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn round37_onload_with_routed_same_named_storyline_stationary_npc_save_clash_and_large_encounter_weights(
 ) {
@@ -7276,6 +7292,7 @@ fn round38_root_relative_map_discovery_ignores_non_map_dirs_and_deduplicates_ove
     );
 }
 
+#[cfg(feature = "script-boa")]
 #[test]
 fn round39_dialogue_only_slot_load_autosave_mid_step_menu_export_and_npc_sprite_hot_reload() {
     // 1. Dialogue-only project with `write_saves: true`: loading Slot 1 whose

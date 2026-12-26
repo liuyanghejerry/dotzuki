@@ -1182,7 +1182,6 @@ fn load_file_tracks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "modern-audio")]
     use crate::vfs::MemoryFiles;
 
     /// A minimal valid music track (dotzuki-audio `TrackDef` JSON).
