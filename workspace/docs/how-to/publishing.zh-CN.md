@@ -1,13 +1,13 @@
 # 发布与升级游戏
 
-> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 614290ff4035e94a40cfebae764a185a964bc266）。
+> 本文是 `how-to/publishing.md` 的中文翻译，同步至引擎版本 v0.14.0
+>（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
 > 内容以英文源为准。
 
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.14.0
 
 零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
 开始前请核对[项目清单](../reference/project-manifest.zh-CN.md)，并在项目根目录运行下文示例。
@@ -62,8 +62,7 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 
 ### 预览窗口布局
 
-这项可选检查需要编辑器支持 **设备预览**。如果 **试玩** 中没有这个按钮，
-请使用[已验证的开发版](../release-notes/changelog.zh-CN.md#尚未发布)构建编辑器和 Web 运行器。
+在导出前，可用 **试玩** 中的 **设备预览** 检查手机、平板与折叠屏窗口布局。
 
 1. 在编辑器里打开 **试玩 > 设备预览**。
 2. 在 **模拟设备** 中选择手机、平板或折叠屏。点击 **旋转**，再调整 **安全区附加边距**。
@@ -244,4 +243,4 @@ CLI 会打印可执行文件路径。以 `.` 为项目参数时，文件名是 `
 
 Rust 游戏应在 `Cargo.toml` 中一并更新各 `dotzuki-*` 依赖版本或 git 标签，然后在
 游戏仓库中运行 `cargo update` 和 `cargo build`。升级自定义运行器或使用新的导出目标时，
-请参阅[迁移指南](../release-notes/migration/v0.13.0.zh-CN.md)。
+请参阅[迁移指南](../release-notes/migration/v0.14.0.zh-CN.md)。

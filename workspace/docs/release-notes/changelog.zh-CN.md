@@ -1,13 +1,13 @@
 # 变更日志
 
-> 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 15a36b745e445fac018815cfd4438e978dac1ff7）。
+> 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.14.0
+>（源文档 commit 9f21b608fc92eac52d1888c42b9aa696fe683646）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.14.0
 
 引擎版本历史。版本号跟随 workspace 版本（`workspace/Cargo.toml`，所有
 `dotzuki-*` crate 共享）；每个 release 都附带一份 `migration/` 目录下的迁移指
@@ -19,21 +19,34 @@
   的新增与修复。
 - 文档正文不提及 "since vX.Y"——本页是版本历史的唯一所在（doc-standard §10）。
 
-## 尚未发布
+## v0.14.0
 
-以下移动端功能在 v0.13.0 发布后加入。经验证，开发版 `290c3d89543e` 包含这些功能。
-该提交的 `workspace/Cargo.toml` 仍声明引擎版本为 v0.13.0，[发布指南](../how-to/publishing.zh-CN.md)标注的也是这个版本号。
+### Rust API 与移动 ABI 不兼容变更
 
-- [响应式界面](../reference/dsl/gui.zh-CN.md#响应式界面)为 Web、Android、鸿蒙和 iOS 播放器
-  增加窗口层和手势绑定。编辑器在 **试玩** 中新增[**设备预览**](../how-to/publishing.zh-CN.md#预览窗口布局)。
-  请重新构建原生库，以提供 ABI v1 扩展 `dotzuki_mobile_host_event` 和 `dotzuki_mobile_copy_host`。
-  预编译场景索引使用版本 2。包内保留源码，采用其他索引版本的播放器可重新编译项目。
+- 战斗栈枚举 `dotzuki_engine::battle::stack::Event` 新增 `OnMiss`、`HookScope`
+  新增 `Target`；`dotzuki_renderer::layout_engine::deserialize::parse_layout`
+  按元素的 `type` 标签严格校验内置 GUI 元素结构；`dotzuki-web` 将项目诊断接口归入可选的
+  `project-tools` 特性。
+- 移动 ABI v1 新增 `dotzuki_mobile_host_event`、`dotzuki_mobile_copy_host`、
+  `dotzuki_mobile_copy_panel`、`dotzuki_mobile_panel_action` 与
+  `dotzuki_mobile_touch_layout`；导出的 `.dzpk` 资源包使用版本 5 的预编译场景索引并保留打包源码。
 
+Rust 消费方与移动外壳的升级步骤见[迁移指南](migration/v0.14.0.zh-CN.md)。
+
+### 移动端、主题换肤与零 Rust 创作工作台
+
+- [响应式界面](../reference/dsl/gui.zh-CN.md#响应式界面)为 Web、Android、鸿蒙和 iOS
+  播放器增加窗口层和手势绑定，编辑器在 **试玩** 中新增[**设备预览**](../how-to/publishing.zh-CN.md#预览窗口布局)。
 - [手机触控](../how-to/publishing.zh-CN.md#测试手机触控)支持直接点按相邻的 NPC、对话框、
-  剧情选项、暂停菜单、商店和战斗指令。Web 和原生播放器把指令放在游戏画面外，
-  避开系统报告的[折痕](../reference/glossary.md#foldable-displays)与不安全边缘。更新模板时请重新构建配套的原生库。
-  ABI v1 新增 `dotzuki_mobile_copy_panel`、`dotzuki_mobile_panel_action`
-  和 `dotzuki_mobile_touch_layout`。
+  剧情选项、暂停菜单、商店和战斗指令，并避开系统报告的[折痕](../reference/glossary.md#foldable-displays)与不安全边缘。
+- 全局 `.theme` 调色板（`game.theme`）可一次性为运行器内置部件换肤，8 个标准
+  `.gui` 文件（`Title`、`DialogBox`、`ChoiceBox`、`PauseMenu`、`PartyMenu`、
+  `BagMenu`、`ShopMenu`、`BattleHud`）支持接管内置界面布局，具备保留帧脏区追踪与
+  `dotzuki run --watch` 实时热重载（见[主题与样式指南](../how-to/themes.zh-CN.md)与 [UI 布局](../how-to/ui.zh-CN.md)）。
+- 零 Rust 运行器新增大地图天气与环境色调、对话立绘、动画图块、多槽位存档、启动标题画面、
+  装备槽位、自主巡逻与视线触发 NPC、`OnMiss` 战斗钩子，以及 `examples/vertical-slice` 旗舰示例工程。
+- `dotzuki check` 基于共享 `ProjectFiles` VFS 统一覆盖 CLI 与 WASM，并配套
+  `dotzuki simulate battle`、`dotzuki simulate playtest`、`dotzuki mcp` 与高密度地图布景图层。
 
 ## v0.13.0
 

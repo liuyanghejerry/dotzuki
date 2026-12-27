@@ -1,13 +1,13 @@
 # 移动端架构
 
-> 本文是 `mobile-architecture.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
+> 本文是 `mobile-architecture.md` 的中文翻译，同步至引擎版本 v0.14.0
+>（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, engine contributors
 > - **Type**: explanation
 > - **Status**: active
-> - **Last verified**: v0.13.0 及后续开发版
+> - **Last verified**: v0.14.0
 
 本文解释 dotzuki 为何采用一套 Rust 运行时契约，并为每个移动平台提供原生
 外壳；Android 和鸿蒙使用同一套带版本号的 C ABI。
@@ -66,7 +66,7 @@ Rust 内部，平台能力则从独立的 Kotlin overlay 和回调进入。共�
 外壳将指针调用与 tick 串行执行，并过滤黑边、虚拟按键、拖动与多指手势。
 使用指针的外壳要求 Rust 库导出这两个符号。
 [`MobileGame`](../reference/glossary.md#engine) 实现默认忽略指针，`tick` 的 bitmask 处理按键。
-更新外壳及运行时库前，请阅读[未发布兼容性说明](../release-notes/changelog.zh-CN.md#尚未发布)。
+更新外壳及运行时库前，请阅读 [v0.14.0 迁移指南](../release-notes/migration/v0.14.0.zh-CN.md)。
 
 Android 和 HarmonyOS 外壳调用 `dotzuki_mobile_copy_frame_update` 读取按行紧密排列的
 RGBA 矩形。该接口累计多个游戏帧的变化，返回零字节时外壳跳过显示，音频继续推进。

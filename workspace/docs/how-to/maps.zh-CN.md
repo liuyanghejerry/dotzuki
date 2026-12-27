@@ -1,6 +1,6 @@
 # 地图
 
-> 本文是 `how-to/maps.md` 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+> 本文是 `how-to/maps.md` 的中文翻译，同步至引擎版本 v0.14.0（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 如何定义地图：Tiled JSON、tileset、`objects.json` 伴生文件、海拔与 encounters。
@@ -8,7 +8,7 @@
 > - **Audience**: game authors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.13.0 及后续开发版
+> - **Last verified**: v0.14.0
 
 开始前，请先阅读[项目清单](../reference/project-manifest.md)——它定义了地图目录以及
 这些文件所接入的运行器契约。

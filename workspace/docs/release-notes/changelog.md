@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.14.0
 
 Engine version history. Version numbers follow the workspace version
 (`workspace/Cargo.toml`, shared by every `dotzuki-*` crate); each release ships
@@ -16,25 +16,45 @@ with a migration guide under `migration/` (created per release).
 - Doc bodies do not mention "since vX.Y" — this page is the single place for
   version history (doc-standard §10).
 
-## Unreleased
+## v0.14.0
 
-The v0.13.0 release predates the mobile features below. The verified development
-revision `290c3d89543e` includes them. Its `workspace/Cargo.toml` still declares
-v0.13.0, the engine version shown in the [publishing guide](../how-to/publishing.md).
+### Breaking Rust API and mobile ABI changes
 
-- [Responsive screens](../reference/dsl/gui.md#responsive-screens) add a window-space layer
-  and gesture bindings to Web, Android, HarmonyOS, and iOS players. The editor adds
-  [**Device preview**](../how-to/publishing.md#preview-window-layouts) to **Play**.
-  Rebuild native libraries for the ABI v1 extensions `dotzuki_mobile_host_event` and
-  `dotzuki_mobile_copy_host`. The compiled scene index uses version 2. Packs keep their
-  source files so a player with a different index version can compile the project.
+- `dotzuki_engine::battle::stack::Event` adds `OnMiss` and `HookScope` adds
+  `Target`, `dotzuki_renderer::layout_engine::deserialize::parse_layout`
+  validates built-in GUI element schemas by `type` tag during deserialization,
+  and `dotzuki-web` gates project diagnostics behind the optional
+  `project-tools` feature.
+- Mobile ABI v1 adds `dotzuki_mobile_host_event`, `dotzuki_mobile_copy_host`,
+  `dotzuki_mobile_copy_panel`, `dotzuki_mobile_panel_action`, and
+  `dotzuki_mobile_touch_layout`; exported `.dzpk` packs use compiled scene index
+  version 5 while keeping bundled sources.
 
-- [Phone controls](../how-to/publishing.md#test-the-phone-controls) let players tap nearby
-  NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
-  players place commands outside the game image and avoid reported
-  [creases](../reference/glossary.md#foldable-displays) and unsafe edges.
-  Rebuild native libraries with the matching templates. The new ABI v1 symbols are
-  `dotzuki_mobile_copy_panel`, `dotzuki_mobile_panel_action`, and `dotzuki_mobile_touch_layout`.
+See the [migration guide](migration/v0.14.0.md) for Rust consumer and mobile
+shell updates.
+
+### Mobile, theming, and zero-Rust studio
+
+- [Responsive screens](../reference/dsl/gui.md#responsive-screens) add a
+  window-space layer and gesture bindings to Web, Android, HarmonyOS, and iOS
+  players, and the editor adds [**Device preview**](../how-to/publishing.md#preview-window-layouts)
+  to **Play**.
+- [Phone controls](../how-to/publishing.md#test-the-phone-controls) let players
+  tap nearby NPCs, dialogue, story choices, pause menus, shops, and battle
+  commands while avoiding reported [creases](../reference/glossary.md#foldable-displays)
+  and unsafe edges.
+- Global `.theme` palettes (`game.theme`) skin built-in runner widgets, and
+  eight standard `.gui` files (`Title`, `DialogBox`, `ChoiceBox`, `PauseMenu`,
+  `PartyMenu`, `BagMenu`, `ShopMenu`, `BattleHud`) override built-in visual
+  layouts with retained-frame dirty tracking and `dotzuki run --watch` live
+  reload (see [Themes & Styles](../how-to/themes.md) and [UI Layouts](../how-to/ui.md)).
+- The zero-Rust runner adds overworld weather and ambient tints, dialogue
+  portraits, animated tilemaps, multi-slot saves, a boot title screen,
+  equipment slots, autonomous and line-of-sight NPCs, `OnMiss` battle hooks,
+  and the `examples/vertical-slice` showcase project.
+- `dotzuki check` runs over the shared `ProjectFiles` VFS across CLI and WASM,
+  paired with `dotzuki simulate battle`, `dotzuki simulate playtest`,
+  `dotzuki mcp`, and native map art layers.
 
 ## v0.13.0
 
