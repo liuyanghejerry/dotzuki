@@ -334,20 +334,52 @@ impl Harness {
     }
 
     /// Fire `ev` collecting only the synthesized data effects, with `relay`, and
-    /// return the folded relay. The data effects are built from the installed
-    /// registry and routed exactly like the engine would route a move's effect.
+    /// return the folded relay. Passes the borrowed `RulesHost` via `ctx.host`
+    /// (zero TLS).
     fn fire(&mut self, ev: Event, relay: RelayVar, rng: &mut dyn BattleRng) -> RelayVar {
+        let host = TestProvider::rules_host().unwrap();
         let provider = TestProvider;
-        let data_effects: Vec<&'static Effect<TestProvider>> = TestProvider::rules_host()
-            .unwrap()
-            .compiled
-            .build_effects::<TestProvider>();
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng,
-        };
+        let data_effects: Vec<&'static Effect<TestProvider>> =
+            host.compiled.build_effects::<TestProvider>();
+        let mut ctx =
+            BattleCtx::new(&mut self.state, &mut self.effects, &mut self.mv, rng).with_host(host);
+        let mut hs = Vec::new();
+        for eff in &data_effects {
+            collect_handlers(
+                &ctx,
+                &provider,
+                Some(eff),
+                ev,
+                BattlerRef::OPPONENT,
+                BattlerRef::PLAYER,
+                &mut hs,
+            );
+        }
+        run_event(&mut ctx, hs, relay, false)
+    }
+
+    /// Fire `ev` using an explicitly owned `host`, optional `observer` trace
+    /// sink, and optional `pending_boosts` queue — zero TLS, zero `Box::leak`.
+    fn fire_with_host(
+        &mut self,
+        host: &RulesHost<TestProvider>,
+        ev: Event,
+        relay: RelayVar,
+        rng: &mut dyn BattleRng,
+        trace: Option<&mut crate::TraceSink>,
+        pending_boosts: Option<&mut Vec<crate::PendingBoost>>,
+    ) -> RelayVar {
+        let provider = TestProvider;
+        let data_effects: Vec<&'static Effect<TestProvider>> =
+            host.compiled.build_effects::<TestProvider>();
+        let mut ctx =
+            BattleCtx::new(&mut self.state, &mut self.effects, &mut self.mv, rng).with_host(host);
+        if let Some(sink) = trace {
+            ctx = ctx.with_observer(sink);
+        }
+        if let Some(queue) = pending_boosts {
+            ctx = ctx.with_pending_boosts(queue);
+        }
         let mut hs = Vec::new();
         for eff in &data_effects {
             collect_handlers(
@@ -831,13 +863,27 @@ fn trace_records_op_steps() {
         effects: [ Effect(id:"x", kind:Move, hooks:[
             Hook(on:"ModifyDamage", do:[ ScaleRelay(num:2, den:1) ]) ]) ],
     )"#;
-    compile_and_install(ron).unwrap();
+    let ruleset = Ruleset::from_ron(ron).unwrap();
+    let compiled = CompiledRuleset::compile::<TestProvider, TestBindings>(
+        &ruleset,
+        0x1000,
+        &TestBindings,
+        status_index_of,
+    )
+    .unwrap();
+    let host = RulesHost::new(compiled, TestBindings);
     let mut h = Harness::new(MType::Normal, MType::Normal);
     let mut rng = ScriptedRng::new(vec![]);
+    let mut trace = crate::TraceSink::default();
 
-    crate::enable_trace();
-    h.fire(Event::ModifyDamage, RelayVar::Damage(50), &mut rng);
-    let trace = crate::take_trace().expect("trace enabled");
+    h.fire_with_host(
+        &host,
+        Event::ModifyDamage,
+        RelayVar::Damage(50),
+        &mut rng,
+        Some(&mut trace),
+        None,
+    );
 
     assert_eq!(trace.events.len(), 1);
     let e = &trace.events[0];
@@ -1681,23 +1727,353 @@ fn queue_try_boost_enables_intimidate_clear_body_nested_veto_cascade() {
             ])
         ],
     )"#;
-    compile_and_install(ron).unwrap();
+    let ruleset = Ruleset::from_ron(ron).unwrap();
+    let compiled = CompiledRuleset::compile::<TestProvider, TestBindings>(
+        &ruleset,
+        0x1000,
+        &TestBindings,
+        status_index_of,
+    )
+    .unwrap();
+    let host = RulesHost::new(compiled, TestBindings);
     let mut h = Harness::new(MType::Normal, MType::Normal);
     let mut rng = ScriptedRng::new(vec![]);
+    let mut pending = Vec::new();
 
-    let _ = crate::drain_pending_boosts();
-    h.fire(Event::SwitchIn, RelayVar::Unit, &mut rng);
-    let pending = crate::drain_pending_boosts();
+    h.fire_with_host(
+        &host,
+        Event::SwitchIn,
+        RelayVar::Unit,
+        &mut rng,
+        None,
+        Some(&mut pending),
+    );
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].stages, -1);
 
     // Outer driver routes the queued TryBoost through Clear Body: vetoed!
-    let verdict = h.fire(
+    let verdict = h.fire_with_host(
+        &host,
         Event::TryBoost,
         RelayVar::Int(pending[0].stages as i64),
         &mut rng,
+        None,
+        Some(&mut pending),
     );
     assert_eq!(verdict, RelayVar::Bool(false));
+}
+
+#[test]
+fn interleaved_hosts_on_same_thread_have_zero_cross_contamination() {
+    let compile_host = |ron: &str| {
+        let ruleset = Ruleset::from_ron(ron).unwrap();
+        let compiled = CompiledRuleset::compile::<TestProvider, TestBindings>(
+            &ruleset,
+            0x2000,
+            &TestBindings,
+            status_index_of,
+        )
+        .unwrap();
+        RulesHost::new(compiled, TestBindings)
+    };
+    let host_a = compile_host(
+        r#"Ruleset(
+            effects: [ Effect(id:"double", kind:Move, hooks:[
+                Hook(on:"ModifyDamage", do:[ ScaleRelay(num:2, den:1) ]) ]) ],
+        )"#,
+    );
+    let host_b = compile_host(
+        r#"Ruleset(
+            effects: [ Effect(id:"triple", kind:Move, hooks:[
+                Hook(on:"ModifyDamage", do:[ ScaleRelay(num:3, den:1) ]) ]) ],
+        )"#,
+    );
+    let mut ha = Harness::new(MType::Normal, MType::Normal);
+    let mut hb = Harness::new(MType::Normal, MType::Normal);
+    let mut rng = ScriptedRng::new(vec![]);
+    let mut trace_a = crate::TraceSink::default();
+    let mut trace_b = crate::TraceSink::default();
+
+    let out_a1 = ha.fire_with_host(
+        &host_a,
+        Event::ModifyDamage,
+        RelayVar::Damage(10),
+        &mut rng,
+        Some(&mut trace_a),
+        None,
+    );
+    let out_b1 = hb.fire_with_host(
+        &host_b,
+        Event::ModifyDamage,
+        RelayVar::Damage(10),
+        &mut rng,
+        Some(&mut trace_b),
+        None,
+    );
+    let out_a2 = ha.fire_with_host(
+        &host_a,
+        Event::ModifyDamage,
+        RelayVar::Damage(7),
+        &mut rng,
+        Some(&mut trace_a),
+        None,
+    );
+    assert_eq!(out_a1, RelayVar::Damage(20));
+    assert_eq!(out_b1, RelayVar::Damage(30));
+    assert_eq!(out_a2, RelayVar::Damage(14));
+    assert_eq!(trace_a.events.len(), 2);
+    assert_eq!(trace_b.events.len(), 1);
+    assert_eq!(trace_a.events[0].after, RelayVar::Damage(20));
+    assert_eq!(trace_b.events[0].after, RelayVar::Damage(30));
+    assert_eq!(trace_a.events[1].after, RelayVar::Damage(14));
+}
+
+#[test]
+fn stack_driver_drains_reentrant_intimidate_defiant_boost_cascade() {
+    use dotzuki_engine::battle::stack::{EffectHost, StackDriver};
+
+    struct CascadeProvider {
+        foe_ability: Option<&'static Effect<CascadeProvider>>,
+    }
+    struct CascadeBindings;
+
+    impl BattleProvider for CascadeProvider {
+        type Monster = ();
+        type Move = ();
+        type Ability = ();
+        type Status = Status;
+        type Stat = Stat;
+        type Species = Species;
+        type Type = MType;
+        type Item = ();
+        fn calculate_damage(
+            &self,
+            _: &(),
+            _: &BattlerState<Self>,
+            _: &BattlerState<Self>,
+            _: u8,
+            _: bool,
+        ) -> DamageResult {
+            DamageResult {
+                damage: 0,
+                effectiveness: 1.0,
+                is_miss: false,
+            }
+        }
+        fn select_move(&self, _: &BattlerState<Self>, _: &BattleState<Self>) {}
+        fn apply_move_effect(
+            &self,
+            _: MoveEffect,
+            _: &mut BattlerState<Self>,
+            _: &mut BattlerState<Self>,
+        ) -> EffectResult {
+            EffectResult::NoEffect
+        }
+        fn create_monster(&self, s: Species, _: u8) -> BattlerState<Self> {
+            BattlerState::new(s, 100, 100, EnumMap::new(), vec![])
+        }
+    }
+
+    impl EffectProvider for CascadeProvider {
+        type EffectStateKind = ();
+        fn effect_for_move(&self, _: &()) -> Option<&'static Effect<Self>> {
+            None
+        }
+        fn effect_for_status(&self, _: &Status) -> Option<&'static Effect<Self>> {
+            None
+        }
+        fn effect_for_ability(&self, _b: &BattlerState<Self>) -> Option<&'static Effect<Self>> {
+            self.foe_ability
+        }
+        fn turn_order_rank(&self, _: &BattleState<Self>, _: BattlerRef, _: &()) -> (i32, i32) {
+            (0, 0)
+        }
+        fn apply_queued_boost(
+            &self,
+            state: &mut BattleState<Self>,
+            boost: crate::PendingBoost,
+        ) -> bool {
+            let stat = match boost.stat_index {
+                0 => Stat::Hp,
+                1 => Stat::Atk,
+                2 => Stat::SpD,
+                _ => return false,
+            };
+            let b = if boost.target.side == 0 {
+                &mut state.player_battlers[boost.target.slot as usize]
+            } else {
+                &mut state.opponent_battlers[boost.target.slot as usize]
+            };
+            let cur = b.stat_stages.get(stat).copied().unwrap_or(0);
+            b.stat_stages.set(stat, cur + boost.stages);
+            true
+        }
+    }
+
+    impl RuleBindings<CascadeProvider> for CascadeBindings {
+        fn apply_boost(&self, b: &mut BattlerState<CascadeProvider>, idx: usize, st: i8) -> bool {
+            let stat = match idx {
+                0 => Stat::Hp,
+                1 => Stat::Atk,
+                2 => Stat::SpD,
+                _ => return false,
+            };
+            let cur = b.stat_stages.get(stat).copied().unwrap_or(0);
+            b.stat_stages.set(stat, cur + st);
+            true
+        }
+        fn set_status(&self, _: &mut BattlerState<CascadeProvider>, _: usize) -> bool {
+            false
+        }
+        fn has_type(&self, _: &BattlerState<CascadeProvider>, _: usize) -> bool {
+            false
+        }
+    }
+
+    impl RulesProvider for CascadeProvider {
+        type Bindings = CascadeBindings;
+        fn compiled(&self) -> &CompiledRuleset {
+            unreachable!("cascade uses ctx.host exclusively")
+        }
+        fn bindings(&self) -> &Self::Bindings {
+            unreachable!("cascade uses ctx.host exclusively")
+        }
+        fn rules_host() -> Option<&'static RulesHost<Self>> {
+            None
+        }
+    }
+
+    // Reactive Defiant raises Atk by +2 when a negative TryBoost lands (and
+    // ignores positive boosts so the wave terminates cleanly in 2 waves).
+    fn defiant_hook(
+        ctx: &mut BattleCtx<'_, CascadeProvider>,
+        relay: RelayVar,
+        target: BattlerRef,
+        source: BattlerRef,
+        _eff: EffectId,
+    ) -> dotzuki_engine::battle::stack::HandlerResult {
+        if relay.as_int() < 0 {
+            if let Some(q) = ctx.pending_boosts.as_deref_mut() {
+                q.push(crate::PendingBoost {
+                    target,
+                    source,
+                    stat_index: 1,
+                    stages: 2,
+                });
+            }
+        }
+        dotzuki_engine::battle::stack::HandlerResult::Unchanged
+    }
+
+    static DEFIANT_HOOKS: [dotzuki_engine::battle::stack::EventHook<CascadeProvider>; 1] =
+        [dotzuki_engine::battle::stack::EventHook {
+            event: Event::TryBoost,
+            call: defiant_hook,
+            order: 20,
+            priority: 0,
+            sub_order: None,
+        }];
+    static DEFIANT_EFFECT: Effect<CascadeProvider> = Effect {
+        id: EffectId(0x900),
+        kind: dotzuki_engine::battle::stack::EffectType::Condition,
+        hooks: &DEFIANT_HOOKS,
+    };
+
+    let ron = r#"Ruleset(
+        stats:["Hp","Atk","SpD"],
+        effects: [
+            Effect(id:"intimidate", kind:Ability, hooks:[
+                Hook(on:"SwitchIn", do:[
+                    QueueTryBoost(target:Foe, stat:"Atk", stages:-1)
+                ])
+            ]),
+        ],
+    )"#;
+    let ruleset = Ruleset::from_ron(ron).unwrap();
+    let compiled = CompiledRuleset::compile::<CascadeProvider, CascadeBindings>(
+        &ruleset,
+        0x3000,
+        &CascadeBindings,
+        status_index_of,
+    )
+    .unwrap();
+    let host: RulesHost<CascadeProvider> = RulesHost::new(compiled, CascadeBindings);
+    let provider = CascadeProvider {
+        foe_ability: Some(&DEFIANT_EFFECT),
+    };
+    let mut state = BattleState::new(
+        vec![BattlerState::new(
+            Species {
+                mtype: MType::Normal,
+                level: 50,
+            },
+            100,
+            100,
+            EnumMap::new(),
+            vec![],
+        )],
+        vec![BattlerState::new(
+            Species {
+                mtype: MType::Normal,
+                level: 50,
+            },
+            100,
+            100,
+            EnumMap::new(),
+            vec![],
+        )],
+    );
+    let mut effects = Vec::new();
+    let mut mv = MoveContext::default();
+    let mut rng = ScriptedRng::new(vec![]);
+    let mut pending = Vec::new();
+    let mut trace = crate::TraceSink::default();
+
+    // 1. Fire Intimidate SwitchIn via ctx.host (zero TLS) -> queues -1 Atk on opponent.
+    let intim = host
+        .compiled
+        .hooks
+        .values()
+        .find(|h| h.source_id == "intimidate")
+        .unwrap();
+    {
+        let mut ctx = BattleCtx::new(&mut state, &mut effects, &mut mv, &mut rng)
+            .with_host(&host)
+            .with_observer(&mut trace)
+            .with_pending_boosts(&mut pending);
+        let h = dotzuki_engine::battle::stack::CollectedHandler::from_hook(
+            &ctx,
+            intim.id,
+            intim.effect_type,
+            &intim.event_hook::<CascadeProvider>(),
+            EffectHost::Battler(BattlerRef::PLAYER),
+            BattlerRef::PLAYER,
+            BattlerRef::PLAYER,
+        );
+        run_event(&mut ctx, vec![h], RelayVar::Unit, false);
+    }
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].stages, -1);
+    assert_eq!(trace.events.len(), 1);
+
+    // 2. StackDriver drains wave 1 (-1 Atk applied, Defiant queues +2 Atk), then
+    //    wave 2 (+2 Atk applied) -> net +1 Atk on opponent!
+    StackDriver::drain_pending_boosts(
+        &provider,
+        &mut state,
+        &mut effects,
+        &mut mv,
+        &mut rng,
+        &mut pending,
+        Some(&host),
+        Some(&mut trace),
+    );
+    assert!(pending.is_empty());
+    assert_eq!(
+        state.opponent_battlers[0].stat_stages.get(Stat::Atk),
+        Some(&1),
+        "Intimidate (-1) + Defiant (+2) should net +1 Atk"
+    );
 }
 
 #[test]

@@ -1706,6 +1706,18 @@ impl Battle {
         self.fire(event, &effects, who, who, RelayVar::Unit);
     }
 
+    /// Enable per-battle rules-interpreter tracing (no TLS or global state).
+    pub fn enable_trace(&mut self) {
+        if let Some(hooks) = self.hooks.as_mut() {
+            hooks.trace = Some(dotzuki_rules::TraceSink::default());
+        }
+    }
+
+    /// Disable per-battle rules-interpreter tracing and return collected steps.
+    pub fn take_trace(&mut self) -> Option<dotzuki_rules::TraceSink> {
+        self.hooks.as_mut().and_then(|hooks| hooks.trace.take())
+    }
+
     /// Collect all participating handlers into one ordered relay fold.
     fn fire(
         &mut self,
@@ -1717,37 +1729,43 @@ impl Battle {
     ) -> RelayVar {
         let hooks = self.hooks.as_mut().expect("fire requires hook state");
         let mut adapter = hooks::RngAdapter(self.rng.as_mut());
-        let mut ctx = BattleCtx {
-            state: &mut hooks.state,
-            effects: &mut hooks.effects,
-            mv: &mut hooks.mv,
-            rng: &mut adapter,
-        };
-        hooks::BATTLE_RULES.set(&hooks.rules.host, || {
-            let handlers = effects
-                .iter()
-                .filter(|h| h.event == event)
-                .map(|h| {
-                    let host_who = match h.resolver {
-                        ResolverKind::Ability | ResolverKind::Item => match h.holder {
-                            HookHolder::Attacker => source,
-                            HookHolder::Defender => target,
-                        },
-                        _ => source,
-                    };
-                    CollectedHandler::from_hook(
-                        &ctx,
-                        h.id,
-                        h.effect_type,
-                        &h.event_hook(),
-                        dotzuki_engine::battle::stack::EffectHost::Battler(host_who),
-                        target,
-                        source,
-                    )
-                })
-                .collect();
-            run_event(&mut ctx, handlers, relay, false)
-        })
+        let mut ctx = BattleCtx::new(
+            &mut hooks.state,
+            &mut hooks.effects,
+            &mut hooks.mv,
+            &mut adapter,
+        )
+        .with_host(&hooks.rules.host)
+        .with_pending_boosts(&mut hooks.pending_boosts);
+        if let Some(sink) = hooks.trace.as_mut() {
+            ctx = ctx.with_observer(sink);
+        }
+        let handlers = effects
+            .iter()
+            .filter(|h| h.event == event)
+            .map(|h| {
+                let host_who = match h.resolver {
+                    ResolverKind::Ability | ResolverKind::Item => match h.holder {
+                        HookHolder::Attacker => source,
+                        HookHolder::Defender => target,
+                    },
+                    _ => source,
+                };
+                CollectedHandler::from_hook(
+                    &ctx,
+                    h.id,
+                    h.effect_type,
+                    &h.event_hook(),
+                    dotzuki_engine::battle::stack::EffectHost::Battler(host_who),
+                    target,
+                    source,
+                )
+            })
+            .collect();
+        let out = run_event(&mut ctx, handlers, relay, false);
+        drop(ctx);
+        hooks.pending_boosts.clear();
+        out
     }
 
     /// Copy the live pools (HP/MP/stats/stages/status) into the engine mirrors.

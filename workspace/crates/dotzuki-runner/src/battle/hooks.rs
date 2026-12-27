@@ -32,13 +32,12 @@
 //! * The closed status vocabulary = the ids of the ruleset's `kind: Status`
 //!   records, in declaration order (a `StatusId(u16)` interned per record).
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use dotzuki_engine::battle::rng::BattleRng as EngineRng;
 use dotzuki_engine::battle::stack::{
-    BattleCtx, Effect, EffectProvider, EffectState, Event, MoveContext,
+    BattleCtx, Effect, EffectProvider, EffectState, Event, MoveContext, QueuedBoost,
 };
 use dotzuki_engine::battle::{
     BattleProvider, BattleState, BattlerRef, BattlerState, DamageResult, EffectResult, EnumMap,
@@ -46,6 +45,7 @@ use dotzuki_engine::battle::{
 };
 use dotzuki_rules::{
     CompiledRuleset, EffectKind, LoadError, RuleBindings, RulesHost, RulesProvider, Ruleset,
+    TraceSink,
 };
 
 use super::{basic_attack, normalize_stat_key, stage_multiplier, Combatant, Skill, MAX_STAGE};
@@ -80,12 +80,19 @@ pub struct VolatileKind {
     pub amount: u16,
 }
 
-/// The provider's species payload: just the defending element (type-chart and
-/// `HasType` lookups). Everything else lives on the engine `BattlerState`.
+/// The provider's species payload: defending element plus cached stat ids so
+/// `handler_speed`, `turn_order_rank`, and `calculate_damage` run in O(1)
+/// with zero TLS lookups.
 #[derive(Debug, Clone, Default)]
 pub struct SpeciesData {
     /// The combatant's `element` field (defending side of chart lookups).
     pub element: Option<String>,
+    /// Cached interned `StatId` for `"attack"` (if declared in `rules.stats`).
+    pub attack_stat: Option<StatId>,
+    /// Cached interned `StatId` for `"defense"` (if declared in `rules.stats`).
+    pub defense_stat: Option<StatId>,
+    /// Cached interned `StatId` for `"speed"` (if declared in `rules.stats`).
+    pub speed_stat: Option<StatId>,
 }
 
 // ── the provider ────────────────────────────────────────────────────────────
@@ -97,22 +104,21 @@ pub struct SpeciesData {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GenericProvider;
 
-/// One battler's effective stat (raw × stage multiplier) by canonical stat key
-/// (`"attack"` etc.), resolved through the installed registry's stat names.
-fn eff_stat(b: &BattlerState<GenericProvider>, key: &str) -> u32 {
-    let Some(idx) = GenericProvider::with_rules_host(|host| {
-        host?
-            .compiled
-            .stats
-            .iter()
-            .position(|s| normalize_stat_key(s) == key)
-    }) else {
+/// One battler's effective stat (raw × stage multiplier) for a cached `StatId`.
+fn eff_stat_id(b: &BattlerState<GenericProvider>, stat: Option<StatId>) -> u32 {
+    let Some(id) = stat else {
         return 1;
     };
-    let id = StatId(idx as u16);
     let raw = u32::from(b.stats.get(id).copied().unwrap_or(1));
     let stage = b.stat_stages.get(id).copied().unwrap_or(0);
     stage_multiplier(raw, stage)
+}
+
+fn find_stat_id(stat_names: &[String], key: &str) -> Option<StatId> {
+    stat_names
+        .iter()
+        .position(|s| normalize_stat_key(s) == key)
+        .map(|idx| StatId(idx as u16))
 }
 
 impl BattleProvider for GenericProvider {
@@ -136,8 +142,8 @@ impl BattleProvider for GenericProvider {
         random: u8,
         is_critical: bool,
     ) -> DamageResult {
-        let base = move_.power as u64 * eff_stat(attacker, "attack") as u64
-            / eff_stat(defender, "defense").max(1) as u64;
+        let base = move_.power as u64 * eff_stat_id(attacker, attacker.species.attack_stat) as u64
+            / eff_stat_id(defender, defender.species.defense_stat).max(1) as u64;
         let varied = base * (85 + u64::from(random % 16)) / 100;
         let after_crit = if is_critical { varied * 3 / 2 } else { varied };
         DamageResult {
@@ -176,7 +182,7 @@ impl EffectProvider for GenericProvider {
         };
         party
             .get(who.slot as usize)
-            .map(|b| eff_stat(b, "speed"))
+            .map(|b| eff_stat_id(b, b.species.speed_stat))
             .unwrap_or(0)
     }
 
@@ -204,69 +210,47 @@ impl EffectProvider for GenericProvider {
         } else {
             &state.opponent_battlers[who.slot as usize]
         };
-        (0, -(eff_stat(b, "speed") as i32))
+        (0, -(eff_stat_id(b, b.species.speed_stat) as i32))
     }
-}
-
-// The interpreter's fn pointer borrows the calling battle's registry. The scoped
-// key restores an outer dispatch on return or unwind, including nested games.
-scoped_tls::scoped_thread_local!(pub(super) static BATTLE_RULES: RulesHost<GenericProvider>);
-
-// Compatibility for consumers that explicitly install process-lifetime effects.
-thread_local! {
-    static HOST: RefCell<Option<&'static RulesHost<GenericProvider>>> =
-        const { RefCell::new(None) };
-}
-
-/// Install a process-lifetime host for callers using static engine effects.
-/// Owned encounters use [`BattleRules::compile`] and [`HookState::new`].
-pub fn install_compiled(compiled: CompiledRuleset) {
-    let host = RulesHost::new(compiled, GenericBindings);
-    let leaked: &'static RulesHost<GenericProvider> = Box::leak(Box::new(host));
-    HOST.with(|h| *h.borrow_mut() = Some(leaked));
 }
 
 impl RulesProvider for GenericProvider {
     type Bindings = GenericBindings;
 
     fn compiled(&self) -> &CompiledRuleset {
-        &Self::rules_host().expect("rules host installed").compiled
+        panic!("GenericProvider borrows its RulesHost via BattleCtx::host")
     }
     fn bindings(&self) -> &Self::Bindings {
-        &Self::rules_host().expect("rules host installed").bindings
+        panic!("GenericProvider borrows its RulesHost via BattleCtx::host")
     }
     fn with_rules_host<R>(read: impl FnOnce(Option<&RulesHost<Self>>) -> R) -> R {
-        if BATTLE_RULES.is_set() {
-            BATTLE_RULES.with(|host| read(Some(host)))
-        } else {
-            read(Self::rules_host())
-        }
+        read(None)
     }
 
     fn rules_host() -> Option<&'static RulesHost<GenericProvider>> {
-        HOST.with(|h| *h.borrow())
+        None
     }
 }
 
 // ── the bindings ────────────────────────────────────────────────────────────
 
-/// The generic [`RuleBindings`]: resolves interned indices against the
-/// installed registry's vocabularies and applies them to the engine
-/// `BattlerState`. All methods are pure / RNG-free (the trait contract).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct GenericBindings;
+/// The generic [`RuleBindings`]: holds the compiled vocabulary metadata it
+/// needs for pure `BattlerState` ops (`stats_len` and `types`), and borrows
+/// [`RulesHost<GenericProvider>`] directly from [`BattleCtx::host`] for chart
+/// lookups. Zero TLS, zero `static mut`, zero `Box::leak`.
+#[derive(Debug, Default, Clone)]
+pub struct GenericBindings {
+    stats_len: usize,
+    types: Arc<[String]>,
+}
 
 impl GenericBindings {
-    /// The canonical stat key (`"attack"` …) for an interned stat index.
-    fn stat_key(stat_index: usize) -> Option<String> {
-        GenericProvider::with_rules_host(|host| {
-            Some(normalize_stat_key(host?.compiled.stats.get(stat_index)?))
-        })
-    }
-
-    /// The ruleset's type name for an interned chart index.
-    fn type_name(type_index: usize) -> Option<String> {
-        GenericProvider::with_rules_host(|host| host?.compiled.types.get(type_index).cloned())
+    /// Build bindings tied to one compiled ruleset's vocabularies.
+    pub fn from_compiled(compiled: &CompiledRuleset) -> Self {
+        Self {
+            stats_len: compiled.stats.len(),
+            types: Arc::from(compiled.types.as_slice()),
+        }
     }
 }
 
@@ -277,7 +261,7 @@ impl RuleBindings<GenericProvider> for GenericBindings {
         stat_index: usize,
         stages: i8,
     ) -> bool {
-        if Self::stat_key(stat_index).is_none() {
+        if stat_index >= self.stats_len {
             return false;
         }
         let id = StatId(stat_index as u16);
@@ -293,15 +277,15 @@ impl RuleBindings<GenericProvider> for GenericBindings {
     }
 
     fn has_type(&self, b: &BattlerState<GenericProvider>, type_index: usize) -> bool {
-        match (Self::type_name(type_index), &b.species.element) {
+        match (self.types.get(type_index), &b.species.element) {
             (Some(name), Some(element)) => name.eq_ignore_ascii_case(element),
             _ => false,
         }
     }
 
     /// The chart fold for the in-flight move type vs the defender's element,
-    /// read from the COMPILED RON `type_chart` (the data layer owns the
-    /// relation). An untyped defender is neutral.
+    /// read from the borrowed `RulesHost` in `ctx.host`. An untyped defender
+    /// is neutral.
     fn type_chart_mult(
         &self,
         ctx: &BattleCtx<'_, GenericProvider>,
@@ -311,16 +295,21 @@ impl RuleBindings<GenericProvider> for GenericBindings {
         let Some(element) = &ctx.battler(defender).species.element else {
             return (1, 1);
         };
-        GenericProvider::with_rules_host(|host| {
-            let host = host?;
-            let def = host
-                .compiled
-                .types
-                .iter()
-                .position(|t| t.eq_ignore_ascii_case(element))?;
-            Some(host.compiled.chart_mult(move_type_index, def))
-        })
-        .unwrap_or((1, 1))
+        let Some(host) = ctx
+            .host
+            .and_then(|h| h.downcast_ref::<RulesHost<GenericProvider>>())
+        else {
+            return (1, 1);
+        };
+        let Some(def) = host
+            .compiled
+            .types
+            .iter()
+            .position(|t| t.eq_ignore_ascii_case(element))
+        else {
+            return (1, 1);
+        };
+        host.compiled.chart_mult(move_type_index, def)
     }
 
     fn make_volatile(&self, name: &str, amount: u16) -> Option<VolatileKind> {
@@ -386,10 +375,11 @@ pub fn status_names(ruleset: &Ruleset) -> Vec<String> {
 /// against the closed vocabulary NOW (unknown event/op/stat/type/resource/
 /// status ⇒ [`LoadError`] at load, never mid-battle).
 pub fn compile_ruleset(ruleset: &Ruleset) -> Result<CompiledRuleset, LoadError> {
+    let bindings = GenericBindings::default();
     CompiledRuleset::compile::<GenericProvider, GenericBindings>(
         ruleset,
         DATA_ID_BASE,
-        &GenericBindings,
+        &bindings,
         |name| status_index_of(ruleset, name),
     )
 }
@@ -481,8 +471,9 @@ impl BattleRules {
         for ids in by_record.values_mut() {
             ids.sort_by_key(|id| id.0);
         }
+        let bindings = GenericBindings::from_compiled(&compiled);
         Ok(Self {
-            host: RulesHost::new(compiled, GenericBindings),
+            host: RulesHost::new(compiled, bindings),
             by_record,
             move_records: ron_moves(ruleset, resource),
             status_names: status_names(ruleset),
@@ -512,6 +503,10 @@ pub struct HookState {
     pub effects: Vec<EffectState<GenericProvider>>,
     /// Per-action scratch (`damage`, `last_damage`).
     pub mv: MoveContext,
+    /// Optional per-battle rules trace collector (zero TLS).
+    pub trace: Option<TraceSink>,
+    /// Per-battle deferred `TryBoost` queue (zero TLS).
+    pub pending_boosts: Vec<QueuedBoost>,
 }
 
 impl HookState {
@@ -528,6 +523,8 @@ impl HookState {
             state: BattleState::new(vec![mirror(player)], vec![mirror(enemy)]),
             effects: Vec::new(),
             mv: MoveContext::default(),
+            trace: None,
+            pending_boosts: Vec::new(),
             rules,
         }
     }
@@ -609,6 +606,9 @@ pub fn mirror_of(
     let mut b = BattlerState::new(
         SpeciesData {
             element: c.element.clone(),
+            attack_stat: find_stat_id(stat_names, "attack"),
+            defense_stat: find_stat_id(stat_names, "defense"),
+            speed_stat: find_stat_id(stat_names, "speed"),
         },
         c.hp.min(u32::from(u16::MAX)) as u16,
         c.max_hp.min(u32::from(u16::MAX)) as u16,

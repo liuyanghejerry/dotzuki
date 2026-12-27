@@ -3,62 +3,23 @@
 //! data author is pushed back into Rust." A wrong outcome may be in the data OR
 //! the primitive; this trace tells them apart.
 //!
-//! The trace is **opt-in** (a [`TraceSink`] installed thread-locally by a debug
-//! flag) and records NO entropy — it never draws RNG, never reads a clock, never
-//! affects draw order. It is a pure observer.
+//! The trace is **opt-in**: callers attach a [`TraceSink`] to
+//! [`BattleCtx::observer`](dotzuki_engine::battle::stack::BattleCtx::observer)
+//! (no TLS, no `static mut`, no `unsafe`). It records NO entropy — it never
+//! draws RNG, never reads a clock, and never affects draw order.
 
 use alloc::vec::Vec;
 
-#[cfg(not(target_os = "none"))]
-use core::cell::RefCell;
-
-use dotzuki_engine::battle::stack::{EffectId, Event, RelayVar};
-use dotzuki_engine::battle::BattlerRef;
+use dotzuki_engine::battle::stack::{EffectId, Event, QueuedBoost, RelayVar};
 
 use crate::model::Op;
 
 /// One deferred `TryBoost` sub-event emitted by [`Op::QueueTryBoost`] for the
 /// outer driver to dispatch through the target's `Event::TryBoost` handlers
 /// (Phase 2 nested-veto cascade).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PendingBoost {
-    pub target: BattlerRef,
-    pub source: BattlerRef,
-    pub stat_index: usize,
-    pub stages: i8,
-}
-
-#[cfg(not(target_os = "none"))]
-thread_local! {
-    static PENDING_BOOSTS: RefCell<Vec<PendingBoost>> = const { RefCell::new(Vec::new()) };
-}
-
-#[cfg(target_os = "none")]
-static mut PENDING_BOOSTS: Vec<PendingBoost> = Vec::new();
-
-/// Enqueue a deferred `TryBoost` sub-event from inside a rule handler.
-#[cfg_attr(target_os = "none", allow(unsafe_code, static_mut_refs))]
-pub fn queue_pending_boost(boost: PendingBoost) {
-    #[cfg(not(target_os = "none"))]
-    PENDING_BOOSTS.with(|q| q.borrow_mut().push(boost));
-    #[cfg(target_os = "none")]
-    unsafe {
-        PENDING_BOOSTS.push(boost);
-    }
-}
-
-/// Drain all deferred `TryBoost` sub-events queued during the last dispatch.
-#[cfg_attr(target_os = "none", allow(unsafe_code, static_mut_refs))]
-pub fn drain_pending_boosts() -> Vec<PendingBoost> {
-    #[cfg(not(target_os = "none"))]
-    {
-        PENDING_BOOSTS.with(|q| core::mem::take(&mut *q.borrow_mut()))
-    }
-    #[cfg(target_os = "none")]
-    unsafe {
-        core::mem::take(&mut PENDING_BOOSTS)
-    }
-}
+///
+/// Re-exported directly from [`dotzuki_engine::battle::stack::QueuedBoost`].
+pub type PendingBoost = QueuedBoost;
 
 /// One recorded interpreter step (doc 11 §5).
 #[derive(Debug, Clone, PartialEq)]
@@ -75,76 +36,29 @@ pub struct TraceEvent {
     pub after: RelayVar,
 }
 
-/// A collector of [`TraceEvent`]s. Installed thread-locally by a debug flag so
-/// the interpreter's hot path stays branch-light when tracing is off.
+/// A collector of [`TraceEvent`]s, passed via
+/// [`BattleCtx::observer`](dotzuki_engine::battle::stack::BattleCtx::observer).
 #[derive(Debug, Default, Clone)]
 pub struct TraceSink {
     /// The recorded steps, in fold order.
     pub events: Vec<TraceEvent>,
 }
 
-// Hosted: a thread-local sink (the interpreter may run on a worker thread).
-#[cfg(not(target_os = "none"))]
-thread_local! {
-    static SINK: RefCell<Option<TraceSink>> = const { RefCell::new(None) };
-}
-
-// Bare-metal (GBA): single-threaded by construction, so a plain static is
-// equivalent to the thread-local — there is exactly one "thread" and the
-// interpreter is non-reentrant. Safe for the same reason thread_local is.
-#[cfg(target_os = "none")]
-static mut SINK: Option<TraceSink> = None;
-
-/// Enable tracing for the current thread (the debug flag, doc 11 §5).
-#[cfg_attr(target_os = "none", allow(unsafe_code, static_mut_refs))]
-pub fn enable_trace() {
-    #[cfg(not(target_os = "none"))]
-    SINK.with(|s| *s.borrow_mut() = Some(TraceSink::default()));
-    #[cfg(target_os = "none")]
-    unsafe {
-        SINK = Some(TraceSink::default())
-    }
-}
-
-/// Disable tracing and take the recorded sink (`None` if tracing was off).
-#[cfg_attr(target_os = "none", allow(unsafe_code, static_mut_refs))]
-pub fn take_trace() -> Option<TraceSink> {
-    #[cfg(not(target_os = "none"))]
-    {
-        SINK.with(|s| s.borrow_mut().take())
-    }
-    #[cfg(target_os = "none")]
-    {
-        unsafe { SINK.take() }
-    }
-}
-
-/// Record one step IFF tracing is enabled. Pure: no RNG, no clock, no draw-order
+/// Record one step directly into `sink`. Pure: no RNG, no clock, no draw-order
 /// effect.
-#[cfg_attr(target_os = "none", allow(unsafe_code, static_mut_refs))]
-pub(crate) fn record(effect: EffectId, event: Event, op: &Op, before: RelayVar, after: RelayVar) {
-    #[cfg(not(target_os = "none"))]
-    SINK.with(|s| {
-        if let Some(sink) = s.borrow_mut().as_mut() {
-            sink.events.push(TraceEvent {
-                effect,
-                event,
-                op: op.clone(),
-                before,
-                after,
-            });
-        }
+pub(crate) fn record_into(
+    sink: &mut TraceSink,
+    effect: EffectId,
+    event: Event,
+    op: &Op,
+    before: RelayVar,
+    after: RelayVar,
+) {
+    sink.events.push(TraceEvent {
+        effect,
+        event,
+        op: op.clone(),
+        before,
+        after,
     });
-    #[cfg(target_os = "none")]
-    unsafe {
-        if let Some(sink) = SINK.as_mut() {
-            sink.events.push(TraceEvent {
-                effect,
-                event,
-                op: op.clone(),
-                before,
-                after,
-            });
-        }
-    }
 }

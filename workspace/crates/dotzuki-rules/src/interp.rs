@@ -17,14 +17,15 @@ use dotzuki_engine::battle::BattlerRef;
 
 use crate::bindings::RuleBindings;
 use crate::model::{AmountSpec, DamageValue, FractionOf, Op, Predicate, Selector};
-use crate::registry::{CompiledHook, RulesProvider};
+use crate::registry::{CompiledHook, CompiledRuleset, RulesHost, RulesProvider};
 use crate::trace;
 
 /// **THE bridge** (doc 11 §2): the single zero-capture `fn` every data hook's
 /// `call` points at. Keyed entirely off `source_effect` — the engine already
-/// threads it to every handler (`dispatch.rs:128`). Looks the compiled hook up in
-/// the active [`RulesHost`](crate::registry::RulesHost), applies the
-/// `chance` gate (the only RNG), then folds the op-list.
+/// threads it to every handler (`dispatch.rs:128`). Prefers the borrowed
+/// [`RulesHost<P>`] attached to [`BattleCtx::host`] (zero TLS, re-entrant),
+/// falling back to [`RulesProvider::with_rules_host`] only when `ctx.host` is
+/// absent (legacy static-host games).
 ///
 /// Signature matches [`HandlerFn<P>`](dotzuki_engine::battle::stack::HandlerFn)
 /// exactly so it is a valid `call` field.
@@ -35,27 +36,50 @@ pub fn interpret<P: RulesProvider>(
     source: BattlerRef,
     source_effect: EffectId,
 ) -> HandlerResult {
+    let host_ref = ctx.host;
+    if let Some(host) = host_ref.and_then(|h| h.downcast_ref::<RulesHost<P>>()) {
+        return interpret_with_host(ctx, host, relay, target, source, source_effect);
+    }
     P::with_rules_host(|host| {
         let Some(host) = host else {
             // No registry installed ⇒ inert (relay passes through), identical to a
-            // game with no data hooks. (Defensive; a wired game always installs one.)
+            // game with no data hooks.
             return HandlerResult::Unchanged;
         };
-        let Some(hook) = host.hook(source_effect) else {
-            return HandlerResult::Unchanged;
-        };
-
-        // The chance gate — the SOLE entropy (doc 11 §4.1). Drawn UNCONDITIONALLY so
-        // draw count/order is a pure function of the op-list, not of the outcome.
-        if let Some((num, den)) = hook.chance {
-            let pass = ctx.rng.chance(num, den);
-            if !pass {
-                return HandlerResult::Unchanged;
-            }
-        }
-
-        run_ops(ctx, relay, target, source, &host.bindings, hook)
+        interpret_with_host(ctx, host, relay, target, source, source_effect)
     })
+}
+
+fn interpret_with_host<P: RulesProvider>(
+    ctx: &mut BattleCtx<'_, P>,
+    host: &RulesHost<P>,
+    relay: RelayVar,
+    target: BattlerRef,
+    source: BattlerRef,
+    source_effect: EffectId,
+) -> HandlerResult {
+    let Some(hook) = host.hook(source_effect) else {
+        return HandlerResult::Unchanged;
+    };
+
+    // The chance gate — the SOLE entropy (doc 11 §4.1). Drawn UNCONDITIONALLY so
+    // draw count/order is a pure function of the op-list, not of the outcome.
+    if let Some((num, den)) = hook.chance {
+        let pass = ctx.rng.chance(num, den);
+        if !pass {
+            return HandlerResult::Unchanged;
+        }
+    }
+
+    run_ops_with_compiled(
+        ctx,
+        relay,
+        target,
+        source,
+        &host.bindings,
+        &host.compiled,
+        hook,
+    )
 }
 
 /// The closed primitive interpreter (doc 11 §1.1). Folds the hook's op-list over
@@ -64,35 +88,72 @@ pub fn interpret<P: RulesProvider>(
 /// numeric op produces `Set`; a side-effecting op produces `Unchanged` (the relay
 /// is threaded through).
 ///
-/// **Determinism**: this fn touches `ctx.rng` ONLY via the caller's `chance` gate
-/// (it is not re-drawn here); every op below is a pure `ctx`/`RelayVar`/binding
-/// operation. No entropy, no clock, no draw-order-affecting iteration.
+/// Prefers `ctx.host` for vocabulary lookups; falls back to
+/// [`RulesProvider::with_rules_host`] only when `ctx.host` is `None`.
 pub fn run_ops<P: RulesProvider>(
     ctx: &mut BattleCtx<'_, P>,
-    mut relay: RelayVar,
+    relay: RelayVar,
     target: BattlerRef,
     source: BattlerRef,
     bindings: &P::Bindings,
     hook: &CompiledHook,
 ) -> HandlerResult {
+    let host_ref = ctx.host;
+    if let Some(host) = host_ref.and_then(|h| h.downcast_ref::<RulesHost<P>>()) {
+        return run_ops_with_compiled(ctx, relay, target, source, bindings, &host.compiled, hook);
+    }
+    P::with_rules_host(|host| {
+        let Some(host) = host else {
+            return HandlerResult::Unchanged;
+        };
+        run_ops_with_compiled(ctx, relay, target, source, bindings, &host.compiled, hook)
+    })
+}
+
+fn record_trace<P: RulesProvider>(
+    ctx: &mut BattleCtx<'_, P>,
+    effect: EffectId,
+    event: dotzuki_engine::battle::stack::Event,
+    op: &Op,
+    before: RelayVar,
+    after: RelayVar,
+) {
+    if let Some(sink) = ctx
+        .observer
+        .as_deref_mut()
+        .and_then(|obs| obs.downcast_mut::<trace::TraceSink>())
+    {
+        trace::record_into(sink, effect, event, op, before, after);
+    }
+}
+
+fn run_ops_with_compiled<P: RulesProvider>(
+    ctx: &mut BattleCtx<'_, P>,
+    mut relay: RelayVar,
+    target: BattlerRef,
+    source: BattlerRef,
+    bindings: &P::Bindings,
+    compiled: &CompiledRuleset,
+    hook: &CompiledHook,
+) -> HandlerResult {
     let mut result = HandlerResult::Unchanged;
     for op in &hook.ops {
         let before = relay;
-        match apply_op(ctx, relay, target, source, bindings, hook, op) {
+        match apply_op(ctx, relay, target, source, bindings, compiled, hook, op) {
             OpOutcome::Unchanged => {
-                trace::record(hook.id, hook.event, op, before, before);
+                record_trace(ctx, hook.id, hook.event, op, before, before);
             }
             OpOutcome::Set(v) => {
                 relay = v;
                 result = HandlerResult::Set(v);
-                trace::record(hook.id, hook.event, op, before, v);
+                record_trace(ctx, hook.id, hook.event, op, before, v);
             }
             OpOutcome::Fail => {
-                trace::record(hook.id, hook.event, op, before, RelayVar::Bool(false));
+                record_trace(ctx, hook.id, hook.event, op, before, RelayVar::Bool(false));
                 return HandlerResult::Fail;
             }
             OpOutcome::FailSilent => {
-                trace::record(hook.id, hook.event, op, before, RelayVar::Unit);
+                record_trace(ctx, hook.id, hook.event, op, before, RelayVar::Unit);
                 return HandlerResult::FailSilent;
             }
         }
@@ -108,13 +169,15 @@ enum OpOutcome {
     FailSilent,
 }
 
-/// Apply ONE op. Pure over `ctx` + binding; no entropy.
+/// Apply ONE op. Pure over `ctx` + binding + compiled vocabularies; no entropy.
+#[allow(clippy::too_many_arguments)]
 fn apply_op<P: RulesProvider>(
     ctx: &mut BattleCtx<'_, P>,
     relay: RelayVar,
     target: BattlerRef,
     source: BattlerRef,
     bindings: &P::Bindings,
+    compiled: &CompiledRuleset,
     hook: &CompiledHook,
     op: &Op,
 ) -> OpOutcome {
@@ -130,7 +193,16 @@ fn apply_op<P: RulesProvider>(
             target: sel,
             unless,
         } => {
-            if pred_holds(ctx, bindings, relay, target, source, hook, unless.as_ref()) {
+            if pred_holds(
+                ctx,
+                bindings,
+                compiled,
+                relay,
+                target,
+                source,
+                hook,
+                unless.as_ref(),
+            ) {
                 return OpOutcome::Unchanged; // skipped (e.g. non-Rock chip's `unless: HasType(Rock)`)
             }
             let who = resolve(*sel, target, source);
@@ -150,7 +222,16 @@ fn apply_op<P: RulesProvider>(
             target: sel,
             unless,
         } => {
-            if pred_holds(ctx, bindings, relay, target, source, hook, unless.as_ref()) {
+            if pred_holds(
+                ctx,
+                bindings,
+                compiled,
+                relay,
+                target,
+                source,
+                hook,
+                unless.as_ref(),
+            ) {
                 return OpOutcome::Unchanged;
             }
             let who = resolve(*sel, target, source);
@@ -169,9 +250,8 @@ fn apply_op<P: RulesProvider>(
             // the rng stream is a pure function of the op-list. `Const` (the
             // default) draws nothing, so a plain InflictStatus is unchanged.
             let amt = resolve_amount(ctx, *amount);
-            // Resolve the status name to an index via the binding. The loader
-            // already validated this name at compile, so the index exists.
-            if let Some(idx) = status_index::<P>(status) {
+            // Resolve the status name to an index via the compiled vocabulary.
+            if let Some(idx) = compiled.status_index(status) {
                 let b = ctx.battler_mut(who);
                 bindings.set_status_with_amount(b, idx, amt);
             }
@@ -199,7 +279,7 @@ fn apply_op<P: RulesProvider>(
             target: sel,
         } => {
             let who = resolve(*sel, target, source);
-            if let Some(idx) = host_stat_index::<P>(stat) {
+            if let Some(idx) = stat_index(compiled, stat) {
                 let b = ctx.battler_mut(who);
                 bindings.apply_boost(b, idx, *stages);
             }
@@ -207,10 +287,18 @@ fn apply_op<P: RulesProvider>(
         }
 
         Op::ScaleRelay { num, den, when } => {
-            if when
-                .iter()
-                .all(|p| pred_holds(ctx, bindings, relay, target, source, hook, Some(p)))
-            {
+            if when.iter().all(|p| {
+                pred_holds(
+                    ctx,
+                    bindings,
+                    compiled,
+                    relay,
+                    target,
+                    source,
+                    hook,
+                    Some(p),
+                )
+            }) {
                 OpOutcome::Set(relay.scale(*num, *den))
             } else {
                 OpOutcome::Unchanged
@@ -225,7 +313,16 @@ fn apply_op<P: RulesProvider>(
         }
 
         Op::VetoIf { cond, silent } => {
-            if pred_holds(ctx, bindings, relay, target, source, hook, Some(cond)) {
+            if pred_holds(
+                ctx,
+                bindings,
+                compiled,
+                relay,
+                target,
+                source,
+                hook,
+                Some(cond),
+            ) {
                 if *silent {
                     OpOutcome::FailSilent
                 } else {
@@ -255,7 +352,7 @@ fn apply_op<P: RulesProvider>(
             // cannot afford the cost, `Fail` (the move is prevented via the existing
             // veto path); otherwise deduct it. PURE ARITHMETIC — touches no rng.
             let who = resolve(*sel, target, source);
-            let Some(idx) = host_resource_index::<P>(resource) else {
+            let Some(idx) = resource_index(compiled, resource) else {
                 // The loader validated the name at compile, so this is defensive.
                 return OpOutcome::Unchanged;
             };
@@ -275,10 +372,18 @@ fn apply_op<P: RulesProvider>(
             value,
             when,
         } => {
-            if !when
-                .iter()
-                .all(|p| pred_holds(ctx, bindings, relay, target, source, hook, Some(p)))
-            {
+            if !when.iter().all(|p| {
+                pred_holds(
+                    ctx,
+                    bindings,
+                    compiled,
+                    relay,
+                    target,
+                    source,
+                    hook,
+                    Some(p),
+                )
+            }) {
                 return OpOutcome::Unchanged; // gate failed (e.g. OHKO immune, bug #19)
             }
             let who = resolve(*sel, target, source);
@@ -378,7 +483,7 @@ fn apply_op<P: RulesProvider>(
                 let pass = ctx.rng.chance(chance.num, chance.den);
                 if pass {
                     for op in ops {
-                        match apply_op(ctx, relay, target, source, bindings, hook, op) {
+                        match apply_op(ctx, relay, target, source, bindings, compiled, hook, op) {
                             // A VetoIf that fires aborts the rider (poison-type /
                             // Substitute immunity), exactly like the side-status
                             // VetoIf short-circuit — but it does NOT fail the whole
@@ -425,14 +530,16 @@ fn apply_op<P: RulesProvider>(
             stat,
             stages,
         } => {
-            if let Some(stat_index) = host_stat_index::<P>(stat) {
+            if let Some(stat_index) = stat_index(compiled, stat) {
                 let who = resolve(*sel, target, source);
-                trace::queue_pending_boost(trace::PendingBoost {
-                    target: who,
-                    source,
-                    stat_index,
-                    stages: *stages,
-                });
+                if let Some(queue) = ctx.pending_boosts.as_deref_mut() {
+                    queue.push(trace::PendingBoost {
+                        target: who,
+                        source,
+                        stat_index,
+                        stages: *stages,
+                    });
+                }
             }
             OpOutcome::Unchanged
         }
@@ -537,9 +644,11 @@ fn fraction_amount<P: RulesProvider>(
 /// `hook` is threaded so `MoveTypeIsDefenderType` can recover the in-flight move's
 /// `move_type_index` (the record's `type:`). The predicates evaluate against the
 /// `target` selector (the dispatch target — the defender on `DamagingHit`).
+#[allow(clippy::too_many_arguments)]
 fn pred_holds<P: RulesProvider>(
     ctx: &BattleCtx<'_, P>,
     bindings: &P::Bindings,
+    compiled: &CompiledRuleset,
     relay: RelayVar,
     target: BattlerRef,
     source: BattlerRef,
@@ -548,12 +657,12 @@ fn pred_holds<P: RulesProvider>(
 ) -> bool {
     let Some(pred) = pred else { return false };
     match pred {
-        Predicate::HasType(name) => match host_type_index::<P>(name) {
+        Predicate::HasType(name) => match type_index(compiled, name) {
             Some(idx) => bindings.has_type(ctx.battler(target), idx),
             None => false,
         },
         Predicate::StatIs(name) => {
-            match (host_stat_index::<P>(name), bindings.current_stat_index(ctx)) {
+            match (stat_index(compiled, name), bindings.current_stat_index(ctx)) {
                 (Some(want), Some(cur)) => want == cur,
                 _ => false,
             }
@@ -571,14 +680,21 @@ fn pred_holds<P: RulesProvider>(
             None => false,
         },
         // The Dream Eater sleep gate: the defender currently has the named status.
-        Predicate::TargetHasStatus(name) => match status_index::<P>(name) {
+        Predicate::TargetHasStatus(name) => match compiled.status_index(name) {
             Some(idx) => bindings.has_status(ctx.battler(target), idx),
             None => false,
         },
         // Logical negation of any inner predicate (Dream Eater: NOT asleep).
-        Predicate::Not(inner) => {
-            !pred_holds(ctx, bindings, relay, target, source, hook, Some(inner))
-        }
+        Predicate::Not(inner) => !pred_holds(
+            ctx,
+            bindings,
+            compiled,
+            relay,
+            target,
+            source,
+            hook,
+            Some(inner),
+        ),
         // The Toxic guard: the defender already has any non-volatile status.
         Predicate::TargetHasAnyStatus => bindings.has_any_status(ctx.battler(target)),
         // The OHKO gate (bug #19): the SOURCE (user) level ≥ the TARGET (foe)
@@ -598,7 +714,7 @@ fn pred_holds<P: RulesProvider>(
         }
         // Like `TargetHasStatus` but on the SOURCE (the acting battler) — the wuxia
         // 眩晕/控制 BeforeMove veto gate. Reuses the EXISTING `has_status` binding.
-        Predicate::SourceHasStatus(name) => match status_index::<P>(name) {
+        Predicate::SourceHasStatus(name) => match compiled.status_index(name) {
             Some(idx) => bindings.has_status(ctx.battler(source), idx),
             None => false,
         },
@@ -607,35 +723,18 @@ fn pred_holds<P: RulesProvider>(
     }
 }
 
-// ── interned-name lookups against the installed registry vocabularies ─────────
+// ── interned-name lookups against the borrowed compiled vocabularies ──────────
 //
-// The compiled registry owns the interned `types`/`stats` lists; status indices
-// are the game's vocabulary (resolved by the binding through a game-supplied
-// `status_index_of` at compile, and looked up here against the same vocabulary).
-// All pure, no RNG.
+// All pure, zero TLS, no RNG.
 
-fn host_type_index<P: RulesProvider>(name: &str) -> Option<usize> {
-    P::with_rules_host(|host| host.and_then(|h| h.compiled.types.iter().position(|t| t == name)))
+fn type_index(compiled: &CompiledRuleset, name: &str) -> Option<usize> {
+    compiled.types.iter().position(|t| t == name)
 }
 
-fn host_stat_index<P: RulesProvider>(name: &str) -> Option<usize> {
-    P::with_rules_host(|host| host.and_then(|h| h.compiled.stats.iter().position(|s| s == name)))
+fn stat_index(compiled: &CompiledRuleset, name: &str) -> Option<usize> {
+    compiled.stats.iter().position(|s| s == name)
 }
 
-/// Resource index against the installed registry's interned `resources:` list
-/// (the MP/SP/mana cost gate, doc 13 §4). Pure, no RNG.
-fn host_resource_index<P: RulesProvider>(name: &str) -> Option<usize> {
-    P::with_rules_host(|host| {
-        host.and_then(|h| h.compiled.resources.iter().position(|r| r == name))
-    })
-}
-
-/// Status index: the game's status vocabulary is NOT part of the RON `stats:`
-/// list (it is the game's own enum). The loader interns each `InflictStatus`
-/// status name → the game's status index at compile (via the game-supplied
-/// `status_index_of`), storing it in [`CompiledRuleset::statuses`]. The
-/// interpreter recovers it here, then hands the index to `bindings.set_status`.
-/// Pure, no RNG.
-fn status_index<P: RulesProvider>(name: &str) -> Option<usize> {
-    P::with_rules_host(|host| host.and_then(|h| h.compiled.status_index(name)))
+fn resource_index(compiled: &CompiledRuleset, name: &str) -> Option<usize> {
+    compiled.resources.iter().position(|r| r == name)
 }

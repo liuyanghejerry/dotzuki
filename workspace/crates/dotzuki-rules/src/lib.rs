@@ -49,11 +49,9 @@
 //! the engine's `EffectState` arena, not the data — the reload swaps the
 //! *vocabulary*, never the *in-flight state*.
 
-// `forbid(unsafe_code)` holds on hosted builds; the bare-metal build uses one
-// audited `static mut` for the trace sink (std::thread_local! is unavailable
-// there), so it downgrades to `warn`.
-#![cfg_attr(not(target_os = "none"), forbid(unsafe_code))]
-#![cfg_attr(target_os = "none", warn(unsafe_code))]
+// Zero `unsafe` across all targets (hosted and bare-metal): host context,
+// trace observation, and deferred `TryBoost` queues flow through `BattleCtx`.
+#![forbid(unsafe_code)]
 // no_std port (GBA / thumbv4t): the default build (baked rules, no
 // hot-reload) runs bare-metal — the disk source and `notify` watcher are
 // hosted-only, and RON parsing uses the vendored no_std ron.
@@ -81,10 +79,7 @@ pub use model::{
 };
 pub use registry::{CompiledHook, CompiledRuleset, ResolverKind, RulesHost, RulesProvider};
 pub use source::RuleSource;
-pub use trace::{
-    drain_pending_boosts, enable_trace, queue_pending_boost, take_trace, PendingBoost, TraceEvent,
-    TraceSink,
-};
+pub use trace::{PendingBoost, TraceEvent, TraceSink};
 
 #[cfg(test)]
 mod tests;

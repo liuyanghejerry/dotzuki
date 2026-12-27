@@ -910,12 +910,12 @@ impl Battle {
         self.mv.damage = 0;
         {
             let provider = &self.provider;
-            let mut ctx = BattleCtx {
-                state: &mut self.state,
-                effects: &mut self.effects,
-                mv: &mut self.mv,
-                rng: &mut self.rng,
-            };
+            let mut ctx = BattleCtx::new(
+                &mut self.state,
+                &mut self.effects,
+                &mut self.mv,
+                &mut self.rng,
+            );
             let mut hs = Vec::new();
             collect_handlers(
                 &ctx,
@@ -961,12 +961,12 @@ impl Battle {
         delta: i64,
     ) -> bool {
         let provider = &self.provider;
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng: &mut self.rng,
-        };
+        let mut ctx = BattleCtx::new(
+            &mut self.state,
+            &mut self.effects,
+            &mut self.mv,
+            &mut self.rng,
+        );
         let mut hs = Vec::new();
         collect_handlers(
             &ctx,
@@ -1014,12 +1014,12 @@ impl Battle {
             return;
         };
         let provider = &self.provider;
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng: &mut self.rng,
-        };
+        let mut ctx = BattleCtx::new(
+            &mut self.state,
+            &mut self.effects,
+            &mut self.mv,
+            &mut self.rng,
+        );
         // ModifyDamage (the move's hook rides here).
         let mut hs = Vec::new();
         collect_handlers(
@@ -1103,12 +1103,12 @@ impl Battle {
     /// heal — proving cross-source residual ordering.
     pub fn end_of_turn_residual(&mut self, who: BattlerRef) {
         let provider = &self.provider;
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng: &mut self.rng,
-        };
+        let mut ctx = BattleCtx::new(
+            &mut self.state,
+            &mut self.effects,
+            &mut self.mv,
+            &mut self.rng,
+        );
         let status_eff = provider.effect_for_status_opt(ctx.battler(who).status);
         let mut hs = Vec::new();
         collect_handlers(
@@ -1130,12 +1130,12 @@ impl Battle {
     pub fn weather_residual(&mut self) {
         for who in [BattlerRef::PLAYER, BattlerRef::OPPONENT] {
             let provider = &self.provider;
-            let mut ctx = BattleCtx {
-                state: &mut self.state,
-                effects: &mut self.effects,
-                mv: &mut self.mv,
-                rng: &mut self.rng,
-            };
+            let mut ctx = BattleCtx::new(
+                &mut self.state,
+                &mut self.effects,
+                &mut self.mv,
+                &mut self.rng,
+            );
             let mut hs = Vec::new();
             collect_handlers(
                 &ctx,
@@ -1158,12 +1158,12 @@ impl Battle {
         // ModifyStat lane: the base+stage SpD value.
         let base_spd = read_effective_stat(self.battler_ref(who), Stat::SpD);
         let provider = &self.provider;
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng: &mut self.rng,
-        };
+        let mut ctx = BattleCtx::new(
+            &mut self.state,
+            &mut self.effects,
+            &mut self.mv,
+            &mut self.rng,
+        );
         let mut hs = Vec::new();
         collect_handlers(
             &ctx,
