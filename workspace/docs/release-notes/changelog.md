@@ -20,15 +20,15 @@ with a migration guide under `migration/` (created per release).
 
 ### Breaking Rust API and mobile ABI changes
 
-- `dotzuki_engine_dsl::compiler::compile_dirs` takes a second argument,
-  `containment_root: Option<&Path>`. `Event::OnMiss` and `HookScope::Target`
-  extend the battle stack enums, `LayoutElement` validates built-in GUI schemas
-  by `type` tag during deserialization, and `dotzuki-web` gates project
-  diagnostics behind the optional `project-tools` feature.
+- `dotzuki_engine::battle::stack::Event` adds `OnMiss` and `HookScope` adds
+  `Target`, `dotzuki_renderer::layout_engine::deserialize::parse_layout`
+  validates built-in GUI element schemas by `type` tag during deserialization,
+  and `dotzuki-web` gates project diagnostics behind the optional
+  `project-tools` feature.
 - Mobile ABI v1 adds `dotzuki_mobile_host_event`, `dotzuki_mobile_copy_host`,
   `dotzuki_mobile_copy_panel`, `dotzuki_mobile_panel_action`, and
   `dotzuki_mobile_touch_layout`; exported `.dzpk` packs use compiled scene index
-  version 2 while keeping bundled sources.
+  version 5 while keeping bundled sources.
 
 See the [migration guide](migration/v0.14.0.md) for Rust consumer and mobile
 shell updates.
