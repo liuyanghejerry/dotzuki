@@ -51,7 +51,7 @@ mod codegen {
     }
 }
 mod compiler {
-    include!("src/compiler.rs");
+    include!("src/compiler/mod.rs");
 }
 mod conflict {
     include!("src/conflict.rs");

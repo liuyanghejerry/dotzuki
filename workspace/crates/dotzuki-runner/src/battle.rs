@@ -2419,7 +2419,7 @@ pub struct Battle {
     sfx_queue: BattleSfxQueue,
 }
 
-include!("battle/runtime.rs");
+include!("battle/runtime/mod.rs");
 
 /// The enemy AI's skill pick: highest-power affordable (ties → earliest in
 /// the list); with no affordable skill, the built-in Attack.

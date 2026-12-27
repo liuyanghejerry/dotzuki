@@ -576,7 +576,7 @@ pub struct RunnerGame {
     steps_taken: u64,
 }
 
-include!("game/runtime.rs");
+include!("game/runtime/mod.rs");
 
 #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
 impl dotzuki_app::GameLoop for RunnerGame {
