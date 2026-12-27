@@ -1,7 +1,6 @@
 # Scene DSL 参考（`.scene`）
 
-> 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 9c1ddc72a5c31f9f98fa9ccb83b171b598169031）。
+> 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.14.0。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.scene` 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -10,10 +9,11 @@
 > - **Audience**: DSL authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.14.0
 
 本页按代码实现来描述[游戏 DSL](../glossary.md) 的 `.scene` 文件；当代码与旧文档不一致时，
-以代码为准。`文件:行号` 引用均相对于仓库中的 `crates/dotzuki-engine-dsl/src/`。各构造
+以代码为准。`文件:行号` 或 `文件`（`symbol`）引用均相对于仓库中的
+`crates/dotzuki-engine-dsl/src/`。各构造
 编译成什么，见 [codegen 约定](./codegen.md)；场景内的 `ui { }` 块见
 [GUI DSL 参考](./gui.md)；`@theme` / `@style` / `@atlas` 见
 [主题与样式参考](./theme-style.md)。分步上手见[快速入门](../../tutorials/quickstart.md)。
@@ -505,9 +505,9 @@ game_scene StartTown {
 
 | Key | 接受的值 | 用途 |
 |---|---|---|
-| `map` | 字符串 | 路由地图 id（`compiler/disk.rs`，`emit_scene_js`） |
+| `map` | 字符串 | 路由地图 id（`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`） |
 | `npc` | 数字或数字字符串 | `script_config.json` 中的 NPC 对象/text id（config_gen.rs:28-43） |
-| `npc` | 非数字字符串 | `storyline_routes.json` 中的旧式 NPC key（`compiler/disk.rs`，`emit_scene_js`）；冲突检测按它分组（conflict.rs:38-44） |
+| `npc` | 非数字字符串 | `storyline_routes.json` 中的旧式 NPC key（`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`）；冲突检测按它分组（conflict.rs:38-44） |
 | `sign` | 数字或数字字符串 | `script_config.json` 中的 sign 条目（config_gen.rs:45-47） |
 | `coord` | `[x, y]` | 一个 coord 事件（config_gen.rs:49-72） |
 | `coords` | `[[x, y], ...]` | 多个 coord 事件（config_gen.rs:49-72） |
@@ -516,9 +516,9 @@ game_scene StartTown {
 | `script` / `scriptId` | 字符串 | NPC `scriptId`（config_gen.rs:37-39） |
 | `hidden` / `defaultHidden` | 布尔值 | NPC `defaultHidden`（config_gen.rs:40-42） |
 | `no_talk` / `noTalk` | 布尔值 | 省略 NPC talk 处理器（config_gen.rs:31-33） |
-| `on_enter` / `onEnter` | 布尔值 | `onEnter` 路由标志（`compiler/disk.rs`，`emit_scene_js`） |
-| `after` | 字符串（剧情线名或标记名） | 路由上的 `after` 前置条件（`compiler/disk.rs`，`emit_scene_js`）；两条位于同一（`map`, `npc`）且没有 `after` 链的剧情线会产生冲突警告（`conflict.rs`:26-33）。`dotzuki-runner` 在具名剧情线执行完毕（持久化于 `GameSave::completed_storylines`）或同名剧情标记为真时解锁该路由，并在相同 `priority` 下优先匹配 `after` 链中更靠后的阶段 |
-| `priority` | 数字 | 路由上的 `priority` 字段（`ast.rs`:176；`compiler/disk.rs`，`emit_scene_js`）。`dotzuki-runner` 按 `priority` 降序（默认为 `0`）派发 `on_enter`、`npc` 与 `coord`/`coords` 路由，优先级相同时按 `after` 链深度与编译顺序决胜 |
+| `on_enter` / `onEnter` | 布尔值 | `onEnter` 路由标志（`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`） |
+| `after` | 字符串（剧情线名或标记名） | 路由上的 `after` 前置条件（`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`）；两条位于同一（`map`, `npc`）且没有 `after` 链的剧情线会产生冲突警告（`conflict.rs`:26-33）。`dotzuki-runner` 在具名剧情线执行完毕（持久化于 `GameSave::completed_storylines`）或同名剧情标记为真时解锁该路由，并在相同 `priority` 下优先匹配 `after` 链中更靠后的阶段 |
+| `priority` | 数字 | 路由上的 `priority` 字段（`ast.rs`:176；`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`）。`dotzuki-runner` 按 `priority` 降序（默认为 `0`）派发 `on_enter`、`npc` 与 `coord`/`coords` 路由，优先级相同时按 `after` 链深度与编译顺序决胜 |
 
 ```dsl
 game_scene ProfLab {
