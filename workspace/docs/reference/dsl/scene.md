@@ -119,7 +119,8 @@ Resolution and merge rules:
   `game_scene` / `screen` / `ui` are reserved words (lexer.rs:449-458).
 - **Directives** — `@name` tokens (lexer.rs:460-489). Top-level `@import`
   directives resolve before tokenization (`compiler/pipeline_compile.rs`,
-  `strip_scene_imports`). Recognized lexer directive names: `variables`, `theme`, `style`, `atlas`, `storylines`,
+  `strip_scene_imports`). Recognized lexer directive names: `variables`,
+  `theme`, `style`, `atlas`, `storylines`,
   `storyline`, `load`, `speaker`, `say`, `choice`, `option`, `run`, `if`,
   `else`, `each`, `command`, `trigger`, and `t`. Any other `@name` lexes as an
   identifier token whose text is `@name`, so it parses as a bare command with
