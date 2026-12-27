@@ -1,4 +1,4 @@
-// Included at game module scope, after runtime.rs.
+// Fragment included at `game` module scope via `runtime/mod.rs`.
 const NAVIGATION_NODE_LIMIT: usize = 16_384;
 
 impl RunnerGame {

@@ -141,10 +141,15 @@ jobs:
           toolchain: nightly-2025-12-06
           components: rust-src
 
-      - name: Check bare-metal PSG audio and DSL runtime
+      # `dotzuki-rules` is intentionally omitted here because `ron = "0.8"`
+      # pulls `serde/std` transitively on `thumbv4t-none-eabi`.
+      - name: Check bare-metal core crates (no_std)
         working-directory: workspace
         run: >-
-          cargo +nightly-2025-12-06 check --lib -p dotzuki-audio -p dotzuki-engine-dsl --no-default-features
+          cargo +nightly-2025-12-06 check --lib
+          -p dotzuki-engine -p dotzuki-audio -p dotzuki-engine-dsl
+          -p dotzuki-renderer -p dotzuki-ui
+          --no-default-features
           --target thumbv4t-none-eabi -Zbuild-std=core,alloc
 
       - name: Cache GBA cargo registry and build

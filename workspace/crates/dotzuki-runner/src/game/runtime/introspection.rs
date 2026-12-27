@@ -374,8 +374,6 @@ impl<'a> AfterDepthResolver<'a> {
     }
 }
 
-include!("../navigation.rs");
-
 #[cfg(all(test, feature = "watch", not(target_arch = "wasm32")))]
 mod round44_watch_tests {
     use super::*;

@@ -78,6 +78,7 @@ pub enum CompileOutput {
     ComponentDecls,
 }
 
+// Fragments included flat into the `compiler` module scope (also mirrored in `build.rs`).
 include!("discover.rs");
 include!("pipeline_compile.rs");
 include!("pipeline_resolve.rs");

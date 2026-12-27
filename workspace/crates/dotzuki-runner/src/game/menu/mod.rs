@@ -67,6 +67,7 @@ use crate::project::LoadedProject;
 /// Blackout frames before the whiteout message shows.
 const WHITEOUT_BLACKOUT_FRAMES: u32 = 30;
 
+// Fragments included flat into the `game::menu` module scope.
 include!("types.rs");
 include!("labels.rs");
 include!("info.rs");
