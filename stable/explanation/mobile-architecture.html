@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a1c6f01f.js";
+            window.path_to_searchindex_js = "../searchindex-b1b93006.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-8f77cf8d.js"></script>
+        <script src="../toc-584903ad.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>Why dotzuki uses one Rust runtime contract and a native shell for each mobile
@@ -250,7 +250,7 @@ drags, and multiple fingers. A pointer-enabled shell requires a Rust library tha
 both symbols.
 <a href="../reference/glossary.html#engine"><code>MobileGame</code></a> implementations ignore pointers by default.
 The <code>tick</code> bitmask handles buttons.
-See the <a href="../release-notes/changelog.html#unreleased">unreleased compatibility notes</a> before
+See the <a href="../release-notes/migration/v0.14.0.html">v0.14.0 migration guide</a> before
 updating a shell and its runtime library.</p>
 <p>The Android and HarmonyOS shells request packed RGBA changes with
 <code>dotzuki_mobile_copy_frame_update</code>. It accumulates changes across simulation ticks.

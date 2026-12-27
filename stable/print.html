@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-a1c6f01f.js";
+            window.path_to_searchindex_js = "searchindex-b1b93006.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-8f77cf8d.js"></script>
+        <script src="toc-584903ad.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -290,7 +290,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 </div>
 <h2 id="release-notes"><a class="header" href="#release-notes">Release notes</a></h2>
 <ul>
-<li><a href="#changelog">Changelog</a> and <a href="#migrating-to-v0130">v0.13.0 migration guide</a>.
+<li><a href="#changelog">Changelog</a> and <a href="#migrating-to-v0140">v0.14.0 migration guide</a>.
 Earlier migration guides cover <a href="#migration-guide--v05x-pre-release--v010">v0.1.0</a>,
 <a href="#migration-guide--v01x--v054">v0.5.4</a>,
 <a href="#migrating-to-v070">v0.7.0</a>,
@@ -302,8 +302,9 @@ Earlier migration guides cover <a href="#migration-guide--v05x-pre-release--v010
 <a href="#migrating-to-v091">v0.9.1</a>,
 <a href="#migrating-to-v0100">v0.10.0</a>,
 <a href="#migrating-to-v0101">v0.10.1</a>,
-<a href="#migrating-to-v0110">v0.11.0</a>, and
-<a href="#migrating-to-v0120">v0.12.0</a>.</li>
+<a href="#migrating-to-v0110">v0.11.0</a>,
+<a href="#migrating-to-v0120">v0.12.0</a>, and
+<a href="#migrating-to-v0130">v0.13.0</a>.</li>
 </ul>
 <h2 id="archive"><a class="header" href="#archive">Archive</a></h2>
 <p>Historical documents, kept for context. Their links are not maintained; read
@@ -1279,7 +1280,7 @@ for the rule formats.</li>
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>Before you start, read <a href="#game-project-spec--zero-rust-dotzuki-engine-projects">the project manifest</a>,
@@ -3172,7 +3173,7 @@ ASCII chars per line for the best display.</li>
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>Distribute a zero-Rust project as an editable directory or export it with a player.
@@ -3222,9 +3223,8 @@ uses the whole safe window.</p>
 and <a href="assets/mobile-touch/web-battle.png">battle commands</a> wrap up to eight lines per
 option, then show an ellipsis. A separate panel scrolls to show the full text.</p>
 <h3 id="preview-window-layouts"><a class="header" href="#preview-window-layouts">Preview window layouts</a></h3>
-<p>This optional check requires an editor with <strong>Device preview</strong>. If the button is missing
-from <strong>Play</strong>, build the editor and Web runner from the
-<a href="#unreleased">tested development revision</a>.</p>
+<p>Use <strong>Device preview</strong> in <strong>Play</strong> to inspect phone, tablet, and foldable window
+geometries before exporting.</p>
 <ol>
 <li>Open <strong>Play &gt; Device preview</strong> in the editor.</li>
 <li>Under <strong>Simulated device</strong>, select a phone, tablet, or foldable. Choose <strong>Rotate</strong>
@@ -3403,7 +3403,7 @@ battle. The runner accepts save formats 1–3. It rejects a newer format.</li>
 </ol>
 <p>For Rust games, update the <code>dotzuki-*</code> dependency versions or git tags together in
 <code>Cargo.toml</code>, then run <code>cargo update</code> and <code>cargo build</code> in your game repository.
-Consult the <a href="#migrating-to-v0130">migration guide</a> when upgrading a
+Consult the <a href="#migrating-to-v0140">migration guide</a> when upgrading a
 custom runner or adopting a new export target.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="export-a-game-for-android"><a class="header" href="#export-a-game-for-android">Export a Game for Android</a></h1>
@@ -9414,7 +9414,7 @@ the engine crates contain no concrete game data and no platform calls
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 and subsequent development builds</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>Why dotzuki uses one Rust runtime contract and a native shell for each mobile
@@ -9478,7 +9478,7 @@ drags, and multiple fingers. A pointer-enabled shell requires a Rust library tha
 both symbols.
 <a href="#engine"><code>MobileGame</code></a> implementations ignore pointers by default.
 The <code>tick</code> bitmask handles buttons.
-See the <a href="#unreleased">unreleased compatibility notes</a> before
+See the <a href="#migrating-to-v0140">v0.14.0 migration guide</a> before
 updating a shell and its runtime library.</p>
 <p>The Android and HarmonyOS shells request packed RGBA changes with
 <code>dotzuki_mobile_copy_frame_update</code>. It accumulates changes across simulation ticks.
@@ -10326,7 +10326,7 @@ while <code>dotzuki new</code> emits the minimal skeleton.</li>
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -10339,27 +10339,43 @@ guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
 </ul>
-<h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
-<p>The v0.13.0 release predates the mobile features below. The verified development
-revision <code>290c3d89543e</code> includes them. Its <code>workspace/Cargo.toml</code> still declares
-v0.13.0, the engine version shown in the <a href="#publishing-and-upgrading-a-game">publishing guide</a>.</p>
+<h2 id="v0140"><a class="header" href="#v0140">v0.14.0</a></h2>
+<h3 id="breaking-rust-api-and-mobile-abi-changes"><a class="header" href="#breaking-rust-api-and-mobile-abi-changes">Breaking Rust API and mobile ABI changes</a></h3>
 <ul>
-<li>
-<p><a href="#responsive-screens">Responsive screens</a> add a window-space layer
-and gesture bindings to Web, Android, HarmonyOS, and iOS players. The editor adds
-<a href="#preview-window-layouts"><strong>Device preview</strong></a> to <strong>Play</strong>.
-Rebuild native libraries for the ABI v1 extensions <code>dotzuki_mobile_host_event</code> and
-<code>dotzuki_mobile_copy_host</code>. The compiled scene index uses version 2. Packs keep their
-source files so a player with a different index version can compile the project.</p>
-</li>
-<li>
-<p><a href="#test-the-phone-controls">Phone controls</a> let players tap nearby
-NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
-players place commands outside the game image and avoid reported
-<a href="#foldable-displays">creases</a> and unsafe edges.
-Rebuild native libraries with the matching templates. The new ABI v1 symbols are
-<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and <code>dotzuki_mobile_touch_layout</code>.</p>
-</li>
+<li><code>dotzuki_engine::battle::stack::Event</code> adds <code>OnMiss</code> and <code>HookScope</code> adds
+<code>Target</code>, <code>dotzuki_renderer::layout_engine::deserialize::parse_layout</code>
+validates built-in GUI element schemas by <code>type</code> tag during deserialization,
+and <code>dotzuki-web</code> gates project diagnostics behind the optional
+<code>project-tools</code> feature.</li>
+<li>Mobile ABI v1 adds <code>dotzuki_mobile_host_event</code>, <code>dotzuki_mobile_copy_host</code>,
+<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and
+<code>dotzuki_mobile_touch_layout</code>; exported <code>.dzpk</code> packs use compiled scene index
+version 5 while keeping bundled sources.</li>
+</ul>
+<p>See the <a href="#migrating-to-v0140">migration guide</a> for Rust consumer and mobile
+shell updates.</p>
+<h3 id="mobile-theming-and-zero-rust-studio"><a class="header" href="#mobile-theming-and-zero-rust-studio">Mobile, theming, and zero-Rust studio</a></h3>
+<ul>
+<li><a href="#responsive-screens">Responsive screens</a> add a
+window-space layer and gesture bindings to Web, Android, HarmonyOS, and iOS
+players, and the editor adds <a href="#preview-window-layouts"><strong>Device preview</strong></a>
+to <strong>Play</strong>.</li>
+<li><a href="#test-the-phone-controls">Phone controls</a> let players
+tap nearby NPCs, dialogue, story choices, pause menus, shops, and battle
+commands while avoiding reported <a href="#foldable-displays">creases</a>
+and unsafe edges.</li>
+<li>Global <code>.theme</code> palettes (<code>game.theme</code>) skin built-in runner widgets, and
+eight standard <code>.gui</code> files (<code>Title</code>, <code>DialogBox</code>, <code>ChoiceBox</code>, <code>PauseMenu</code>,
+<code>PartyMenu</code>, <code>BagMenu</code>, <code>ShopMenu</code>, <code>BattleHud</code>) override built-in visual
+layouts with retained-frame dirty tracking and <code>dotzuki run --watch</code> live
+reload (see <a href="#themes--styles-how-to">Themes &amp; Styles</a> and <a href="#ui-layouts">UI Layouts</a>).</li>
+<li>The zero-Rust runner adds overworld weather and ambient tints, dialogue
+portraits, animated tilemaps, multi-slot saves, a boot title screen,
+equipment slots, autonomous and line-of-sight NPCs, <code>OnMiss</code> battle hooks,
+and the <code>examples/vertical-slice</code> showcase project.</li>
+<li><code>dotzuki check</code> runs over the shared <code>ProjectFiles</code> VFS across CLI and WASM,
+paired with <code>dotzuki simulate battle</code>, <code>dotzuki simulate playtest</code>,
+<code>dotzuki mcp</code>, and native map art layers.</li>
 </ul>
 <h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
 <p>Custom builds of <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code> that disable default features
@@ -11234,6 +11250,58 @@ include the Boa JavaScript fallback. If you set <code>default-features = false</
 uses scenes that require JavaScript, add <code>script-boa</code> to that dependency’s <code>features</code>.
 The native interpreter handles structured scenes on its own. A native-only build reports
 the name of any scene that requires JavaScript when it loads the project.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="migrating-to-v0140"><a class="header" href="#migrating-to-v0140">Migrating to v0.14.0</a></h1>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: game authors, rust developers</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
+</ul>
+</blockquote>
+<p>Upgrade custom Rust consumers, rebuild mobile shells for the extended ABI v1 surface,
+and validate zero-Rust projects with the expanded <code>dotzuki check</code> rules. Before you
+start, read the <a href="#changelog">changelog</a>. For upgrades from versions earlier than
+v0.13.0, read the <a href="#migrating-to-v0130">v0.13.0 migration guide</a> first.</p>
+<h2 id="update-rust-dependencies"><a class="header" href="#update-rust-dependencies">Update Rust dependencies</a></h2>
+<p>Update every <code>dotzuki-*</code> dependency together to <code>0.14.0</code> or git tag <code>v0.14.0</code>, then
+refresh your lockfile:</p>
+<ul>
+<li><strong>Battle stack enums</strong>: <code>dotzuki_engine::battle::stack::Event</code> adds <code>OnMiss</code> and
+<code>HookScope</code> adds <code>Target</code>. Exhaustive matches in custom drivers or providers must
+handle the new variants.</li>
+<li><strong>Layout deserialization</strong>: <code>dotzuki_renderer::layout_engine::deserialize::parse_layout</code>
+dispatches on each element’s <code>type</code> tag instead of falling back to an untagged variant.
+Malformed built-in element definitions now return <code>Err(RenderError::InvalidLayout)</code>.</li>
+<li><strong><code>dotzuki-web</code> Cargo features</strong>: <code>parse_rules_ron</code>, <code>validate_rules_ron</code>, and
+<code>check_project_files</code> require the optional <code>project-tools</code> feature so browser layout
+preview builds remain compact.</li>
+</ul>
+<h2 id="rebuild-mobile-shells-and-players"><a class="header" href="#rebuild-mobile-shells-and-players">Rebuild mobile shells and players</a></h2>
+<p>Open mobile projects with the <a href="https://github.com/liuyanghejerry/dotzuki/releases/tag/v0.14.0">v0.14.0 desktop editor</a>
+or install the matching CLI (<code>cargo install dotzuki-cli --version 0.14.0 --locked</code>),
+and rebuild native iOS, Android, and HarmonyOS runtime archives alongside the updated
+templates:</p>
+<ul>
+<li>ABI v1 adds <code>dotzuki_mobile_host_event</code> and <code>dotzuki_mobile_copy_host</code> for
+<a href="#responsive-screens">responsive window-space screens</a>, plus
+<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and
+<code>dotzuki_mobile_touch_layout</code> for <a href="#test-the-phone-controls">host-rendered phone panels and foldable layouts</a>.</li>
+<li>Exported <code>.dzpk</code> archives use compiled scene index version 5 while retaining source
+files so players on another index version can compile from source.</li>
+</ul>
+<h2 id="validate-zero-rust-projects"><a class="header" href="#validate-zero-rust-projects">Validate zero-Rust projects</a></h2>
+<p>Run <code>dotzuki check .</code> (or <code>dotzuki check . --strict</code> in CI):</p>
+<ul>
+<li><code>rules.ron</code> enum struct variants (<code>Predicate</code>, <code>Op</code>, <code>DamageValue</code>, <code>AmountSpec</code>,
+<code>HitCount</code>, <code>FinalHitRider</code>) now reject unknown or misspelled field names.</li>
+<li>Setting <code>game.theme</code> in <code>.dotzuki-editor.json</code> validates that a matching <code>@theme</code>
+exists in <code>.theme</code> files or inline <code>.scene</code> blocks (see <a href="#themes--styles-how-to">Themes &amp; Styles</a>).</li>
+<li>Standard <code>.gui</code> files under <code>guiRoot</code> (<code>Title</code>, <code>DialogBox</code>, <code>ChoiceBox</code>, <code>PauseMenu</code>,
+<code>PartyMenu</code>, <code>BagMenu</code>, <code>ShopMenu</code>, <code>BattleHud</code>) automatically override the runner’s
+built-in visual layouts on gamepad and keyboard views (see <a href="#ui-layouts">UI Layouts</a>).</li>
+</ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="migrating-to-v091"><a class="header" href="#migrating-to-v091">Migrating to v0.9.1</a></h1>
 <blockquote>
@@ -14958,8 +15026,8 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="dotzuki-引擎--文档索引"><a class="header" href="#dotzuki-引擎--文档索引">dotzuki 引擎 — 文档索引</a></h1>
 <blockquote>
-<p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 80f41c722e5dc9837a55aaad7632d6a00147bf08）。
+<p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.14.0
+（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本目录是 <strong>dotzuki 开发者文档的入口</strong>。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -15071,7 +15139,7 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 </div>
 <h2 id="发布说明"><a class="header" href="#发布说明">发布说明</a></h2>
 <ul>
-<li><a href="#变更日志">变更日志</a>和 <a href="#迁移至-v0130">v0.13.0 迁移指南</a>。
+<li><a href="#变更日志">变更日志</a>和 <a href="#迁移至-v0140">v0.14.0 迁移指南</a>。
 早期迁移指南包括 <a href="#迁移指南--v05x预发布-v010">v0.1.0</a>、
 <a href="#迁移指南--v01x--v054">v0.5.4</a>、
 <a href="#迁移到-v070">v0.7.0</a>、
@@ -15083,8 +15151,9 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <a href="#迁移至-v091">v0.9.1</a>、
 <a href="#迁移至-v0100">v0.10.0</a>、
 <a href="#迁移至-v0101">v0.10.1</a>、
-<a href="#迁移至-v0110">v0.11.0</a> 和
-<a href="#迁移至-v0120">v0.12.0</a>。</li>
+<a href="#迁移至-v0110">v0.11.0</a>、
+<a href="#迁移至-v0120">v0.12.0</a> 和
+<a href="#迁移至-v0130">v0.13.0</a>。</li>
 </ul>
 <h2 id="归档"><a class="header" href="#归档">归档</a></h2>
 <p>历史文档，保留作为背景参考。其中的链接不再维护；请改读上面的现行页面。</p>
@@ -16018,7 +16087,7 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="地图"><a class="header" href="#地图">地图</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/maps.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit d311c1ce1af7baa5f0991dce466206243cc4a1ff）。
+<p>本文是 <code>how-to/maps.md</code> 的中文翻译，同步至引擎版本 v0.14.0（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>如何定义地图：Tiled JSON、tileset、<code>objects.json</code> 伴生文件、海拔与 encounters。</p>
@@ -16027,7 +16096,7 @@ hooks —— 预置的 <code>venom-sting</code> + <code>poison</code> 展示了�
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>开始前，请先阅读<a href="#game-project-spec--zero-rust-dotzuki-engine-projects">项目清单</a>——它定义了地图目录以及
@@ -17653,8 +17722,8 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="发布与升级游戏"><a class="header" href="#发布与升级游戏">发布与升级游戏</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 614290ff4035e94a40cfebae764a185a964bc266）。
+<p>本文是 <code>how-to/publishing.md</code> 的中文翻译，同步至引擎版本 v0.14.0
+（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
 内容以英文源为准。</p>
 </blockquote>
 <blockquote>
@@ -17662,7 +17731,7 @@ cargo run -- --all --input-dir gfx/tilesets --output-dir assets/converted \
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>零 Rust 项目既可以作为可编辑的目录交付，也可以连同播放器一起导出。
@@ -17704,8 +17773,7 @@ dotzuki run . --headless --frames 120 --screenshot boot.png
 <a href="assets/mobile-touch/web-battle.png">战斗指令</a>每项最多显示八行，超出部分用省略号标记。
 独立面板可滚动查看全文。</p>
 <h3 id="预览窗口布局"><a class="header" href="#预览窗口布局">预览窗口布局</a></h3>
-<p>这项可选检查需要编辑器支持 <strong>设备预览</strong>。如果 <strong>试玩</strong> 中没有这个按钮，
-请使用<a href="#尚未发布">已验证的开发版</a>构建编辑器和 Web 运行器。</p>
+<p>在导出前，可用 <strong>试玩</strong> 中的 <strong>设备预览</strong> 检查手机、平板与折叠屏窗口布局。</p>
 <ol>
 <li>在编辑器里打开 <strong>试玩 &gt; 设备预览</strong>。</li>
 <li>在 <strong>模拟设备</strong> 中选择手机、平板或折叠屏。点击 <strong>旋转</strong>，再调整 <strong>安全区附加边距</strong>。</li>
@@ -17864,7 +17932,7 @@ dist/native/game --headless --frames 120 --screenshot native.png
 </ol>
 <p>Rust 游戏应在 <code>Cargo.toml</code> 中一并更新各 <code>dotzuki-*</code> 依赖版本或 git 标签，然后在
 游戏仓库中运行 <code>cargo update</code> 和 <code>cargo build</code>。升级自定义运行器或使用新的导出目标时，
-请参阅<a href="#迁移至-v0130">迁移指南</a>。</p>
+请参阅<a href="#迁移至-v0140">迁移指南</a>。</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="导出-android-游戏"><a class="header" href="#导出-android-游戏">导出 Android 游戏</a></h1>
 <blockquote>
@@ -22786,8 +22854,8 @@ provider；JS provider 只编译地图场景。</li>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="移动端架构"><a class="header" href="#移动端架构">移动端架构</a></h1>
 <blockquote>
-<p>本文是 <code>mobile-architecture.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit dabde7ce571a98ebb5453ccf984b7abd6a99204b）。
+<p>本文是 <code>mobile-architecture.md</code> 的中文翻译，同步至引擎版本 v0.14.0
+（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -22795,7 +22863,7 @@ provider；JS provider 只编译地图场景。</li>
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0 及后续开发版</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>本文解释 dotzuki 为何采用一套 Rust 运行时契约，并为每个移动平台提供原生
@@ -22850,7 +22918,7 @@ Rust 内部，平台能力则从独立的 Kotlin overlay 和回调进入。共�
 外壳将指针调用与 tick 串行执行，并过滤黑边、虚拟按键、拖动与多指手势。
 使用指针的外壳要求 Rust 库导出这两个符号。
 <a href="#engine"><code>MobileGame</code></a> 实现默认忽略指针，<code>tick</code> 的 bitmask 处理按键。
-更新外壳及运行时库前，请阅读<a href="#尚未发布">未发布兼容性说明</a>。</p>
+更新外壳及运行时库前，请阅读 <a href="#迁移至-v0140">v0.14.0 迁移指南</a>。</p>
 <p>Android 和 HarmonyOS 外壳调用 <code>dotzuki_mobile_copy_frame_update</code> 读取按行紧密排列的
 RGBA 矩形。该接口累计多个游戏帧的变化，返回零字节时外壳跳过显示，音频继续推进。
 创建或调整显示表面大小后，外壳请求完整矩形。使用此接口的外壳需链接导出该符号的运行库。
@@ -23895,8 +23963,8 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
-<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 15a36b745e445fac018815cfd4438e978dac1ff7）。
+<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.14.0
+（源文档 commit 9f21b608fc92eac52d1888c42b9aa696fe683646）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -23904,7 +23972,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -23916,23 +23984,32 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 的新增与修复。</li>
 <li>文档正文不提及 “since vX.Y”——本页是版本历史的唯一所在（doc-standard §10）。</li>
 </ul>
-<h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
-<p>以下移动端功能在 v0.13.0 发布后加入。经验证，开发版 <code>290c3d89543e</code> 包含这些功能。
-该提交的 <code>workspace/Cargo.toml</code> 仍声明引擎版本为 v0.13.0，<a href="#发布与升级游戏">发布指南</a>标注的也是这个版本号。</p>
+<h2 id="v0140-1"><a class="header" href="#v0140-1">v0.14.0</a></h2>
+<h3 id="rust-api-与移动-abi-不兼容变更"><a class="header" href="#rust-api-与移动-abi-不兼容变更">Rust API 与移动 ABI 不兼容变更</a></h3>
 <ul>
-<li>
-<p><a href="#响应式界面">响应式界面</a>为 Web、Android、鸿蒙和 iOS 播放器
-增加窗口层和手势绑定。编辑器在 <strong>试玩</strong> 中新增<a href="#预览窗口布局"><strong>设备预览</strong></a>。
-请重新构建原生库，以提供 ABI v1 扩展 <code>dotzuki_mobile_host_event</code> 和 <code>dotzuki_mobile_copy_host</code>。
-预编译场景索引使用版本 2。包内保留源码，采用其他索引版本的播放器可重新编译项目。</p>
-</li>
-<li>
-<p><a href="#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
-剧情选项、暂停菜单、商店和战斗指令。Web 和原生播放器把指令放在游戏画面外，
-避开系统报告的<a href="#foldable-displays">折痕</a>与不安全边缘。更新模板时请重新构建配套的原生库。
-ABI v1 新增 <code>dotzuki_mobile_copy_panel</code>、<code>dotzuki_mobile_panel_action</code>
-和 <code>dotzuki_mobile_touch_layout</code>。</p>
-</li>
+<li>战斗栈枚举 <code>dotzuki_engine::battle::stack::Event</code> 新增 <code>OnMiss</code>、<code>HookScope</code>
+新增 <code>Target</code>；<code>dotzuki_renderer::layout_engine::deserialize::parse_layout</code>
+按元素的 <code>type</code> 标签严格校验内置 GUI 元素结构；<code>dotzuki-web</code> 将项目诊断接口归入可选的
+<code>project-tools</code> 特性。</li>
+<li>移动 ABI v1 新增 <code>dotzuki_mobile_host_event</code>、<code>dotzuki_mobile_copy_host</code>、
+<code>dotzuki_mobile_copy_panel</code>、<code>dotzuki_mobile_panel_action</code> 与
+<code>dotzuki_mobile_touch_layout</code>；导出的 <code>.dzpk</code> 资源包使用版本 5 的预编译场景索引并保留打包源码。</li>
+</ul>
+<p>Rust 消费方与移动外壳的升级步骤见<a href="#迁移至-v0140">迁移指南</a>。</p>
+<h3 id="移动端主题换肤与零-rust-创作工作台"><a class="header" href="#移动端主题换肤与零-rust-创作工作台">移动端、主题换肤与零 Rust 创作工作台</a></h3>
+<ul>
+<li><a href="#响应式界面">响应式界面</a>为 Web、Android、鸿蒙和 iOS
+播放器增加窗口层和手势绑定，编辑器在 <strong>试玩</strong> 中新增<a href="#预览窗口布局"><strong>设备预览</strong></a>。</li>
+<li><a href="#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
+剧情选项、暂停菜单、商店和战斗指令，并避开系统报告的<a href="#foldable-displays">折痕</a>与不安全边缘。</li>
+<li>全局 <code>.theme</code> 调色板（<code>game.theme</code>）可一次性为运行器内置部件换肤，8 个标准
+<code>.gui</code> 文件（<code>Title</code>、<code>DialogBox</code>、<code>ChoiceBox</code>、<code>PauseMenu</code>、<code>PartyMenu</code>、
+<code>BagMenu</code>、<code>ShopMenu</code>、<code>BattleHud</code>）支持接管内置界面布局，具备保留帧脏区追踪与
+<code>dotzuki run --watch</code> 实时热重载（见<a href="#主题与样式指南">主题与样式指南</a>与 <a href="#ui-布局">UI 布局</a>）。</li>
+<li>零 Rust 运行器新增大地图天气与环境色调、对话立绘、动画图块、多槽位存档、启动标题画面、
+装备槽位、自主巡逻与视线触发 NPC、<code>OnMiss</code> 战斗钩子，以及 <code>examples/vertical-slice</code> 旗舰示例工程。</li>
+<li><code>dotzuki check</code> 基于共享 <code>ProjectFiles</code> VFS 统一覆盖 CLI 与 WASM，并配套
+<code>dotzuki simulate battle</code>、<code>dotzuki simulate playtest</code>、<code>dotzuki mcp</code> 与高密度地图布景图层。</li>
 </ul>
 <h2 id="v0130-1"><a class="header" href="#v0130-1">v0.13.0</a></h2>
 <p>禁用默认特性的 <code>dotzuki-runner</code> 和 <code>dotzuki-runner-web</code> 自定义构建，
@@ -24779,6 +24856,55 @@ v3 JSON 存档将该字段视为可选。加载旧存档后，玩家会在入口
 如果设置了 <code>default-features = false</code>，且游戏包含依赖 JavaScript 的场景，请在对应依赖的
 <code>features</code> 中加入 <code>script-boa</code>。原生解释器可以独立执行结构化场景。
 仅启用原生解释器的构建会在加载项目时报告需要 JavaScript 的场景名。</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="迁移至-v0140"><a class="header" href="#迁移至-v0140">迁移至 v0.14.0</a></h1>
+<blockquote>
+<p>本文是 <code>release-notes/migration/v0.14.0.md</code> 的中文翻译，同步至引擎版本 v0.14.0（源文档 commit 9f21b608fc92eac52d1888c42b9aa696fe683646）。
+内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
+</blockquote>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: game authors, rust developers</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
+</ul>
+</blockquote>
+<p>升级自定义 Rust 消费方、重新构建适配 ABI v1 扩展符号的移动外壳，并用增强后的
+<code>dotzuki check</code> 规则校验零 Rust 项目。开始前请先阅读<a href="#变更日志">变更日志</a>。
+从早于 v0.13.0 的版本升级时，请先阅读 <a href="#迁移至-v0130">v0.13.0 迁移指南</a>。</p>
+<h2 id="更新-rust-依赖"><a class="header" href="#更新-rust-依赖">更新 Rust 依赖</a></h2>
+<p>将所有 <code>dotzuki-*</code> 依赖一并升级到 <code>0.14.0</code> 或 git 标签 <code>v0.14.0</code>，并刷新锁文件：</p>
+<ul>
+<li><strong>战斗栈枚举</strong>：<code>dotzuki_engine::battle::stack::Event</code> 新增 <code>OnMiss</code>，<code>HookScope</code>
+新增 <code>Target</code>。自定义驱动器或 provider 中的穷尽匹配需补齐新变体。</li>
+<li><strong>布局反序列化</strong>：<code>dotzuki_renderer::layout_engine::deserialize::parse_layout</code>
+按元素的 <code>type</code> 标签直接派发，不再回退到无标签变体；字段缺失或类型错误的内置元素将返回
+<code>Err(RenderError::InvalidLayout)</code>。</li>
+<li><strong><code>dotzuki-web</code> Cargo 特性</strong>：<code>parse_rules_ron</code>、<code>validate_rules_ron</code> 与
+<code>check_project_files</code> 归入可选的 <code>project-tools</code> 特性，以保持浏览器端布局预览产物体积精简。</li>
+</ul>
+<h2 id="重新构建移动外壳与播放器"><a class="header" href="#重新构建移动外壳与播放器">重新构建移动外壳与播放器</a></h2>
+<p>使用 <a href="https://github.com/liuyanghejerry/dotzuki/releases/tag/v0.14.0">v0.14.0 桌面编辑器</a>打开移动工程，
+或安装同版本 CLI（<code>cargo install dotzuki-cli --version 0.14.0 --locked</code>），配合新版模板重新构建
+iOS、Android 与鸿蒙原生运行库：</p>
+<ul>
+<li>ABI v1 新增 <code>dotzuki_mobile_host_event</code> 与 <code>dotzuki_mobile_copy_host</code> 用于
+<a href="#响应式界面">响应式窗口层界面</a>，并新增
+<code>dotzuki_mobile_copy_panel</code>、<code>dotzuki_mobile_panel_action</code> 与
+<code>dotzuki_mobile_touch_layout</code> 用于<a href="#测试手机触控">宿主绘制的手机面板与折叠屏布局</a>。</li>
+<li>导出的 <code>.dzpk</code> 资源包使用版本 5 的预编译场景索引，同时保留源文件，供其他索引版本的播放器从源码编译。</li>
+</ul>
+<h2 id="校验零-rust-项目"><a class="header" href="#校验零-rust-项目">校验零 Rust 项目</a></h2>
+<p>在项目根目录运行 <code>dotzuki check .</code>（CI 中可运行 <code>dotzuki check . --strict</code>）：</p>
+<ul>
+<li><code>rules.ron</code> 中的枚举结构体变体（<code>Predicate</code>、<code>Op</code>、<code>DamageValue</code>、<code>AmountSpec</code>、
+<code>HitCount</code>、<code>FinalHitRider</code>）现在会拒绝拼写错误或未知字段。</li>
+<li>在 <code>.dotzuki-editor.json</code> 中配置 <code>game.theme</code> 时，检查器会校验 <code>.theme</code> 文件或内联
+<code>.scene</code> 中是否存在同名 <code>@theme</code>（见<a href="#主题与样式指南">主题与样式指南</a>）。</li>
+<li><code>guiRoot</code> 下的 8 个标准 <code>.gui</code> 文件（<code>Title</code>、<code>DialogBox</code>、<code>ChoiceBox</code>、<code>PauseMenu</code>、
+<code>PartyMenu</code>、<code>BagMenu</code>、<code>ShopMenu</code>、<code>BattleHud</code>）会在手柄与键盘视图下自动接管运行器内置视觉布局（见 <a href="#ui-布局">UI 布局</a>）。</li>
+</ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="迁移至-v091"><a class="header" href="#迁移至-v091">迁移至 v0.9.1</a></h1>
 <blockquote>

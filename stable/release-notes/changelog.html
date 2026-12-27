@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a1c6f01f.js";
+            window.path_to_searchindex_js = "../searchindex-b1b93006.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-8f77cf8d.js"></script>
+        <script src="../toc-584903ad.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -199,27 +199,43 @@ guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
 </ul>
-<h2 id="unreleased"><a class="header" href="#unreleased">Unreleased</a></h2>
-<p>The v0.13.0 release predates the mobile features below. The verified development
-revision <code>290c3d89543e</code> includes them. Its <code>workspace/Cargo.toml</code> still declares
-v0.13.0, the engine version shown in the <a href="../how-to/publishing.html">publishing guide</a>.</p>
+<h2 id="v0140"><a class="header" href="#v0140">v0.14.0</a></h2>
+<h3 id="breaking-rust-api-and-mobile-abi-changes"><a class="header" href="#breaking-rust-api-and-mobile-abi-changes">Breaking Rust API and mobile ABI changes</a></h3>
 <ul>
-<li>
-<p><a href="../reference/dsl/gui.html#responsive-screens">Responsive screens</a> add a window-space layer
-and gesture bindings to Web, Android, HarmonyOS, and iOS players. The editor adds
-<a href="../how-to/publishing.html#preview-window-layouts"><strong>Device preview</strong></a> to <strong>Play</strong>.
-Rebuild native libraries for the ABI v1 extensions <code>dotzuki_mobile_host_event</code> and
-<code>dotzuki_mobile_copy_host</code>. The compiled scene index uses version 2. Packs keep their
-source files so a player with a different index version can compile the project.</p>
-</li>
-<li>
-<p><a href="../how-to/publishing.html#test-the-phone-controls">Phone controls</a> let players tap nearby
-NPCs, dialogue, story choices, pause menus, shops, and battle commands. Web and native
-players place commands outside the game image and avoid reported
-<a href="../reference/glossary.html#foldable-displays">creases</a> and unsafe edges.
-Rebuild native libraries with the matching templates. The new ABI v1 symbols are
-<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and <code>dotzuki_mobile_touch_layout</code>.</p>
-</li>
+<li><code>dotzuki_engine::battle::stack::Event</code> adds <code>OnMiss</code> and <code>HookScope</code> adds
+<code>Target</code>, <code>dotzuki_renderer::layout_engine::deserialize::parse_layout</code>
+validates built-in GUI element schemas by <code>type</code> tag during deserialization,
+and <code>dotzuki-web</code> gates project diagnostics behind the optional
+<code>project-tools</code> feature.</li>
+<li>Mobile ABI v1 adds <code>dotzuki_mobile_host_event</code>, <code>dotzuki_mobile_copy_host</code>,
+<code>dotzuki_mobile_copy_panel</code>, <code>dotzuki_mobile_panel_action</code>, and
+<code>dotzuki_mobile_touch_layout</code>; exported <code>.dzpk</code> packs use compiled scene index
+version 5 while keeping bundled sources.</li>
+</ul>
+<p>See the <a href="migration/v0.14.0.html">migration guide</a> for Rust consumer and mobile
+shell updates.</p>
+<h3 id="mobile-theming-and-zero-rust-studio"><a class="header" href="#mobile-theming-and-zero-rust-studio">Mobile, theming, and zero-Rust studio</a></h3>
+<ul>
+<li><a href="../reference/dsl/gui.html#responsive-screens">Responsive screens</a> add a
+window-space layer and gesture bindings to Web, Android, HarmonyOS, and iOS
+players, and the editor adds <a href="../how-to/publishing.html#preview-window-layouts"><strong>Device preview</strong></a>
+to <strong>Play</strong>.</li>
+<li><a href="../how-to/publishing.html#test-the-phone-controls">Phone controls</a> let players
+tap nearby NPCs, dialogue, story choices, pause menus, shops, and battle
+commands while avoiding reported <a href="../reference/glossary.html#foldable-displays">creases</a>
+and unsafe edges.</li>
+<li>Global <code>.theme</code> palettes (<code>game.theme</code>) skin built-in runner widgets, and
+eight standard <code>.gui</code> files (<code>Title</code>, <code>DialogBox</code>, <code>ChoiceBox</code>, <code>PauseMenu</code>,
+<code>PartyMenu</code>, <code>BagMenu</code>, <code>ShopMenu</code>, <code>BattleHud</code>) override built-in visual
+layouts with retained-frame dirty tracking and <code>dotzuki run --watch</code> live
+reload (see <a href="../how-to/themes.html">Themes &amp; Styles</a> and <a href="../how-to/ui.html">UI Layouts</a>).</li>
+<li>The zero-Rust runner adds overworld weather and ambient tints, dialogue
+portraits, animated tilemaps, multi-slot saves, a boot title screen,
+equipment slots, autonomous and line-of-sight NPCs, <code>OnMiss</code> battle hooks,
+and the <code>examples/vertical-slice</code> showcase project.</li>
+<li><code>dotzuki check</code> runs over the shared <code>ProjectFiles</code> VFS across CLI and WASM,
+paired with <code>dotzuki simulate battle</code>, <code>dotzuki simulate playtest</code>,
+<code>dotzuki mcp</code>, and native map art layers.</li>
 </ul>
 <h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
 <p>Custom builds of <code>dotzuki-runner</code> and <code>dotzuki-runner-web</code> that disable default features

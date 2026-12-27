@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a1c6f01f.js";
+            window.path_to_searchindex_js = "../searchindex-b1b93006.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-8f77cf8d.js"></script>
+        <script src="../toc-584903ad.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
-<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.13.0
-（源文档 commit 15a36b745e445fac018815cfd4438e978dac1ff7）。
+<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.14.0
+（源文档 commit 9f21b608fc92eac52d1888c42b9aa696fe683646）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -191,7 +191,7 @@
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -203,23 +203,32 @@
 的新增与修复。</li>
 <li>文档正文不提及 “since vX.Y”——本页是版本历史的唯一所在（doc-standard §10）。</li>
 </ul>
-<h2 id="尚未发布"><a class="header" href="#尚未发布">尚未发布</a></h2>
-<p>以下移动端功能在 v0.13.0 发布后加入。经验证，开发版 <code>290c3d89543e</code> 包含这些功能。
-该提交的 <code>workspace/Cargo.toml</code> 仍声明引擎版本为 v0.13.0，<a href="../how-to/publishing.zh-CN.html">发布指南</a>标注的也是这个版本号。</p>
+<h2 id="v0140"><a class="header" href="#v0140">v0.14.0</a></h2>
+<h3 id="rust-api-与移动-abi-不兼容变更"><a class="header" href="#rust-api-与移动-abi-不兼容变更">Rust API 与移动 ABI 不兼容变更</a></h3>
 <ul>
-<li>
-<p><a href="../reference/dsl/gui.zh-CN.html#响应式界面">响应式界面</a>为 Web、Android、鸿蒙和 iOS 播放器
-增加窗口层和手势绑定。编辑器在 <strong>试玩</strong> 中新增<a href="../how-to/publishing.zh-CN.html#预览窗口布局"><strong>设备预览</strong></a>。
-请重新构建原生库，以提供 ABI v1 扩展 <code>dotzuki_mobile_host_event</code> 和 <code>dotzuki_mobile_copy_host</code>。
-预编译场景索引使用版本 2。包内保留源码，采用其他索引版本的播放器可重新编译项目。</p>
-</li>
-<li>
-<p><a href="../how-to/publishing.zh-CN.html#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
-剧情选项、暂停菜单、商店和战斗指令。Web 和原生播放器把指令放在游戏画面外，
-避开系统报告的<a href="../reference/glossary.html#foldable-displays">折痕</a>与不安全边缘。更新模板时请重新构建配套的原生库。
-ABI v1 新增 <code>dotzuki_mobile_copy_panel</code>、<code>dotzuki_mobile_panel_action</code>
-和 <code>dotzuki_mobile_touch_layout</code>。</p>
-</li>
+<li>战斗栈枚举 <code>dotzuki_engine::battle::stack::Event</code> 新增 <code>OnMiss</code>、<code>HookScope</code>
+新增 <code>Target</code>；<code>dotzuki_renderer::layout_engine::deserialize::parse_layout</code>
+按元素的 <code>type</code> 标签严格校验内置 GUI 元素结构；<code>dotzuki-web</code> 将项目诊断接口归入可选的
+<code>project-tools</code> 特性。</li>
+<li>移动 ABI v1 新增 <code>dotzuki_mobile_host_event</code>、<code>dotzuki_mobile_copy_host</code>、
+<code>dotzuki_mobile_copy_panel</code>、<code>dotzuki_mobile_panel_action</code> 与
+<code>dotzuki_mobile_touch_layout</code>；导出的 <code>.dzpk</code> 资源包使用版本 5 的预编译场景索引并保留打包源码。</li>
+</ul>
+<p>Rust 消费方与移动外壳的升级步骤见<a href="migration/v0.14.0.zh-CN.html">迁移指南</a>。</p>
+<h3 id="移动端主题换肤与零-rust-创作工作台"><a class="header" href="#移动端主题换肤与零-rust-创作工作台">移动端、主题换肤与零 Rust 创作工作台</a></h3>
+<ul>
+<li><a href="../reference/dsl/gui.zh-CN.html#响应式界面">响应式界面</a>为 Web、Android、鸿蒙和 iOS
+播放器增加窗口层和手势绑定，编辑器在 <strong>试玩</strong> 中新增<a href="../how-to/publishing.zh-CN.html#预览窗口布局"><strong>设备预览</strong></a>。</li>
+<li><a href="../how-to/publishing.zh-CN.html#测试手机触控">手机触控</a>支持直接点按相邻的 NPC、对话框、
+剧情选项、暂停菜单、商店和战斗指令，并避开系统报告的<a href="../reference/glossary.html#foldable-displays">折痕</a>与不安全边缘。</li>
+<li>全局 <code>.theme</code> 调色板（<code>game.theme</code>）可一次性为运行器内置部件换肤，8 个标准
+<code>.gui</code> 文件（<code>Title</code>、<code>DialogBox</code>、<code>ChoiceBox</code>、<code>PauseMenu</code>、<code>PartyMenu</code>、
+<code>BagMenu</code>、<code>ShopMenu</code>、<code>BattleHud</code>）支持接管内置界面布局，具备保留帧脏区追踪与
+<code>dotzuki run --watch</code> 实时热重载（见<a href="../how-to/themes.zh-CN.html">主题与样式指南</a>与 <a href="../how-to/ui.zh-CN.html">UI 布局</a>）。</li>
+<li>零 Rust 运行器新增大地图天气与环境色调、对话立绘、动画图块、多槽位存档、启动标题画面、
+装备槽位、自主巡逻与视线触发 NPC、<code>OnMiss</code> 战斗钩子，以及 <code>examples/vertical-slice</code> 旗舰示例工程。</li>
+<li><code>dotzuki check</code> 基于共享 <code>ProjectFiles</code> VFS 统一覆盖 CLI 与 WASM，并配套
+<code>dotzuki simulate battle</code>、<code>dotzuki simulate playtest</code>、<code>dotzuki mcp</code> 与高密度地图布景图层。</li>
 </ul>
 <h2 id="v0130"><a class="header" href="#v0130">v0.13.0</a></h2>
 <p>禁用默认特性的 <code>dotzuki-runner</code> 和 <code>dotzuki-runner-web</code> 自定义构建，
