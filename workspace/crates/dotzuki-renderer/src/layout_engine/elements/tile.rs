@@ -10,6 +10,7 @@
 //!   [`render_tile`] passes the flags through but flip fidelity depends
 //!   on the backend)
 
+use alloc::format;
 use dotzuki_engine::render::painter::Painter;
 use dotzuki_engine::render::{Rgba, TilePos};
 

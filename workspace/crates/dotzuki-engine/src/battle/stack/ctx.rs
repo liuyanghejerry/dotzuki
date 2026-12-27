@@ -8,6 +8,7 @@
 
 use crate::battle::rng::BattleRng;
 use crate::battle::{BattleAction, BattleProvider, BattleState, BattlerRef, BattlerState};
+use alloc::vec::Vec;
 
 use super::event::{Effect, EffectId, Event, HookScope};
 

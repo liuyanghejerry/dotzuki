@@ -10,6 +10,7 @@
 use crate::palette::{ColorIndex, GbColor, Palette};
 use crate::tile::{RgbaTile, TileFormat, TileSet, TILE_PIXELS};
 use crate::TILE_SIZE;
+use alloc::vec::Vec;
 
 /// Game Boy background map dimensions in tiles.
 pub const BG_MAP_WIDTH: u32 = 32;

@@ -10,6 +10,9 @@
 use crate::palette::{Palette, HP_BAR_GREEN_PALETTE, HP_BAR_RED_PALETTE, HP_BAR_YELLOW_PALETTE};
 use crate::text_renderer::{write_tiles_at, ScreenTileBuffer};
 use crate::textbox::TILE_SPACE;
+use alloc::format;
+use alloc::vec;
+use alloc::vec::Vec;
 
 // ─── HP bar tile constants ───
 pub const TILE_HP_LABEL: u8 = 0x71; // "HP:" combined tile

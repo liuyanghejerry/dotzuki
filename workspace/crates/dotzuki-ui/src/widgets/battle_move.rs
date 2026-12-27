@@ -2,6 +2,9 @@
 //! Uses `&[MenuConfig]` — configs[0] is the move list box,
 //! configs[1] is the PP detail box.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

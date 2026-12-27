@@ -7,6 +7,9 @@
 //! stands on a 16×16 tile with its head above). pokered's overworld uses GB OAM sprites
 //! ([`crate::sprite`]) instead — same actor, different painter.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::render::{FrameBuffer, Rgba};
 
 /// A walk-cycle sprite sheet sliced into uniform `frame_w × frame_h` cells.

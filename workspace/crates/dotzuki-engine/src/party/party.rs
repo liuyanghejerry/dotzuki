@@ -4,6 +4,7 @@
 //! etc.). The engine only enforces the capacity it was given.
 
 use super::{MonsterInstance, MonsterProvider};
+use alloc::vec::Vec;
 
 /// Error returned when adding to a full [`Party`] or [`StorageBox`].
 ///

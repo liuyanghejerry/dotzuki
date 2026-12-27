@@ -6,6 +6,7 @@
 //! All functions are generic over tileset and collision provider types.
 
 use alloc::collections::VecDeque;
+use alloc::vec::Vec;
 
 use crate::map::MapTrait;
 use crate::tileset::TilesetTrait;

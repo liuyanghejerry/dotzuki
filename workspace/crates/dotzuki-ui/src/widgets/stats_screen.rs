@@ -2,6 +2,9 @@
 //! Uses `&[MenuConfig]` — configs[0] is the main area (stats page 1),
 //! configs[1] is the stats box, configs[2] is the moves box.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Frame, Painter, Rgba, Ui};
 

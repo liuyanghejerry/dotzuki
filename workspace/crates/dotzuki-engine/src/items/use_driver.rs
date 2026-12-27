@@ -19,6 +19,7 @@
 //!   the sell rate come from [`ShopProvider`](super::ShopProvider) (Gen-1
 //!   quirks stay game-side).
 
+use alloc::string::String;
 use core::fmt::Debug;
 use core::hash::Hash;
 

@@ -7,6 +7,8 @@
 //! flag) and records NO entropy — it never draws RNG, never reads a clock, never
 //! affects draw order. It is a pure observer.
 
+use alloc::vec::Vec;
+
 #[cfg(not(target_os = "none"))]
 use core::cell::RefCell;
 

@@ -15,6 +15,7 @@
 //! | [`ItemResult`] | Outcome of attempting to use an item |
 //! | [`BagCategory`] | Broad classification of item types for UI organisation |
 
+use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt::Debug;
 use core::hash::Hash;

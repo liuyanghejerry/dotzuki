@@ -52,6 +52,8 @@
 // the mock is host-only; the `NetworkTransport` trait, errors, and codec
 // remain available everywhere.
 
+use alloc::string::String;
+
 #[cfg(not(target_os = "none"))]
 use std::sync::mpsc;
 

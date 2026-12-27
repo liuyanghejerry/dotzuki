@@ -18,6 +18,11 @@
 //! [`RulesProvider`] trait (which *extends* `EffectProvider`); the engine is
 //! untouched.
 
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
 use dotzuki_engine::hash::HashMap;
 
 use dotzuki_engine::battle::stack::{

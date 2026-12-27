@@ -7,6 +7,9 @@
 //! - Left / centre / right alignment within the element rect
 //! - Colour mapping from named ink-ramp strings and `#RRGGBB` hex literals
 
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use dotzuki_engine::render::painter::Painter;
 use dotzuki_engine::render::{Rgba, TilePos};
 

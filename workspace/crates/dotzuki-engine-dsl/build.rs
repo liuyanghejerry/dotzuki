@@ -7,6 +7,8 @@
 //! unused in this compilation unit, hence the crate-level `dead_code` allow.
 #![allow(dead_code)]
 
+extern crate alloc;
+
 use std::env;
 use std::path::Path;
 

@@ -17,6 +17,9 @@
 //! Input uses the engine-wide [`MenuInput`]; sound cues are reported as
 //! [`MartSound`] values the game maps to its own audio ids.
 
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use core::fmt::Debug;
 use core::hash::Hash;
 use core::str::FromStr;

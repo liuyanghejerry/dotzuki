@@ -44,6 +44,7 @@
 //! parameters (`generic_const_exprs` is unstable) — so the eventual no_std/GB
 //! step can swap the `Vec` for a static buffer without touching other code.
 
+use alloc::vec;
 use core::marker::PhantomData;
 
 use crate::palette::{ColorIndex, GbColor, GbaColor, Palette, GRAYSCALE_PALETTE};
@@ -2738,7 +2739,7 @@ mod facade_tests {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AlignedBytes {
-    words: Vec<u32>,
+    words: alloc::vec::Vec<u32>,
     len: usize,
 }
 impl core::ops::Deref for AlignedBytes {

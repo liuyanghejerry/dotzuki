@@ -1,6 +1,8 @@
 use crate::palette::Palette;
 use crate::tile::TileSet;
 use crate::{FbSurface, TILE_SIZE};
+use alloc::vec;
+use alloc::vec::Vec;
 
 /// A tile buffer representing the screen-space tilemap.
 /// Width and height are in tiles; dynamically allocated.

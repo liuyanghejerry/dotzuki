@@ -1,3 +1,5 @@
+use alloc::string::String;
+use alloc::string::ToString;
 use crate::hash::HashMap;
 
 use crate::render::Rgba;

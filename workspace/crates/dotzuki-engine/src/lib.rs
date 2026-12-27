@@ -33,38 +33,14 @@
 //! | [`link`] | `NetworkTransport<M>`, `TransportError`, `ChannelTransport<M>`, `LinkRole`, JSON-line `link::codec` — game-agnostic link-play transport seam (zero-I/O) |
 
 // no_std port (GBA / thumbv4t):
-// - On bare-metal targets (`target_os = "none"`) the crate builds without
-//   std; a nightly-only `prelude_import` re-injects the alloc items
-//   (`Vec`, `String`, `Box`, `vec!`, `format!`, …) plus the core prelude so
-//   the existing code needs no per-module import churn.
-// - On hosted targets the crate keeps std (stable-toolchain compatible —
-//   required for the engine-dsl build-dependency path), which is why
-//   `no_std` itself is cfg-gated rather than unconditional.
+// - On bare-metal targets (`target_os = "none"`) the crate builds without std;
+//   modules import `alloc` items explicitly so no nightly-only `prelude_import`
+//   compiler feature is needed.
+// - On hosted targets the crate keeps std (required for the engine-dsl
+//   build-dependency path), which is why `no_std` itself is cfg-gated.
 #![cfg_attr(target_os = "none", no_std)]
-#![cfg_attr(target_os = "none", feature(prelude_import))]
-// `prelude_import` is internal to the compiler; the lint is expected noise.
-#![cfg_attr(target_os = "none", allow(internal_features))]
 
 extern crate alloc;
-
-#[allow(unused_imports)]
-mod alloc_prelude {
-    pub use alloc::borrow::ToOwned;
-    pub use alloc::boxed::Box;
-    pub use alloc::format;
-    pub use alloc::string::{String, ToString};
-    pub use alloc::vec;
-    pub use alloc::vec::Vec;
-    pub use core::convert::{TryFrom, TryInto};
-    pub use core::debug_assert;
-    pub use core::iter::FromIterator;
-    pub use core::prelude::v1::*;
-    pub use core::{assert_eq, assert_ne, matches, todo, unimplemented, write, writeln};
-}
-
-#[cfg_attr(target_os = "none", prelude_import)]
-#[allow(unused_imports)]
-use alloc_prelude::*;
 
 pub mod battle;
 pub mod camera;

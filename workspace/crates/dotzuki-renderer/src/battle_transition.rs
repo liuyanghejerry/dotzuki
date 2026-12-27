@@ -1,4 +1,7 @@
 use crate::{FrameBuffer, TILE_SIZE};
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
 
 // Tile $FF is the solid-black battle transition tile (the original loads it at character-RAM tile $7F)
 const BLACK_TILE: u8 = 1;

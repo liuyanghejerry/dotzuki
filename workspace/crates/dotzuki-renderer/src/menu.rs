@@ -1,6 +1,8 @@
 use crate::charmap::encode_char;
 use crate::text_renderer::{write_tiles_at, ScreenTileBuffer};
 use crate::textbox::{TextBoxFrame, TILE_SPACE};
+use alloc::format;
+use alloc::vec::Vec;
 
 pub const TILE_CURSOR_FILLED: u8 = 0xED;
 pub const TILE_CURSOR_UNFILLED: u8 = 0xEC;

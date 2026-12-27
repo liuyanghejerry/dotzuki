@@ -1,5 +1,9 @@
 use crate::layout_engine::types::DataContext;
 use crate::layout_engine::types::DataValue;
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 
 impl DataContext {
     /// Create a new empty data context.

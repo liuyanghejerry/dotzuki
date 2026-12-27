@@ -1,6 +1,12 @@
 use crate::ast::*;
 use crate::hash::{HashMap, HashSet};
 use crate::lexer::{SpannedToken, Token};
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ParseError {

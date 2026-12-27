@@ -1,4 +1,5 @@
 use super::*;
+use alloc::vec::Vec;
 
 // ─── Base coordinate data ────────────────────────────────────────────
 // 177 (Y, X) pairs in pixels.

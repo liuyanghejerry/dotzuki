@@ -2,6 +2,9 @@
 //! the hit tree: hosts must paint its clipped bounds, in order, and return
 //! window coordinates. Text uses logical font sizes, never world zoom.
 use crate::layout_engine::types::{DataContext, LocalizedValue, Visibility};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::{
     interaction::{Kind, Target},
     viewport::{contains, intersect, overlaps, Rect, Viewport},

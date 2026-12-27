@@ -2,6 +2,9 @@
 //! Renders party members with name, HP, and optional status indicators.
 //! Uses `&[MenuConfig]` — first config is the party list box.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

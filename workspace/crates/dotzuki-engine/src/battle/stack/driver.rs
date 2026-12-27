@@ -9,6 +9,7 @@
 //! the byte-stream draw order is auditable and pinnable to a legacy oracle
 //! (design §4).
 
+use alloc::vec::Vec;
 use core::ops::ControlFlow;
 
 use crate::battle::rng::BattleRng;

@@ -6,6 +6,8 @@
 
 use crate::render::Rgba;
 use crate::render_config::RenderConfig;
+use alloc::vec;
+use alloc::vec::Vec;
 
 // ---------------------------------------------------------------------------
 // Constants

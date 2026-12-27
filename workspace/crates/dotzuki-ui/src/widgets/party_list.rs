@@ -1,6 +1,9 @@
 //! Party list widget. Party members + optional action overlay.
 //! Uses `&[MenuConfig]` — configs[0] is the party list, configs[1] is action menu.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

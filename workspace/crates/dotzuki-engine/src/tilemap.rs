@@ -7,6 +7,8 @@
 //! renderers without external lookup tables.
 
 use crate::tile_meta::CollisionType;
+use alloc::vec;
+use alloc::vec::Vec;
 
 /// A single entry in a tilemap, supporting 16-bit-style metadata.
 ///

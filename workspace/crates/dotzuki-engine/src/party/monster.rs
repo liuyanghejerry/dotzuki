@@ -2,6 +2,7 @@
 
 use super::{EvolutionProvider, EvolutionTrigger, ExpProvider, MonsterProvider, StatSet};
 use crate::battle::{BattleProvider, BattlerState, EnumMap};
+use alloc::vec::Vec;
 
 /// Engine-level status condition for a stored monster.
 ///

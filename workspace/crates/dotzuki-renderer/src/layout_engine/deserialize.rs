@@ -5,6 +5,7 @@
 //! validation.
 
 use crate::layout_engine::types::{RenderError, ScreenLayout};
+use alloc::format;
 #[cfg(not(target_os = "none"))]
 use std::path::Path;
 

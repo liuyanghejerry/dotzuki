@@ -3,6 +3,7 @@
 //! Renders two options (typically "YES"/"NO") in a bordered box with a
 //! cursor indicator. Uses `&[MenuConfig]` — first config is the choice box.
 
+use alloc::string::String;
 use dotzuki_engine::menu::MenuConfig;
 #[cfg(test)]
 use dotzuki_engine::render::TileRect;

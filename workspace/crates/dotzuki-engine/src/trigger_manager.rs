@@ -9,6 +9,9 @@
 //! queries used by the game loop.
 
 use crate::metatile::TriggerType;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 
 // ---------------------------------------------------------------------------
 // Trigger

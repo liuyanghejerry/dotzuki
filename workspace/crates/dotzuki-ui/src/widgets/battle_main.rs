@@ -2,6 +2,8 @@
 //! Uses `&[MenuConfig]` — configs[0] is the base background box,
 //! configs[1] is the 2×2 menu grid.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

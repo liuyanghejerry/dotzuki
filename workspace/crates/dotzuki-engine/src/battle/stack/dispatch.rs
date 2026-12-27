@@ -1,6 +1,7 @@
 //! Handler collection, the Showdown `comparePriority` comparator, the speed-tie
 //! draw, and the `run_event` dispatch fold (design §1.3, §3.4).
 
+use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::battle::rng::BattleRng;

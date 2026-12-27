@@ -2,6 +2,9 @@
 //! Uses `&[MenuConfig]` — configs[0] is the header box ("ITEM"),
 //! configs[1] is the scrollable item list box.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, TileRect, Ui};
 

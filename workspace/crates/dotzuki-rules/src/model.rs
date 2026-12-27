@@ -3,6 +3,11 @@
 //! predicates) parses to a **closed** engine concept at LOAD time — an unknown
 //! name is a [`LoadError`], never a battle-time surprise (doc 11 §4.2).
 
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use dotzuki_engine::battle::stack::Event;
 use serde::{Deserialize, Deserializer};
 

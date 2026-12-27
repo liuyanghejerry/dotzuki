@@ -1,3 +1,4 @@
+use alloc::string::ToString;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::Painter;
 

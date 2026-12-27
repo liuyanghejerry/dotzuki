@@ -24,6 +24,9 @@
 //! `pokered-core::overworld::native_script`.
 
 use crate::hash::HashMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 use dotzuki_engine_script::{CommandResult, ScriptCommand};
 

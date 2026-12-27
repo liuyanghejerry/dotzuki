@@ -16,6 +16,7 @@
 use crate::palette::{ColorIndex, GbColor, GbaColor, Palette};
 use crate::tile::{TileFormat, TileSet, TILE_PIXELS};
 use crate::FbSurface;
+use alloc::vec::Vec;
 
 /// OAM attribute flags.
 pub const OAM_PRIORITY: u8 = 0x80; // bit 7: behind BG

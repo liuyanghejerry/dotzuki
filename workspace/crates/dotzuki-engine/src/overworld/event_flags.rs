@@ -1,4 +1,6 @@
 use crate::hash::HashMap;
+use alloc::borrow::ToOwned;
+use alloc::string::String;
 
 /// A generic, string-keyed event flag system.
 ///

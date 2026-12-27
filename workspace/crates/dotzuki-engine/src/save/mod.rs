@@ -27,6 +27,11 @@
 //! let loaded = manager.load(SaveSlot::Slot1)?;
 //! ```
 
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 use core::cell::RefCell;
 
 /// Errors that can occur during save/load operations.

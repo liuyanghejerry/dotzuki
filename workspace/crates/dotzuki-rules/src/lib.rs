@@ -58,29 +58,8 @@
 // hot-reload) runs bare-metal — the disk source and `notify` watcher are
 // hosted-only, and RON parsing uses the vendored no_std ron.
 #![cfg_attr(target_os = "none", no_std)]
-#![cfg_attr(target_os = "none", feature(prelude_import))]
-#![cfg_attr(target_os = "none", allow(internal_features))]
 
 extern crate alloc;
-
-#[allow(unused_imports)]
-mod alloc_prelude {
-    pub use alloc::borrow::ToOwned;
-    pub use alloc::boxed::Box;
-    pub use alloc::format;
-    pub use alloc::string::{String, ToString};
-    pub use alloc::vec;
-    pub use alloc::vec::Vec;
-    pub use core::convert::{TryFrom, TryInto};
-    pub use core::debug_assert;
-    pub use core::iter::FromIterator;
-    pub use core::prelude::v1::*;
-    pub use core::{assert_eq, assert_ne, matches, todo, unimplemented, write, writeln};
-}
-
-#[cfg_attr(target_os = "none", prelude_import)]
-#[allow(unused_imports)]
-use alloc_prelude::*;
 
 mod bindings;
 mod interp;
