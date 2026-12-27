@@ -958,5 +958,23 @@ Ruleset(
     expect(report.source).toBe('dotzuki-wasm')
     expect(report.ok).toBe(true)
     expect(report.total_errors).toBe(0)
+
+    // 5. Shared Rust WASM scaffold & project_query endpoints (Item 4 SSOT)
+    const { queryProjectViaWasm, scaffoldSkeletonViaWasm } = await import('../../rulesEngine')
+    const sk = scaffoldSkeletonViaWasm({ name: 'WasmSkel', includeGameSection: true })
+    expect(sk.config.name).toBe('WasmSkel')
+    expect(sk.config.activities.length).toBe(12)
+    expect(sk.files.some(f => f.path === 'assets/scenes/main.scene')).toBe(true)
+    const scenes = queryProjectViaWasm(root(), 'list_scenes')
+    expect(scenes.ok).toBe(true)
+    expect(Array.isArray(scenes.scenes)).toBe(true)
+    const dslDirs = queryProjectViaWasm(root(), 'discover_dsl_dirs')
+    expect(dslDirs.dirs).toContain('assets/scenes')
+    const badRec = queryProjectViaWasm(null, 'validate_record', {
+      record: { id: 'hero', name: '' },
+      required: ['id', 'name'],
+    })
+    expect(badRec.ok).toBe(false)
+    expect(badRec.errors.length).toBe(1)
   })
 })

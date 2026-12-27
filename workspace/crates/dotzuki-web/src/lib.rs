@@ -578,12 +578,35 @@ pub fn parse_rules_ron(source: &str) -> String {
                 .to_string(),
             }
         }
-        Err(err) => serde_json::json!({
-            "ok": false,
-            "parsed": serde_json::Value::Null,
-            "diagnostics": [err.to_string()],
-        })
-        .to_string(),
+        Err(err) => {
+            let parsed = dotzuki_rules::extract_ruleset_header_fallback(source).map(
+                |(stats, types, resources, type_chart)| {
+                    let edges: Vec<serde_json::Value> = type_chart
+                        .into_iter()
+                        .map(|edge| {
+                            serde_json::json!({
+                                "atk": edge.atk,
+                                "def": edge.def,
+                                "mult": [edge.mult.num, edge.mult.den],
+                            })
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "stats": stats,
+                        "types": types,
+                        "resources": resources,
+                        "type_chart": edges,
+                        "effects": [],
+                    })
+                },
+            );
+            serde_json::json!({
+                "ok": false,
+                "parsed": parsed,
+                "diagnostics": [err.to_string()],
+            })
+            .to_string()
+        }
     }
 }
 
@@ -668,6 +691,165 @@ pub fn check_project_files(files_b64_json: &str, strict: bool) -> String {
         Ok(diags) => serde_json::to_string(&diags.to_json_summary())
             .unwrap_or_else(|e| check_project_error_json(e.to_string())),
         Err(err) => check_project_error_json(format!("{err:#}")),
+    }
+}
+
+/// Rewrite `types: [...]` and `type_chart: [...]` inside `existing_ron` using
+/// the authoritative Rust `dotzuki-rules` comment-preserving span patcher.
+///
+/// Returns `{ "ok": true, "ron": "..." }` or `{ "ok": false, "error": "..." }`.
+#[cfg(feature = "project-tools")]
+#[wasm_bindgen]
+pub fn update_type_chart_ron(existing_ron: &str, types_json: &str, edges_json: &str) -> String {
+    let types: Vec<String> = match serde_json::from_str(types_json) {
+        Ok(v) => v,
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": format!("invalid types_json: {e}") })
+                .to_string();
+        }
+    };
+    let raw_edges: Vec<serde_json::Value> = match serde_json::from_str(edges_json) {
+        Ok(v) => v,
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": format!("invalid edges_json: {e}") })
+                .to_string();
+        }
+    };
+    let mut edges = Vec::with_capacity(raw_edges.len());
+    for raw in raw_edges {
+        let Some(atk) = raw.get("atk").and_then(serde_json::Value::as_str) else {
+            return serde_json::json!({ "ok": false, "error": "edge missing string 'atk'" })
+                .to_string();
+        };
+        let Some(def) = raw.get("def").and_then(serde_json::Value::as_str) else {
+            return serde_json::json!({ "ok": false, "error": "edge missing string 'def'" })
+                .to_string();
+        };
+        let Some(mult_arr) = raw.get("mult").and_then(serde_json::Value::as_array) else {
+            return serde_json::json!({ "ok": false, "error": "edge missing [num, den] 'mult'" })
+                .to_string();
+        };
+        if mult_arr.len() != 2 {
+            return serde_json::json!({ "ok": false, "error": "edge 'mult' must have 2 elements" })
+                .to_string();
+        }
+        let (Some(num), Some(den)) = (mult_arr[0].as_u64(), mult_arr[1].as_u64()) else {
+            return serde_json::json!({ "ok": false, "error": "edge 'mult' values must be non-negative integers" })
+                .to_string();
+        };
+        edges.push(dotzuki_rules::TypeChartEntry {
+            atk: atk.to_string(),
+            def: def.to_string(),
+            mult: dotzuki_rules::Rational {
+                num: num.min(u64::from(u32::MAX)) as u32,
+                den: den.min(u64::from(u32::MAX)) as u32,
+            },
+        });
+    }
+    match dotzuki_rules::update_type_chart_in_ron(existing_ron, &types, &edges) {
+        Ok(ron) => serde_json::json!({ "ok": true, "ron": ron }).to_string(),
+        Err(err) => serde_json::json!({ "ok": false, "error": err.to_string() }).to_string(),
+    }
+}
+
+/// Generate the canonical zero-Rust project skeleton (`.dotzuki-editor.json`,
+/// directories, `assets/scenes/main.scene`, and `README.md`) from
+/// `dotzuki_runner::scaffold::build_project_skeleton`.
+#[cfg(feature = "project-tools")]
+#[wasm_bindgen]
+pub fn scaffold_skeleton_json(opts_json: &str) -> String {
+    let opts: dotzuki_runner::scaffold::SkeletonOptions = match serde_json::from_str(opts_json) {
+        Ok(v) => v,
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": format!("invalid SkeletonOptions: {e}") })
+                .to_string();
+        }
+    };
+    let sk = dotzuki_runner::scaffold::build_project_skeleton(&opts);
+    serde_json::json!({
+        "ok": true,
+        "config": sk.config,
+        "dirs": sk.dirs,
+        "files": sk.files,
+    })
+    .to_string()
+}
+
+/// Run shared VFS-backed project queries (`list_scenes`, `scan_flags`,
+/// `discover_dsl_dirs`, `list_map_objects`, `validate_record`) from
+/// `dotzuki_runner::project_query`.
+#[cfg(feature = "project-tools")]
+#[wasm_bindgen]
+pub fn query_project_json(files_b64_json: &str, op: &str, arg_json: &str) -> String {
+    use base64::Engine as _;
+    if op == "validate_record" {
+        let payload: serde_json::Value = match serde_json::from_str(arg_json) {
+            Ok(v) => v,
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": format!("invalid arg_json: {e}") })
+                    .to_string();
+            }
+        };
+        let record = payload.get("record").unwrap_or(&serde_json::Value::Null);
+        let required: Vec<String> = payload
+            .get("required")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let errors = dotzuki_runner::project_query::validate_record(record, &required);
+        return serde_json::json!({ "ok": errors.is_empty(), "errors": errors }).to_string();
+    }
+
+    let raw_map: std::collections::HashMap<String, String> = match serde_json::from_str(
+        files_b64_json,
+    ) {
+        Ok(m) => m,
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": format!("invalid files_b64_json: {e}") })
+                .to_string();
+        }
+    };
+    let mut decoded = std::collections::HashMap::with_capacity(raw_map.len());
+    for (rel_path, b64) in raw_map {
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
+            if let Some(norm) = dotzuki_runner::check::normalize_rel_posix(&rel_path) {
+                decoded.insert(norm, bytes);
+            }
+        }
+    }
+    let mem = dotzuki_runner::MemoryFiles::new(decoded);
+    let manifest = match dotzuki_runner::project_query::load_manifest_from_vfs(&mem) {
+        Ok(m) => m,
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": format!("failed to read manifest: {e}") })
+                .to_string();
+        }
+    };
+    match op {
+        "list_scenes" => {
+            let scenes = dotzuki_runner::project_query::list_scenes(&mem, &manifest);
+            serde_json::json!({ "ok": true, "scenes": scenes }).to_string()
+        }
+        "scan_flags" => {
+            let flags = dotzuki_runner::project_query::scan_flags(&mem, &manifest);
+            serde_json::json!({ "ok": true, "flags": flags }).to_string()
+        }
+        "discover_dsl_dirs" => {
+            let dirs = dotzuki_runner::project_query::discover_dsl_dirs(&manifest);
+            serde_json::json!({ "ok": true, "dirs": dirs }).to_string()
+        }
+        "list_map_objects" => {
+            let map_id = arg_json.trim().trim_matches('"');
+            let objects = dotzuki_runner::project_query::list_map_objects(&mem, &manifest, map_id);
+            serde_json::json!({ "ok": true, "objects": objects }).to_string()
+        }
+        other => serde_json::json!({ "ok": false, "error": format!("unknown query op: {other}") })
+            .to_string(),
     }
 }
 

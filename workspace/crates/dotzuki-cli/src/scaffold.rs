@@ -12,158 +12,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use serde_json::json;
+use dotzuki_runner::scaffold::{build_project_skeleton, SkeletonOptions};
 
-use crate::manifest::{Activity, GameSection, Manifest};
 use crate::templates;
-
-// A minimal scene so a fresh project has something openable on day one.
-// Same structure as the editor's starter scene.
-const MAIN_SCENE: &str = r#"// main.scene — your game's first scene, written in the jrpg Game DSL.
-// Scenes compile to JavaScript and run on the dotzuki-engine runtime; ask the
-// in-editor AI assistant (✨) to sketch characters, quests and scenes for you.
-
-game_scene Main {
-    @storylines {
-        @speaker("Guide") {
-            "Welcome to your new JRPG project!"
-            "Edit assets/scenes/main.scene to make it yours."
-        }
-    }
-}
-"#;
-
-fn readme(title: &str) -> String {
-    format!(
-        r#"# {title}
-
-A JRPG project created with `dotzuki new`.
-
-## Layout
-
-- `.dotzuki-editor.json` — editor project config (activities, data roots)
-- `data/` — game data: maps, data tables, the shared tile library, the
-  narrative bible (`data/stories/`)
-- `gfx/` — graphics assets (tilesets, sprites)
-- `assets/scenes/` — Game DSL scene scripts (`.scene`)
-
-## Editing
-
-Reopen this folder from the editor's welcome screen (**Open Project**), or
-start the editor with `DOTZUKI_PROJECT_ROOT=<this folder>`.
-
-## Checking
-
-Run `dotzuki check <this folder>` to compile-check every DSL file in the project.
-"#
-    )
-}
-
-/// Activity list written into `.dotzuki-editor.json` — the same twelve the
-/// editor scaffolds (`tools/dotzuki-editor/server/scaffold.ts`), with the same
-/// config shapes and order.
-fn activities() -> Vec<Activity> {
-    let activity =
-        |id: &str, kind: &str, label: &str, icon: &str, config: serde_json::Value| Activity {
-            id: id.to_string(),
-            kind: kind.to_string(),
-            label: label.to_string(),
-            icon: icon.to_string(),
-            enabled: true,
-            config,
-        };
-    vec![
-        activity(
-            "maps",
-            "map",
-            "Maps",
-            "map",
-            json!({ "mapsDir": "maps", "objects": "objects.json" }),
-        ),
-        activity(
-            "story",
-            "story",
-            "Story",
-            "book",
-            json!({ "storiesDir": "stories", "scenesDir": "maps", "locales": ["en", "zh"] }),
-        ),
-        activity(
-            "scripts",
-            "script",
-            "Scripts",
-            "code",
-            json!({ "scriptsDir": "maps", "extension": ".scene" }),
-        ),
-        activity("data", "data", "Data", "database", json!({ "tables": [] })),
-        activity(
-            "characters",
-            "character-sprite",
-            "Characters",
-            "user",
-            json!({}),
-        ),
-        activity(
-            "ui",
-            "ui",
-            "UI",
-            "layout",
-            json!({ "guiRoot": "assets/ui", "width": 320, "height": 240 }),
-        ),
-        activity(
-            "title-screen",
-            "title-screen",
-            "Title Screen",
-            "titlescreen",
-            json!({
-                "guiRoot": "assets/ui",
-                "layoutFile": "title.gui",
-                "bgImage": "gfx/title/background.png",
-                "width": 320,
-                "height": 240
-            }),
-        ),
-        activity(
-            "audio",
-            "audio",
-            "Audio",
-            "audio",
-            json!({ "audioDir": "audio", "musicSubdir": "music", "sfxSubdir": "sfx" }),
-        ),
-        activity(
-            "assets",
-            "assets",
-            "Assets",
-            "image",
-            json!({ "roots": ["gfx"] }),
-        ),
-        activity(
-            "tiles",
-            "tiles",
-            "Tiles",
-            "tiles",
-            json!({ "tilesDir": "tiles", "tileSize": 16, "backdropMapsDir": "maps" }),
-        ),
-        activity("play", "play", "Play", "play", json!({})),
-        activity("settings", "settings", "Settings", "settings", json!({})),
-    ]
-}
-
-fn manifest(title: &str) -> Manifest {
-    Manifest {
-        name: title.to_string(),
-        data_root: "./data".to_string(),
-        gfx_root: Some("./gfx".to_string()),
-        activities: activities(),
-        game: Some(GameSection {
-            entry_scene: Some("main".to_string()),
-            entry_map: None,
-            scenes_dir: Some("assets/scenes".to_string()),
-            ..GameSection::default()
-        }),
-        battle: None,
-        shop: None,
-    }
-}
 
 /// Directory names must be slugs: `^[a-z0-9][a-z0-9-]*$`.
 pub fn is_slug(name: &str) -> bool {
@@ -229,27 +80,27 @@ pub fn run(
     Ok(target)
 }
 
-/// The default "empty" template: data roots + gfx + the story-bible skeleton
-/// + one starter scene + README.
+/// The default "empty" template: delegates to the shared
+/// `dotzuki_runner::scaffold::build_project_skeleton` SSOT.
 fn scaffold_empty(target: &Path, title: &str) -> Result<()> {
-    let manifest_json = serde_json::to_string_pretty(&manifest(title))?;
-
-    // Same footprint as the editor's empty template.
-    for dir in [
-        "data/maps",
-        "data/tiles",
-        "data/stories/characters",
-        "data/stories/quests",
-        "data/stories/arcs",
-        "gfx",
-        "assets/scenes",
-    ] {
+    let skeleton = build_project_skeleton(&SkeletonOptions {
+        name: title.to_string(),
+        include_game_section: true,
+        creator: Some("`dotzuki new`".to_string()),
+        ..Default::default()
+    });
+    for dir in &skeleton.dirs {
         fs::create_dir_all(target.join(dir))
             .with_context(|| format!("failed to create {}/{}", target.display(), dir))?;
     }
-    fs::write(target.join(".dotzuki-editor.json"), manifest_json)?;
-    fs::write(target.join("assets/scenes/main.scene"), MAIN_SCENE)?;
-    fs::write(target.join("README.md"), readme(title))?;
+    for file in &skeleton.files {
+        let dest = target.join(&file.path);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&dest, &file.content)
+            .with_context(|| format!("failed to write {}", dest.display()))?;
+    }
 
     println!("  .dotzuki-editor.json");
     println!("  data/maps/  data/tiles/  gfx/");

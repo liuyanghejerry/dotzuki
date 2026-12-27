@@ -14,6 +14,7 @@
 import path from 'path'
 import fs from 'fs'
 import { starterFiles } from './starterContent'
+import { scaffoldSkeletonViaWasm } from './rulesEngine'
 
 export interface TemplateField {
   key: string
@@ -234,34 +235,26 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
 ]
 
 /**
- * Activity list written into `.dotzuki-editor.json`. Scripts use the `.scene`
- * Game DSL (the repo standard); the tiles activity backs the map editor's
- * tile library (Backdrop / Trace-to-map need it — see README).
+ * Activity list written into `.dotzuki-editor.json`, delegated to the shared
+ * Rust `dotzuki_runner::scaffold::build_project_skeleton` SSOT via WASM.
  */
-export function activitiesFor(tpl: ProjectTemplate) {
-  return [
-    { id: 'maps', type: 'map', label: 'Maps', icon: 'map', enabled: true,
-      config: { ...tpl.map, objects: (tpl.map as any).objects ?? 'objects.json' } },
-    { id: 'story', type: 'story', label: 'Story', icon: 'book', enabled: true,
-      config: { storiesDir: 'stories', scenesDir: 'maps', locales: ['en', 'zh'] } },
-    { id: 'scripts', type: 'script', label: 'Scripts', icon: 'code', enabled: true,
-      config: { scriptsDir: 'maps', extension: '.scene' } },
-    { id: 'data', type: 'data', label: 'Data', icon: 'database', enabled: true,
-      config: { tables: tpl.tables } },
-    { id: 'characters', type: 'character-sprite', label: 'Characters', icon: 'user', enabled: true,
-      config: {} },
-    { id: 'ui', type: 'ui', label: 'UI', icon: 'layout', enabled: true,
-      config: { guiRoot: 'assets/ui', width: 320, height: 240 } },
-    { id: 'title-screen', type: 'title-screen', label: 'Title Screen', icon: 'titlescreen', enabled: true,
-      config: { guiRoot: 'assets/ui', layoutFile: 'title.gui', bgImage: 'gfx/title/background.png', width: 320, height: 240 } },
-    { id: 'audio', type: 'audio', label: 'Audio', icon: 'audio', enabled: true,
-      config: { audioDir: 'audio', musicSubdir: 'music', sfxSubdir: 'sfx' } },
-    { id: 'assets', type: 'assets', label: 'Assets', icon: 'image', enabled: true, config: tpl.assets },
-    { id: 'tiles', type: 'tiles', label: 'Tiles', icon: 'tiles', enabled: true,
-      config: { tilesDir: 'tiles', tileSize: 16, backdropMapsDir: 'maps' } },
-    { id: 'play', type: 'play', label: 'Play', icon: 'play', enabled: true, config: {} },
-    { id: 'settings', type: 'settings', label: 'Settings', icon: 'settings', enabled: true, config: {} },
-  ]
+export interface ScaffoldActivity {
+  id: string
+  type: string
+  label: string
+  icon: string
+  enabled: boolean
+  config: Record<string, unknown>
+}
+
+export function activitiesFor(tpl: ProjectTemplate): ScaffoldActivity[] {
+  return scaffoldSkeletonViaWasm({
+    name: tpl.id,
+    tables: tpl.tables,
+    map: tpl.map,
+    assets: tpl.assets,
+    creator: 'the Dotzuki Editor',
+  }).config.activities as ScaffoldActivity[]
 }
 
 /** Default folder name derived from a game name ("My Game!" → "my-game"). */
@@ -291,29 +284,6 @@ game_scene Main {
 }
 `
 
-function readme(name: string): string {
-  return `# ${name}
-
-A dotzuki project created with the Dotzuki Editor.
-
-## Layout
-
-- \`.dotzuki-editor.json\` — editor project config (activities, data roots)
-- \`data/maps/StartTown/\` — demo town map (\`map.tmx.json\`, \`tileset.png\`, \`script.scene\`)
-- \`data/tiles/\` — shared tile library (seeded with the starter tiles)
-- \`data/stories/\` — narrative bible (characters, quests, arcs, \`graph.json\`)
-- \`data/<tables>/\` — data tables (game templates include sample records)
-- \`gfx/\` — graphics assets (sprites)
-- \`assets/scenes/\` — Game DSL scene scripts (\`.scene\`)
-
-## Editing
-
-Reopen this folder from the editor's welcome screen (**Open Project**), or
-start the editor with \`DOTZUKI_PROJECT_ROOT=<this folder>\`. The in-editor AI
-assistant (✨) can help sketch characters, quests and scenes.
-`
-}
-
 export interface ScaffoldOptions {
   /** Display name stored in .dotzuki-editor.json. */
   name: string
@@ -337,23 +307,28 @@ export interface ScaffoldResult {
   files: string[]
 }
 
-/** Lay out a fresh project in `targetDir`; returns the config + written files. */
+/** Lay out a fresh project in `targetDir`; delegates the base skeleton to
+ *  `dotzuki_runner::scaffold` via WASM and layers editor starter content. */
 export function scaffoldProject(targetDir: string, opts: ScaffoldOptions): ScaffoldResult {
   const tpl = PROJECT_TEMPLATES.find(t => t.id === opts.templateId)
   if (!tpl) throw new Error(`Unknown template: ${opts.templateId}`)
   const dataRoot = opts.dataRoot ?? './data'
   const gfxRoot = opts.gfxRoot ?? './gfx'
 
-  const config = {
+  const skeleton = scaffoldSkeletonViaWasm({
     name: opts.name,
     dataRoot,
     gfxRoot,
-    activities: activitiesFor(tpl),
-    // Optional manifest `battle` section (dotzuki template) — validated by
-    // `dotzuki check`, consumed by `dotzuki run`. Same for the `shop` section.
-    ...(tpl.battle ? { battle: tpl.battle } : {}),
-    ...(tpl.shop ? { shop: tpl.shop } : {}),
-  }
+    tables: tpl.tables,
+    map: tpl.map,
+    assets: tpl.assets,
+    battle: tpl.battle,
+    shop: tpl.shop,
+    creator: 'the Dotzuki Editor',
+    mainScene: MAIN_SCENE,
+  })
+
+  const config = skeleton.config as ScaffoldResult['config']
 
   const files: string[] = []
   const write = (rel: string, content: string | Buffer) => {
@@ -364,25 +339,14 @@ export function scaffoldProject(targetDir: string, opts: ScaffoldOptions): Scaff
   }
 
   fs.mkdirSync(targetDir, { recursive: true })
-  write('.dotzuki-editor.json', JSON.stringify(config, null, 2))
-
-  // Data tables (template-specific) + the shared maps/tile-library/story folders.
-  for (const t of tpl.tables) {
-    fs.mkdirSync(path.join(targetDir, dataRoot, t.dir), { recursive: true })
+  for (const dir of skeleton.dirs) {
+    fs.mkdirSync(path.join(targetDir, dir), { recursive: true })
   }
-  fs.mkdirSync(path.join(targetDir, dataRoot, 'maps'), { recursive: true })
-  fs.mkdirSync(path.join(targetDir, dataRoot, 'tiles'), { recursive: true })
-  for (const sub of ['characters', 'quests', 'arcs']) {
-    fs.mkdirSync(path.join(targetDir, dataRoot, 'stories', sub), { recursive: true })
+  for (const f of skeleton.files) {
+    write(f.path, f.content)
   }
-  fs.mkdirSync(path.join(targetDir, gfxRoot), { recursive: true })
-
-  // Starter content: demo map + tileset, sample records, story seeds, an
-  // openable scene, and a README describing the layout.
+  // Layer editor-specific starter content (demo map + tileset, sample records, story seeds).
   for (const f of starterFiles(tpl.id, dataRoot)) write(f.rel, f.content)
-  fs.mkdirSync(path.join(targetDir, 'assets', 'scenes'), { recursive: true })
-  write(path.join('assets', 'scenes', 'main.scene'), MAIN_SCENE)
-  write('README.md', readme(opts.name))
 
   return { config, files: files.sort() }
 }

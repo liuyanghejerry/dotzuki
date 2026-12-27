@@ -62,6 +62,7 @@ extern crate alloc;
 mod bindings;
 mod interp;
 mod model;
+mod patch;
 mod registry;
 mod source;
 mod trace;
@@ -77,6 +78,7 @@ pub use model::{
     Predicate, Rational, ResourceCost, Ruleset, Selector, StatRef, TypeChartEntry, TypeName,
     CLOSED_EVENTS,
 };
+pub use patch::{extract_ruleset_header_fallback, update_type_chart_in_ron};
 pub use registry::{CompiledHook, CompiledRuleset, ResolverKind, RulesHost, RulesProvider};
 pub use source::RuleSource;
 pub use trace::{PendingBoost, TraceEvent, TraceSink};

@@ -30,7 +30,7 @@ use dotzuki_engine::render::{FrameBuffer, MapRenderState, Rgba};
 use dotzuki_engine_tiled::{
     clean_gid, extract_tile_animations, map_property, parse_tmx, tmx_to_map_state,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::tileset::PngTileset;
 use crate::vfs::{join_path, DiskFiles, ProjectFiles};
@@ -41,7 +41,7 @@ pub const OBJECTS_SIDECAR: &str = "objects.json";
 pub const LEGACY_SIDECAR: &str = "map.json";
 
 /// A placed NPC in the per-map objects sidecar.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NpcDef {
     /// Editor-assigned numeric id.
     pub id: u32,
@@ -125,7 +125,7 @@ where
 ///
 /// `dest_map` is validated lazily at warp time, not at load — a map must
 /// load even while one of its warps points at a not-yet-created map.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WarpDef {
     /// Tile X of the warp source.
     pub x: i32,
@@ -143,7 +143,7 @@ pub struct WarpDef {
 }
 
 /// A sign tile in the objects sidecar.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignDef {
     /// Tile X.
     pub x: i32,
@@ -158,7 +158,7 @@ pub struct SignDef {
 /// weight. The `id` is resolved at battle start by
 /// [`crate::battle::BattleSetup::start_with`] — an encounter record first,
 /// then a single enemy record (trainer queues and wild singles both work).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncounterTableEntry {
     /// Encounter or enemy record id.
     pub id: String,
@@ -173,7 +173,7 @@ fn default_weight() -> u32 {
 
 /// One encounter zone: an inclusive map-tile rectangle plus the weighted
 /// table drawn from when a step lands inside it.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncounterZone {
     /// Left edge (tile X, inclusive).
     pub x: i32,
@@ -204,7 +204,7 @@ impl EncounterZone {
 /// Random-encounter configuration in the objects sidecar (same shape as
 /// pokered's `wild_data`: a per-step rate byte in /256 units — `rate: 25`
 /// ≈ a 9.8% trigger chance per step — plus grass-like zones).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncounterConfig {
     /// Per-step trigger probability in /256 units.
     pub rate: u8,
@@ -217,7 +217,7 @@ pub struct EncounterConfig {
 ///
 /// Unknown keys in the JSON (e.g. a legacy `collision` grid, `music`,
 /// `tileset` in old `map.json` fixtures) are ignored.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MapObjects {
     /// Placed NPCs.
     #[serde(default)]
