@@ -1,7 +1,7 @@
 # 变更日志
 
 > 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.14.0
->（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
+>（源文档 commit 9f21b608fc92eac52d1888c42b9aa696fe683646）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
@@ -23,13 +23,13 @@
 
 ### Rust API 与移动 ABI 不兼容变更
 
-- `dotzuki_engine_dsl::compiler::compile_dirs` 新增第二个参数
-  `containment_root: Option<&Path>`；战斗栈枚举新增 `Event::OnMiss` 与
-  `HookScope::Target`；`LayoutElement` 反序列化按 `type` 标签严格校验内置 GUI
-  元素结构；`dotzuki-web` 将项目诊断接口归入可选的 `project-tools` 特性。
+- 战斗栈枚举 `dotzuki_engine::battle::stack::Event` 新增 `OnMiss`、`HookScope`
+  新增 `Target`；`dotzuki_renderer::layout_engine::deserialize::parse_layout`
+  按元素的 `type` 标签严格校验内置 GUI 元素结构；`dotzuki-web` 将项目诊断接口归入可选的
+  `project-tools` 特性。
 - 移动 ABI v1 新增 `dotzuki_mobile_host_event`、`dotzuki_mobile_copy_host`、
   `dotzuki_mobile_copy_panel`、`dotzuki_mobile_panel_action` 与
-  `dotzuki_mobile_touch_layout`；导出的 `.dzpk` 资源包使用版本 2 的预编译场景索引并保留打包源码。
+  `dotzuki_mobile_touch_layout`；导出的 `.dzpk` 资源包使用版本 5 的预编译场景索引并保留打包源码。
 
 Rust 消费方与移动外壳的升级步骤见[迁移指南](migration/v0.14.0.zh-CN.md)。
 
