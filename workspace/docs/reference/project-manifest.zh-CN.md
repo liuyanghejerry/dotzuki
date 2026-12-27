@@ -1,6 +1,6 @@
 # 游戏项目规范 — 零 Rust dotzuki-engine 项目
 
-> 本文是 `reference/project-manifest.md` 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+> 本文是 `reference/project-manifest.md` 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 零 Rust 项目契约：目录布局、项目清单 schema，以及 run/check/playtest 行为。
@@ -8,7 +8,7 @@
 > - **Audience**: game authors, tool developers
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 一个**游戏项目**就是一个普通目录，里面放着 DSL、数据和资产文件，外加唯一一份
 项目清单 `.dotzuki-editor.json`。游戏项目里没有 Cargo workspace、没有
@@ -126,6 +126,7 @@ tile 库，`data/stories/` 的 bible 骨架，以及——对于游戏模板（`
 | `scenesDir` | string（相对项目目录） | `"assets/scenes"` |
 | `entryScene` | string（`scenesDir` 下的场景文件名主干） | `scenesDir` 下发现的第一个 `.scene` 文件，按路径排序，去掉扩展名 |
 | `entryMap` | string | map 活动的 `mapsDir` 下的第一个地图目录，按名称排序 |
+| `theme` | string（`@theme` 名称） | 依次匹配 `@theme default`、`@theme main`，否则取首个编译出的 `@theme`（见[主题与样式指南](../how-to/themes.md)）；名称未知时 `dotzuki check` 报错 |
 
 消费方按以下顺序推导：解析 `scenesDir`（`game.scenesDir` 或默认值），扫描其中
 的 `.scene` 文件，再取 `entryScene`——来自 `game.entryScene` 或第一个发现的

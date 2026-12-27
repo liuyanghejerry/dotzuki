@@ -1,12 +1,12 @@
 # 架构概览
 
-> 本文是 `explanation/architecture.md` 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 38e455a39c8453a2c18a4283af7b343c5b586c6f）。
+> 本文是 `explanation/architecture.md` 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, engine contributors
 > - **Type**: explanation
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 引擎各 crate、运行器、CLI 与编辑器如何组合在一起，以及一个零 Rust 项目如何从 DSL
 文件走到可运行的游戏。
@@ -35,6 +35,26 @@ game project (zero-Rust)          editor (Vue/Vite + Play via WASM runner)
   `compiler::compile_dirs` / `loader::register_compiled` 嵌入编译产物；零 Rust
   项目由运行器加载。
 - 游戏仓库以 crates.io 依赖或 tag 固定的 git 依赖消费引擎（见仓库 `README.md`）。
+
+## 双内核模型
+
+工作区在同一套共享底座之上并行维护两个运行时内核：
+
+- **`dotzuki-engine`（编译期 Rust SDK）**——面向独立 Rust 游戏仓库与 `no_std`
+  裸机目标（例如 GBA），通过 [`GameData`](../reference/glossary.md#engine)
+  泛型关联类型、静态标识符与零平台 I/O 契约运行。
+- **`dotzuki-runner`（动态零 Rust 运行时）**——无需编译期游戏枚举，直接从
+  [项目清单](../reference/glossary.md#project--authoring)、JSON
+  [数据表](../reference/glossary.md#project--authoring)与 `.dzpk` 资源包启动
+  [零 Rust 项目](../reference/glossary.md#project--authoring)，覆盖桌面、Web、
+  移动端与小程序外壳。
+
+两个内核复用同一套机制层 crate，避免重复实现领域规则：战斗
+[效果栈](../reference/glossary.md#engine)（`dotzuki_engine::battle::stack`）、
+[`rules.ron`](../reference/glossary.md#engine) 规则编译（`dotzuki-rules`）、
+[游戏 DSL](../reference/glossary.md#project--authoring) 编译器与原生 AST 解释器
+（`dotzuki-engine-dsl`）、大地图角色与寻路原语、渲染层（`dotzuki-renderer`、
+`dotzuki-ui`）以及音频层（`dotzuki-audio`）。
 
 ## 从 DSL 到可运行的游戏
 
