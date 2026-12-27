@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { extractThemeNames } from '@/lib/systemGuiCatalog'
 
 /** Derive a valid PascalCase `screen <Name>` identifier from a `.gui` filename. */
 export function deriveGuiScreenIdentifier(fileName: string): string {
@@ -136,16 +137,21 @@ export const useGuiActivity = defineStore('guiActivity', () => {
     }
   }
 
-  async function createFile(rawName: string): Promise<boolean> {
+  async function fetchAvailableThemes(): Promise<string[]> {
+    const sources = await fetchThemeSources()
+    return extractThemeNames(sources)
+  }
+
+  async function createFile(rawName: string, initialBody?: string): Promise<boolean> {
     let name = rawName.trim().replace(/^\/+/, '')
     if (!name) return false
     if (!/\.(gui|theme|style)$/i.test(name)) name += '.gui'
     const screenId = deriveGuiScreenIdentifier(name)
-    const starter = name.endsWith('.theme')
-      ? '@theme default {\n  bg_color = "#10141c"\n  ink = "#f8fafc"\n  cursor_color = "#38bdf8"\n}\n'
+    const starter = initialBody ?? (name.endsWith('.theme')
+      ? '@theme default {\n  surface = "#10141c"\n  border = "#475569"\n  text = "#f8fafc"\n  muted = "#94a3b8"\n  accent = "#38bdf8"\n}\n'
       : name.endsWith('.style')
         ? '@style card {\n  padding = 6\n}\n'
-        : `screen ${screenId} {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n`
+        : `screen ${screenId} {\n  text(@t("Hello", "你好")) {\n    rect = {tx: 1, ty: 1}\n  }\n}\n`)
     saving.value = true
     error.value = null
     try {
@@ -221,6 +227,6 @@ export const useGuiActivity = defineStore('guiActivity', () => {
 
   return {
     files, activeFile, content, originalContent, dirty, loading, saving, error,
-    fetchFiles, fetchThemeSources, loadFile, saveFile, createFile, renameFile, deleteFile,
+    fetchFiles, fetchThemeSources, fetchAvailableThemes, loadFile, saveFile, createFile, renameFile, deleteFile,
   }
 })

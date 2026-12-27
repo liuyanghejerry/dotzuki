@@ -118,6 +118,34 @@ export function registerProject(server: any) {
       }
     })
 
+    // ── POST /api/project/game-theme — persist manifest game.theme ──
+    server.middlewares.use('/api/project/game-theme', async (req, res) => {
+      if (req.method !== 'POST') return nextMiddleware(req, res)
+      try {
+        const body = JSON.parse(await readBody(req))
+        const rawTheme = body?.theme
+        if (rawTheme !== null && rawTheme !== undefined && typeof rawTheme !== 'string') {
+          return sendError(res, '"theme" must be a string or null', 400)
+        }
+        const trimmed = typeof rawTheme === 'string' ? rawTheme.trim() : ''
+        const cfgPath = path.join(getProjectRoot(), '.dotzuki-editor.json')
+        if (!fs.existsSync(cfgPath)) {
+          return sendError(res, `No .dotzuki-editor.json found in ${getProjectRoot()}`, 404)
+        }
+        const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'))
+        raw.game = typeof raw.game === 'object' && raw.game !== null ? raw.game : {}
+        if (trimmed) {
+          raw.game.theme = trimmed
+        } else {
+          delete raw.game.theme
+        }
+        fs.writeFileSync(cfgPath, JSON.stringify(raw, null, 2) + '\n', 'utf-8')
+        sendJson(res, { ok: true, theme: trimmed || null, config: raw })
+      } catch (e) {
+        sendError(res, (e as Error).message, 500)
+      }
+    })
+
     // ── GET /api/project/root — base dir new projects are created in ──
     // Registered before the catch-all /api/project handler (connect matches
     // by prefix) and always succeeds, even with no project open — the welcome

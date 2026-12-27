@@ -17,6 +17,17 @@
         @click="showGen = !showGen"
       >✨ {{ $t('titlescreen.background') }}</button>
       <div class="flex items-center gap-1 text-xs text-ink-muted">
+        <span>{{ $t('gui.activeTheme') }}</span>
+        <select
+          :value="activeGameTheme"
+          class="bg-raised rounded-control px-1 py-0.5 border border-border-strong text-ink-secondary"
+          @change="onSelectGameTheme(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">{{ $t('gui.classicTheme') }}</option>
+          <option v-for="tName in availableThemes" :key="tName" :value="tName">{{ tName }}</option>
+        </select>
+      </div>
+      <div class="flex items-center gap-1 text-xs text-ink-muted">
         <span>Lang</span>
         <select v-model.number="lang" class="bg-raised rounded-control px-1 py-0.5 border border-border-strong">
           <option :value="0">en</option>
@@ -126,6 +137,7 @@ import { useWasmPreview } from '@/composables/useWasmPreview'
 import { useAiImageProviders } from '@/composables/useAiImageProviders'
 import { getStoredKey, setStoredKey } from '@/composables/useAiStream'
 import { guiLanguage, guiFold } from '@/composables/useGuiMode'
+import { findSystemGuiSlotByFile } from '@/lib/systemGuiCatalog'
 import AiKeyPrompt from '@/activities/StoryActivity/AiKeyPrompt.vue'
 import type { TitleActivityConfig, ImageProviderProfile } from '@/types'
 
@@ -153,8 +165,16 @@ const zoom = ref(2)
 const dataText = ref('{}')
 const dataError = ref<string | null>(null)
 const compileError = ref<string | null>(null)
+const availableThemes = ref<string[]>([])
 let cmView: EditorView | null = null
 let renderTimer: ReturnType<typeof setTimeout> | null = null
+
+const activeGameTheme = computed(() => project.config?.game?.theme ?? '')
+
+async function onSelectGameTheme(theme: string) {
+  await project.setGameTheme(theme || null)
+  scheduleRender()
+}
 
 const previewW = computed(() => cfg.width * zoom.value)
 const previewH = computed(() => cfg.height * zoom.value)
@@ -199,7 +219,12 @@ function guessDefault(name: string): unknown {
 }
 
 function seedMockData() {
-  dataText.value = JSON.stringify({ items: ['新的征程', '继续江湖', '退出'], cursor: 0, show_blink: true }, null, 2)
+  const titleSlot = findSystemGuiSlotByFile(layoutName)
+  if (titleSlot) {
+    dataText.value = JSON.stringify(titleSlot.mockData, null, 2)
+  } else {
+    dataText.value = JSON.stringify({ items: ['New Game', 'Continue', 'Options'], cursor: 0, show_blink: true }, null, 2)
+  }
   fillSkeleton()
 }
 
@@ -354,6 +379,7 @@ onMounted(async () => {
   await loadImageProviders()
   providerId.value = imageProviders.value[0]?.id ?? ''
   await refreshBg()
+  availableThemes.value = await store.fetchAvailableThemes()
 
   await store.loadFile(layoutName)
   if (store.activeFile !== layoutName) {

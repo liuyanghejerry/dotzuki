@@ -63,10 +63,37 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function setGameTheme(theme: string | null): Promise<boolean> {
+    error.value = null
+    try {
+      const resp = await fetch('api/project/game-theme', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: theme && theme.trim() ? theme.trim() : null }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok || !body.ok) {
+        throw new Error(body.error ?? 'Failed to update game theme')
+      }
+      if (body.config) {
+        config.value = body.config
+      } else if (config.value) {
+        const nextGame = { ...(config.value.game ?? {}) }
+        if (body.theme) nextGame.theme = body.theme
+        else delete nextGame.theme
+        config.value = { ...config.value, game: nextGame }
+      }
+      return true
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'Failed to update game theme'
+      return false
+    }
+  }
+
   function getActivity(id: string): ActivityDef | undefined {
     return config.value?.activities.find(a => a.id === id)
       ?? enabledActivities.value.find(a => a.id === id)
   }
 
-  return { config, projectRoot, loading, error, enabledActivities, loadConfig, getActivity }
+  return { config, projectRoot, loading, error, enabledActivities, loadConfig, setGameTheme, getActivity }
 })
