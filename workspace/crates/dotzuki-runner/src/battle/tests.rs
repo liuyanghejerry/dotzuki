@@ -2238,3 +2238,115 @@ fn ron_defender_on_miss_hook_fires_with_defender_speed_ordering() {
         "faster Attacker OnMiss (+50 clamped to 100) must run before slower Defender OnMiss (-25) => 75 HP"
     );
 }
+
+#[test]
+fn ron_queue_try_boost_drains_through_clear_body_veto_in_runner() {
+    let rules_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(
+                id: "glare-aura",
+                kind: Ability,
+                hooks: [
+                    Hook(on: "SwitchIn", do: [
+                        QueueTryBoost(target: Source, stat: "attack", stages: -1),
+                    ]),
+                ],
+            ),
+            Effect(
+                id: "clear-body",
+                kind: Ability,
+                hooks: [
+                    Hook(on: "TryBoost", do: [
+                        VetoIf(cond: RelayIntLt(0)),
+                    ]),
+                ],
+            ),
+        ],
+    )"#;
+
+    let mut hero = combatant(
+        "Aria",
+        100,
+        20,
+        10,
+        20,
+        0,
+        vec![skill("Slash", 40, 100, SkillCategory::Damage, 0)],
+    );
+    hero.ability = Some("glare-aura".to_string());
+    let foe = combatant(
+        "Slime",
+        100,
+        10,
+        10,
+        5,
+        0,
+        vec![skill("Wait", 0, 100, SkillCategory::Buff, 0)],
+    );
+    let mut b_drop = ron_battle(hero.clone(), foe.clone(), rules_ron, &[0]);
+    b_drop.begin();
+    assert_eq!(
+        b_drop.player().stages.attack,
+        -1,
+        "queued TryBoost without Clear Body must apply -1 attack stage"
+    );
+
+    hero.passive_effects.push("clear-body".to_string());
+    let mut b_veto = ron_battle(hero, foe, rules_ron, &[0]);
+    b_veto.begin();
+    assert_eq!(
+        b_veto.player().stages.attack,
+        0,
+        "Clear Body TryBoost hook must veto negative queued boost in runner"
+    );
+}
+
+#[test]
+fn ron_scale_relay_preserves_u32_boss_max_hp_and_exact_hp() {
+    let rules_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(
+                id: "heavy-slash",
+                kind: Move,
+                power: 40,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "ModifyDamage", do: [ScaleRelay(num: 2, den: 1)]),
+                ],
+            ),
+        ],
+    )"#;
+
+    let mut sk = skill("heavy-slash", 40, 100, SkillCategory::Damage, 0);
+    sk.ron = true;
+    let hero = combatant("Hero", 100, 20, 10, 20, 0, vec![sk]);
+    let boss = combatant(
+        "Titan",
+        80_000,
+        10,
+        10,
+        5,
+        0,
+        vec![skill("Wait", 0, 100, SkillCategory::Buff, 0)],
+    );
+    let mut b = ron_battle(hero, boss, rules_ron, &[0, 15, 0, 0]);
+    fight(&mut b, 0);
+    assert_eq!(
+        b.enemy().max_hp,
+        80_000,
+        "u32 boss max_hp must not be truncated by u16 mirror"
+    );
+    assert!(
+        b.enemy().hp > 79_000 && b.enemy().hp < 80_000,
+        "expected boss HP just below 80_000 after single hit, got {}",
+        b.enemy().hp
+    );
+}

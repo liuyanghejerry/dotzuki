@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::manifest::{Activity, GameSection, Manifest};
+use crate::vfs::join_path;
 
 /// Minimal starter scene placed at `assets/scenes/main.scene`.
 pub const DEFAULT_MAIN_SCENE: &str = r#"// main.scene — your game's first scene, written in the jrpg Game DSL.
@@ -171,8 +172,38 @@ pub fn default_activities(
     ]
 }
 
-/// Build the README text for a newly scaffolded project.
+/// Validate and normalize a project-relative directory path using `vfs::join_path`.
+/// Rejects absolute paths, drive prefixes, backslashes, and `..` segments.
+/// `"."` and `"./"` normalize to `""` so callers joining subpaths produce
+/// `"maps"` rather than `"/maps"`.
+fn normalize_rel_dir(raw: &str, field: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{field} must not be empty"));
+    }
+    if trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains('\\')
+        || trimmed.as_bytes().get(1) == Some(&b':')
+        || trimmed.contains('\0')
+    {
+        return Err(format!("{field} must be a relative POSIX path: {raw:?}"));
+    }
+    if trimmed.split('/').any(|seg| seg == "..") {
+        return Err(format!("{field} must not contain '..': {raw:?}"));
+    }
+    Ok(join_path("", trimmed))
+}
+
+/// Build the README text for a newly scaffolded project using the actual roots.
 pub fn skeleton_readme(title: &str, creator: &str) -> String {
+    skeleton_readme_with_roots(title, creator, "data", "gfx")
+}
+
+fn skeleton_readme_with_roots(title: &str, creator: &str, data_dir: &str, gfx_dir: &str) -> String {
+    let data_label = if data_dir.is_empty() { "./" } else { data_dir };
+    let gfx_label = if gfx_dir.is_empty() { "./" } else { gfx_dir };
+    let stories_path = join_path(data_dir, "stories");
     format!(
         r#"# {title}
 
@@ -181,15 +212,16 @@ A JRPG project created with {creator}.
 ## Layout
 
 - `.dotzuki-editor.json` — editor project config (activities, data roots)
-- `data/` — game data: maps, data tables, the shared tile library, the
-  narrative bible (`data/stories/`)
-- `gfx/` — graphics assets (tilesets, sprites)
+- `{data_label}/` — game data: maps, data tables, the shared tile library, the
+  narrative bible (`{stories_path}/`)
+- `{gfx_label}/` — graphics assets (tilesets, sprites)
 - `assets/scenes/` — Game DSL scene scripts (`.scene`)
 
 ## Editing
 
 Reopen this folder from the editor's welcome screen (**Open Project**), or
-start the editor with `DOTZUKI_PROJECT_ROOT=<this folder>`.
+start the editor with `DOTZUKI_PROJECT_ROOT=<this folder>`. Ask the in-editor
+AI assistant to sketch characters, quests, and scenes.
 
 ## Checking
 
@@ -200,7 +232,7 @@ Run `dotzuki check <this folder>` to compile-check every DSL file in the project
 
 /// Build the canonical minimal zero-Rust project skeleton (manifest, dirs,
 /// `assets/scenes/main.scene`, and `README.md`) without touching disk.
-pub fn build_project_skeleton(opts: &SkeletonOptions) -> ProjectSkeleton {
+pub fn build_project_skeleton(opts: &SkeletonOptions) -> Result<ProjectSkeleton, String> {
     let data_root = if opts.data_root.trim().is_empty() {
         default_data_root()
     } else {
@@ -211,6 +243,9 @@ pub fn build_project_skeleton(opts: &SkeletonOptions) -> ProjectSkeleton {
     } else {
         opts.gfx_root.clone()
     };
+    let data_prefix = normalize_rel_dir(&data_root, "dataRoot")?;
+    let gfx_prefix = normalize_rel_dir(&gfx_root, "gfxRoot")?;
+
     let activities = default_activities(opts.tables.clone(), opts.map.clone(), opts.assets.clone());
     let game = opts.include_game_section.then(|| GameSection {
         entry_scene: Some("main".to_string()),
@@ -218,7 +253,7 @@ pub fn build_project_skeleton(opts: &SkeletonOptions) -> ProjectSkeleton {
         scenes_dir: Some("assets/scenes".to_string()),
         ..GameSection::default()
     });
-    let manifest = Manifest {
+    let mut manifest = Manifest {
         name: opts.name.clone(),
         data_root: data_root.clone(),
         gfx_root: Some(gfx_root.clone()),
@@ -229,7 +264,8 @@ pub fn build_project_skeleton(opts: &SkeletonOptions) -> ProjectSkeleton {
     };
 
     // Build JSON preserving raw editor-supplied `battle`/`shop` blobs verbatim
-    // so template-specific keys are never dropped.
+    // so template-specific keys are never dropped, then refresh `manifest` from
+    // that JSON when compatible so Rust callers observe consistent fields.
     let mut config = serde_json::to_value(&manifest).expect("manifest serializes");
     if let Some(obj) = config.as_object_mut() {
         if let Some(battle) = &opts.battle {
@@ -239,26 +275,32 @@ pub fn build_project_skeleton(opts: &SkeletonOptions) -> ProjectSkeleton {
             obj.insert("shop".to_string(), shop.clone());
         }
     }
+    if let Ok(synced) = serde_json::from_value::<Manifest>(config.clone()) {
+        manifest = synced;
+    }
 
-    let data_prefix = data_root.trim_start_matches("./").trim_end_matches('/');
-    let gfx_prefix = gfx_root.trim_start_matches("./").trim_end_matches('/');
     let mut dirs = vec![
-        format!("{data_prefix}/maps"),
-        format!("{data_prefix}/tiles"),
-        format!("{data_prefix}/stories/characters"),
-        format!("{data_prefix}/stories/quests"),
-        format!("{data_prefix}/stories/arcs"),
-        gfx_prefix.to_string(),
-        "assets/scenes".to_string(),
+        join_path(&data_prefix, "maps"),
+        join_path(&data_prefix, "tiles"),
+        join_path(&data_prefix, "stories/characters"),
+        join_path(&data_prefix, "stories/quests"),
+        join_path(&data_prefix, "stories/arcs"),
     ];
+    if !gfx_prefix.is_empty() {
+        dirs.push(gfx_prefix.clone());
+    }
+    dirs.push("assets/scenes".to_string());
     if let Some(tables) = opts.tables.as_array() {
         for t in tables {
             if let Some(dir) = t
                 .get("dir")
                 .and_then(Value::as_str)
-                .filter(|d| !d.is_empty())
+                .filter(|d| !d.trim().is_empty())
             {
-                dirs.push(format!("{data_prefix}/{dir}"));
+                let norm_table = normalize_rel_dir(dir, "tables[].dir")?;
+                if !norm_table.is_empty() {
+                    dirs.push(join_path(&data_prefix, &norm_table));
+                }
             }
         }
     }
@@ -279,16 +321,16 @@ pub fn build_project_skeleton(opts: &SkeletonOptions) -> ProjectSkeleton {
         },
         SkeletonFile {
             path: "README.md".to_string(),
-            content: skeleton_readme(&opts.name, creator),
+            content: skeleton_readme_with_roots(&opts.name, creator, &data_prefix, &gfx_prefix),
         },
     ];
 
-    ProjectSkeleton {
+    Ok(ProjectSkeleton {
         manifest,
         config,
         dirs,
         files,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -301,7 +343,8 @@ mod tests {
             name: "Demo".into(),
             include_game_section: true,
             ..Default::default()
-        });
+        })
+        .unwrap();
         assert_eq!(sk.manifest.activities.len(), 12);
         assert_eq!(sk.config["name"], "Demo");
         assert!(sk.files.iter().any(|f| f.path == ".dotzuki-editor.json"));
@@ -312,5 +355,44 @@ mod tests {
         assert!(sk.files.iter().any(|f| f.path == "README.md"));
         assert!(sk.dirs.iter().any(|d| d == "data/maps"));
         assert!(sk.dirs.iter().any(|d| d == "data/stories/characters"));
+    }
+
+    #[test]
+    fn normalizes_dot_root_rejects_traversal_and_syncs_manifest_sections() {
+        let dot_sk = build_project_skeleton(&SkeletonOptions {
+            name: "DotRoot".into(),
+            data_root: "./".into(),
+            gfx_root: "./art/".into(),
+            shop: Some(json!({ "currency": "Coins", "startMoney": 250 })),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(dot_sk.dirs.iter().any(|d| d == "maps"));
+        assert!(dot_sk.dirs.iter().all(|d| !d.starts_with('/')));
+        assert!(dot_sk.dirs.iter().any(|d| d == "art"));
+        assert_eq!(
+            dot_sk.manifest.shop.as_ref().map(|s| s.start_money),
+            Some(250)
+        );
+        let readme = &dot_sk
+            .files
+            .iter()
+            .find(|f| f.path == "README.md")
+            .unwrap()
+            .content;
+        assert!(readme.contains("`art/`"));
+
+        assert!(build_project_skeleton(&SkeletonOptions {
+            name: "Bad".into(),
+            data_root: "../outside".into(),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(build_project_skeleton(&SkeletonOptions {
+            name: "BadTable".into(),
+            tables: json!([{ "id": "x", "dir": "../../evil" }]),
+            ..Default::default()
+        })
+        .is_err());
     }
 }

@@ -88,7 +88,8 @@ fn scaffold_empty(target: &Path, title: &str) -> Result<()> {
         include_game_section: true,
         creator: Some("`dotzuki new`".to_string()),
         ..Default::default()
-    });
+    })
+    .map_err(|e| anyhow::anyhow!(e))?;
     for dir in &skeleton.dirs {
         fs::create_dir_all(target.join(dir))
             .with_context(|| format!("failed to create {}/{}", target.display(), dir))?;

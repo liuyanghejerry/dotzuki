@@ -791,7 +791,12 @@ pub fn scaffold_skeleton_json(opts_json: &str) -> String {
                 .to_string();
         }
     };
-    let sk = dotzuki_runner::scaffold::build_project_skeleton(&opts);
+    let sk = match dotzuki_runner::scaffold::build_project_skeleton(&opts) {
+        Ok(s) => s,
+        Err(err) => {
+            return serde_json::json!({ "ok": false, "error": err }).to_string();
+        }
+    };
     serde_json::json!({
         "ok": true,
         "config": sk.config,
@@ -808,27 +813,34 @@ pub fn scaffold_skeleton_json(opts_json: &str) -> String {
 #[wasm_bindgen]
 pub fn query_project_json(files_b64_json: &str, op: &str, arg_json: &str) -> String {
     use base64::Engine as _;
-    if op == "validate_record" {
-        let payload: serde_json::Value = match serde_json::from_str(arg_json) {
-            Ok(v) => v,
-            Err(e) => {
-                return serde_json::json!({ "ok": false, "error": format!("invalid arg_json: {e}") })
-                    .to_string();
-            }
-        };
-        let record = payload.get("record").unwrap_or(&serde_json::Value::Null);
-        let required: Vec<String> = payload
-            .get("required")
-            .and_then(serde_json::Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .map(ToString::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let errors = dotzuki_runner::project_query::validate_record(record, &required);
-        return serde_json::json!({ "ok": errors.is_empty(), "errors": errors }).to_string();
+    match op {
+        "validate_record" => {
+            let payload: serde_json::Value = match serde_json::from_str(arg_json) {
+                Ok(v) => v,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("invalid arg_json: {e}") })
+                        .to_string();
+                }
+            };
+            let record = payload.get("record").unwrap_or(&serde_json::Value::Null);
+            let required: Vec<String> = payload
+                .get("required")
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(ToString::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let errors = dotzuki_runner::project_query::validate_record(record, &required);
+            return serde_json::json!({ "ok": errors.is_empty(), "errors": errors }).to_string();
+        }
+        "list_scenes" | "scan_flags" | "discover_dsl_dirs" | "list_map_objects" => {}
+        other => {
+            return serde_json::json!({ "ok": false, "error": format!("unknown query op: {other}") })
+                .to_string();
+        }
     }
 
     let raw_map: std::collections::HashMap<String, String> = match serde_json::from_str(
@@ -842,11 +854,24 @@ pub fn query_project_json(files_b64_json: &str, op: &str, arg_json: &str) -> Str
     };
     let mut decoded = std::collections::HashMap::with_capacity(raw_map.len());
     for (rel_path, b64) in raw_map {
-        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
-            if let Some(norm) = dotzuki_runner::check::normalize_rel_posix(&rel_path) {
-                decoded.insert(norm, bytes);
+        let bytes = match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
+            Ok(b) => b,
+            Err(e) => {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": format!("invalid base64 for '{rel_path}': {e}"),
+                })
+                .to_string();
             }
-        }
+        };
+        let Some(norm) = dotzuki_runner::check::normalize_rel_posix(&rel_path) else {
+            return serde_json::json!({
+                "ok": false,
+                "error": format!("invalid relative file path '{rel_path}'"),
+            })
+            .to_string();
+        };
+        decoded.insert(norm, bytes);
     }
     let mem = dotzuki_runner::MemoryFiles::new(decoded);
     let manifest = match dotzuki_runner::project_query::load_manifest_from_vfs(&mem) {
@@ -870,12 +895,41 @@ pub fn query_project_json(files_b64_json: &str, op: &str, arg_json: &str) -> Str
             serde_json::json!({ "ok": true, "dirs": dirs }).to_string()
         }
         "list_map_objects" => {
-            let map_id = arg_json.trim().trim_matches('"');
-            let objects = dotzuki_runner::project_query::list_map_objects(&mem, &manifest, map_id);
-            serde_json::json!({ "ok": true, "objects": objects }).to_string()
+            let parsed_arg: serde_json::Value = match serde_json::from_str(arg_json) {
+                Ok(v) => v,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("invalid arg_json: {e}") })
+                        .to_string();
+                }
+            };
+            let map_id = match &parsed_arg {
+                serde_json::Value::String(s) => s.as_str(),
+                serde_json::Value::Object(obj) => {
+                    match obj.get("mapId").and_then(serde_json::Value::as_str) {
+                        Some(s) => s,
+                        None => {
+                            return serde_json::json!({
+                            "ok": false,
+                            "error": "list_map_objects expects a map id string or { \"mapId\": \"...\" }",
+                        })
+                        .to_string();
+                        }
+                    }
+                }
+                _ => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "list_map_objects expects a map id string or { \"mapId\": \"...\" }",
+                    })
+                    .to_string();
+                }
+            };
+            match dotzuki_runner::project_query::list_map_objects(&mem, &manifest, map_id) {
+                Ok(objects) => serde_json::json!({ "ok": true, "objects": objects }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+            }
         }
-        other => serde_json::json!({ "ok": false, "error": format!("unknown query op: {other}") })
-            .to_string(),
+        _ => unreachable!(),
     }
 }
 

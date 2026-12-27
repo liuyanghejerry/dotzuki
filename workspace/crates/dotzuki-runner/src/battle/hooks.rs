@@ -87,6 +87,8 @@ pub struct VolatileKind {
 pub struct SpeciesData {
     /// The combatant's `element` field (defending side of chart lookups).
     pub element: Option<String>,
+    /// Number of declared stats in the compiled ruleset (bounds check for `apply_queued_boost`).
+    pub stats_len: usize,
     /// Cached interned `StatId` for `"attack"` (if declared in `rules.stats`).
     pub attack_stat: Option<StatId>,
     /// Cached interned `StatId` for `"defense"` (if declared in `rules.stats`).
@@ -211,6 +213,28 @@ impl EffectProvider for GenericProvider {
             &state.opponent_battlers[who.slot as usize]
         };
         (0, -(eff_stat_id(b, b.species.speed_stat) as i32))
+    }
+
+    fn apply_queued_boost(&self, state: &mut BattleState<Self>, boost: QueuedBoost) -> bool {
+        let party = if boost.target.side == 0 {
+            &mut state.player_battlers
+        } else {
+            &mut state.opponent_battlers
+        };
+        let Some(b) = party.get_mut(boost.target.slot as usize) else {
+            return false;
+        };
+        if boost.stat_index >= b.species.stats_len {
+            return false;
+        }
+        let id = StatId(boost.stat_index as u16);
+        let cur = b.stat_stages.get(id).copied().unwrap_or(0);
+        b.stat_stages.set(
+            id,
+            cur.saturating_add(boost.stages)
+                .clamp(-MAX_STAGE, MAX_STAGE),
+        );
+        true
     }
 }
 
@@ -600,6 +624,7 @@ pub fn mirror_of(
     let mut b = BattlerState::new(
         SpeciesData {
             element: c.element.clone(),
+            stats_len: stat_names.len(),
             attack_stat: find_stat_id(stat_names, "attack"),
             defense_stat: find_stat_id(stat_names, "defense"),
             speed_stat: find_stat_id(stat_names, "speed"),
@@ -640,6 +665,80 @@ pub fn sync_to_mirror(
             c.mp.min(u32::from(u16::MAX)) as u16,
             c.max_mp.min(u32::from(u16::MAX)) as u16,
         );
+    }
+}
+
+/// Snapshot of one mirror's clamped `u16` pools captured right before an event
+/// fold so [`sync_from_mirror_delta`] preserves full `u32` `Combatant` pools.
+#[derive(Debug, Clone, Copy)]
+pub struct PoolBaseline {
+    pub hp: u16,
+    pub max_hp: u16,
+    pub mp: u16,
+    pub max_mp: u16,
+}
+
+impl PoolBaseline {
+    /// Capture the current `u16` pool values from a mirror battler.
+    pub fn from_mirror(b: &BattlerState<GenericProvider>) -> Self {
+        Self {
+            hp: b.hp,
+            max_hp: b.max_hp,
+            mp: b.resources.current(0).unwrap_or(0),
+            max_mp: b.resources.max(0).unwrap_or(0),
+        }
+    }
+}
+
+/// Apply mirror mutations back onto the authoritative `u32` `Combatant` using
+/// signed deltas relative to `pre` so pools above `u16::MAX` are never truncated.
+pub fn sync_from_mirror_delta(
+    b: &BattlerState<GenericProvider>,
+    c: &mut Combatant,
+    pre: PoolBaseline,
+    stat_names: &[String],
+    status_names: &[String],
+    has_resource: bool,
+) {
+    if b.max_hp != pre.max_hp {
+        c.max_hp = u32::from(b.max_hp);
+    }
+    if b.hp == 0 && pre.hp > 0 {
+        c.hp = 0;
+    } else {
+        let hp_delta = i64::from(b.hp) - i64::from(pre.hp);
+        if hp_delta > 0 {
+            c.hp = c.hp.saturating_add(hp_delta as u32).min(c.max_hp);
+        } else if hp_delta < 0 {
+            c.hp = c.hp.saturating_sub((-hp_delta) as u32);
+        }
+    }
+    c.status = b
+        .status
+        .as_ref()
+        .and_then(|id| status_names.get(id.0 as usize).cloned());
+    for (i, name) in stat_names.iter().enumerate() {
+        let id = StatId(i as u16);
+        if let Some(stage) = b.stat_stages.get(id) {
+            c.stages.set(name, *stage);
+        }
+    }
+    if has_resource {
+        let cur_mp = b.resources.current(0).unwrap_or(0);
+        let cur_max_mp = b.resources.max(0).unwrap_or(0);
+        if cur_max_mp != pre.max_mp {
+            c.max_mp = u32::from(cur_max_mp);
+        }
+        if cur_mp == 0 && pre.mp > 0 {
+            c.mp = 0;
+        } else {
+            let mp_delta = i64::from(cur_mp) - i64::from(pre.mp);
+            if mp_delta > 0 {
+                c.mp = c.mp.saturating_add(mp_delta as u32).min(c.max_mp);
+            } else if mp_delta < 0 {
+                c.mp = c.mp.saturating_sub((-mp_delta) as u32);
+            }
+        }
     }
 }
 

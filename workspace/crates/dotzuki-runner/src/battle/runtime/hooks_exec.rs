@@ -24,9 +24,11 @@ impl Battle {
     }
 
     /// Single canonical boundary for executing RON effect hooks against
-    /// `Combatant`: syncs live `Combatant` state into the engine mirror, runs
-    /// `run_event`, narrates state diffs, and commits mirror mutations back to
-    /// `Combatant` unconditionally (making early-return drift impossible).
+    /// `Combatant`: returns immediately when no hook subscribes to `event`,
+    /// otherwise syncs live `Combatant` state into the engine mirror, runs
+    /// `run_event` plus bounded `TryBoost` cascades, narrates state diffs, and
+    /// applies mirror pool deltas back to `Combatant` (preserving full `u32`
+    /// HP/MP pools above `u16::MAX`).
     #[allow(clippy::too_many_arguments)]
     fn fire_synced(
         &mut self,
@@ -38,11 +40,23 @@ impl Battle {
         lines: &mut VecDeque<String>,
         residual: bool,
     ) -> RelayVar {
+        if !effects.iter().any(|h| h.event == event) {
+            return relay;
+        }
         self.sync_to_mirrors();
-        let before = snap_mirrors(self.hooks.as_ref().expect("fire requires hook state"));
+        let (before, baselines) = {
+            let hooks = self.hooks.as_ref().expect("fire requires hook state");
+            (
+                snap_mirrors(hooks),
+                [
+                    hooks::PoolBaseline::from_mirror(&hooks.state.player_battlers[0]),
+                    hooks::PoolBaseline::from_mirror(&hooks.state.opponent_battlers[0]),
+                ],
+            )
+        };
         let out = self.fire(event, effects, target, source, relay);
         self.narrate_diffs(&before, lines, residual);
-        self.sync_from_mirrors();
+        self.sync_from_mirrors_delta(baselines);
         out
     }
 
@@ -104,8 +118,154 @@ impl Battle {
             .collect();
         let out = run_event(&mut ctx, handlers, relay, false);
         drop(ctx);
-        hooks.pending_boosts.clear();
+        self.drain_pending_boosts();
         out
+    }
+
+    /// Drain deferred `QueueTryBoost` requests through active `Event::TryBoost`
+    /// hooks in bounded waves so Intimidate/Clear Body/Defiant cascades work
+    /// identically inside the runner.
+    fn drain_pending_boosts(&mut self) {
+        let mut try_boost_entries: Vec<(
+            dotzuki_engine::battle::stack::EffectId,
+            dotzuki_engine::battle::stack::EffectType,
+            dotzuki_engine::battle::stack::EventHook<hooks::GenericProvider>,
+            dotzuki_engine::battle::stack::EffectHost,
+            HookHolder,
+            ResolverKind,
+        )> = Vec::new();
+        {
+            let hooks = self.hooks.as_ref().expect("drain requires hook state");
+            let rules = &hooks.rules;
+            let mut push_record =
+                |id: &str, host: dotzuki_engine::battle::stack::EffectHost| {
+                    for h in rules.record(id) {
+                        if h.event == Event::TryBoost {
+                            try_boost_entries.push((
+                                h.id,
+                                h.effect_type,
+                                h.event_hook(),
+                                host,
+                                h.holder,
+                                h.resolver,
+                            ));
+                        }
+                    }
+                };
+            for (side, owner) in [
+                (Side::Player, &self.party[self.active]),
+                (Side::Enemy, &self.enemy),
+            ] {
+                let host =
+                    dotzuki_engine::battle::stack::EffectHost::Battler(HookState::battler_ref(side));
+                let mut seen: Vec<&str> = Vec::new();
+                if let Some(id) = owner.ability.as_deref() {
+                    seen.push(id);
+                    push_record(id, host);
+                }
+                if let Some(id) = owner.held_item.as_deref() {
+                    if !seen.contains(&id) {
+                        seen.push(id);
+                        push_record(id, host);
+                    }
+                }
+                for p in &owner.passive_effects {
+                    if !seen.contains(&p.as_str()) {
+                        seen.push(p.as_str());
+                        push_record(p.as_str(), host);
+                    }
+                }
+                if let Some(st) = owner.status.as_deref() {
+                    if !seen.contains(&st) {
+                        push_record(st, host);
+                    }
+                }
+            }
+            if let Some(weather) = self.weather.as_deref() {
+                push_record(weather, dotzuki_engine::battle::stack::EffectHost::Field);
+            }
+        }
+
+        let hooks = self.hooks.as_mut().expect("drain requires hook state");
+        for _ in 0..dotzuki_engine::battle::stack::driver::MAX_BOOST_CASCADE_WAVES {
+            if hooks.pending_boosts.is_empty() {
+                break;
+            }
+            let wave = std::mem::take(&mut hooks.pending_boosts);
+            for boost in wave {
+                let mut adapter = hooks::RngAdapter(self.rng.as_mut());
+                let mut ctx = BattleCtx::new(
+                    &mut hooks.state,
+                    &mut hooks.effects,
+                    &mut hooks.mv,
+                    &mut adapter,
+                )
+                .with_host(&hooks.rules.host)
+                .with_pending_boosts(&mut hooks.pending_boosts);
+                if let Some(sink) = hooks.trace.as_mut() {
+                    ctx = ctx.with_observer(sink);
+                }
+                let handlers: Vec<_> = try_boost_entries
+                    .iter()
+                    .filter(|(_, _, _, host, holder, resolver)| {
+                        if matches!(resolver, ResolverKind::Ability | ResolverKind::Item) {
+                            match (host, holder) {
+                                (
+                                    dotzuki_engine::battle::stack::EffectHost::Battler(who),
+                                    HookHolder::Defender,
+                                ) => *who == boost.target,
+                                (
+                                    dotzuki_engine::battle::stack::EffectHost::Battler(who),
+                                    HookHolder::Attacker,
+                                ) => *who == boost.source,
+                                _ => true,
+                            }
+                        } else {
+                            match host {
+                                dotzuki_engine::battle::stack::EffectHost::Battler(who) => {
+                                    *who == boost.target
+                                }
+                                dotzuki_engine::battle::stack::EffectHost::Field => true,
+                                _ => false,
+                            }
+                        }
+                    })
+                    .map(|(id, eff_type, ev_hook, host, _, _)| {
+                        CollectedHandler::from_hook(
+                            &ctx,
+                            *id,
+                            *eff_type,
+                            ev_hook,
+                            *host,
+                            boost.target,
+                            boost.source,
+                        )
+                    })
+                    .collect();
+                let verdict = run_event(
+                    &mut ctx,
+                    handlers,
+                    RelayVar::Int(i64::from(boost.stages)),
+                    false,
+                );
+                drop(ctx);
+                if !matches!(verdict, RelayVar::Bool(false) | RelayVar::Unit) {
+                    let applied = match verdict {
+                        RelayVar::Int(v) => dotzuki_engine::battle::stack::QueuedBoost {
+                            stages: v.clamp(i64::from(i8::MIN), i64::from(i8::MAX)) as i8,
+                            ..boost
+                        },
+                        _ => boost,
+                    };
+                    let _ = dotzuki_engine::battle::stack::EffectProvider::apply_queued_boost(
+                        &hooks::GenericProvider,
+                        &mut hooks.state,
+                        applied,
+                    );
+                }
+            }
+        }
+        hooks.pending_boosts.clear();
     }
 
     /// Copy the live pools (HP/MP/stats/stages/status) into the engine mirrors.
@@ -132,24 +292,27 @@ impl Battle {
         );
     }
 
-    /// Copy the pools back from the engine mirrors after a fire.
-    fn sync_from_mirrors(&mut self) {
+    /// Copy the pools back from the engine mirrors after a fire using signed
+    /// deltas so `Combatant` pools above `u16::MAX` are preserved.
+    fn sync_from_mirrors_delta(&mut self, baselines: [hooks::PoolBaseline; 2]) {
         let Some(hooks) = &mut self.hooks else { return };
         let (stat_names, status_names, has_resource) = (
             &hooks.rules.compiled().stats,
             &hooks.rules.status_names,
             hooks.rules.has_resource,
         );
-        hooks::sync_from_mirror(
+        hooks::sync_from_mirror_delta(
             &hooks.state.player_battlers[0],
             &mut self.party[self.active],
+            baselines[0],
             stat_names,
             status_names,
             has_resource,
         );
-        hooks::sync_from_mirror(
+        hooks::sync_from_mirror_delta(
             &hooks.state.opponent_battlers[0],
             &mut self.enemy,
+            baselines[1],
             stat_names,
             status_names,
             has_resource,

@@ -1,17 +1,20 @@
-//! Shared VFS-backed project query and validation helpers used by both
-//! `dotzuki-cli` (`mcp`) and `dotzuki-editor` (`dotzuki-web/pkg-node`).
+//! Shared VFS-backed project query and validation helpers used by
+//! `dotzuki-editor` (`dotzuki-web/pkg-node`) and available to native CLI/tooling
+//! consumers.
 //!
-//! Keeps scene discovery, flag scanning, DSL directory discovery, map-object
-//! loading, and JSON record validation in one Rust source of truth.
+//! Provides lightweight manifest/text queries (scene discovery, flag scanning,
+//! DSL directory discovery, map-object loading, and required-field validation)
+//! over any [`ProjectFiles`] backend. (Full compiler/schema checks live in
+//! `crate::check`.)
 
 use std::collections::BTreeSet;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::manifest::Manifest;
-use crate::map::{MapObjects, LEGACY_SIDECAR, OBJECTS_SIDECAR};
+use crate::map::MapObjects;
 use crate::project::{DEFAULT_MAPS_DIR, MANIFEST_FILE};
 use crate::vfs::{join_path, ProjectFiles};
 
@@ -184,8 +187,33 @@ fn parse_leading_quoted(s: &str) -> Option<(String, usize)> {
     None
 }
 
+/// Validate that `map_id` is a single safe relative path segment (rejecting
+/// empty strings, `.`, `..`, separators, drive prefixes, and NUL bytes).
+fn validate_map_id(map_id: &str) -> Result<()> {
+    if map_id.is_empty()
+        || map_id == "."
+        || map_id == ".."
+        || map_id.contains('/')
+        || map_id.contains('\\')
+        || map_id.contains(':')
+        || map_id.contains('\0')
+    {
+        bail!("invalid map id: {map_id:?}");
+    }
+    Ok(())
+}
+
 /// Load a map's `objects.json` (or legacy sidecar) from any [`ProjectFiles`] VFS.
-pub fn list_map_objects(files: &dyn ProjectFiles, manifest: &Manifest, map_id: &str) -> MapObjects {
+///
+/// Delegates to [`MapObjects::load_with_files`]: returns an empty sidecar when
+/// neither file exists, and propagates an error when a sidecar exists but fails
+/// to read or parse.
+pub fn list_map_objects(
+    files: &dyn ProjectFiles,
+    manifest: &Manifest,
+    map_id: &str,
+) -> Result<MapObjects> {
+    validate_map_id(map_id)?;
     let data_root = join_path("", &manifest.data_root);
     let maps_dir = manifest
         .activities
@@ -194,15 +222,7 @@ pub fn list_map_objects(files: &dyn ProjectFiles, manifest: &Manifest, map_id: &
         .and_then(|a| a.config.get("mapsDir").and_then(Value::as_str))
         .unwrap_or(DEFAULT_MAPS_DIR);
     let map_dir = join_path(&join_path(&data_root, maps_dir), map_id);
-    for sidecar in [OBJECTS_SIDECAR, LEGACY_SIDECAR] {
-        let rel = join_path(&map_dir, sidecar);
-        if let Ok(bytes) = files.read(&rel) {
-            if let Ok(objs) = serde_json::from_slice::<MapObjects>(&bytes) {
-                return objs;
-            }
-        }
-    }
-    MapObjects::default()
+    MapObjects::load_with_files(files, &map_dir)
 }
 
 /// Validate that `record` is a JSON object containing every non-empty required field.
@@ -275,10 +295,29 @@ mod tests {
         let flags = scan_flags(&vfs, &manifest);
         assert_eq!(flags, vec!["met_guide", "opened_gate"]);
 
-        let objs = list_map_objects(&vfs, &manifest, "Town");
+        let objs = list_map_objects(&vfs, &manifest, "Town").unwrap();
         assert_eq!(objs.npcs.len(), 1);
         assert_eq!(objs.npcs[0].id, 1);
         assert_eq!(objs.npcs[0].name, "guide");
+
+        assert!(list_map_objects(&vfs, &manifest, "../escape").is_err());
+        assert!(list_map_objects(&vfs, &manifest, "a/b").is_err());
+
+        let mut bad_files = HashMap::new();
+        bad_files.insert(
+            ".dotzuki-editor.json".into(),
+            br#"{"name":"Bad","dataRoot":"./data","activities":[]}"#.to_vec(),
+        );
+        bad_files.insert(
+            "data/maps/Broken/objects.json".into(),
+            b"{not json".to_vec(),
+        );
+        let bad_vfs = MemoryFiles::new(bad_files);
+        let bad_manifest = load_manifest_from_vfs(&bad_vfs).unwrap();
+        assert!(
+            list_map_objects(&bad_vfs, &bad_manifest, "Broken").is_err(),
+            "corrupt sidecar must return Err instead of empty default"
+        );
 
         let errs = validate_record(
             &serde_json::json!({"id": "aria", "name": ""}),
