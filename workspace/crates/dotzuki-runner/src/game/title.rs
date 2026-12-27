@@ -4,16 +4,11 @@
 use dotzuki_engine::render::{FrameBuffer, Rgba};
 use dotzuki_renderer::embedded_font;
 use dotzuki_renderer::input::{GbButton, InputState};
-use dotzuki_renderer::layout_engine::deserialize::parse_layout;
-use dotzuki_renderer::layout_engine::registry::ElementRegistry;
-use dotzuki_renderer::layout_engine::renderer::render_layout as render_screen;
-use dotzuki_renderer::layout_engine::types::{
-    DataValue, FontRegistry, RenderContext, TilesetRegistry,
-};
-use dotzuki_ui::FrameBufferPainter;
+use dotzuki_renderer::layout_engine::types::DataValue;
 
-use super::{dialog_area_for, draw_textbox, Mode, RunnerGame};
-use crate::battle::{blend_pixel, draw_panel, get_str, text, BattleSprite};
+use super::system_ui::SystemScreenSlot;
+use super::{dialog_area_for, draw_textbox_themed, Mode, RunnerGame};
+use crate::battle::{blend_pixel, draw_panel_themed, get_str, text, BattleSprite};
 use crate::manifest::DEFAULT_START_MONEY;
 use crate::vfs::join_path;
 
@@ -138,20 +133,38 @@ impl RunnerGame {
         }
     }
 
-    pub(crate) fn open_title_screen(&mut self, fresh: bool) {
+    pub(crate) fn load_title_bg(&self) -> Option<BattleSprite> {
         let gfx_root = self.project.gfx_root_rel();
-        let bg = [
-            join_path(&gfx_root, "title.png"),
-            join_path(&gfx_root, "ui/title.png"),
-        ]
-        .into_iter()
-        .find_map(|p| {
+        let mut bg_candidates = Vec::new();
+        if let Some(cfg_bg) = self
+            .project
+            .manifest()
+            .activities
+            .iter()
+            .find(|a| a.kind == "title-screen")
+            .and_then(|a| a.config.get("bgImage"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            bg_candidates.push(join_path("", cfg_bg));
+            bg_candidates.push(join_path(&gfx_root, cfg_bg));
+        }
+        bg_candidates.push(join_path(&gfx_root, "title.png"));
+        bg_candidates.push(join_path(&gfx_root, "title/background.png"));
+        bg_candidates.push(join_path(&gfx_root, "ui/title.png"));
+
+        bg_candidates.into_iter().find_map(|p| {
             self.project
                 .files()
                 .read_bytes(&p)
                 .ok()
                 .and_then(|b| BattleSprite::from_png_bytes(&b, Some(1)).ok())
-        });
+        })
+    }
+
+    pub(crate) fn open_title_screen(&mut self, fresh: bool) {
+        let bg = self.load_title_bg();
 
         let title_track = self
             .project
@@ -631,53 +644,58 @@ impl RunnerGame {
     pub(crate) fn draw_title(&self, fb: &mut FrameBuffer, state: &TitleState) {
         let sw = fb.width();
         let sh = fb.height();
+        let theme = self.project.ui_theme();
+        let rows = self.title_lines_for(state);
 
-        // 1. Custom `Title` / `title` .gui layout if the project defines one.
-        let custom_gui = self
-            .project
-            .ui_layout_json("Title")
-            .or_else(|| self.project.ui_layout_json("title"));
-        let mut drew_custom_bg = false;
-        if let Some(json) = custom_gui {
-            if let Ok(layout) = parse_layout(json) {
-                if !layout.elements.is_empty() {
-                    let fonts = FontRegistry::default();
-                    let tilesets = TilesetRegistry::default();
-                    let images = self.ui_image_registry();
-                    let registry = ElementRegistry::new();
-                    let mut ctx = self.ui_context(&serde_json::Map::new());
-                    ctx.set(
-                        "title",
-                        DataValue::Str(self.project.manifest().name.clone()),
-                    );
-                    ctx.set("cursor", DataValue::Int(state.cursor as i64));
-                    let render_ctx =
-                        RenderContext::new(&layout.screen, &layout.theme, &fonts, &tilesets)
-                            .with_images(images);
-                    let mut painter = FrameBufferPainter::new(fb);
-                    if render_screen(&layout, &ctx, &render_ctx, &registry, &mut painter).is_ok() {
-                        drew_custom_bg = true;
-                    }
-                }
-            }
-        }
-
-        // 2. Else `gfx/title.png` full-screen backdrop if present.
-        if !drew_custom_bg {
-            if let Some(bg) = &state.bg {
-                fb.fill_rect(0, 0, sw, sh, Rgba::rgb(0x10, 0x12, 0x22));
-                blit_scaled_image(fb, bg, 0, 0, sw, sh);
-                drew_custom_bg = true;
-            }
-        }
-
-        // 3. Else stylized retro pixel-art twilight banner.
-        if !drew_custom_bg {
+        // 1. Always paint the title background first (`gfx/title.png` or the
+        //    procedural twilight backdrop) so custom `Title.gui` layouts draw
+        //    transparently on top, matching dotzuki-editor's TitleActivity.
+        if let Some(bg) = &state.bg {
+            fb.fill_rect(0, 0, sw, sh, Rgba::rgb(0x10, 0x12, 0x22));
+            blit_scaled_image(fb, bg, 0, 0, sw, sh);
+        } else {
             draw_procedural_title_backdrop(fb, self.frame_count);
         }
 
-        // Game title banner across the upper screen.
-        let rows = self.title_lines_for(state);
+        // 2. Custom `Title` / `title.gui` layout overlay when present.
+        let custom_title = self
+            .project
+            .system_ui()
+            .system_screen(SystemScreenSlot::Title);
+        let mut drew_custom_title = false;
+        let mut custom_title_has_list = false;
+        let mut custom_title_binds_note = false;
+        if let Some(cached) = custom_title {
+            let mut ctx = self.ui_context(&serde_json::Map::new());
+            ctx.set(
+                "title",
+                DataValue::Str(self.project.manifest().name.clone()),
+            );
+            ctx.set("cursor", DataValue::Int(state.cursor as i64));
+            let items_list: Vec<DataValue> = rows.iter().cloned().map(DataValue::Str).collect();
+            ctx.set("items", DataValue::List(items_list.clone()));
+            ctx.set("options", DataValue::List(items_list));
+            let view_str = match state.view {
+                TitleSubView::Root => "root",
+                TitleSubView::ContinueSlots => "continue_slots",
+                TitleSubView::NewGameOverwriteSlots => "new_game_slots",
+                TitleSubView::ConfirmOverwrite { .. } => "confirm_overwrite",
+                TitleSubView::Options => "options",
+            };
+            ctx.set("view", DataValue::Str(view_str.to_string()));
+            ctx.set("is_root", DataValue::Bool(state.view == TitleSubView::Root));
+            ctx.set(
+                "note",
+                DataValue::Str(state.note.clone().unwrap_or_default()),
+            );
+            ctx.set("has_note", DataValue::Bool(state.note.is_some()));
+            if self.render_cached_gui(fb, cached, &ctx) {
+                drew_custom_title = true;
+                custom_title_has_list = cached.has_visible_list(&ctx);
+                custom_title_binds_note = cached.binds_note;
+            }
+        }
+
         let row_h = if sh < 160 { 12u32 } else { 16u32 };
         let pad_v = if sh < 160 { 10u32 } else { 16u32 };
         let box_h = (rows.len() as u32 * row_h + pad_v).min(sh.saturating_sub(8));
@@ -688,40 +706,58 @@ impl RunnerGame {
         } else {
             1
         };
-        let tw = embedded_font::measure_text_scaled(title, scale);
-        let tx = sw.saturating_sub(tw) / 2;
         let plate_h = 14 * scale + 10;
         let max_ty = sh.saturating_sub(box_h + plate_h + 12).max(6);
         let ty = (sh / 6).clamp(6, max_ty);
-        // Subtle translucent banner plate behind the title text.
-        let plate_x = tx.saturating_sub(12);
-        let plate_w = (tw + 24).min(sw.saturating_sub(plate_x));
-        for py in ty.saturating_sub(5)..(ty + plate_h - 5).min(sh) {
-            for px in plate_x..(plate_x + plate_w).min(sw) {
-                blend_pixel(fb, px, py, Rgba::new(0x0E, 0x12, 0x24, 155));
+
+        // 3. Built-in game title banner across the upper screen (skipped when a
+        //    custom `Title.gui` already rendered).
+        if !drew_custom_title {
+            let tw = embedded_font::measure_text_scaled(title, scale);
+            let tx = sw.saturating_sub(tw) / 2;
+            let plate_x = tx.saturating_sub(12);
+            let plate_w = (tw + 24).min(sw.saturating_sub(plate_x));
+            for py in ty.saturating_sub(5)..(ty + plate_h - 5).min(sh) {
+                for px in plate_x..(plate_x + plate_w).min(sw) {
+                    blend_pixel(fb, px, py, Rgba::new(0x0E, 0x12, 0x24, 155));
+                }
             }
+            let title_col = if theme.is_custom {
+                theme.panel_accent
+            } else {
+                Rgba::rgb(0xFF, 0xE6, 0x80)
+            };
+            embedded_font::draw_text_scaled(
+                title,
+                tx + scale,
+                ty + scale,
+                scale,
+                Rgba::rgb(0x10, 0x10, 0x1C),
+                fb,
+            );
+            embedded_font::draw_text_scaled(title, tx, ty, scale, title_col, fb);
         }
-        embedded_font::draw_text_scaled(
-            title,
-            tx + scale,
-            ty + scale,
-            scale,
-            Rgba::rgb(0x10, 0x10, 0x1C),
-            fb,
-        );
-        embedded_font::draw_text_scaled(title, tx, ty, scale, Rgba::rgb(0xFF, 0xE6, 0x80), fb);
 
         if self.touch_ui && self.panel.is_some() {
             return;
         }
         if self.touch_ui {
             if let Some(note) = &state.note {
-                draw_textbox(fb, note);
+                self.draw_textbox_with_portrait(fb, note, None);
+            }
+            return;
+        }
+        if custom_title_has_list {
+            if !custom_title_binds_note {
+                if let Some(note) = &state.note {
+                    self.draw_textbox_with_portrait(fb, note, None);
+                }
             }
             return;
         }
 
-        // Interactive centered menu box (bounded safely for narrow/short viewports).
+        // 4. Interactive centered menu box (rendered when no `Title.gui` exists,
+        //    or when `Title.gui` is header/logo-only without a `list` widget).
         let widest = rows
             .iter()
             .map(|r| embedded_font::measure_text(r))
@@ -734,24 +770,32 @@ impl RunnerGame {
         let margin_bottom = if sh < 160 { 8u32 } else { 24u32 };
         let min_box_y = (ty + plate_h + 4).min(sh.saturating_sub(box_h + 4));
         let box_y = sh.saturating_sub(box_h + margin_bottom).max(min_box_y);
-        draw_panel(fb, box_x, box_y, box_w, box_h);
+        draw_panel_themed(fb, box_x, box_y, box_w, box_h, theme);
         let top_inset = pad_v / 2 + 1;
+        let sel_col = if theme.is_custom {
+            theme.panel_accent
+        } else {
+            Rgba::rgb(0xFF, 0xE6, 0x80)
+        };
+        let row_col = if theme.is_custom {
+            theme.panel_ink
+        } else {
+            Rgba::rgb(0xE8, 0xEC, 0xF4)
+        };
         for (i, row) in rows.iter().enumerate() {
             let ry = box_y + top_inset + i as u32 * row_h;
             let selected = i == state.cursor % rows.len().max(1);
-            let col = if selected {
-                Rgba::rgb(0xFF, 0xE6, 0x80)
-            } else {
-                Rgba::rgb(0xE8, 0xEC, 0xF4)
-            };
+            let col = if selected { sel_col } else { row_col };
             if selected {
                 embedded_font::draw_char('▶', box_x + 10, ry, col, fb);
             }
             text(fb, row, box_x + 22, ry, col);
         }
 
-        if let Some(note) = &state.note {
-            draw_textbox(fb, note);
+        if !(drew_custom_title && custom_title_binds_note) {
+            if let Some(note) = &state.note {
+                self.draw_textbox_with_portrait(fb, note, None);
+            }
         }
     }
 
@@ -894,23 +938,46 @@ impl RunnerGame {
         page: &str,
         portrait_key: Option<&str>,
     ) {
-        let Some(key) = portrait_key else {
-            draw_textbox(fb, page);
-            return;
-        };
-        if !self.portraits.get(key).is_some_and(Option::is_some) {
-            draw_textbox(fb, page);
+        let valid_portrait =
+            portrait_key.filter(|k| self.portraits.get(*k).is_some_and(Option::is_some));
+        if !self.touch_ui {
+            if let Some(cached) = self
+                .project
+                .system_ui()
+                .system_screen(SystemScreenSlot::DialogBox)
+            {
+                let mut ctx = self.ui_context(&serde_json::Map::new());
+                let mut lines_iter = page.lines();
+                let line1 = lines_iter.next().unwrap_or("");
+                let line2 = lines_iter.next().unwrap_or("");
+                ctx.set("text", DataValue::Str(page.to_string()));
+                ctx.set("line1", DataValue::Str(line1.to_string()));
+                ctx.set("line2", DataValue::Str(line2.to_string()));
+                ctx.set(
+                    "portrait",
+                    DataValue::Str(valid_portrait.unwrap_or("").to_string()),
+                );
+                ctx.set("has_portrait", DataValue::Bool(valid_portrait.is_some()));
+                if self.render_cached_gui(fb, cached, &ctx) {
+                    return;
+                }
+            }
+        }
+
+        let theme = self.project.ui_theme();
+        let Some(key) = valid_portrait else {
+            draw_textbox_themed(fb, page, theme);
             return;
         };
 
         // Draw empty dialogue frame first, then portrait thumbnail on left + text on right.
-        draw_textbox(fb, "");
+        draw_textbox_themed(fb, "", theme);
         let area = dialog_area_for(fb.width, fb.height);
         let box_y = area.ty * 8;
         let text_x = self.draw_portrait_badge(fb, key).unwrap_or(16);
         let mut text_y = box_y + 10;
         for line in page.lines() {
-            embedded_font::draw_text(line, text_x, text_y, Rgba::INK_BLACK, fb);
+            embedded_font::draw_text(line, text_x, text_y, theme.box_ink, fb);
             text_y += 14;
         }
     }

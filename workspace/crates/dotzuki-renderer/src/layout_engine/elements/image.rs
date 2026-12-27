@@ -190,6 +190,7 @@ mod tests {
             flip_x: false,
             flip_y: false,
             palette: None,
+            nine_slice: None,
         };
         let elem = make_element(rect, params);
         let mut ctx = DataContext::new();
@@ -226,6 +227,7 @@ mod tests {
             flip_x: false,
             flip_y: false,
             palette: None,
+            nine_slice: None,
         };
         let elem = make_element(rect, params);
         let ctx = DataContext::new();
@@ -261,6 +263,7 @@ mod tests {
             flip_x: false,
             flip_y: false,
             palette: None,
+            nine_slice: None,
         };
         let elem = make_element(rect, params);
         let mut ctx = DataContext::new();
@@ -303,6 +306,7 @@ mod tests {
             flip_x: false,
             flip_y: false,
             palette: None,
+            nine_slice: None,
         };
         let elem = make_element(rect, params);
         let mut ctx = DataContext::new();
@@ -344,6 +348,7 @@ mod tests {
             flip_x: false,
             flip_y: false,
             palette: None,
+            nine_slice: None,
         };
         let elem = make_element(rect, params);
         let mut ctx = DataContext::new();
@@ -380,6 +385,7 @@ mod tests {
             flip_x: true,
             flip_y: true,
             palette: Some("pal1".to_string()),
+            nine_slice: None,
         };
         let elem = make_element(rect, params);
         let mut ctx = DataContext::new();
@@ -414,6 +420,7 @@ mod tests {
             flip_x: false,
             flip_y: false,
             palette: None,
+            nine_slice: None,
         };
         let elem = make_element(rect, params);
         let mut ctx = DataContext::new();
@@ -455,6 +462,7 @@ mod tests {
             flip_x: false,
             flip_y: false,
             palette: None,
+            nine_slice: None,
         };
         let elem = make_element(rect, params);
         let mut ctx = DataContext::new();
@@ -514,6 +522,7 @@ mod tests {
             flip_x: false,
             flip_y: false,
             palette: None,
+            nine_slice: None,
         };
         let elem = make_element(rect, params);
         let mut ctx = DataContext::new();

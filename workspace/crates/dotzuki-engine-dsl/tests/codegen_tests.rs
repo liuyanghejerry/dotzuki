@@ -409,6 +409,24 @@ game_scene Test {
     let json = codegen::json_ui::compile_ui(ui).expect("UI compile should succeed");
     assert!(json.contains("\"type\": \"list\""));
     assert!(json.contains("\"items\": \"{items}\""));
+
+    // Positional template argument `list("{detail_lines}")` must preserve `{detail_lines}`
+    // rather than falling back to `{items}`!
+    let custom_src = "\
+screen PartyMenu {
+  list(\"{detail_lines}\") {
+    rect = {tx: 2, ty: 4, tw: 20, th: 8}
+  }
+}";
+    let screen_doc = parse_scene(custom_src);
+    let dotzuki_engine_dsl::ast::Document::Screen(layout) = screen_doc else {
+        panic!("expected Screen document");
+    };
+    let screen_json = codegen::json_ui::compile_screen(&layout).unwrap();
+    assert!(
+        screen_json.contains("\"items\": \"{detail_lines}\""),
+        "got: {screen_json}"
+    );
 }
 
 #[test]

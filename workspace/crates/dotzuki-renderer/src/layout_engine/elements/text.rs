@@ -79,12 +79,7 @@ pub fn render_text(
     let theme = render_ctx.theme;
     if !wrap {
         let proportional = theme.proportional(painter.supports_proportional());
-        let default_color = if proportional {
-            theme.ink_color()
-        } else {
-            Rgba::INK_BLACK
-        };
-        let color = effective_text_color(params, ctx, default_color);
+        let color = effective_text_color(params, ctx, theme.ink_color());
         render_unwrapped_text(
             &resolved_text,
             dotzuki_engine::render::TileRect::new(base_tx, base_ty, tile_width, tile_height),
@@ -131,12 +126,8 @@ pub fn render_text(
         return Ok(());
     }
 
-    // ── Legacy tile path (Game Boy 8×8 grid) — byte-identical to before ──
-    let color = params
-        .color
-        .as_deref()
-        .map(parse_color)
-        .unwrap_or(Rgba::INK_BLACK);
+    // ── Legacy tile path (Game Boy 8×8 grid) — byte-identical when unthemed ──
+    let color = effective_text_color(params, ctx, theme.ink_color());
     let max_chars = tile_width as usize;
     let lines = if wrap {
         word_wrap(&resolved_text, max_chars)
@@ -495,6 +486,9 @@ mod tests {
                 disabled: None,
                 focused_color: None,
                 disabled_color: None,
+                interactive: false,
+                on_click: None,
+                style: None,
             }),
         }
     }

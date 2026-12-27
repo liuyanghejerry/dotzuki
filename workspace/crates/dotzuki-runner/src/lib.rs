@@ -44,6 +44,7 @@
 pub mod audio;
 pub mod battle;
 pub mod bundle;
+pub mod check;
 mod compiled_scenes;
 pub mod game;
 #[cfg(not(target_arch = "wasm32"))]
@@ -66,6 +67,7 @@ pub use audio::RunnerAudio;
 pub use battle::hooks::validate_ruleset;
 pub use battle::{Battle, BattleOutcome};
 pub use dotzuki_engine_tiled::parse_tmx;
+pub use game::system_ui::{SystemScreenSlot, SystemUiCache, UiTheme};
 pub use game::{RunnerGame, RunnerOptions, SCREEN_H, SCREEN_W};
 #[cfg(not(target_arch = "wasm32"))]
 pub use headless::{run_headless, HeadlessOptions};

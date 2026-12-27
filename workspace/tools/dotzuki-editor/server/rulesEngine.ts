@@ -1,12 +1,14 @@
 // ───────────────────────────────────────────────────────────────────────────
-// rulesEngine.ts — Declarative Battle Rules (`rules.ron`) parser, type-chart
-// matrix updater, closed-vocabulary validator, and CLI bridge (`dotzuki check`
-// & `dotzuki simulate`) with deterministic TypeScript fallbacks.
+// rulesEngine.ts — Declarative Battle Rules (`rules.ron`) WASM bridge
+// (powered by `dotzuki-rules` via `dotzuki-web/pkg-node`), comment-preserving
+// type-chart matrix updater, and CLI bridge (`dotzuki check` & `dotzuki simulate`).
 // ───────────────────────────────────────────────────────────────────────────
 import { spawn, spawnSync } from 'child_process'
 import fs from 'fs'
+import { createRequire } from 'node:module'
 import os from 'os'
 import path from 'path'
+import { fileURLToPath } from 'url'
 import { findDotzukiCli } from './api/routes/export'
 import type { ProjectContext } from './context/projectContext'
 
@@ -53,24 +55,65 @@ Ruleset(
 )
 `
 
-const VALID_EVENTS = new Set([
-  'BeforeTurn', 'ResidualOrder', 'AfterTurn',
-  'BeforeMove', 'ModifyMove', 'ModifyType', 'ModifyCritRatio', 'Accuracy',
-  'Invulnerability', 'ModifyDamage', 'Effectiveness', 'AfterMove',
-  'TryHit', 'Damage', 'DamagingHit', 'Heal', 'AfterFaint',
-  'TrySetStatus', 'AfterSetStatus', 'TryBoost', 'AfterBoost', 'ModifyStat', 'WeatherModifyStat',
-  'Start', 'End', 'Faint', 'SwitchIn', 'SwitchOut',
-  'SetWeather', 'FieldResidual', 'SideResidual', 'Residual',
-])
+// ── In-process `dotzuki-web` Node WASM bridge (`dotzuki-rules` SSOT) ────────
 
-const VALID_KINDS = new Set(['Move', 'Status', 'Ability', 'Item', 'Weather'])
+const EDITOR_ROOT = process.env.DOTZUKI_EDITOR_ROOT
+  ? path.resolve(process.env.DOTZUKI_EDITOR_ROOT)
+  : path.resolve(fileURLToPath(import.meta.url), '..', '..')
 
-const VALID_OPS = new Set([
-  'DealMoveDamage', 'ApplyTypeChart', 'InflictStatus', 'InflictVolatile', 'PayResource',
-  'DamageFraction', 'HealFraction', 'Boost', 'VetoIf', 'ScaleRelay', 'SetRelay',
-  'AddRelay', 'ClampRelay', 'SetDamage', 'DamageCurrentHpFraction', 'SetHp',
-  'RepeatHits', 'RemoveStatus', 'SetCounter', 'AddCounter', 'QueueTryBoost',
-])
+interface WasmRulesBridge {
+  parse_rules_ron(source: string): string
+  validate_rules_ron(source: string): string
+  check_project_files?(filesB64Json: string, strict: boolean): string
+}
+
+interface WasmParseRulesResult {
+  ok: boolean
+  parsed: ParsedRuleset | null
+  diagnostics: string[]
+}
+
+interface WasmValidateRulesResult {
+  ok: boolean
+  diagnostics: string[]
+}
+
+let wasmRulesBridge: WasmRulesBridge | null | undefined
+
+function wasmNodeRoot(): string {
+  return process.env.DOTZUKI_WASM_NODE_ROOT
+    ? path.resolve(process.env.DOTZUKI_WASM_NODE_ROOT)
+    : path.resolve(EDITOR_ROOT, '../../crates/dotzuki-web/pkg-node')
+}
+
+function loadWasmRulesBridge(): WasmRulesBridge | null {
+  if (wasmRulesBridge !== undefined) return wasmRulesBridge
+  try {
+    const entry = path.join(wasmNodeRoot(), 'dotzuki_web.js')
+    const mod = createRequire(entry)(entry) as Partial<WasmRulesBridge>
+    if (typeof mod.parse_rules_ron === 'function' && typeof mod.validate_rules_ron === 'function') {
+      wasmRulesBridge = mod as WasmRulesBridge
+    } else {
+      console.warn(
+        '[rulesEngine] dotzuki-web nodejs WASM pkg is outdated (missing parse_rules_ron); ' +
+          'rebuild it with `pnpm build:wasm`.',
+      )
+      wasmRulesBridge = null
+    }
+  } catch (e) {
+    console.warn(
+      `[rulesEngine] dotzuki-web nodejs WASM pkg not loadable (${(e as Error).message}); ` +
+        'rebuild it with `pnpm build:wasm`.',
+    )
+    wasmRulesBridge = null
+  }
+  return wasmRulesBridge
+}
+
+/** Test hook: drop the cached WASM rules bridge so tests can re-point `DOTZUKI_WASM_NODE_ROOT`. */
+export function _resetWasmRulesForTests(): void {
+  wasmRulesBridge = undefined
+}
 
 // Strip `//` line comments and nested RON block comments (`/* ... */`) while
 // preserving exact character offsets, string literals, and newlines (`out.length === src.length`).
@@ -210,8 +253,7 @@ function findBalancedEnd(src: string, openIdx: number): number {
  * Decode a RON/Rust double-quoted string body (`\"`, `\\`, `\'`, `\n`, `\r`,
  * `\t`, `\0`, `\x00`..`\x7F`, `\u{...}` 1..6 hex digits with optional `_`, and
  * trailing-backslash line continuations). Returns `null` on any unrecognized or
- * out-of-range escape so callers never silently turn escape sequences into
- * literal backslash-containing identifiers.
+ * out-of-range escape. Used by the comment-preserving matrix span patcher.
  */
 function unescapeRonString(raw: string): string | null {
   let out = ''
@@ -306,31 +348,6 @@ function splitTopLevelItems(inner: string): string[] {
   return items
 }
 
-/** Parse top-level `key: value` pairs inside a RON struct body `(k1: v1, k2: v2)`. */
-function parseStructFields(body: string): { fields: Map<string, string>; malformed: string[] } {
-  const fields = new Map<string, string>()
-  const malformed: string[] = []
-  for (const item of splitTopLevelItems(body)) {
-    const m = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(item)
-    if (!m) {
-      malformed.push(item)
-      continue
-    }
-    fields.set(m[1]!, m[2]!.trim())
-  }
-  return { fields, malformed }
-}
-
-function unwrapRonOption(raw: string): { isNone: boolean; inner: string } {
-  const t = raw.trim()
-  if (t === 'None') return { isNone: true, inner: '' }
-  const m = /^Some\s*\(([\s\S]*)\)$/.exec(t)
-  if (m && findBalancedEnd(t, t.indexOf('(')) === t.length - 1) {
-    return { isNone: false, inner: m[1]!.trim() }
-  }
-  return { isNone: false, inner: t }
-}
-
 function parseRonStringLiteral(raw: string | undefined): string | null {
   if (!raw) return null
   const t = raw.trim()
@@ -338,20 +355,6 @@ function parseRonStringLiteral(raw: string | undefined): string | null {
   if (rawMatch) return rawMatch[2]!
   const m = /^"((?:[^"\\]|\\[\s\S])*)"$/.exec(t)
   return m ? unescapeRonString(m[1]!) : null
-}
-
-function parseRonStringArray(raw: string | undefined): string[] | null {
-  if (!raw) return null
-  const t = raw.trim()
-  if (!t.startsWith('[') || findBalancedEnd(t, 0) !== t.length - 1) return null
-  const items = splitTopLevelItems(t.slice(1, -1))
-  const out: string[] = []
-  for (const item of items) {
-    const s = parseRonStringLiteral(item)
-    if (s === null) return null
-    out.push(s)
-  }
-  return out
 }
 
 function parseRonRational(raw: string | undefined): [number, number] | null {
@@ -364,882 +367,93 @@ function parseRonRational(raw: string | undefined): [number, number] | null {
   return [Number(items[0]), Number(items[1])]
 }
 
-function parseTypeChartBlock(inner: string): { edges: TypeChartEdge[]; unparsed: number } {
-  const edges: TypeChartEdge[] = []
-  let unparsed = 0
-  for (const entry of splitTopLevelItems(inner)) {
-    const m = /^(?:TypeChartEntry\s*)?\(([\s\S]*)\)$/.exec(entry)
-    if (!m || findBalancedEnd(entry, entry.indexOf('(')) !== entry.length - 1) {
-      unparsed++
-      continue
-    }
-    const { fields, malformed } = parseStructFields(m[1]!)
-    if (malformed.length > 0) {
-      unparsed++
-      continue
-    }
-    for (const k of fields.keys()) {
-      if (k !== 'atk' && k !== 'def' && k !== 'mult') {
-        unparsed++
-        break
-      }
-    }
-    const atk = parseRonStringLiteral(fields.get('atk'))
-    const def = parseRonStringLiteral(fields.get('def'))
-    const mult = parseRonRational(fields.get('mult'))
-    if (atk === null || def === null || mult === null || fields.size !== 3) {
-      unparsed++
-      continue
-    }
-    edges.push({ atk, def, mult })
+function emptyParsedRuleset(extra?: Partial<ParsedRuleset>): ParsedRuleset {
+  return {
+    stats: [],
+    types: [],
+    resources: [],
+    type_chart: [],
+    effects: [],
+    ...extra,
   }
-  return { edges, unparsed }
 }
 
-function extractStringListField(clean: string, field: string): { items: string[]; unparsed: number } {
-  const re = new RegExp(`\\b${field}\\s*:\\s*\\[`)
-  const m = re.exec(clean)
-  if (!m) return { items: [], unparsed: 0 }
-  const openIdx = m.index + m[0].length - 1
-  const closeIdx = findBalancedEnd(clean, openIdx)
-  if (closeIdx < 0) return { items: [], unparsed: 1 }
-  const slice = clean.slice(openIdx, closeIdx + 1)
-  const parsed = parseRonStringArray(slice)
-  if (parsed) return { items: parsed, unparsed: 0 }
-  const items: string[] = []
-  let unparsed = 0
-  for (const elem of splitTopLevelItems(slice.slice(1, -1))) {
-    const s = parseRonStringLiteral(elem)
-    if (s !== null) items.push(s)
-    else unparsed++
-  }
-  return { items, unparsed: Math.max(1, unparsed) }
-}
-
-/** Parse a `rules.ron` document into structured TypeScript metadata (field-order independent). */
-export function parseRulesRon(src: string): ParsedRuleset {
+function extractSpanFallbackRuleset(src: string): ParsedRuleset {
   const clean = stripRonComments(src)
   const topSpans = locateTopLevelStructSpans(clean)
-  const readTopArraySlice = (field: string): string | null => {
-    const sp = topSpans?.fields.get(field)
-    if (sp) {
-      const raw = clean.slice(sp.valStart, sp.valEnd)
-      if (raw.startsWith('[') && findBalancedEnd(raw, 0) === raw.length - 1) {
-        return raw.slice(1, -1)
-      }
-      return null
-    }
-    return null
+  if (!topSpans) {
+    return emptyParsedRuleset({ unparsed_type_entries: 1 })
   }
-
-  const readStringList = (field: string): { items: string[]; unparsed: number } => {
-    if (!topSpans) return extractStringListField(clean, field)
+  const readList = (field: string): { items: string[]; unparsed: number } => {
     const sp = topSpans.fields.get(field)
     if (!sp) return { items: [], unparsed: 0 }
     const raw = clean.slice(sp.valStart, sp.valEnd)
-    const parsed = parseRonStringArray(raw)
-    if (parsed) return { items: parsed, unparsed: 0 }
-    if (raw.startsWith('[') && findBalancedEnd(raw, 0) === raw.length - 1) {
-      const items: string[] = []
-      let unparsed = 0
-      for (const elem of splitTopLevelItems(raw.slice(1, -1))) {
-        const s = parseRonStringLiteral(elem)
-        if (s !== null) items.push(s)
-        else unparsed++
-      }
-      return { items, unparsed: Math.max(1, unparsed) }
+    if (!raw.startsWith('[') || findBalancedEnd(raw, 0) !== raw.length - 1) {
+      return { items: [], unparsed: 1 }
     }
-    return { items: [], unparsed: 1 }
+    const items: string[] = []
+    let unparsed = 0
+    for (const elem of splitTopLevelItems(raw.slice(1, -1))) {
+      const s = parseRonStringLiteral(elem)
+      if (s !== null) items.push(s)
+      else unparsed++
+    }
+    return { items, unparsed }
   }
-
-  const stats = readStringList('stats').items
-  const parsedTypes = readStringList('types')
-  const types = parsedTypes.items
-  const unparsedTypes = parsedTypes.unparsed
-  const resources = readStringList('resources').items
-
-  let type_chart: TypeChartEdge[] = []
+  const types = readList('types')
+  const chartSp = topSpans.fields.get('type_chart')
+  const type_chart: TypeChartEdge[] = []
   let unparsedChart = 0
-  const chartInner = readTopArraySlice('type_chart')
-  if (chartInner !== null) {
-    const parsedChart = parseTypeChartBlock(chartInner)
-    type_chart = parsedChart.edges
-    unparsedChart = parsedChart.unparsed
-  }
-
-  const effects: ParsedRuleEffect[] = []
-  const effInner = readTopArraySlice('effects')
-  if (effInner !== null) {
-    const inner = effInner
-    const headRe = /\bEffect\s*\(/g
-    let hm: RegExpExecArray | null
-    while ((hm = headRe.exec(inner)) !== null) {
-      const eOpen = hm.index + hm[0].length - 1
-      const eClose = findBalancedEnd(inner, eOpen)
-      if (eClose < 0) break
-      const body = inner.slice(eOpen + 1, eClose)
-      const idM = /\bid\s*:\s*"((?:[^"\\]|\\[\s\S])*)"/.exec(body)
-      const id = (idM ? unescapeRonString(idM[1]!) : null) ?? ''
-      const kind = /\bkind\s*:\s*([A-Za-z_]\w*)/.exec(body)?.[1] ?? ''
-      const catM = /\bcategory\s*:\s*(?:Some\s*\(\s*)?"((?:[^"\\]|\\[\s\S])*)"/.exec(body)
-      const catVal = catM ? unescapeRonString(catM[1]!) : null
-      const powerM = /\bpower\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
-      const accM = /\baccuracy\s*:\s*(?:Some\s*\(\s*)?(\d+)/.exec(body)
-      const typeM = /\btype\s*:\s*(?:Some\s*\(\s*)?"((?:[^"\\]|\\[\s\S])*)"/.exec(body)
-      const typeVal = typeM ? unescapeRonString(typeM[1]!) : null
-      const hookEvents = [...body.matchAll(/\bHook\s*\([^(]*?\bon\s*:\s*"([^"]+)"/g)].map(x => x[1]!)
-      effects.push({
-        id,
-        kind,
-        ...(catVal ? { category: catVal } : {}),
-        ...(powerM ? { power: Number(powerM[1]) } : {}),
-        ...(accM ? { accuracy: Number(accM[1]) } : {}),
-        ...(typeVal ? { type: typeVal } : {}),
-        hookEvents,
-      })
-      headRe.lastIndex = eClose + 1
-    }
-  }
-
-  return {
-    stats,
-    types,
-    resources,
-    type_chart,
-    effects,
-    ...(unparsedChart > 0 ? { unparsed_type_chart_entries: unparsedChart } : {}),
-    ...(unparsedTypes > 0 ? { unparsed_type_entries: unparsedTypes } : {}),
-  }
-}
-
-const VALID_SELECTORS = new Set(['Target', 'Foe', 'Host', 'Source'])
-const VALID_FRACTION_OF = new Set(['MaxHp', 'CurHp', 'LastDamage'])
-const VALID_HOOK_HOLDERS = new Set(['Attacker', 'Defender'])
-
-const MIN_I64 = -9223372036854775808n
-const MAX_I64 = 9223372036854775807n
-
-function isRonIntInRange(raw: string | undefined, min: bigint, max: bigint): boolean {
-  if (!raw) return false
-  const t = raw.trim()
-  if (!/^-?\d+$/.test(t)) return false
-  try {
-    const n = BigInt(t)
-    return n >= min && n <= max
-  } catch {
-    return false
-  }
-}
-
-function isCustomEventName(ev: string): boolean {
-  const m = /^Custom\(\s*(\d+)\s*\)$/.exec(ev)
-  if (!m) return false
-  return isRonIntInRange(m[1], 0n, 65535n)
-}
-
-interface RulesVocabCtx {
-  typeSet: Set<string>
-  statSet: Set<string>
-  resSet: Set<string>
-  statusSet: Set<string>
-}
-
-function unwrapNamedOrUnnamedParen(
-  raw: string,
-  expectedName: string,
-  allowUnnamed: boolean,
-): { ok: true; body: string } | { ok: false } {
-  const t = raw.trim()
-  const re = allowUnnamed
-    ? new RegExp(`^(?:${expectedName}\\s*)?\\(([\\s\\S]*)\\)$`)
-    : new RegExp(`^${expectedName}\\s*\\(([\\s\\S]*)\\)$`)
-  const m = re.exec(t)
-  if (!m) return { ok: false }
-  const open = t.indexOf('(')
-  if (open < 0 || findBalancedEnd(t, open) !== t.length - 1) return { ok: false }
-  return { ok: true, body: m[1]! }
-}
-
-function validateRonPredicate(raw: string, ctx: RulesVocabCtx, where: string, diags: string[]): void {
-  const t = raw.trim()
-  if (t === 'MoveTypeIsDefenderType' || t === 'TargetHasAnyStatus' || t === 'LevelGE') {
-    return
-  }
-  const callM = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t)
-  if (!callM || findBalancedEnd(t, t.indexOf('(')) !== t.length - 1) {
-    diags.push(`${where}: invalid Predicate \`${t.slice(0, 40)}\``)
-    return
-  }
-  const name = callM[1]!
-  const inner = callM[2]!.trim()
-  switch (name) {
-    case 'HasType': {
-      const s = parseRonStringLiteral(inner)
-      if (s === null) diags.push(`${where}: HasType(...) expects a string literal`)
-      else if (!ctx.typeSet.has(s)) diags.push(`${where}: HasType references unknown type "${s}"`)
-      return
-    }
-    case 'StatIs': {
-      const s = parseRonStringLiteral(inner)
-      if (s === null) diags.push(`${where}: StatIs(...) expects a string literal`)
-      else if (!ctx.statSet.has(s)) diags.push(`${where}: StatIs references unknown stat "${s}"`)
-      return
-    }
-    case 'HasVolatile': {
-      if (parseRonStringLiteral(inner) === null) {
-        diags.push(`${where}: HasVolatile(...) expects a string literal`)
+  if (chartSp) {
+    const raw = clean.slice(chartSp.valStart, chartSp.valEnd)
+    if (raw.startsWith('[') && findBalancedEnd(raw, 0) === raw.length - 1) {
+      const elemSpans = locateArrayElemSpans(clean, chartSp.valStart, chartSp.valEnd - 1)
+      for (const sp of elemSpans) {
+        const parsed = locateChartEntryMultSpan(clean, sp)
+        if (parsed) type_chart.push({ atk: parsed.atk, def: parsed.def, mult: parsed.mult })
+        else unparsedChart++
       }
-      return
-    }
-    case 'TargetHasStatus':
-    case 'SourceHasStatus': {
-      const s = parseRonStringLiteral(inner)
-      if (s === null) diags.push(`${where}: ${name}(...) expects a string literal`)
-      else if (!ctx.statusSet.has(s)) {
-        diags.push(`${where}: ${name} references unknown Status effect "${s}"`)
-      }
-      return
-    }
-    case 'RelayIntLt': {
-      if (!isRonIntInRange(inner, MIN_I64, MAX_I64)) {
-        diags.push(`${where}: RelayIntLt(...) expects an i64 integer`)
-      }
-      return
-    }
-    case 'Not': {
-      validateRonPredicate(inner, ctx, `${where} -> Not`, diags)
-      return
-    }
-    case 'SelfHpBelow': {
-      const pf = parseStructFields(inner)
-      for (const bad of pf.malformed) diags.push(`${where}: SelfHpBelow malformed field \`${bad.slice(0, 32)}\``)
-      for (const k of pf.fields.keys()) {
-        if (k !== 'num' && k !== 'den') diags.push(`${where}: SelfHpBelow unknown field \`${k}\``)
-      }
-      if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) {
-        diags.push(`${where}: SelfHpBelow requires u32 \`num\``)
-      }
-      if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) {
-        diags.push(`${where}: SelfHpBelow requires u32 \`den\``)
-      }
-      return
-    }
-    case 'CounterGE':
-    case 'CounterEQ': {
-      const pf = parseStructFields(inner)
-      for (const bad of pf.malformed) diags.push(`${where}: ${name} malformed field \`${bad.slice(0, 32)}\``)
-      for (const k of pf.fields.keys()) {
-        if (k !== 'key' && k !== 'value') diags.push(`${where}: ${name} unknown field \`${k}\``)
-      }
-      if (parseRonStringLiteral(pf.fields.get('key')) === null) {
-        diags.push(`${where}: ${name} requires string \`key\``)
-      }
-      if (!isRonIntInRange(pf.fields.get('value'), -2147483648n, 2147483647n)) {
-        diags.push(`${where}: ${name} requires i32 \`value\``)
-      }
-      return
-    }
-    default:
-      diags.push(`${where}: unknown Predicate \`${name}\``)
-  }
-}
-
-function validateRonPredicateList(raw: string, ctx: RulesVocabCtx, where: string, diags: string[]): void {
-  const t = raw.trim()
-  if (!t.startsWith('[') || findBalancedEnd(t, 0) !== t.length - 1) {
-    diags.push(`${where} must be a list of predicates \`[...]\``)
-    return
-  }
-  for (const item of splitTopLevelItems(t.slice(1, -1))) {
-    validateRonPredicate(item, ctx, where, diags)
-  }
-}
-
-function validateRonAmountSpec(raw: string, where: string, diags: string[]): void {
-  const t = raw.trim()
-  const callM = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t)
-  if (!callM || findBalancedEnd(t, t.indexOf('(')) !== t.length - 1) {
-    diags.push(`${where}: invalid AmountSpec \`${t.slice(0, 40)}\``)
-    return
-  }
-  const name = callM[1]!
-  const inner = callM[2]!.trim()
-  if (name === 'Const') {
-    if (!isRonIntInRange(inner, 0n, 65535n)) {
-      diags.push(`${where}: AmountSpec::Const expects a u16 integer`)
-    }
-  } else if (name === 'RngMask') {
-    const pf = parseStructFields(inner)
-    for (const bad of pf.malformed) diags.push(`${where}: RngMask malformed field \`${bad.slice(0, 32)}\``)
-    for (const k of pf.fields.keys()) {
-      if (k !== 'mask' && k !== 'plus') diags.push(`${where}: RngMask unknown field \`${k}\``)
-    }
-    if (!isRonIntInRange(pf.fields.get('mask'), 0n, 255n)) diags.push(`${where}: RngMask requires u8 \`mask\``)
-    if (!isRonIntInRange(pf.fields.get('plus'), 0n, 255n)) diags.push(`${where}: RngMask requires u8 \`plus\``)
-  } else if (name === 'RngRange') {
-    const pf = parseStructFields(inner)
-    for (const bad of pf.malformed) diags.push(`${where}: RngRange malformed field \`${bad.slice(0, 32)}\``)
-    for (const k of pf.fields.keys()) {
-      if (k !== 'lo' && k !== 'hi') diags.push(`${where}: RngRange unknown field \`${k}\``)
-    }
-    if (!isRonIntInRange(pf.fields.get('lo'), 0n, 65535n)) diags.push(`${where}: RngRange requires u16 \`lo\``)
-    if (!isRonIntInRange(pf.fields.get('hi'), 0n, 65535n)) diags.push(`${where}: RngRange requires u16 \`hi\``)
-  } else {
-    diags.push(`${where}: unknown AmountSpec variant \`${name}\``)
-  }
-}
-
-function validateRonDamageValue(raw: string, where: string, diags: string[]): void {
-  const t = raw.trim()
-  if (t === 'UserLevel') return
-  const callM = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t)
-  if (!callM || findBalancedEnd(t, t.indexOf('(')) !== t.length - 1) {
-    diags.push(`${where}: invalid DamageValue \`${t.slice(0, 40)}\``)
-    return
-  }
-  const name = callM[1]!
-  const inner = callM[2]!.trim()
-  if (name === 'Const') {
-    if (!isRonIntInRange(inner, 0n, 65535n)) {
-      diags.push(`${where}: DamageValue::Const expects a u16 integer`)
-    }
-  } else if (name === 'RngScaledLevel') {
-    const pf = parseStructFields(inner)
-    for (const bad of pf.malformed) diags.push(`${where}: RngScaledLevel malformed field \`${bad.slice(0, 32)}\``)
-    for (const k of pf.fields.keys()) {
-      if (k !== 'num' && k !== 'den') diags.push(`${where}: RngScaledLevel unknown field \`${k}\``)
-    }
-    if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) diags.push(`${where}: RngScaledLevel requires u32 \`num\``)
-    if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) diags.push(`${where}: RngScaledLevel requires u32 \`den\``)
-  } else {
-    diags.push(`${where}: unknown DamageValue variant \`${name}\``)
-  }
-}
-
-function validateRonOpList(raw: string, ctx: RulesVocabCtx, where: string, diags: string[]): void {
-  const t = raw.trim()
-  if (!t.startsWith('[') || findBalancedEnd(t, 0) !== t.length - 1) {
-    diags.push(`${where} must be a list of ops \`[...]\``)
-    return
-  }
-  for (const item of splitTopLevelItems(t.slice(1, -1))) {
-    validateRonOp(item, ctx, where, diags)
-  }
-}
-
-function validateRonOp(raw: string, ctx: RulesVocabCtx, where: string, diags: string[]): void {
-  const t = raw.trim()
-  if (t === 'DealMoveDamage' || t === 'ApplyTypeChart') {
-    return
-  }
-  const callM = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t)
-  if (!callM || findBalancedEnd(t, t.indexOf('(')) !== t.length - 1) {
-    if (VALID_OPS.has(t)) {
-      diags.push(`${where}: op \`${t}\` requires arguments \`${t}(...)\``)
-    } else if (/^[A-Za-z_]\w*$/.test(t)) {
-      diags.push(`${where}: unknown hook op "${t}"`)
     } else {
-      diags.push(`${where}: invalid hook op \`${t.slice(0, 40)}\``)
-    }
-    return
-  }
-  const opName = callM[1]!
-  const inner = callM[2]!.trim()
-  if (!VALID_OPS.has(opName)) {
-    diags.push(`${where}: unknown hook op "${opName}"`)
-    return
-  }
-  if (opName === 'DealMoveDamage' || opName === 'ApplyTypeChart') {
-    diags.push(`${where}: unit op \`${opName}\` takes no arguments`)
-    return
-  }
-  if (opName === 'SetRelay' || opName === 'AddRelay') {
-    if (!isRonIntInRange(inner, MIN_I64, MAX_I64)) {
-      diags.push(`${where}: \`${opName}(...)\` expects a single i64 integer`)
-    }
-    return
-  }
-
-  const pf = parseStructFields(inner)
-  const opCtx = `${where} -> ${opName}`
-  for (const bad of pf.malformed) {
-    diags.push(`${opCtx}: malformed field \`${bad.slice(0, 40)}\``)
-  }
-  const checkAllowed = (allowed: readonly string[]) => {
-    const set = new Set(allowed)
-    for (const k of pf.fields.keys()) {
-      if (!set.has(k)) diags.push(`${opCtx}: unknown field \`${k}\``)
+      unparsedChart = 1
     }
   }
-  const reqSelector = (field: string) => {
-    const v = pf.fields.get(field)
-    if (!v || !VALID_SELECTORS.has(v)) {
-      diags.push(`${opCtx}: \`${field}\` must be Target, Foe, Host, or Source`)
-    }
-  }
-
-  switch (opName) {
-    case 'DamageFraction':
-    case 'HealFraction': {
-      checkAllowed(['num', 'den', 'of', 'target', 'unless'])
-      if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`num\``)
-      if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`den\``)
-      reqSelector('target')
-      const ofVal = pf.fields.get('of')
-      if (ofVal !== undefined && !VALID_FRACTION_OF.has(ofVal)) {
-        diags.push(`${opCtx}: \`of\` must be MaxHp, CurHp, or LastDamage`)
-      }
-      const unlessVal = pf.fields.get('unless')
-      if (unlessVal !== undefined) {
-        const opt = unwrapRonOption(unlessVal)
-        if (!opt.isNone) validateRonPredicate(opt.inner, ctx, `${opCtx}.unless`, diags)
-      }
-      return
-    }
-    case 'InflictStatus': {
-      checkAllowed(['status', 'target', 'amount'])
-      const st = parseRonStringLiteral(pf.fields.get('status'))
-      if (st === null) diags.push(`${opCtx}: requires string \`status\``)
-      else if (!ctx.statusSet.has(st)) {
-        diags.push(`${opCtx}: unknown status "${st}" (declare an Effect(id: "${st}", kind: Status, ...))`)
-      }
-      reqSelector('target')
-      const amt = pf.fields.get('amount')
-      if (amt !== undefined) validateRonAmountSpec(amt, `${opCtx}.amount`, diags)
-      return
-    }
-    case 'InflictVolatile': {
-      checkAllowed(['kind', 'target', 'amount'])
-      if (parseRonStringLiteral(pf.fields.get('kind')) === null) {
-        diags.push(`${opCtx}: requires string \`kind\``)
-      }
-      reqSelector('target')
-      const amt = pf.fields.get('amount')
-      if (amt !== undefined) validateRonAmountSpec(amt, `${opCtx}.amount`, diags)
-      return
-    }
-    case 'Boost':
-    case 'QueueTryBoost': {
-      checkAllowed(['stat', 'stages', 'target'])
-      const st = parseRonStringLiteral(pf.fields.get('stat'))
-      if (st === null) diags.push(`${opCtx}: requires string \`stat\``)
-      else if (!ctx.statSet.has(st)) {
-        diags.push(`Boost references unknown stat "${st}" (not in stats: [${[...ctx.statSet].join(', ')}])`)
-      }
-      if (!isRonIntInRange(pf.fields.get('stages'), -128n, 127n)) {
-        diags.push(`${opCtx}: requires i8 \`stages\` (-128..127)`)
-      }
-      reqSelector('target')
-      return
-    }
-    case 'ScaleRelay': {
-      checkAllowed(['num', 'den', 'when'])
-      if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`num\``)
-      if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`den\``)
-      const w = pf.fields.get('when')
-      if (w !== undefined) validateRonPredicateList(w, ctx, `${opCtx}.when`, diags)
-      return
-    }
-    case 'ClampRelay': {
-      checkAllowed(['lo', 'hi'])
-      if (!isRonIntInRange(pf.fields.get('lo'), MIN_I64, MAX_I64)) diags.push(`${opCtx}: requires i64 \`lo\``)
-      if (!isRonIntInRange(pf.fields.get('hi'), MIN_I64, MAX_I64)) diags.push(`${opCtx}: requires i64 \`hi\``)
-      return
-    }
-    case 'VetoIf': {
-      checkAllowed(['cond', 'silent'])
-      const cond = pf.fields.get('cond')
-      if (!cond) diags.push(`${opCtx}: requires \`cond\``)
-      else validateRonPredicate(cond, ctx, `${opCtx}.cond`, diags)
-      const silent = pf.fields.get('silent')
-      if (silent !== undefined && silent !== 'true' && silent !== 'false') {
-        diags.push(`${opCtx}: \`silent\` must be true or false`)
-      }
-      return
-    }
-    case 'PayResource': {
-      checkAllowed(['resource', 'amount', 'target'])
-      const r = parseRonStringLiteral(pf.fields.get('resource'))
-      if (r === null) diags.push(`${opCtx}: requires string \`resource\``)
-      else if (!ctx.resSet.has(r)) {
-        diags.push(`resource "${r}" is not declared in resources: [${[...ctx.resSet].join(', ')}]`)
-      }
-      if (!isRonIntInRange(pf.fields.get('amount'), 0n, 65535n)) {
-        diags.push(`${opCtx}: requires u16 \`amount\``)
-      }
-      reqSelector('target')
-      return
-    }
-    case 'SetHp': {
-      checkAllowed(['target', 'value', 'when'])
-      reqSelector('target')
-      if (!isRonIntInRange(pf.fields.get('value'), 0n, 65535n)) {
-        diags.push(`${opCtx}: requires u16 \`value\``)
-      }
-      const w = pf.fields.get('when')
-      if (w !== undefined) validateRonPredicateList(w, ctx, `${opCtx}.when`, diags)
-      return
-    }
-    case 'SetDamage': {
-      checkAllowed(['value', 'of'])
-      const val = pf.fields.get('value')
-      if (!val) diags.push(`${opCtx}: requires \`value\``)
-      else validateRonDamageValue(val, `${opCtx}.value`, diags)
-      const ofVal = pf.fields.get('of')
-      if (ofVal !== undefined && !VALID_SELECTORS.has(ofVal)) {
-        diags.push(`${opCtx}: \`of\` must be Target, Foe, Host, or Source`)
-      }
-      return
-    }
-    case 'DamageCurrentHpFraction': {
-      checkAllowed(['num', 'den', 'target'])
-      if (!isRonIntInRange(pf.fields.get('num'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`num\``)
-      if (!isRonIntInRange(pf.fields.get('den'), 0n, 4294967295n)) diags.push(`${opCtx}: requires u32 \`den\``)
-      reqSelector('target')
-      return
-    }
-    case 'RepeatHits': {
-      checkAllowed(['count', 'target', 'final_hit'])
-      const count = pf.fields.get('count')
-      if (!count) {
-        diags.push(`${opCtx}: requires \`count\``)
-      } else if (count !== 'TwoToFive') {
-        const fm = /^Fixed\s*\(([\s\S]*)\)$/.exec(count)
-        if (!fm || findBalancedEnd(count, count.indexOf('(')) !== count.length - 1 || !isRonIntInRange(fm[1], 0n, 255n)) {
-          diags.push(`${opCtx}: \`count\` must be Fixed(u8) or TwoToFive`)
-        }
-      }
-      reqSelector('target')
-      const fh = pf.fields.get('final_hit')
-      if (fh !== undefined && fh !== 'None') {
-        const onFinal = unwrapNamedOrUnnamedParen(fh, 'OnFinal', false)
-        if (!onFinal.ok) {
-          diags.push(`${opCtx}: \`final_hit\` must be None or OnFinal(chance: [num, den], ops: [...])`)
-        } else {
-          const ff = parseStructFields(onFinal.body)
-          for (const bad of ff.malformed) diags.push(`${opCtx}.final_hit: malformed field \`${bad.slice(0, 32)}\``)
-          for (const k of ff.fields.keys()) {
-            if (k !== 'chance' && k !== 'ops') diags.push(`${opCtx}.final_hit: unknown field \`${k}\``)
-          }
-          const ch = parseRonRational(ff.fields.get('chance'))
-          if (!ch || ch[1] <= 0) diags.push(`${opCtx}.final_hit: \`chance\` must be [num, den] with den > 0`)
-          const opsVal = ff.fields.get('ops')
-          if (!opsVal) diags.push(`${opCtx}.final_hit: requires \`ops: [...]\``)
-          else validateRonOpList(opsVal, ctx, `${opCtx}.final_hit.ops`, diags)
-        }
-      }
-      return
-    }
-    case 'RemoveStatus': {
-      checkAllowed(['target'])
-      reqSelector('target')
-      return
-    }
-    case 'SetCounter': {
-      checkAllowed(['target', 'key', 'value'])
-      reqSelector('target')
-      if (parseRonStringLiteral(pf.fields.get('key')) === null) diags.push(`${opCtx}: requires string \`key\``)
-      if (!isRonIntInRange(pf.fields.get('value'), -2147483648n, 2147483647n)) {
-        diags.push(`${opCtx}: requires i32 \`value\``)
-      }
-      return
-    }
-    case 'AddCounter': {
-      checkAllowed(['target', 'key', 'delta'])
-      reqSelector('target')
-      if (parseRonStringLiteral(pf.fields.get('key')) === null) diags.push(`${opCtx}: requires string \`key\``)
-      if (!isRonIntInRange(pf.fields.get('delta'), -2147483648n, 2147483647n)) {
-        diags.push(`${opCtx}: requires i32 \`delta\``)
-      }
-      return
-    }
+  return {
+    stats: readList('stats').items,
+    types: types.items,
+    resources: readList('resources').items,
+    type_chart,
+    effects: [],
+    ...(unparsedChart > 0 ? { unparsed_type_chart_entries: unparsedChart } : {}),
+    ...(types.unparsed > 0 ? { unparsed_type_entries: types.unparsed } : {}),
   }
 }
 
 /**
- * Deterministically validate a `rules.ron` buffer against delimiter balance and
- * the `dotzuki-rules` closed vocabulary (types, stats, resources, events, kinds,
- * nested Cost/Hook records, predicates, and ops).
+ * Parse a `rules.ron` document into structured metadata via the authoritative
+ * Rust `dotzuki-rules` deserializer in `dotzuki-web/pkg-node`.
  */
-export function validateRulesRonText(src: string): string[] {
-  const diags: string[] = []
+export function parseRulesRon(src: string): ParsedRuleset {
   if (!src || !src.trim()) {
-    return ['rules.ron is empty — expected Ruleset(...)']
+    return emptyParsedRuleset()
   }
-  const clean = stripRonComments(src)
-
-  // 1. Balanced delimiters with line tracking
-  const stack: Array<{ ch: string; line: number }> = []
-  let inStr = false
-  let line = 1
-  for (let i = 0; i < clean.length; i++) {
-    const c = clean[i]!
-    if (c === '\n') { line++; continue }
-    if (inStr) {
-      if (c === '\\') i++
-      else if (c === '"') inStr = false
-      continue
+  const wasm = loadWasmRulesBridge()
+  if (wasm) {
+    const res = JSON.parse(wasm.parse_rules_ron(src)) as WasmParseRulesResult
+    if (res.parsed) {
+      return res.parsed
     }
-    if (c === '"') { inStr = true; continue }
-    if (c === '(' || c === '[' || c === '{') {
-      stack.push({ ch: c, line })
-    } else if (c === ')' || c === ']' || c === '}') {
-      const top = stack.pop()
-      const expected = c === ')' ? '(' : c === ']' ? '[' : '{'
-      if (!top || top.ch !== expected) {
-        diags.push(`line ${line}: mismatched closing '${c}'`)
-        return diags
-      }
-    }
-  }
-  if (inStr) {
-    diags.push('unclosed string literal in rules.ron')
-    return diags
-  }
-  if (stack.length > 0) {
-    const last = stack[stack.length - 1]!
-    diags.push(`line ${last.line}: unclosed '${last.ch}'`)
-    return diags
+    // An Effect/Hook schema error rejects whole-struct RON deserialization; extract
+    // top-level lists via span scanner so the Type Chart editor only reports type
+    // corruption when `types` or `type_chart` is genuinely malformed.
+    return extractSpanFallbackRuleset(src)
   }
 
-  const rulesetHead = /^\s*(?:#!\[[^\]]*\]\s*)*(?:Ruleset\s*)?\(/.exec(clean)
-  if (!rulesetHead) {
-    diags.push('top-level value must be `Ruleset(...)` or `(...)`')
-    return diags
-  }
-  const rootOpen = rulesetHead[0].length - 1
-  const rootClose = findBalancedEnd(clean, rootOpen)
-  if (rootClose < 0 || clean.slice(rootClose + 1).trim().length > 0) {
-    diags.push('unexpected trailing tokens after `Ruleset(...)`')
-    return diags
-  }
-
-  // Validate top-level Ruleset(...) struct fields & value types strictly
-  const ALLOWED_RULESET_FIELDS = new Set(['stats', 'types', 'resources', 'type_chart', 'effects'])
-  const topParsed = parseStructFields(clean.slice(rootOpen + 1, rootClose))
-  for (const bad of topParsed.malformed) {
-    diags.push(`Ruleset: malformed field entry \`${bad.slice(0, 48)}\``)
-  }
-  for (const [key, val] of topParsed.fields.entries()) {
-    if (!ALLOWED_RULESET_FIELDS.has(key)) {
-      diags.push(`Ruleset: unknown field \`${key}\` (expected stats, types, resources, type_chart, or effects)`)
-      continue
-    }
-    if (key === 'stats' || key === 'types' || key === 'resources') {
-      if (parseRonStringArray(val) === null) {
-        diags.push(`Ruleset.\`${key}\` must be a list of strings \`["..."]\`, got \`${val.slice(0, 32)}\``)
-      }
-    } else if (key === 'type_chart' || key === 'effects') {
-      if (!val.startsWith('[') || findBalancedEnd(val, 0) !== val.length - 1) {
-        diags.push(`Ruleset.\`${key}\` must be a list \`[...]\`, got \`${val.slice(0, 32)}\``)
-      }
-    }
-  }
-  if (diags.length > 0) return diags
-
-  const parsed = parseRulesRon(src)
-  if (parsed.unparsed_type_chart_entries && parsed.unparsed_type_chart_entries > 0) {
-    diags.push(`type_chart contains ${parsed.unparsed_type_chart_entries} malformed entry(ies); expected \`(atk: "...", def: "...", mult: [num, den])\``)
-  }
-  const typeSet = new Set(parsed.types)
-  const statSet = new Set(parsed.stats)
-  const resSet = new Set(parsed.resources)
-
-  // 2. Validate type_chart edges against declared `types`
-  for (const edge of parsed.type_chart) {
-    if (!typeSet.has(edge.atk)) {
-      diags.push(`type_chart: unknown attacking type "${edge.atk}" (not in types: [${parsed.types.join(', ')}])`)
-    }
-    if (!typeSet.has(edge.def)) {
-      diags.push(`type_chart: unknown defending type "${edge.def}" (not in types: [${parsed.types.join(', ')}])`)
-    }
-    if (edge.mult[1] <= 0) {
-      diags.push(`type_chart: (${edge.atk} -> ${edge.def}) multiplier denominator must be > 0`)
-    }
-  }
-
-  // First pass over `effects: [...]`: collect declared `kind: Status` record ids
-  // so forward-referenced status effects resolve regardless of declaration order.
-  const statusSet = new Set<string>()
-  const effectsRaw = topParsed.fields.get('effects')
-  const effectEntries = effectsRaw ? splitTopLevelItems(effectsRaw.slice(1, -1)) : []
-  for (const entry of effectEntries) {
-    const unwrapped = unwrapNamedOrUnnamedParen(entry, 'Effect', true)
-    if (!unwrapped.ok) continue
-    const ef = parseStructFields(unwrapped.body)
-    const id = parseRonStringLiteral(ef.fields.get('id'))
-    const kind = ef.fields.get('kind')
-    if (id && kind === 'Status') statusSet.add(id)
-  }
-
-  const vocabCtx: RulesVocabCtx = { typeSet, statSet, resSet, statusSet }
-
-  // 3. Validate Effect(...), Cost(...), Hook(...), and Op records strictly
-  const ALLOWED_EFFECT_FIELDS = new Set(['id', 'kind', 'category', 'power', 'type', 'accuracy', 'cost', 'hooks'])
-  const ALLOWED_COST_FIELDS = new Set(['resource', 'amount'])
-  const ALLOWED_HOOK_FIELDS = new Set(['holder', 'on', 'order', 'priority', 'chance', 'do'])
-
-  for (const entry of effectEntries) {
-    const unwrapped = unwrapNamedOrUnnamedParen(entry, 'Effect', true)
-    if (!unwrapped.ok) {
-      diags.push(`effects: expected \`Effect(...)\`, got \`${entry.slice(0, 40)}\``)
-      continue
-    }
-    const ef = parseStructFields(unwrapped.body)
-    for (const bad of ef.malformed) {
-      diags.push(`Effect: malformed field \`${bad.slice(0, 40)}\``)
-    }
-    for (const ek of ef.fields.keys()) {
-      if (!ALLOWED_EFFECT_FIELDS.has(ek)) {
-        diags.push(`Effect: unknown field \`${ek}\``)
-      }
-    }
-
-    const effId = parseRonStringLiteral(ef.fields.get('id'))
-    if (!ef.fields.has('id') || effId === null || effId.length === 0) {
-      diags.push('Effect record requires a non-empty string literal `id`')
-    }
-    const effLabel = effId ? `Effect "${effId}"` : 'Effect'
-
-    const effKind = ef.fields.get('kind')
-    if (!effKind) {
-      diags.push(`${effLabel}: missing required field \`kind\``)
-    } else if (!VALID_KINDS.has(effKind)) {
-      diags.push(`${effLabel}: unknown kind "${effKind}" (expected Move, Status, Ability, Item, or Weather)`)
-    }
-
-    for (const strOptKey of ['category', 'type'] as const) {
-      const rawVal = ef.fields.get(strOptKey)
-      if (rawVal === undefined) continue
-      const opt = unwrapRonOption(rawVal)
-      if (!opt.isNone) {
-        const parsedStr = parseRonStringLiteral(opt.inner)
-        if (parsedStr === null) {
-          diags.push(`${effLabel}.\`${strOptKey}\` must be a string literal or Some("...") / None`)
-        } else if (strOptKey === 'type' && !typeSet.has(parsedStr)) {
-          diags.push(`${effLabel}: move type "${parsedStr}" is not in types: [${parsed.types.join(', ')}]`)
-        }
-      }
-    }
-
-    for (const numOptKey of ['power', 'accuracy'] as const) {
-      const rawVal = ef.fields.get(numOptKey)
-      if (rawVal === undefined) continue
-      const opt = unwrapRonOption(rawVal)
-      if (!opt.isNone && !isRonIntInRange(opt.inner, 0n, 4294967295n)) {
-        diags.push(`${effLabel}.\`${numOptKey}\` must be a u32 integer or Some(n) / None`)
-      }
-    }
-
-    const costRaw = ef.fields.get('cost')
-    if (costRaw !== undefined) {
-      if (!costRaw.startsWith('[') || findBalancedEnd(costRaw, 0) !== costRaw.length - 1) {
-        diags.push(`${effLabel}.\`cost\` must be a list \`[...]\``)
-      } else {
-        for (const costItem of splitTopLevelItems(costRaw.slice(1, -1))) {
-          const cu = unwrapNamedOrUnnamedParen(costItem, 'Cost', true)
-          if (!cu.ok) {
-            diags.push(`${effLabel}.cost: expected \`Cost(resource: "...", amount: n)\`, got \`${costItem.slice(0, 40)}\``)
-            continue
-          }
-          const cf = parseStructFields(cu.body)
-          for (const bad of cf.malformed) {
-            diags.push(`${effLabel}.cost: malformed field \`${bad.slice(0, 40)}\``)
-          }
-          for (const ck of cf.fields.keys()) {
-            if (!ALLOWED_COST_FIELDS.has(ck)) {
-              diags.push(`${effLabel}.cost: unknown field \`${ck}\``)
-            }
-          }
-          const resName = parseRonStringLiteral(cf.fields.get('resource'))
-          if (!cf.fields.has('resource') || resName === null) {
-            diags.push(`${effLabel}.cost: Cost(...) requires string literal \`resource\``)
-          } else if (!resSet.has(resName)) {
-            diags.push(`${effLabel}.cost: resource "${resName}" is not declared in resources: [${parsed.resources.join(', ')}]`)
-          }
-          if (!cf.fields.has('amount') || !isRonIntInRange(cf.fields.get('amount'), 0n, 65535n)) {
-            diags.push(`${effLabel}.cost: Cost(...) requires u16 integer \`amount\``)
-          }
-        }
-      }
-    }
-
-    const hooksRaw = ef.fields.get('hooks')
-    if (hooksRaw !== undefined) {
-      if (!hooksRaw.startsWith('[') || findBalancedEnd(hooksRaw, 0) !== hooksRaw.length - 1) {
-        diags.push(`${effLabel}.\`hooks\` must be a list \`[...]\``)
-      } else {
-        let hookIdx = 0
-        for (const hookItem of splitTopLevelItems(hooksRaw.slice(1, -1))) {
-          const hookWhere = `${effLabel}.hooks[${hookIdx++}]`
-          const hu = unwrapNamedOrUnnamedParen(hookItem, 'Hook', true)
-          if (!hu.ok) {
-            diags.push(`${hookWhere}: expected \`Hook(...)\`, got \`${hookItem.slice(0, 40)}\``)
-            continue
-          }
-          const hf = parseStructFields(hu.body)
-          for (const bad of hf.malformed) {
-            diags.push(`${hookWhere}: malformed field \`${bad.slice(0, 40)}\``)
-          }
-          for (const hk of hf.fields.keys()) {
-            if (!ALLOWED_HOOK_FIELDS.has(hk)) {
-              diags.push(`${hookWhere}: unknown field \`${hk}\``)
-            }
-          }
-
-          const onStr = parseRonStringLiteral(hf.fields.get('on'))
-          if (!hf.fields.has('on') || onStr === null) {
-            diags.push(`${hookWhere}: Hook(...) requires string literal \`on\` event`)
-          } else if (!VALID_EVENTS.has(onStr) && !isCustomEventName(onStr)) {
-            diags.push(`${hookWhere}: unknown Hook event "${onStr}"`)
-          }
-
-          const holderVal = hf.fields.get('holder')
-          if (holderVal !== undefined && !VALID_HOOK_HOLDERS.has(holderVal)) {
-            diags.push(`${hookWhere}: \`holder\` must be Attacker or Defender`)
-          }
-
-          const orderVal = hf.fields.get('order')
-          if (orderVal !== undefined && !isRonIntInRange(orderVal, 0n, 4294967295n)) {
-            diags.push(`${hookWhere}: \`order\` must be a u32 integer`)
-          }
-
-          const prioVal = hf.fields.get('priority')
-          if (prioVal !== undefined && !isRonIntInRange(prioVal, -2147483648n, 2147483647n)) {
-            diags.push(`${hookWhere}: \`priority\` must be an i32 integer`)
-          }
-
-          const chanceVal = hf.fields.get('chance')
-          if (chanceVal !== undefined) {
-            const opt = unwrapRonOption(chanceVal)
-            if (!opt.isNone) {
-              const rat = parseRonRational(opt.inner)
-              if (!rat || rat[1] <= 0) {
-                diags.push(`${hookWhere}: \`chance\` must be \`[num, den]\` with den > 0 (or None)`)
-              }
-            }
-          }
-
-          const doVal = hf.fields.get('do')
-          if (doVal !== undefined) {
-            validateRonOpList(doVal, vocabCtx, `${hookWhere}.do`, diags)
-          }
-        }
-      }
-    }
-  }
-
-  return diags
+  return extractSpanFallbackRuleset(src)
 }
 
-/**
- * Validate a `rules.ron` buffer using both the deterministic structural/vocabulary
- * checker AND — whenever the `dotzuki` CLI binary is built/bundled — the actual
- * Rust `dotzuki-rules` runtime deserializer (`dotzuki check --rules-only`).
- */
-export function validateRulesRonWithRuntime(src: string): string[] {
+function validateRulesRonViaCli(src: string): string[] | null {
   const cli = findDotzukiCli()
-  if (!cli) return validateRulesRonText(src)
+  if (!cli) return null
 
   const tmpFile = path.join(
     os.tmpdir(),
@@ -1251,7 +465,7 @@ export function validateRulesRonWithRuntime(src: string): string[] {
       encoding: 'utf-8',
       timeout: 15_000,
     })
-    if (res.error) return validateRulesRonText(src)
+    if (res.error) return null
     const out = (res.stdout ?? '').trim()
     if (out) {
       try {
@@ -1273,6 +487,37 @@ export function validateRulesRonWithRuntime(src: string): string[] {
     try { fs.unlinkSync(tmpFile) } catch { /* ignore */ }
   }
 }
+
+/**
+ * Validate a `rules.ron` buffer against the authoritative Rust `dotzuki-rules`
+ * schema and closed-vocabulary compiler via in-process WASM (`pkg-node`),
+ * falling back to `dotzuki check --rules-only` when WASM is not yet built.
+ */
+export function validateRulesRonText(src: string): string[] {
+  if (!src || !src.trim()) {
+    return ['rules.ron is empty — expected Ruleset(...)']
+  }
+  const wasm = loadWasmRulesBridge()
+  if (wasm) {
+    const res = JSON.parse(wasm.validate_rules_ron(src)) as WasmValidateRulesResult
+    return Array.isArray(res.diagnostics) ? res.diagnostics : []
+  }
+  const cliDiags = validateRulesRonViaCli(src)
+  if (cliDiags !== null) {
+    return cliDiags
+  }
+  return ['dotzuki-web WASM pkg and dotzuki CLI are unavailable — run `pnpm build:wasm` to validate rules.ron']
+}
+
+/**
+ * Validate a `rules.ron` buffer with the Rust `dotzuki-rules` runtime compiler
+ * (in-process `dotzuki-web/pkg-node` WASM first, CLI `dotzuki check --rules-only` fallback).
+ */
+export function validateRulesRonWithRuntime(src: string): string[] {
+  return validateRulesRonText(src)
+}
+
+// ── Comment-preserving surgical `types` & `type_chart` span updater ─────────
 
 interface ArrayElemSpan {
   tokenStart: number
@@ -1469,7 +714,7 @@ function locateChartEntryMultSpan(
   return { atk, def, mult, multStart, multEnd }
 }
 
-function patchTypesInRon(src: string, types: string[], formattedTypes: string): string | null {
+function patchTypesInRon(src: string, types: string[]): string | null {
   const clean = stripRonComments(src)
   const spans = locateTopLevelStructSpans(clean)
   const hit = spans?.fields.get('types')
@@ -1492,7 +737,6 @@ function patchTypesInRon(src: string, types: string[], formattedTypes: string): 
     return src.slice(0, hit.valStart) + formattedTypesArray + src.slice(hit.valEnd)
   }
 
-  // In-place token swap when element count is identical and no token span contains internal comments.
   if (elemSpans.length === types.length) {
     const edits: SpanEdit[] = []
     for (let i = 0; i < elemSpans.length; i++) {
@@ -1508,7 +752,6 @@ function patchTypesInRon(src: string, types: string[], formattedTypes: string): 
     return applySpanEdits(src, edits)
   }
 
-  // Match surviving existing types as an order-preserving subsequence of `types`.
   const desiredSet = new Set(types)
   const survivingIndices: number[] = []
   const deletedIndices: number[] = []
@@ -1517,7 +760,6 @@ function patchTypesInRon(src: string, types: string[], formattedTypes: string): 
     else deletedIndices.push(i)
   }
 
-  // Verify surviving existing types keep their relative order in `types` and locate insertions.
   let cursor = 0
   const matchedDesiredIndices: number[] = []
   for (const survIdx of survivingIndices) {
@@ -1550,7 +792,6 @@ function patchTypesInRon(src: string, types: string[], formattedTypes: string): 
     edits.push({ start: rem.start, end: rem.end, text: '' })
   }
 
-  // Insert any mid-list additions right before the surviving element they precede.
   let prevDesiredIdx = -1
   for (let k = 0; k < survivingIndices.length; k++) {
     const desiredIdx = matchedDesiredIndices[k]!
@@ -1562,7 +803,6 @@ function patchTypesInRon(src: string, types: string[], formattedTypes: string): 
     prevDesiredIdx = desiredIdx
   }
 
-  // Append trailing additions before `]`.
   const trailingNew = types.slice(prevDesiredIdx + 1).map(t => JSON.stringify(t))
   const survivingSpans = survivingIndices.map(i => elemSpans[i]!)
   appendItemsToCommentedArray(src, openBracket, closeBracket, survivingSpans, trailingNew, edits)
@@ -1639,8 +879,6 @@ function patchTypeChartInRon(
       continue
     }
 
-    // If this commented matchup was reset to neutral 1x while both types remain valid,
-    // update its `mult` in place to `[1, 1]` so its annotation is preserved!
     if (
       !matchedKeys.has(key) &&
       validTypeSet.has(parsedEntry.atk) &&
@@ -1691,16 +929,26 @@ export function updateTypeChartInRon(
   edges: TypeChartEdge[],
 ): string {
   if (existingRon.trim()) {
-    const existingParsed = parseRulesRon(existingRon)
-    if (existingParsed.unparsed_type_entries && existingParsed.unparsed_type_entries > 0) {
-      throw new Error(
-        `Refusing to rewrite types: existing rules.ron has ${existingParsed.unparsed_type_entries} unparseable entry(ies) in types: [...]. Fix the RON syntax first.`,
-      )
-    }
-    if (existingParsed.unparsed_type_chart_entries && existingParsed.unparsed_type_chart_entries > 0) {
-      throw new Error(
-        `Refusing to rewrite type_chart: existing rules.ron has ${existingParsed.unparsed_type_chart_entries} unparseable type_chart entry(ies). Fix the RON syntax first.`,
-      )
+    const wasm = loadWasmRulesBridge()
+    if (wasm) {
+      const res = JSON.parse(wasm.parse_rules_ron(existingRon)) as WasmParseRulesResult
+      if (!res.parsed) {
+        throw new Error(
+          `Refusing to rewrite rules.ron: existing file has unparseable RON syntax or schema (${res.diagnostics[0] ?? 'invalid RON'}). Fix the error in rules.ron first.`,
+        )
+      }
+    } else {
+      const existingParsed = parseRulesRon(existingRon)
+      if (existingParsed.unparsed_type_entries && existingParsed.unparsed_type_entries > 0) {
+        throw new Error(
+          `Refusing to rewrite types: existing rules.ron has ${existingParsed.unparsed_type_entries} unparseable entry(ies) in types: [...]. Fix the RON syntax first.`,
+        )
+      }
+      if (existingParsed.unparsed_type_chart_entries && existingParsed.unparsed_type_chart_entries > 0) {
+        throw new Error(
+          `Refusing to rewrite type_chart: existing rules.ron has ${existingParsed.unparsed_type_chart_entries} unparseable type_chart entry(ies). Fix the RON syntax first.`,
+        )
+      }
     }
   }
   const base = existingRon.trim() ? existingRon : DEFAULT_RULES_RON_TEMPLATE
@@ -1731,7 +979,7 @@ export function updateTypeChartInRon(
     return `${src.slice(0, openParenIdx + 1)}\n    ${formattedField},${src.slice(openParenIdx + 1)}`
   }
 
-  const withTypes = patchTypesInRon(out, types, formattedTypes)
+  const withTypes = patchTypesInRon(out, types)
   if (withTypes !== null) {
     out = withTypes
   } else {
@@ -1774,8 +1022,164 @@ function runCliJson(cli: string, args: string[], cwd: string, timeoutMs = 60_000
   })
 }
 
-export async function runProjectIntegrityCheck(project: ProjectContext, strict = false): Promise<any> {
-  const cli = findDotzukiCli()
+const SKIP_SCAN_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'dist-electron'])
+const MAX_WASM_CHECK_FILE_BYTES = 32 * 1024 * 1024
+const CHECK_RELEVANT_EXTS = new Set([
+  '.json',
+  '.ron',
+  '.scene',
+  '.gui',
+  '.theme',
+  '.style',
+  '.tmx',
+  '.tsx',
+  '.png',
+  '.wav',
+  '.ogg',
+  '.mp3',
+  '.flac',
+])
+
+function normalizeProjectRelPosix(raw: string): string | null {
+  const clean = raw.trim().replace(/\\/g, '/')
+  if (!clean || clean.startsWith('/') || /^[A-Za-z]:/.test(clean)) return null
+  const parts: string[] = []
+  for (const seg of clean.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (parts.length === 0) return null
+      parts.pop()
+      continue
+    }
+    parts.push(seg)
+  }
+  return parts.length > 0 ? parts.join('/') : null
+}
+
+function collectAllowedHiddenSegments(manifestRaw: string | null): Set<string> {
+  const allowed = new Set<string>(['.dotzuki-editor.json'])
+  if (!manifestRaw) return allowed
+  try {
+    const m = JSON.parse(manifestRaw) as Record<string, any>
+    const addPath = (p: unknown) => {
+      if (typeof p !== 'string') return
+      const norm = normalizeProjectRelPosix(p)
+      if (!norm) return
+      for (const seg of norm.split('/')) {
+        if (seg.startsWith('.')) allowed.add(seg)
+      }
+    }
+    addPath(m.dataRoot)
+    addPath(m.gfxRoot)
+    addPath(m.game?.scenesDir)
+    addPath(m.battle?.rules)
+    if (Array.isArray(m.activities)) {
+      for (const act of m.activities) {
+        addPath(act?.config?.guiRoot)
+        addPath(act?.config?.scriptsDir)
+        addPath(act?.config?.scenesDir)
+        addPath(act?.config?.mapsDir)
+        addPath(act?.config?.audioDir)
+      }
+    }
+  } catch {
+    /* invalid manifest handled by checker */
+  }
+  return allowed
+}
+
+function collectProjectFilesBase64(
+  projectRoot: string,
+  overlay?: Record<string, Buffer | string>,
+): { files: Record<string, string>; oversized: string[] } {
+  const out: Record<string, string> = {}
+  const oversized: string[] = []
+  const physRoot = fs.existsSync(projectRoot) ? fs.realpathSync(projectRoot) : path.resolve(projectRoot)
+  const visitedDirs = new Set<string>([physRoot])
+
+  let manifestText: string | null = null
+  if (overlay && '.dotzuki-editor.json' in overlay) {
+    const ov = overlay['.dotzuki-editor.json']!
+    manifestText = typeof ov === 'string' ? ov : ov.toString('utf-8')
+  } else {
+    try {
+      manifestText = fs.readFileSync(path.join(physRoot, '.dotzuki-editor.json'), 'utf-8')
+    } catch {
+      manifestText = null
+    }
+  }
+  const allowedHidden = collectAllowedHiddenSegments(manifestText)
+
+  const walk = (dir: string, relPrefix: string) => {
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const ent of entries) {
+      if (SKIP_SCAN_DIRS.has(ent.name) || ent.name.startsWith('.dotzuki-save')) continue
+      if (ent.name.startsWith('.') && !allowedHidden.has(ent.name)) continue
+      const full = path.join(dir, ent.name)
+      const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name
+      let real: string
+      try {
+        real = fs.realpathSync(full)
+      } catch {
+        continue
+      }
+      const relToRoot = path.relative(physRoot, real)
+      if (relToRoot === '..' || relToRoot.startsWith('..' + path.sep) || path.isAbsolute(relToRoot)) {
+        continue
+      }
+      let st: fs.Stats
+      try {
+        st = fs.statSync(real)
+      } catch {
+        continue
+      }
+      if (st.isDirectory()) {
+        if (visitedDirs.has(real)) continue
+        visitedDirs.add(real)
+        walk(full, rel)
+      } else if (st.isFile()) {
+        const ext = path.extname(ent.name).toLowerCase()
+        if (rel !== '.dotzuki-editor.json' && !CHECK_RELEVANT_EXTS.has(ext)) {
+          continue
+        }
+        if (st.size > MAX_WASM_CHECK_FILE_BYTES) {
+          oversized.push(`${rel} (${(st.size / (1024 * 1024)).toFixed(1)} MiB > 32 MiB WASM snapshot limit)`)
+          continue
+        }
+        try {
+          out[rel] = fs.readFileSync(real).toString('base64')
+        } catch {
+          /* ignore unreadable file */
+        }
+      }
+    }
+  }
+
+  walk(physRoot, '')
+
+  if (overlay) {
+    for (const [rawRel, val] of Object.entries(overlay)) {
+      const norm = normalizeProjectRelPosix(rawRel)
+      if (!norm) continue
+      const buf = typeof val === 'string' ? Buffer.from(val, 'utf-8') : val
+      out[norm] = buf.toString('base64')
+    }
+  }
+  return { files: out, oversized }
+}
+
+export async function runProjectIntegrityCheck(
+  project: ProjectContext,
+  strict = false,
+  overlay?: Record<string, Buffer | string>,
+): Promise<any> {
+  const hasOverlay = !!overlay && Object.keys(overlay).length > 0
+  const cli = !hasOverlay ? findDotzukiCli() : null
   if (cli) {
     const args = ['check', project.root, '--json', ...(strict ? ['--strict'] : [])]
     const res = await runCliJson(cli, args, project.root)
@@ -1785,6 +1189,7 @@ export async function runProjectIntegrityCheck(project: ProjectContext, strict =
       return {
         source: 'dotzuki-cli',
         ok: res.code === 0,
+        project_name: '',
         total_errors: res.code === 0 ? 0 : 1,
         total_warnings: 0,
         dsl_diagnostics: res.stderr ? [res.stderr] : [],
@@ -1797,106 +1202,23 @@ export async function runProjectIntegrityCheck(project: ProjectContext, strict =
     }
   }
 
-  // Pure-TS fallback when the Rust CLI binary has not been compiled yet.
-  const cfg = project.config() as any
-  const battleDiags: string[] = []
-  const dataDiags: string[] = []
-  const mapDiags: string[] = []
-  const warnings: string[] = []
-
-  const rulesRel = cfg.battle?.rules ?? 'data/rules.ron'
-  const rulesAbs = path.resolve(project.root, rulesRel)
-  if (fs.existsSync(rulesAbs)) {
-    for (const d of validateRulesRonText(fs.readFileSync(rulesAbs, 'utf-8'))) {
-      battleDiags.push(`battle.rules '${rulesRel}': ${d}`)
+  const wasm = loadWasmRulesBridge()
+  if (wasm && typeof wasm.check_project_files === 'function') {
+    const { files, oversized } = collectProjectFilesBase64(project.root, overlay)
+    const raw = wasm.check_project_files(JSON.stringify(files), strict)
+    const parsed = JSON.parse(raw)
+    if (oversized.length > 0) {
+      const extra = oversized.map(s => `file skipped during in-memory check: ${s}`)
+      parsed.map_diagnostics = [...(parsed.map_diagnostics ?? []), ...extra]
+      parsed.total_errors = (parsed.total_errors ?? 0) + extra.length
+      parsed.ok = false
     }
-  } else if (cfg.battle?.rules) {
-    battleDiags.push(`battle.rules '${rulesRel}' not found`)
+    return { source: 'dotzuki-wasm', ...parsed }
   }
 
-  const tables = project.listTables()
-  const recordSets = new Map<string, Set<string>>()
-  for (const t of tables) {
-    const idField = t.idField ?? 'id'
-    const recs = project.listRecords(t.id)
-    const ids = new Set<string>()
-    for (const r of recs) {
-      if ((r as any)._error) {
-        dataDiags.push(`table '${t.id}' file ${(r as any)._file}: invalid JSON`)
-        continue
-      }
-      const rawFile = typeof (r as any)._file === 'string' ? (r as any)._file : ''
-      const fileStem = rawFile.endsWith('.json') ? rawFile.slice(0, -5) : ''
-      const fieldId = r[idField] !== undefined && r[idField] !== null ? String(r[idField]) : ''
-      const rid = cfg.battle && fileStem ? fileStem : (fieldId || fileStem)
-      if (cfg.battle && fileStem && fieldId && fieldId !== fileStem) {
-        warnings.push(
-          `table '${t.id}' file ${rawFile}: '${idField}' is '${fieldId}' but filename stem is '${fileStem}' (runtime resolves by filename stem)`,
-        )
-      }
-      ids.add(rid)
-      for (const f of (t.fields ?? []) as any[]) {
-        if (!f || typeof f !== 'object') continue
-        const v = r[f.key ?? f.id]
-        if (f.required && (v === undefined || v === null)) {
-          dataDiags.push(`table '${t.id}' record '${rid}': missing required field '${f.key ?? f.id}'`)
-        } else if (v !== undefined && v !== null) {
-          if (f.type === 'number' && typeof v !== 'number') dataDiags.push(`table '${t.id}' record '${rid}': '${f.key}' must be number`)
-          if (f.type === 'string' && typeof v !== 'string') dataDiags.push(`table '${t.id}' record '${rid}': '${f.key}' must be string`)
-          if (f.type === 'boolean' && typeof v !== 'boolean') dataDiags.push(`table '${t.id}' record '${rid}': '${f.key}' must be boolean`)
-        }
-      }
-    }
-    recordSets.set(t.id, ids)
-  }
-
-  if (cfg.battle) {
-    const encT = cfg.battle.encounters?.table
-    const enemyT = cfg.battle.enemies?.table
-    if (encT && enemyT && recordSets.has(enemyT)) {
-      for (const r of project.listRecords(encT)) {
-        const enemies = (r as any).enemies
-        if (Array.isArray(enemies)) {
-          for (const eid of enemies) {
-            if (!recordSets.get(enemyT)!.has(String(eid))) {
-              dataDiags.push(`encounter '${(r as any).id}' references nonexistent enemy '${eid}'`)
-            }
-          }
-        }
-      }
-    }
-  }
-
-  const knownMaps = new Set(project.listMaps())
-  for (const m of knownMaps) {
-    const rawObj = project.readMapSidecarOrNull(m)
-    if (!rawObj) continue
-    try {
-      const obj = JSON.parse(rawObj)
-      for (const w of obj.warps ?? []) {
-        if (w.dest_map && !knownMaps.has(w.dest_map)) {
-          mapDiags.push(`map '${m}' warp at (${w.x},${w.y}) targets nonexistent map '${w.dest_map}'`)
-        }
-      }
-    } catch (e) {
-      mapDiags.push(`map '${m}' objects.json parse error: ${(e as Error).message}`)
-    }
-  }
-
-  const totalErrors = battleDiags.length + dataDiags.length + mapDiags.length
-  return {
-    source: 'ts-fallback',
-    ok: totalErrors === 0,
-    project_name: cfg.name,
-    total_errors: totalErrors,
-    total_warnings: warnings.length,
-    dsl_diagnostics: [],
-    battle_diagnostics: battleDiags,
-    data_diagnostics: dataDiags,
-    map_diagnostics: mapDiags,
-    scene_diagnostics: [],
-    warnings,
-  }
+  throw new Error(
+    'Project integrity check unavailable: neither dotzuki CLI nor dotzuki-web WASM pkg is built (`pnpm build:wasm`).',
+  )
 }
 
 export interface BattleSimRequest {

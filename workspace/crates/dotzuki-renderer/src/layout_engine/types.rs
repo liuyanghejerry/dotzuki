@@ -183,6 +183,21 @@ impl Theme {
             .unwrap_or_else(|| self.ink_color())
     }
 
+    /// Resolve the panel border colour: `theme.panel_border`, else `INK_BLACK`.
+    pub fn panel_border_color(&self) -> dotzuki_engine::render::Rgba {
+        self.panel_border
+            .as_deref()
+            .map(crate::layout_engine::elements::text::parse_color)
+            .unwrap_or(dotzuki_engine::render::Rgba::INK_BLACK)
+    }
+
+    /// Resolve the optional panel interior fill colour (`theme.panel_bg`).
+    pub fn panel_bg_color(&self) -> Option<dotzuki_engine::render::Rgba> {
+        self.panel_bg
+            .as_deref()
+            .map(crate::layout_engine::renderer::parse_bg_color)
+    }
+
     /// Whether to use the proportional path given the painter's capability.
     pub fn proportional(&self, painter_supports: bool) -> bool {
         self.text_mode == TextMode::Proportional && painter_supports
@@ -193,25 +208,102 @@ impl Theme {
 // Layout element
 // ============================================================================
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct LayoutElement {
-    #[serde(default)]
     pub id: String,
 
-    #[serde(rename = "type")]
     pub element_type: String,
 
     pub rect: ElementRect,
 
-    #[serde(default)]
     pub visible: Visibility,
 
-    #[serde(default)]
     pub z_index: i32,
 
-    #[serde(flatten)]
     pub params: ElementParams,
+}
+
+impl<'de> Deserialize<'de> for LayoutElement {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut map = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
+        let id = match map.remove("id") {
+            Some(v) => serde_json::from_value::<String>(v).map_err(de::Error::custom)?,
+            None => String::new(),
+        };
+        let element_type = match map.remove("type") {
+            Some(v) => serde_json::from_value::<String>(v).map_err(de::Error::custom)?,
+            None => return Err(de::Error::missing_field("type")),
+        };
+        let rect = match map.remove("rect") {
+            Some(v) => serde_json::from_value::<ElementRect>(v).map_err(de::Error::custom)?,
+            None => return Err(de::Error::missing_field("rect")),
+        };
+        let visible = match map.remove("visible") {
+            Some(v) => serde_json::from_value::<Visibility>(v).map_err(de::Error::custom)?,
+            None => Visibility::default(),
+        };
+        let z_index = match map.remove("z_index") {
+            Some(v) => serde_json::from_value::<i32>(v).map_err(de::Error::custom)?,
+            None => 0,
+        };
+        let rest = serde_json::Value::Object(map);
+        let map_param_err = |e: serde_json::Error| {
+            de::Error::custom(format!(
+                "invalid '{}' element{}: {e}",
+                element_type,
+                if id.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ('{id}')")
+                }
+            ))
+        };
+        let params = match element_type.as_str() {
+            "border" => serde_json::from_value::<BorderParams>(rest)
+                .map(ElementParams::Border)
+                .map_err(map_param_err)?,
+            "text" => serde_json::from_value::<TextParams>(rest)
+                .map(ElementParams::Text)
+                .map_err(map_param_err)?,
+            "tile" => serde_json::from_value::<TileParams>(rest)
+                .map(ElementParams::Tile)
+                .map_err(map_param_err)?,
+            "divider" => serde_json::from_value::<DividerParams>(rest)
+                .map(ElementParams::Divider)
+                .map_err(map_param_err)?,
+            "image" => serde_json::from_value::<ImageParams>(rest)
+                .map(ElementParams::Image)
+                .map_err(map_param_err)?,
+            "list" => serde_json::from_value::<ListParams>(rest)
+                .map(ElementParams::List)
+                .map_err(map_param_err)?,
+            "flex_list" => serde_json::from_value::<FlexListParams>(rest)
+                .map(ElementParams::FlexList)
+                .map_err(map_param_err)?,
+            "group" => serde_json::from_value::<GroupParams>(rest)
+                .map(ElementParams::Group)
+                .map_err(map_param_err)?,
+            "cursor" => serde_json::from_value::<CursorParams>(rest)
+                .map(ElementParams::Cursor)
+                .map_err(map_param_err)?,
+            "bracket" => serde_json::from_value::<BracketParams>(rest)
+                .map(ElementParams::Bracket)
+                .map_err(map_param_err)?,
+            "pixel_rect" => serde_json::from_value::<PixelRectParams>(rest)
+                .map(ElementParams::PixelRect)
+                .map_err(map_param_err)?,
+            _ => ElementParams::Custom(rest),
+        };
+        Ok(Self {
+            id,
+            element_type,
+            rect,
+            visible,
+            z_index,
+            params,
+        })
+    }
 }
 
 // ============================================================================
@@ -610,6 +702,28 @@ impl From<String> for LocalizedValue {
     }
 }
 
+fn deserialize_optional_wrap<'de, D>(d: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(d)?;
+    match val {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::Bool(true) => Ok(Some("word".to_string())),
+        serde_json::Value::Bool(false) => Ok(None),
+        serde_json::Value::String(s) => {
+            if s.is_empty() || s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("false") {
+                Ok(None)
+            } else {
+                Ok(Some(s))
+            }
+        }
+        other => Err(de::Error::custom(format!(
+            "wrap must be a string or bool, got {other}"
+        ))),
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
@@ -624,7 +738,8 @@ pub struct TextParams {
 
     pub font: Option<String>,
 
-    pub wrap: Option<String>, // "word" = word wrap, null/none = no wrap
+    #[serde(default, deserialize_with = "deserialize_optional_wrap")]
+    pub wrap: Option<String>, // "word" / true = word wrap, null/none/false = no wrap
 
     pub line_spacing: Option<u32>,
 
@@ -632,6 +747,18 @@ pub struct TextParams {
     /// becomes a `scale × scale` block. `None`/`1` = normal size. Powers big
     /// title/heading text (e.g. a title-screen logo). Ignored on the tile path.
     pub scale: Option<u32>,
+
+    /// Optional style reference emitted by `.gui` components (`style = "..."`).
+    #[serde(default)]
+    pub style: Option<String>,
+
+    /// True when emitted from a `.gui` `button(...)` component.
+    #[serde(default)]
+    pub interactive: bool,
+
+    /// Optional click action name emitted from a `.gui` `button(...)` component.
+    #[serde(default, rename = "onClick")]
+    pub on_click: Option<String>,
 
     /// Optional boolean/template expression (`"true"` or `"{isFocused}"`)
     /// activating focused highlight styling on buttons/list items.
@@ -702,8 +829,10 @@ pub struct TileParams {
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct DividerParams {
+    #[serde(default)]
     pub tiles: Vec<u16>,
 
+    #[serde(default)]
     pub repeat: u32,
 
     #[serde(default)]
@@ -731,6 +860,9 @@ pub struct ImageParams {
     pub flip_y: bool,
 
     pub palette: Option<String>,
+
+    #[serde(default, rename = "nineSlice")]
+    pub nine_slice: Option<serde_json::Value>,
 }
 
 // ============================================================================
@@ -743,6 +875,7 @@ pub struct ImageParams {
 pub struct ListParams {
     pub items: String,
 
+    #[serde(default)]
     pub item_template: ItemTemplate,
 
     #[serde(default)]
@@ -756,6 +889,12 @@ pub struct ListParams {
     pub max_visible: Option<usize>,
 
     pub footer: Option<String>,
+
+    #[serde(default)]
+    pub format: Option<String>,
+
+    #[serde(default)]
+    pub style: Option<String>,
 }
 
 // ============================================================================
@@ -837,10 +976,13 @@ impl<'de> Deserialize<'de> for ListCursor {
 pub struct FlexListParams {
     pub items: String,
 
+    #[serde(default)]
     pub item_layout: Vec<ColumnDef>,
 
+    #[serde(default)]
     pub padding: EdgeInsets,
 
+    #[serde(default)]
     pub gap: u32,
 
     #[serde(default)]
@@ -849,6 +991,12 @@ pub struct FlexListParams {
     /// Index of the highlighted row (defaults to the first row).
     #[serde(default)]
     pub selected: Option<Coord>,
+
+    #[serde(default)]
+    pub format: Option<String>,
+
+    #[serde(default)]
+    pub style: Option<String>,
 }
 
 // ============================================================================
@@ -859,15 +1007,17 @@ pub struct FlexListParams {
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct GroupParams {
+    #[serde(default)]
     pub layout: LayoutConfig,
 
     #[serde(default)]
     pub clip: bool,
 
+    #[serde(default)]
     pub children: Vec<LayoutElement>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[non_exhaustive]
 pub struct LayoutConfig {
     #[serde(default)]
@@ -892,12 +1042,24 @@ pub enum Direction {
 // ItemTemplate / ColumnDef
 // ============================================================================
 
+fn default_item_height() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct ItemTemplate {
+    #[serde(default = "default_item_height")]
     pub height: u32,
 
+    #[serde(default)]
     pub gap: u32,
+}
+
+impl Default for ItemTemplate {
+    fn default() -> Self {
+        Self { height: 1, gap: 0 }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -916,20 +1078,88 @@ pub struct ColumnDef {
 // EdgeInsets
 // ============================================================================
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct EdgeInsets {
-    #[serde(default)]
     pub top: u32,
 
-    #[serde(default)]
     pub bottom: u32,
 
-    #[serde(default)]
     pub left: u32,
 
-    #[serde(default)]
     pub right: u32,
+}
+
+impl<'de> Deserialize<'de> for EdgeInsets {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct EdgeObj {
+            #[serde(default)]
+            top: u32,
+            #[serde(default)]
+            bottom: u32,
+            #[serde(default)]
+            left: u32,
+            #[serde(default)]
+            right: u32,
+        }
+
+        let val = serde_json::Value::deserialize(d)?;
+        match val {
+            serde_json::Value::Number(n) => {
+                let u = n.as_u64().unwrap_or(0) as u32;
+                Ok(Self {
+                    top: u,
+                    bottom: u,
+                    left: u,
+                    right: u,
+                })
+            }
+            serde_json::Value::Array(arr) => match arr.len() {
+                1 => {
+                    let u = arr[0].as_u64().unwrap_or(0) as u32;
+                    Ok(Self {
+                        top: u,
+                        bottom: u,
+                        left: u,
+                        right: u,
+                    })
+                }
+                2 => {
+                    let v = arr[0].as_u64().unwrap_or(0) as u32;
+                    let h = arr[1].as_u64().unwrap_or(0) as u32;
+                    Ok(Self {
+                        top: v,
+                        bottom: v,
+                        left: h,
+                        right: h,
+                    })
+                }
+                4 => Ok(Self {
+                    top: arr[0].as_u64().unwrap_or(0) as u32,
+                    right: arr[1].as_u64().unwrap_or(0) as u32,
+                    bottom: arr[2].as_u64().unwrap_or(0) as u32,
+                    left: arr[3].as_u64().unwrap_or(0) as u32,
+                }),
+                n => Err(de::Error::custom(format!(
+                    "padding array must have 1, 2, or 4 numbers, got {n}"
+                ))),
+            },
+            serde_json::Value::Object(_) => {
+                let obj: EdgeObj = serde_json::from_value(val).map_err(de::Error::custom)?;
+                Ok(Self {
+                    top: obj.top,
+                    bottom: obj.bottom,
+                    left: obj.left,
+                    right: obj.right,
+                })
+            }
+            serde_json::Value::Null => Ok(Self::default()),
+            other => Err(de::Error::custom(format!(
+                "expected padding number, array, or object, got {other}"
+            ))),
+        }
+    }
 }
 
 impl Default for EdgeInsets {

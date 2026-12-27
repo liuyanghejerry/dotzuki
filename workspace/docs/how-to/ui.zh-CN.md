@@ -1,32 +1,32 @@
 # UI 布局
 
-如何制作 `.gui` 布局：20×18 tile 网格、面板与文本、模板绑定、双语标签、自定义组件，以及预览-检查循环。
+在 8×8 tile 网格上编写 `.gui` 布局：面板与文本、模板绑定、双语标签、内置系统界面覆盖、自定义组件，以及预览-检查循环。
 
-> 本文是 `how-to/ui.md` 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+> 本文是 `how-to/ui.md` 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: game authors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.1.0
+> - **Last verified**: v0.13.0
 
-[GUI DSL 参考](../reference/dsl/gui.md)是每个组件与属性的权威——本页是任务视角。布局与[主题](./themes.md)、[双语文本](./i18n.md)配套；文件位置的清单契约见[项目清单](../reference/project-manifest.md)。
+开始前，请先阅读 [GUI DSL 参考](../reference/dsl/gui.md)查看完整的组件与属性目录。布局与[主题](./themes.md)、[双语文本](./i18n.md)配套使用；文件发现规则见[项目清单](../reference/project-manifest.md)。
 
 ## 布局文件放在哪里
 
-一个 `.gui` 文件包含一个 [`screen`](../reference/glossary.md)——顶层布局——前面可以有任意多个 [`component`](../reference/glossary.md) 声明。布局文件放在清单的 `ui` 活动下：其 `config.guiRoot`（相对项目根）是布局目录，`dotzuki check` 编译其中的全部内容：
+一个 `.gui` 文件包含一个顶层布局 `screen`，前面可声明任意多个 `component`。布局文件存放在[项目清单](../reference/glossary.md)的 `ui` [活动](../reference/glossary.md)下：其 `config.guiRoot`（相对项目根目录）指定布局目录，`dotzuki check` 会编译其中的全部 `.gui` 文件：
 
 ```json
-{ "id": "ui", "type": "ui", "config": { "guiRoot": "ui", "extension": ".gui" } }
+{ "id": "ui", "type": "ui", "config": { "guiRoot": "assets/ui", "extension": ".gui" } }
 ```
 
-一个文件也可以只含 `component` 声明——共享前奏模式，按惯例是同目录下的 `components.gui`。此外，`.scene` 文件里的 `ui { }` 块声明内联布局；它与场景一起编译为 `<SceneName>_ui.json`（见[编写场景](./scenes.md)）。所有形式都编译为渲染器期望的同一种 schema-v2 JSON。
+一个文件也可以仅包含 `component` 声明——共享前奏模式，按惯例命名为同目录下的 `components.gui`。此外，`.scene` 文件内的 `ui { }` 块可声明内联布局，随场景一起编译为 `<SceneName>_ui.json`（见[编写场景](./scenes.md)）。所有形式都会编译为渲染器消费的 schema-v2 JSON。
 
 ## tile 网格
 
-所有定位都是绝对定位，画布是 20×18 的 tile 网格。每个组件都带一个 `rect`：
+定位以 8×8 像素 tile 为单位。在 160×144 视口上网格为 20×18 tile；在[运行器](../reference/glossary.md)默认的 320×240 视口上网格为 40×30 tile。每个组件都带有一个 `rect`：
 
-```
+```dsl
 screen Box {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
@@ -34,16 +34,14 @@ screen Box {
 }
 ```
 
-- `tx` / `ty` —— 左上角的 tile 列 / 行（从 0 起）。
-- `tw` / `th` —— 宽 / 高，单位为 tile。
-
-宽 20、高 18：全宽底部面板是 `tx: 0, ty: 12, tw: 20, th: 6`，全屏容器是 `tx: 0, ty: 0, tw: 20, th: 18`。
+- `tx` / `ty` —— 左上角的 tile 列 / 行（从 0 起算）。
+- `tw` / `th` —— 宽 / 高（以 tile 为单位）。
 
 ## 对话框
 
-经典屏幕底部文本框 = 带边框的 `panel` + `text` 子元素 + 闪烁的 `tile` 光标：
+屏幕底部文本框由带边框的 `panel`、`text` 子元素与光标 `tile` 组合而成：
 
-```
+```dsl
 screen Dialog {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
@@ -59,7 +57,7 @@ screen Dialog {
 }
 ```
 
-`style` 选择边框（`"default"`、`"single"`、`"double"`，或 tile id 的自定义对象）；`wrap = "word"` 让文本在 `rect` 内换行。编译出的 JSON 是纯数据——渲染器绘制的形状：
+`style` 选择边框（`"default"`、`"single"`、`"double"` 或自定义 tile id 对象）；`wrap = "word"` 让文本在 `rect` 内自动换行。编译器输出 schema-v2 JSON：
 
 ```json
 {
@@ -76,10 +74,10 @@ screen Dialog {
 
 ## 模板变量
 
-字符串里的 `{name}` 是[模板变量](../reference/glossary.md)——原样通过编译器，由渲染器在绘制时按运行时数据上下文解析。绑定可用于文本值、`rect` 值与条件：
+字符串内的 `{name}` 原样通过编译器，并在绘制时按运行时数据上下文解析。绑定适用于文本值、`rect` 坐标与 `visible` 可见性条件：
 
-```
-screen BattleHud {
+```dsl
+screen StatusCard {
     text("{player_name}") {
         rect = {tx: 1, ty: 1, tw: 7, th: 1}
     }
@@ -94,13 +92,36 @@ screen BattleHud {
 }
 ```
 
-游戏（或编辑器预览）提供数据；布局负责命名。菜单同理：`list` 或 `flex_list` 接受 `source = "{items}"` 绑定，`cursor` 按 `row` / `col` 绑定移动——各列表形状见 [GUI DSL 参考](../reference/dsl/gui.md)。
+菜单采用同样模式：`list("{items}")` 或 `flex_list("{members}")` 绑定行列表，`selected = "{cursor}"`（或独立的 `cursor` 元素）跟随当前选中行。
+
+## 覆盖内置系统界面
+
+在[零 Rust 项目](../reference/glossary.md)中，运行器为标题、对话、菜单、商店与战斗提供默认部件。若要在保留运行器输入控制、音效提示与游戏状态逻辑的同时替换内置界面的视觉布局，可在 `guiRoot` 下放置匹配以下 8 个标准界面名称（或 snake_case 文件名）的 `.gui` 文件：
+
+| 界面名 / 文件名 | 接管的运行器界面 | 核心运行时绑定变量 |
+|---|---|---|
+| `Title` (`title.gui`) | 绘制在 `gfx/title.png` 之上的启动标题覆盖层 | `{title}`, `{items}`, `{cursor}`, `{view}`, `{note}`, `{has_note}` |
+| `DialogBox` (`dialog_box.gui`) | 对话框、战败黑屏提示与菜单通知 | `{text}`, `{line1}`, `{line2}`, `{portrait}`, `{has_portrait}` |
+| `ChoiceBox` (`choice_box.gui`) | `@choice` 提示语与分支选项列表 | `{prompt}`, `{has_prompt}`, `{options}`, `{items}`, `{cursor}` |
+| `PauseMenu` (`pause_menu.gui`) | Start 根菜单与存档槽位选择 | `{view}`, `{header}`, `{prompt}`, `{items}`, `{cursor}`, `{money}`, `{map_name}` |
+| `PartyMenu` (`party_menu.gui`) | 队伍检视、道具目标选择与装备栏 | `{view}`, `{items}`, `{detail_lines}`, `{members}`, `{cursor}`, `{selected_name}`, `{selected_hp}`, `{selected_max_hp}` |
+| `BagMenu` (`bag_menu.gui`) | 大地图背包物品列表 | `{items}`, `{bag_table}`, `{cursor}`, `{money}`, `{money_label}` |
+| `ShopMenu` (`shop_menu.gui`) | `openShop` 根菜单、购买与出售视图 | `{mode}`, `{prompt}`, `{note}`, `{has_note}`, `{items}`, `{cursor}`, `{money}` |
+| `BattleHud` (`battle_hud.gui`) | 战斗状态面板、指令提示与行动菜单 | `{phase}`, `{in_menu}`, `{message}`, `{menu_items}`, `{cursor}`, `{player_name}`, `{player_hp}`, `{player_max_hp}`, `{player_mp}`, `{enemy_name}`, `{enemy_hp}`, `{enemy_max_hp}` |
+
+覆盖行为说明：
+
+- `Title` 绘制在 `gfx/title.png` 之上。布局包含可见的 `list` 或 `flex_list` 时会接管默认菜单框；绑定 `{note}` 时会抑制默认的底部提示框。
+- `PartyMenu` 把每名队员单行摘要绑定到 `{items}`（与 `{cursor}` 一一对应），把换行属性拆解行绑定到 `{detail_lines}`，并把二维表绑定到 `{members}` 供多列 `flex_list` 使用（`BagMenu` 同样提供二维格式的 `{bag_table}`）。
+- 系统 `.gui` 覆盖作用于标准手柄与键盘帧缓冲视图；触屏宿主面板（`touch_ui` 与外部移动外壳）保留专用的触控点击控件。
+
+剧情脚本还可在运行时通过 `showScene("QuestTracker")`、`updateUI("QuestTracker", ...)` 与 `hideScene("QuestTracker")` 挂载任意自定义 HUD 覆盖层。
 
 ## 双语标签
 
-把任意 `text(...)` 或 `button(...)` 参数包进 `@t("en", "中文")`，标签就编译为按语言索引的对象；渲染器按当前语言挑选，回退到 `en`：
+把任意 `text(...)` 或 `button(...)` 参数包进[`@t("en", "中文")`](../reference/glossary.md)，即可生成按语言索引的对象；渲染器选择当前语言并回退到 `en`：
 
-```
+```dsl
 screen Options {
     text(@t("TEXT SPEED", "文字速度")) {
         rect = {tx: 1, ty: 1, tw: 16, th: 1}
@@ -111,23 +132,23 @@ screen Options {
 }
 ```
 
-`@t` 可与绑定混用——`@t("MONEY ${balance}", "金钱 ${balance}")`——语言列表由清单的 `story.locales` 声明。运行时规则见[i18n 指南](./i18n.md)。
+`@t` 可与模板变量组合——`@t("MONEY {money}", "金钱 {money}")`。运行时语言规则见[双语文本（i18n）](./i18n.md)。
 
 ## 自定义组件
 
-内置组件覆盖面板、文本、tile、列表与光标。游戏专属的部件（血条、队伍卡片）在共享文件里声明、按名字使用；编译器对每个使用点做声明校验：
+内置元素覆盖面板、文本、图片、像素矩形、tile、列表与光标。Rust SDK 游戏还可在共享前奏文件中声明游戏专属部件（例如自定义量表），由编译器校验每个使用点：
 
-```
-// components.gui — 仅属性 schema，所有布局共享
+```dsl
+// components.gui — 所有布局共享的属性 schema
 component hp_bar {
-  current: expr required
-  max: expr required
+    current: expr required
+    max: expr required
 }
 ```
 
-```
-// battle.gui
-screen BattleHud {
+```dsl
+// custom_hud.gui
+screen CustomHud {
     hp_bar {
         rect = {tx: 13, ty: 3, tw: 6, th: 1}
         current = "{hp}"
@@ -136,10 +157,10 @@ screen BattleHud {
 }
 ```
 
-编译出的元素类型是 `custom:hp_bar`。缺少 required 属性、属性类型不符或属性未声明都是编译错误。渲染元素是游戏侧的工作：游戏向渲染器（`ElementRegistry`）注册自己的 `custom:*` 实现。zero-Rust runner 自带界面（对话、菜单、战斗）是引擎部件而非布局；自定义布局出现在注册了渲染器的游戏里——包括下面的编辑器预览。
+编译出的元素类型为 `custom:hp_bar`。缺少必填属性、属性类型不匹配或属性未声明都会产生编译错误，Rust 宿主在 `ElementRegistry` 上注册对应的 `custom:*` 渲染实现。
 
 ## 预览-检查循环
 
-1. **编辑** —— 在 dotzuki-editor 的 UI 活动中改布局。编辑器预览会编译源码、注入主题、绑定编辑器数据并光栅化，因此布局坏了会显示编译错误而不是画面。
-2. **检查** —— 运行 `dotzuki check`：编译 `ui` 活动 `guiRoot` 下的每个布局（以及场景里的每个 `ui { }` 块）并输出诊断；退出码 0 表示布局全部通过编译。
-3. **交付** —— 编译出的 schema-v2 JSON 是游戏侧契约；精确形状见 [codegen 契约](../reference/dsl/codegen.md)。
+1. **编辑** —— 在 **dotzuki-editor > UI**（`title.gui` 则在 **Title Screen**）中编辑布局。预览面板会编译源码、应用主题、绑定模拟数据并实时光栅化画面。
+2. **检查** —— 运行 `dotzuki check`：编译 `guiRoot` 下的每个布局与所有内联 `ui { }` 块，报告语法或结构错误。
+3. **试玩** —— 在 **dotzuki-editor > Play** 或 `dotzuki run` 中运行项目：`dotzuki run --watch` 会在游戏运行期间热重载磁盘上的 `.gui`、`.theme` 与 `.style` 修改；**dotzuki-editor > Play** 则在重新启动试玩会话时加载最新更改。

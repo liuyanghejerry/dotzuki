@@ -1461,6 +1461,27 @@ pub fn compile_files_with_scene_asts(
         } else {
             &component_prelude
         };
+        let mut record_scene = |scene: ast::GameScene| {
+            if !scene.themes.is_empty() {
+                let themes_json = serde_json::Value::Array(
+                    scene
+                        .themes
+                        .iter()
+                        .map(|theme| {
+                            serde_json::json!({
+                                "name": theme.name,
+                                "tokens": theme.tokens,
+                            })
+                        })
+                        .collect(),
+                )
+                .to_string();
+                report
+                    .themes
+                    .push((scene.name.clone(), themes_json, path_str.clone()));
+            }
+            on_scene(scene);
+        };
         let compiled = if ext == "scene" {
             compile_scene_with_imports(
                 content,
@@ -1468,7 +1489,7 @@ pub fn compile_files_with_scene_asts(
                 &scene_sources,
                 dsl_out_dir,
                 seed,
-                &mut on_scene,
+                &mut record_scene,
             )
         } else {
             compile_dsl_file_opt_with_components(
@@ -1478,7 +1499,7 @@ pub fn compile_files_with_scene_asts(
                 // GUI files are written once, after style and theme resolution.
                 if ext == "gui" { None } else { dsl_out_dir },
                 seed,
-                &mut on_scene,
+                &mut record_scene,
             )
         };
         match compiled {

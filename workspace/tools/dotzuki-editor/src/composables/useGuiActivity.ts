@@ -25,10 +25,47 @@ export const useGuiActivity = defineStore('guiActivity', () => {
   const loading = ref(false)
   const saving = ref(false)
   const error = ref<string | null>(null)
+  const themeSourceCache = new Map<string, string>()
 
   let loadId = 0
 
   const dirty = computed(() => content.value !== originalContent.value)
+
+  async function fetchThemeSources(): Promise<string[]> {
+    let list = files.value
+    if (list.length === 0) {
+      try {
+        const resp = await fetch('api/gui')
+        if (resp.ok) list = ((await resp.json()) as string[]).slice().sort()
+      } catch {
+        return []
+      }
+    }
+    const themeFiles = list.filter(f => /\.theme$/i.test(f))
+    const out: string[] = []
+    for (const name of themeFiles) {
+      if (activeFile.value === name) {
+        out.push(content.value)
+        continue
+      }
+      const cached = themeSourceCache.get(name)
+      if (cached !== undefined) {
+        out.push(cached)
+        continue
+      }
+      try {
+        const resp = await fetch(`api/gui/${encodeURIComponent(name)}`)
+        if (resp.ok) {
+          const txt = await resp.text()
+          themeSourceCache.set(name, txt)
+          out.push(txt)
+        }
+      } catch {
+        // ignore unreadable theme file in preview
+      }
+    }
+    return out
+  }
 
   async function fetchFiles(): Promise<void> {
     loading.value = true
@@ -88,6 +125,9 @@ export const useGuiActivity = defineStore('guiActivity', () => {
       // and never overwrite newer edits typed while the PUT was in flight.
       if (activeFile.value === name) {
         originalContent.value = body
+      }
+      if (/\.theme$/i.test(name)) {
+        themeSourceCache.set(name, body)
       }
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to save layout'
@@ -170,6 +210,7 @@ export const useGuiActivity = defineStore('guiActivity', () => {
         content.value = ''
         originalContent.value = ''
       }
+      themeSourceCache.delete(name)
       await fetchFiles()
       return true
     } catch (e) {
@@ -180,6 +221,6 @@ export const useGuiActivity = defineStore('guiActivity', () => {
 
   return {
     files, activeFile, content, originalContent, dirty, loading, saving, error,
-    fetchFiles, loadFile, saveFile, createFile, renameFile, deleteFile,
+    fetchFiles, fetchThemeSources, loadFile, saveFile, createFile, renameFile, deleteFile,
   }
 })

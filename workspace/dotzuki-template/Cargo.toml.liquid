@@ -9,10 +9,12 @@ description = "A JRPG game built with dotzuki-engine"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-dotzuki-engine = { path = "../crates/dotzuki-engine" }
-dotzuki-engine-tiled = { path = "../crates/dotzuki-engine-tiled" }
-dotzuki-engine-script = { path = "../crates/dotzuki-engine-script" }
-dotzuki-engine-dsl = { path = "../crates/dotzuki-engine-dsl" }
+dotzuki-engine = "0.13"
+dotzuki-engine-tiled = "0.13"
+dotzuki-engine-script = "0.13"
+dotzuki-engine-dsl = "0.13"
+# To pin a git tag or develop against a local dotzuki checkout instead, replace
+# the crate versions above with `{ git = "https://github.com/liuyanghejerry/dotzuki", tag = "v0.13.0" }`.
 
 pixels = "0.15"
 winit = "0.30"

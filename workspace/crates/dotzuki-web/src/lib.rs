@@ -3,6 +3,10 @@ use wasm_bindgen::prelude::*;
 use dotzuki_renderer::layout_engine::deserialize::parse_layout;
 use dotzuki_renderer::layout_engine::registry::ElementRegistry;
 use dotzuki_renderer::layout_engine::renderer::render_layout as render_screen;
+use dotzuki_renderer::layout_engine::theme_tokens::{
+    expand_theme_tokens, merge_theme_defaults, parse_compiled_theme_json, pick_token,
+    synthesize_layout_theme, TokenMap,
+};
 use dotzuki_renderer::layout_engine::types::{
     DataContext, DataValue, FontRegistry, RenderContext, Theme, TilesetRegistry,
 };
@@ -95,7 +99,12 @@ pub fn render_gui(
             return Vec::new();
         }
     };
-    let mut layout = match parse_layout(&json) {
+    // 1.5. Expand `@theme.<token>` / `palette_name` from any project `.theme`
+    //      sources passed alongside `theme_json`, sharing exact runtime rules.
+    let (resolved_json, resolved_palette_theme, explicit_override_theme) =
+        resolve_preview_theme(&json, theme_json);
+
+    let mut layout = match parse_layout(&resolved_json) {
         Ok(l) => l,
         Err(e) => {
             log_error(&format!("render_gui: parse failed: {e:?}"));
@@ -103,12 +112,35 @@ pub fn render_gui(
         }
     };
 
-    // 2. Editor-supplied theme override (the DSL emits no theme block).
-    if !theme_json.is_empty() {
-        match serde_json::from_str::<Theme>(theme_json) {
-            Ok(t) => layout.theme = t,
-            Err(e) => log_warn(&format!("render_gui: theme parse failed: {e}")),
+    // 2. Apply synthesized `@theme` defaults and any explicit editor `Theme`
+    //    overrides (such as TitleActivity's transparent `#00000000` bg_color).
+    if let Some((lt, has_explicit_text_mode)) = resolved_palette_theme {
+        merge_theme_defaults(&mut layout.theme, &lt, false);
+        if let Some(ov) = explicit_override_theme {
+            if !ov.has_bg_color_ignored {
+                layout.theme.bg_color = ov.theme.bg_color;
+            }
+            if !has_explicit_text_mode && ov.has_text_mode {
+                layout.theme.text_mode = ov.theme.text_mode;
+            }
+            if ov.has_default_font {
+                layout.theme.default_font = ov.theme.default_font;
+            }
+            if ov.theme.ink.is_some() {
+                layout.theme.ink = ov.theme.ink;
+            }
+            if ov.theme.panel_bg.is_some() {
+                layout.theme.panel_bg = ov.theme.panel_bg;
+            }
+            if ov.theme.panel_border.is_some() {
+                layout.theme.panel_border = ov.theme.panel_border;
+            }
+            if ov.theme.cursor_color.is_some() {
+                layout.theme.cursor_color = ov.theme.cursor_color;
+            }
         }
+    } else if let Some(ov) = explicit_override_theme {
+        layout.theme = ov.theme;
     }
 
     // 3. Data context from the editor's mock bindings (recursive: nested arrays
@@ -133,12 +165,148 @@ pub fn render_gui(
     let mut fb = FrameBuffer::new(RenderConfig::new(width, height), Rgba::WHITE);
     {
         let mut painter = FrameBufferPainter::new(&mut fb);
+        if let Some(bg) = layout.theme.panel_bg_color() {
+            painter = painter.with_box_bg(bg);
+        }
         let registry = ElementRegistry::new();
         if let Err(e) = render_screen(&layout, &ctx, &render_ctx, &registry, &mut painter) {
             log_error(&format!("render_gui: render failed: {e:?}"));
         }
     }
     fb.data
+}
+
+struct ExplicitThemeOverride {
+    theme: Theme,
+    has_bg_color_ignored: bool,
+    has_text_mode: bool,
+    has_default_font: bool,
+}
+
+fn resolve_preview_theme(
+    compiled_screen_json: &str,
+    theme_json: &str,
+) -> (String, Option<(Theme, bool)>, Option<ExplicitThemeOverride>) {
+    if theme_json.trim().is_empty() {
+        return (compiled_screen_json.to_string(), None, None);
+    }
+    let Ok(mut meta) =
+        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(theme_json)
+    else {
+        log_warn("render_gui: theme parse failed: expected JSON object");
+        return (compiled_screen_json.to_string(), None, None);
+    };
+
+    let active_theme_hint = meta
+        .remove("active_theme")
+        .and_then(|v| v.as_str().map(str::to_string));
+    let theme_sources = meta.remove("theme_sources");
+
+    let mut ordered_names: Vec<String> = Vec::new();
+    let mut palettes: Vec<(String, TokenMap)> = Vec::new();
+    if let Some(serde_json::Value::Array(sources)) = theme_sources {
+        let mut files = Vec::new();
+        for (i, item) in sources.into_iter().enumerate() {
+            if let Some(src) = item.as_str() {
+                files.push((
+                    "theme".to_string(),
+                    format!("preview_{i}.theme"),
+                    src.to_string(),
+                ));
+            }
+        }
+        if !files.is_empty() {
+            let report = dotzuki_engine_dsl::compiler::compile_files(&files, None);
+            for (_, t_json, _) in &report.themes {
+                for (t_name, t_tokens) in parse_compiled_theme_json(t_json) {
+                    if !ordered_names.iter().any(|n| n == &t_name) {
+                        ordered_names.push(t_name.clone());
+                    }
+                    if let Some(existing) = palettes.iter_mut().find(|(n, _)| n == &t_name) {
+                        existing.1 = t_tokens;
+                    } else {
+                        palettes.push((t_name, t_tokens));
+                    }
+                }
+            }
+        }
+    }
+
+    let explicit_override = if meta.is_empty() {
+        None
+    } else {
+        let has_bg = meta.contains_key("bg_color");
+        let has_text_mode = meta.contains_key("text_mode");
+        let has_default_font = meta.contains_key("default_font");
+        if !has_bg {
+            meta.insert(
+                "bg_color".to_string(),
+                serde_json::Value::String("#FFFFFF".to_string()),
+            );
+        }
+        match serde_json::from_value::<Theme>(serde_json::Value::Object(meta)) {
+            Ok(t) => Some(ExplicitThemeOverride {
+                theme: t,
+                has_bg_color_ignored: !has_bg,
+                has_text_mode,
+                has_default_font,
+            }),
+            Err(e) => {
+                log_warn(&format!("render_gui: theme parse failed: {e}"));
+                None
+            }
+        }
+    };
+
+    if palettes.is_empty() {
+        return (compiled_screen_json.to_string(), None, explicit_override);
+    }
+
+    let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(compiled_screen_json) else {
+        return (compiled_screen_json.to_string(), None, explicit_override);
+    };
+
+    let find_palette = |target: &str| -> Option<&TokenMap> {
+        palettes
+            .iter()
+            .find(|(n, _)| n == target)
+            .or_else(|| {
+                palettes
+                    .iter()
+                    .find(|(n, _)| n.eq_ignore_ascii_case(target))
+            })
+            .map(|(_, t)| t)
+    };
+
+    let chosen_tokens = doc
+        .get("palette_name")
+        .and_then(serde_json::Value::as_str)
+        .and_then(find_palette)
+        .or_else(|| {
+            active_theme_hint
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(find_palette)
+        })
+        .or_else(|| find_palette("default"))
+        .or_else(|| find_palette("main"))
+        .or_else(|| palettes.first().map(|(_, t)| t));
+
+    let Some(tokens) = chosen_tokens else {
+        return (compiled_screen_json.to_string(), None, explicit_override);
+    };
+
+    expand_theme_tokens(&mut doc, tokens);
+    let resolved_json =
+        serde_json::to_string(&doc).unwrap_or_else(|_| compiled_screen_json.to_string());
+    let synth = synthesize_layout_theme(tokens);
+    let has_explicit_text_mode = pick_token(tokens, &["text_mode"]).is_some();
+    (
+        resolved_json,
+        Some((synth, has_explicit_text_mode)),
+        explicit_override,
+    )
 }
 
 /// Recursively convert an editor JSON binding value to a [`DataValue`].
@@ -273,9 +441,12 @@ pub fn compile_screen_source(source: &str) -> String {
     match parse_gui_doc(source) {
         Ok(dotzuki_engine_dsl::ast::Document::Screen(screen)) => {
             match dotzuki_engine_dsl::codegen::json_ui::compile_screen(&screen) {
-                Ok(json) => {
-                    serde_json::json!({ "ok": true, "kind": "screen", "js": json }).to_string()
-                }
+                Ok(json) => match parse_layout(&json) {
+                    Ok(_) => {
+                        serde_json::json!({ "ok": true, "kind": "screen", "js": json }).to_string()
+                    }
+                    Err(e) => dsl_err_json(&format!("layout schema error: {e}")),
+                },
                 Err(e) => dsl_err_json(&e.to_string()),
             }
         }
@@ -312,6 +483,286 @@ fn parse_gui_doc(source: &str) -> Result<dotzuki_engine_dsl::ast::Document, Stri
     }
 
     doc.ok_or_else(|| "parser returned no document".to_string())
+}
+
+// ── Battle rules (`rules.ron`) parse & validation bridge ─────────────────
+//
+// Exposes the authoritative `dotzuki-rules` RON parser + closed-vocabulary
+// compiler over JSON strings so `dotzuki-editor` (`pkg-node`) shares the exact
+// Rust vocabulary and schema rules instead of maintaining a parallel TS parser.
+
+#[cfg(feature = "project-tools")]
+fn ruleset_summary_json(ruleset: &dotzuki_rules::Ruleset) -> serde_json::Value {
+    let type_chart: Vec<serde_json::Value> = ruleset
+        .type_chart
+        .iter()
+        .map(|edge| {
+            serde_json::json!({
+                "atk": edge.atk,
+                "def": edge.def,
+                "mult": [edge.mult.num, edge.mult.den],
+            })
+        })
+        .collect();
+
+    let effects: Vec<serde_json::Value> = ruleset
+        .effects
+        .iter()
+        .map(|rec| {
+            let hook_events: Vec<&str> = rec.hooks.iter().map(|h| h.on.as_str()).collect();
+            let mut obj = serde_json::Map::new();
+            obj.insert("id".to_string(), serde_json::json!(rec.id));
+            obj.insert("kind".to_string(), serde_json::json!(rec.kind.as_str()));
+            if let Some(cat) = &rec.category {
+                obj.insert("category".to_string(), serde_json::json!(cat));
+            }
+            if let Some(power) = rec.power {
+                obj.insert("power".to_string(), serde_json::json!(power));
+            }
+            if let Some(acc) = rec.accuracy {
+                obj.insert("accuracy".to_string(), serde_json::json!(acc));
+            }
+            if let Some(mtype) = &rec.mtype {
+                obj.insert("type".to_string(), serde_json::json!(mtype));
+            }
+            obj.insert("hookEvents".to_string(), serde_json::json!(hook_events));
+            serde_json::Value::Object(obj)
+        })
+        .collect();
+
+    serde_json::json!({
+        "stats": ruleset.stats,
+        "types": ruleset.types,
+        "resources": ruleset.resources,
+        "type_chart": type_chart,
+        "effects": effects,
+    })
+}
+
+/// Parse and validate a `rules.ron` buffer with the Rust `dotzuki-rules` crate.
+///
+/// Returns a JSON string:
+/// - `{ "ok": true, "parsed": { stats, types, resources, type_chart, effects }, "diagnostics": [] }`
+///   when both RON deserialization and closed-vocabulary compilation succeed;
+/// - `{ "ok": false, "parsed": { ... }, "diagnostics": ["..."] }` when RON syntax
+///   succeeds but a closed-vocabulary reference (unknown event/type/stat/resource/status
+///   or zero denominator) fails;
+/// - `{ "ok": false, "parsed": null, "diagnostics": ["..."] }` when RON syntax or
+///   field schema deserialization fails.
+#[cfg(feature = "project-tools")]
+#[wasm_bindgen]
+pub fn parse_rules_ron(source: &str) -> String {
+    if source.trim().is_empty() {
+        return serde_json::json!({
+            "ok": false,
+            "parsed": serde_json::Value::Null,
+            "diagnostics": ["rules.ron is empty — expected Ruleset(...)"],
+        })
+        .to_string();
+    }
+    match dotzuki_rules::Ruleset::from_ron(source) {
+        Ok(ruleset) => {
+            let parsed = ruleset_summary_json(&ruleset);
+            match dotzuki_rules::CompiledRuleset::validate_self_contained(&ruleset) {
+                Ok(_) => serde_json::json!({
+                    "ok": true,
+                    "parsed": parsed,
+                    "diagnostics": [],
+                })
+                .to_string(),
+                Err(err) => serde_json::json!({
+                    "ok": false,
+                    "parsed": parsed,
+                    "diagnostics": [err.to_string()],
+                })
+                .to_string(),
+            }
+        }
+        Err(err) => serde_json::json!({
+            "ok": false,
+            "parsed": serde_json::Value::Null,
+            "diagnostics": [err.to_string()],
+        })
+        .to_string(),
+    }
+}
+
+/// Validate a `rules.ron` buffer against the Rust `dotzuki-rules` schema and
+/// closed-vocabulary compiler.
+///
+/// Returns `{ "ok": true, "diagnostics": [] }` or `{ "ok": false, "diagnostics": ["..."] }`.
+#[cfg(feature = "project-tools")]
+#[wasm_bindgen]
+pub fn validate_rules_ron(source: &str) -> String {
+    if source.trim().is_empty() {
+        return serde_json::json!({
+            "ok": false,
+            "diagnostics": ["rules.ron is empty — expected Ruleset(...)"],
+        })
+        .to_string();
+    }
+    let diagnostics: Vec<String> = match dotzuki_rules::Ruleset::from_ron(source) {
+        Ok(ruleset) => match dotzuki_rules::CompiledRuleset::validate_self_contained(&ruleset) {
+            Ok(_) => Vec::new(),
+            Err(err) => vec![err.to_string()],
+        },
+        Err(err) => vec![err.to_string()],
+    };
+    serde_json::json!({
+        "ok": diagnostics.is_empty(),
+        "diagnostics": diagnostics,
+    })
+    .to_string()
+}
+
+#[cfg(feature = "project-tools")]
+fn check_project_error_json(msg: String) -> String {
+    serde_json::json!({
+        "ok": false,
+        "project_name": "",
+        "error": msg,
+        "total_errors": 1,
+        "total_warnings": 0,
+        "dsl_diagnostics": [msg],
+        "battle_diagnostics": [],
+        "data_diagnostics": [],
+        "map_diagnostics": [],
+        "scene_diagnostics": [],
+        "warnings": [],
+    })
+    .to_string()
+}
+
+/// Run full VFS-backed `dotzuki check` diagnostics across an in-memory project
+/// snapshot (`files_b64_json`: `{ "<project_rel_posix_path>": "<base64_bytes>", ... }`).
+///
+/// Returns a JSON string matching `dotzuki_runner::check::DiagnosticsJson`
+/// (`{ ok, project_name, total_errors, total_warnings, dsl_diagnostics, battle_diagnostics,
+///     data_diagnostics, map_diagnostics, scene_diagnostics, warnings }`).
+#[cfg(feature = "project-tools")]
+#[wasm_bindgen]
+pub fn check_project_files(files_b64_json: &str, strict: bool) -> String {
+    use base64::Engine as _;
+    let raw_map: std::collections::HashMap<String, String> =
+        match serde_json::from_str(files_b64_json) {
+            Ok(m) => m,
+            Err(e) => {
+                return check_project_error_json(format!("invalid files_b64_json payload: {e}"));
+            }
+        };
+    let mut decoded = std::collections::HashMap::with_capacity(raw_map.len());
+    for (rel_path, b64) in raw_map {
+        match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
+            Ok(bytes) => {
+                if let Some(norm) = dotzuki_runner::check::normalize_rel_posix(&rel_path) {
+                    decoded.insert(norm, bytes);
+                }
+            }
+            Err(e) => {
+                return check_project_error_json(format!("invalid base64 for '{rel_path}': {e}"));
+            }
+        }
+    }
+    let mem = dotzuki_runner::MemoryFiles::new(decoded);
+    match dotzuki_runner::check::diagnose_files(&mem, strict) {
+        Ok(diags) => serde_json::to_string(&diags.to_json_summary())
+            .unwrap_or_else(|e| check_project_error_json(e.to_string())),
+        Err(err) => check_project_error_json(format!("{err:#}")),
+    }
+}
+
+#[cfg(all(test, feature = "project-tools"))]
+mod rules_ron_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn parse_rules_ron_handles_escapes_unnamed_struct_explicit_options_and_on_miss() {
+        let src = r###"/* Leading block comment /* nested */ types: ["Ghost"] */
+(
+    stats: ["hp", "atk", "def", "spd"],
+    types: ["\u{706b}", "\x49ce", r#"Light"#, "King\'s"],
+    resources: ["mp"],
+    type_chart: [
+        (def: "\x49ce", atk: "\u{706b}", mult: [2, 1]),
+    ],
+    effects: [
+        Effect(
+            id: "jump-kick",
+            kind: Move,
+            category: Some("physical"),
+            type: Some("\u{706b}"),
+            power: Some(50),
+            accuracy: None,
+            cost: [Cost(resource: "mp", amount: 4)],
+            hooks: [
+                Hook(on: "OnMiss", do: [DamageFraction(target: Source, num: 1, den: 8)]),
+                Hook(on: "Custom(7)", do: [ApplyTypeChart]),
+            ],
+        ),
+    ],
+)"###;
+        let out: serde_json::Value = serde_json::from_str(&parse_rules_ron(src)).unwrap();
+        assert_eq!(out["ok"], true, "unexpected failure: {out}");
+        assert_eq!(
+            out["parsed"]["types"],
+            serde_json::json!(["火", "Ice", "Light", "King's"])
+        );
+        assert_eq!(
+            out["parsed"]["type_chart"],
+            serde_json::json!([{ "atk": "火", "def": "Ice", "mult": [2, 1] }])
+        );
+        assert_eq!(out["parsed"]["effects"][0]["id"], "jump-kick");
+        assert_eq!(out["parsed"]["effects"][0]["category"], "physical");
+        assert_eq!(out["parsed"]["effects"][0]["type"], "火");
+        assert_eq!(out["parsed"]["effects"][0]["power"], 50);
+        assert_eq!(
+            out["parsed"]["effects"][0]["hookEvents"],
+            serde_json::json!(["OnMiss", "Custom(7)"])
+        );
+    }
+
+    #[test]
+    fn validate_rules_ron_rejects_unknown_fields_missing_fields_and_vocab_errors() {
+        let cases = [
+            (
+                "Ruleset(effects: [Effect(id: \"x\", kind: Move, hooks: [Hook()])])",
+                "on",
+            ),
+            (
+                "Ruleset(effects: [Effect(id: \"x\", kind: Move, hooks: [Hook(on: \"Residual\", bogus: 1)])])",
+                "bogus",
+            ),
+            (
+                "Ruleset(types: [\"Fire\", \"Ice\"], type_chart: [(atk: \"Fire\", def: \"Ice\", bogus: 1)])",
+                "bogus",
+            ),
+            (
+                "Ruleset(effects: [Effect(id: \"x\", kind: Move, hooks: [Hook(on: \"Residual\", chance: [1, 0])])])",
+                "denominator must be > 0",
+            ),
+            (
+                "Ruleset(resources: [\"mp\"], effects: [Effect(id: \"x\", kind: Move, cost: [Cost(resource: \"mp\")])])",
+                "amount",
+            ),
+            (
+                "Ruleset(stats: [\"atk\"], effects: [Effect(id: \"x\", kind: Move, hooks: [Hook(on: \"BeforeMove\", do: [Boost(stat: \"atk\")])])])",
+                "stages",
+            ),
+            (
+                "Ruleset(effects: [Effect(id: \"x\", kind: Move, hooks: [Hook(on: \"DamagingHit\", do: [InflictStatus(status: \"ghost-curse\", target: Target)])])])",
+                "ghost-curse",
+            ),
+        ];
+        for (ron, expected) in cases {
+            let res: serde_json::Value = serde_json::from_str(&validate_rules_ron(ron)).unwrap();
+            assert_eq!(res["ok"], false, "expected rejection for: {ron}");
+            let msg = res["diagnostics"][0].as_str().unwrap_or("");
+            assert!(
+                msg.contains(expected),
+                "expected `{expected}` in `{msg}` for `{ron}`"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -394,5 +845,64 @@ component NamePlate {
         assert_eq!(parsed["ok"], true, "screen must compile: {raw}");
         assert_eq!(parsed["kind"], "screen");
         assert!(parsed["js"].as_str().unwrap().contains("\"screen\""));
+    }
+
+    #[test]
+    fn render_gui_expands_theme_sources_tokens_for_editor_preview() {
+        let src = r##"screen BadgePreview: twilight {
+  pixel_rect {
+    rect = {tx: 0, ty: 0, tw: 4, th: 4}
+    px = 4
+    py = 4
+    pw = 16
+    ph = 16
+    color = "@theme.accent"
+  }
+}"##;
+        let theme_payload = serde_json::json!({
+            "active_theme": "twilight",
+            "theme_sources": [
+                r##"@theme twilight {
+  surface = "#102030"
+  accent = "#ff4488"
+}"##
+            ]
+        })
+        .to_string();
+
+        let bytes = render_gui(src, 64, 64, &theme_payload, "{}", 0);
+        assert_eq!(bytes.len(), 64 * 64 * 4);
+        let has_accent = bytes
+            .chunks_exact(4)
+            .any(|px| px[0] == 0xFF && px[1] == 0x44 && px[2] == 0x88 && px[3] == 0xFF);
+        assert!(
+            has_accent,
+            "render_gui must expand @theme.accent from theme_sources in editor preview"
+        );
+    }
+
+    #[cfg(feature = "project-tools")]
+    #[test]
+    fn check_project_files_errors_keep_full_diagnostics_schema() {
+        for bad_input in ["not-json", r#"{"files":{}}"#] {
+            let raw = check_project_files(bad_input, false);
+            let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(parsed["ok"], false);
+            assert_eq!(parsed["project_name"], "");
+            assert!(parsed["error"].as_str().is_some_and(|s| !s.is_empty()));
+            for array_key in [
+                "dsl_diagnostics",
+                "battle_diagnostics",
+                "data_diagnostics",
+                "map_diagnostics",
+                "scene_diagnostics",
+                "warnings",
+            ] {
+                assert!(
+                    parsed[array_key].is_array(),
+                    "error payload must include `{array_key}` array: {raw}"
+                );
+            }
+        }
     }
 }

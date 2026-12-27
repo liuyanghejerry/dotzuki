@@ -11,7 +11,9 @@
 //! - Cursor ▶ on the active row
 
 use dotzuki_engine::render::painter::Painter;
-use dotzuki_engine::render::{Rgba, TilePos};
+#[cfg(test)]
+use dotzuki_engine::render::Rgba;
+use dotzuki_engine::render::TilePos;
 
 use crate::layout_engine::types::{
     ColumnDef, DataContext, DataValue, FlexListParams, TextAlign, Theme,
@@ -115,6 +117,8 @@ pub fn render_flex_list(
         return;
     }
 
+    let ink = theme.ink_color();
+    let cur = theme.cursor_ink();
     let mut row_ty = content_ty;
 
     for (row_idx, item) in items.iter().enumerate() {
@@ -122,11 +126,7 @@ pub fn render_flex_list(
         let is_active = row_idx == cursor;
 
         if is_active {
-            painter.draw_glyph(
-                TilePos::new(content_tx, row_ty),
-                '\u{25B6}',
-                Rgba::INK_BLACK,
-            );
+            painter.draw_glyph(TilePos::new(content_tx, row_ty), '\u{25B6}', cur);
         }
 
         for (col_idx, column) in params.item_layout.iter().enumerate() {
@@ -153,7 +153,7 @@ pub fn render_flex_list(
                 text_x
             };
 
-            painter.draw_text(TilePos::new(col_x, row_ty), &display_text, Rgba::INK_BLACK);
+            painter.draw_text(TilePos::new(col_x, row_ty), &display_text, ink);
         }
 
         row_ty += 1 + gap;
@@ -355,6 +355,8 @@ mod tests {
             gap,
             cursor: crate::layout_engine::types::ListCursor::default(),
             selected: Some(cursor.into()),
+            format: None,
+            style: None,
         }
     }
 

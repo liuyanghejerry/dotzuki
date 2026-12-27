@@ -100,6 +100,7 @@ pub(crate) struct ListCursor {
     x: u32,
     top: u32,
     rows: usize,
+    cursor_color: Rgba,
     under: [u8; 8 * 9 * 4],
     area: DirtyRegion,
 }
@@ -114,7 +115,7 @@ impl ListCursor {
         // The renderer's ▶ glyph occupies eight columns, offset one pixel down.
         self.area = DirtyRegion::new(self.x as i32, y as i32, 8, 9).clipped(fb.width, fb.height);
         fb.copy_region(self.area, &mut self.under);
-        embedded_font::draw_char('▶', self.x, y, Rgba::INK_BLACK, fb);
+        embedded_font::draw_char('▶', self.x, y, self.cursor_color, fb);
     }
 
     pub(super) fn move_to(&mut self, fb: &mut FrameBuffer, row: usize) -> DirtyRegion {
@@ -135,12 +136,31 @@ impl ListCursor {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn draw_list(
     fb: &mut FrameBuffer,
     items: &[String],
     cursor: usize,
     placement: Placement,
     retain: bool,
+) -> Option<ListCursor> {
+    draw_list_themed(
+        fb,
+        items,
+        cursor,
+        placement,
+        retain,
+        &super::system_ui::UiTheme::classic(),
+    )
+}
+
+pub(crate) fn draw_list_themed(
+    fb: &mut FrameBuffer,
+    items: &[String],
+    cursor: usize,
+    placement: Placement,
+    retain: bool,
+    theme: &super::system_ui::UiTheme,
 ) -> Option<ListCursor> {
     if items.is_empty() {
         return None;
@@ -149,8 +169,8 @@ pub(crate) fn draw_list(
     // Scrolling or wrapping can move multiple labels when the selection changes.
     let capture =
         retain && layout.visible == items.len() && matches!(layout.lines, Cow::Borrowed(_));
-    let mut painter = FrameBufferPainter::new(fb);
-    Ui::new(&mut painter).text_box(layout.area, Rgba::INK_BLACK, true, |frame| {
+    let mut painter = FrameBufferPainter::new(fb).with_box_bg(theme.box_bg);
+    Ui::new(&mut painter).text_box(layout.area, theme.box_border, true, |frame| {
         for (row, label) in layout
             .lines
             .iter()
@@ -159,9 +179,9 @@ pub(crate) fn draw_list(
             .enumerate()
         {
             let y = row as u32 * ROW_STEP;
-            frame.label(LABEL_COLUMN, y, label, Rgba::INK_BLACK);
+            frame.label(LABEL_COLUMN, y, label, theme.box_ink);
             if !capture && layout.first + row == layout.selected {
-                frame.cursor_at(0, y, Rgba::INK_BLACK);
+                frame.cursor_at(0, y, theme.box_cursor);
             }
         }
     });
@@ -172,6 +192,7 @@ pub(crate) fn draw_list(
         x: (layout.area.tx + 1) * TILE,
         top: (layout.area.ty + 1) * TILE,
         rows: items.len(),
+        cursor_color: theme.box_cursor,
         under: [0; 8 * 9 * 4],
         area: DirtyRegion::empty(),
     };

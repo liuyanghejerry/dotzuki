@@ -1,43 +1,45 @@
 # UI Layouts
 
-How to make `.gui` layouts: the 20×18 tile grid, panels and text, template
-bindings, bilingual labels, custom components, and the preview-check loop.
+Author `.gui` layouts on the 8×8 tile grid: panels and text, template bindings,
+bilingual labels, system screen overrides, custom components, and the
+preview-check loop.
 
 > - **Audience**: game authors
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.1.0
+> - **Last verified**: v0.13.0
 
-The [GUI DSL reference](../reference/dsl/gui.md) is the authority on every
-component and property — this page is the task view. Layouts pair with
-[themes](./themes.md) and [bilingual text](./i18n.md); the manifest contract
-for where files live is in [the project manifest](../reference/project-manifest.md).
+Before you start, read [the GUI DSL reference](../reference/dsl/gui.md) for the
+complete component and property catalog. Layouts pair with
+[themes](./themes.md) and [bilingual text](./i18n.md); file discovery rules
+live in [the project manifest](../reference/project-manifest.md).
 
 ## Where layouts live
 
-A `.gui` file holds one [`screen`](../reference/glossary.md) — the top-level
-layout — plus any number of [`component`](../reference/glossary.md)
-declarations before it. Layout files live under the manifest's `ui`
-activity: its `config.guiRoot` (project-root-relative) is the layouts
-directory, and `dotzuki check` compiles everything in it:
+A `.gui` file holds one `screen` — the top-level layout — plus any number of
+`component` declarations before it. Layout files live under the
+[manifest](../reference/glossary.md)'s `ui` [activity](../reference/glossary.md):
+its `config.guiRoot` (project-root-relative) names the layouts directory, and
+`dotzuki check` compiles every `.gui` file inside it:
 
 ```json
-{ "id": "ui", "type": "ui", "config": { "guiRoot": "ui", "extension": ".gui" } }
+{ "id": "ui", "type": "ui", "config": { "guiRoot": "assets/ui", "extension": ".gui" } }
 ```
 
-A file may also hold nothing but `component` declarations — the shared
-prelude pattern, conventionally `components.gui` in the same directory.
-Finally, a `ui { }` block inside a `.scene` file declares an inline layout;
-it compiles to `<SceneName>_ui.json` alongside the scene (see
-[Authoring Scenes](./scenes.md)). Every form compiles to the same schema-v2
-JSON the renderer expects.
+A file may also hold only `component` declarations — the shared prelude
+pattern, conventionally `components.gui` in the same directory. In addition, a
+`ui { }` block inside a `.scene` file declares an inline layout that compiles
+to `<SceneName>_ui.json` alongside the scene (see
+[Authoring Scenes](./scenes.md)). Every form compiles to the schema-v2 JSON
+consumed by the renderer.
 
 ## The tile grid
 
-All positioning is absolute, on a 20×18 tile grid. Every component carries a
-`rect`:
+Positioning uses 8×8 pixel tiles. On a 160×144 viewport the grid spans 20×18
+tiles; on the [runner](../reference/glossary.md)'s default 320×240 viewport the
+grid spans 40×30 tiles. Every component carries a `rect`:
 
-```
+```dsl
 screen Box {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
@@ -48,15 +50,12 @@ screen Box {
 - `tx` / `ty` — tile column / row of the top-left corner (0-based).
 - `tw` / `th` — width / height in tiles.
 
-20 tiles wide, 18 tall: a full-width bottom panel is `tx: 0, ty: 12,
-tw: 20, th: 6`, a full-screen container is `tx: 0, ty: 0, tw: 20, th: 18`.
-
 ## A dialog box
 
-The classic bottom-of-screen text box is a bordered `panel` with a `text`
-child and a blinking `tile` cursor:
+A bottom-of-screen text box combines a bordered `panel`, a `text` child, and a
+cursor `tile`:
 
-```
+```dsl
 screen Dialog {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
@@ -73,8 +72,8 @@ screen Dialog {
 ```
 
 `style` picks the border (`"default"`, `"single"`, `"double"`, or a custom
-object of tile ids); `wrap = "word"` wraps the text within its `rect`. The
-compiled JSON is plain data — the shape the renderer draws:
+object of tile ids); `wrap = "word"` wraps text inside its `rect`. The compiler
+emits schema-v2 JSON:
 
 ```json
 {
@@ -91,13 +90,12 @@ compiled JSON is plain data — the shape the renderer draws:
 
 ## Template variables
 
-`{name}` inside a string is a [template variable](../reference/glossary.md) —
-it passes through the compiler untouched and the renderer resolves it at
-draw time against the runtime data context. Bindings work in text values,
-`rect` values, and conditions:
+`{name}` inside a string passes through the compiler and resolves at draw time
+against the runtime data context. Bindings work in text values, `rect`
+coordinates, and `visible` conditions:
 
-```
-screen BattleHud {
+```dsl
+screen StatusCard {
     text("{player_name}") {
         rect = {tx: 1, ty: 1, tw: 7, th: 1}
     }
@@ -112,19 +110,53 @@ screen BattleHud {
 }
 ```
 
-The game (or the editor preview) supplies the data; the layout names it.
-Menus follow the same pattern: a `list` or `flex_list` takes a
-`source = "{items}"` binding, and a `cursor` moves by `row` / `col`
-bindings — see the [GUI DSL reference](../reference/dsl/gui.md) for the
-list shapes.
+Menus follow the same pattern: `list("{items}")` or `flex_list("{members}")`
+binds a row list, and `selected = "{cursor}"` (or a separate `cursor` element)
+tracks the active row.
+
+## Override built-in system screens
+
+In a [zero-Rust project](../reference/glossary.md), the runner provides default
+widgets for title, dialogue, menu, shop, and battle screens. To replace any
+built-in screen's visual layout while keeping the runner's input handling,
+audio cues, and game state logic, place a `.gui` file under `guiRoot` matching
+one of the eight standard screen names (or snake_case file stems):
+
+| Screen name / file stem | Replaced runner screen | Key runtime bindings |
+|---|---|---|
+| `Title` (`title.gui`) | Boot title overlay drawn over `gfx/title.png` | `{title}`, `{items}`, `{cursor}`, `{view}`, `{note}`, `{has_note}` |
+| `DialogBox` (`dialog_box.gui`) | Dialogue, whiteout, and menu notes | `{text}`, `{line1}`, `{line2}`, `{portrait}`, `{has_portrait}` |
+| `ChoiceBox` (`choice_box.gui`) | `@choice` prompt and option list | `{prompt}`, `{has_prompt}`, `{options}`, `{items}`, `{cursor}` |
+| `PauseMenu` (`pause_menu.gui`) | Start root menu and save-slot picker | `{view}`, `{header}`, `{prompt}`, `{items}`, `{cursor}`, `{money}`, `{map_name}` |
+| `PartyMenu` (`party_menu.gui`) | Party inspection, item target, and equipment | `{view}`, `{items}`, `{detail_lines}`, `{members}`, `{cursor}`, `{selected_name}`, `{selected_hp}`, `{selected_max_hp}` |
+| `BagMenu` (`bag_menu.gui`) | Overworld inventory bag | `{items}`, `{bag_table}`, `{cursor}`, `{money}`, `{money_label}` |
+| `ShopMenu` (`shop_menu.gui`) | `openShop` root, buy, and sell views | `{mode}`, `{prompt}`, `{note}`, `{has_note}`, `{items}`, `{cursor}`, `{money}` |
+| `BattleHud` (`battle_hud.gui`) | Battle status panels, prompt, and command menu | `{phase}`, `{in_menu}`, `{message}`, `{menu_items}`, `{cursor}`, `{player_name}`, `{player_hp}`, `{player_max_hp}`, `{player_mp}`, `{enemy_name}`, `{enemy_hp}`, `{enemy_max_hp}` |
+
+Override behavior notes:
+
+- `Title` draws over `gfx/title.png`. A visible `list` or `flex_list` replaces
+  the built-in menu box, and binding `{note}` suppresses the built-in bottom
+  note box.
+- `PartyMenu` binds one summary row per party member to `{items}` (matching
+  `{cursor}` 1:1), wrapped stat breakdown lines to `{detail_lines}`, and a 2D
+  table to `{members}` for multi-column `flex_list` layouts (`BagMenu` exposes
+  `{bag_table}` in the same 2D form).
+- System `.gui` overrides target standard gamepad and keyboard framebuffer
+  views; touch-screen host panels (`touch_ui` and external mobile shells) keep
+  their dedicated touch hit-target controls.
+
+Scenes can also mount arbitrary custom HUD overlays at runtime with
+`showScene("QuestTracker")`, `updateUI("QuestTracker", ...)`, and
+`hideScene("QuestTracker")`.
 
 ## Bilingual labels
 
-Wrap any `text(...)` or `button(...)` argument in `@t("en", "中文")` and the
-label compiles to a per-language object; the renderer picks by the current
-language and falls back to `en`:
+Wrap any `text(...)` or `button(...)` argument in
+[`@t("en", "中文")`](../reference/glossary.md) to emit a per-locale object; the
+renderer selects the active language and falls back to `en`:
 
-```
+```dsl
 screen Options {
     text(@t("TEXT SPEED", "文字速度")) {
         rect = {tx: 1, ty: 1, tw: 16, th: 1}
@@ -135,27 +167,27 @@ screen Options {
 }
 ```
 
-`@t` mixes with bindings — `@t("MONEY ${balance}", "金钱 ${balance}")` — and
-the manifest's `story.locales` declares the language list. Runtime rules
-live in [Bilingual Text (i18n)](./i18n.md).
+`@t` composes with bindings — `@t("MONEY {money}", "金钱 {money}")`. Runtime
+rules live in [Bilingual Text (i18n)](./i18n.md).
 
 ## Custom components
 
-The built-ins cover panels, text, tiles, lists, and cursors. Game-specific
-widgets (an HP bar, a party card) are declared in a shared file and used by
-name; the compiler validates every use site against the declaration:
+The built-in elements cover panels, text, images, pixel rectangles, tiles,
+lists, and cursors. Rust SDK games can also declare game-specific widgets (such
+as a custom gauge) in a shared prelude file so the compiler validates every use
+site:
 
-```
-// components.gui — prop schema only, shared by all layouts
+```dsl
+// components.gui — prop schema shared by layouts
 component hp_bar {
-  current: expr required
-  max: expr required
+    current: expr required
+    max: expr required
 }
 ```
 
-```
-// battle.gui
-screen BattleHud {
+```dsl
+// custom_hud.gui
+screen CustomHud {
     hp_bar {
         rect = {tx: 13, ty: 3, tw: 6, th: 1}
         current = "{hp}"
@@ -164,23 +196,18 @@ screen BattleHud {
 }
 ```
 
-The compiled element type is `custom:hp_bar`. A missing required prop, a
-prop kind mismatch, or an undeclared prop is a compile error. Rendering the
-element is the game's part: games register their `custom:*` implementations
-with the renderer (`ElementRegistry`). The zero-Rust runner's own screens
-(dialogue, menus, battle) are engine widgets, not layouts; custom layouts
-appear wherever a game registers their renderers — including the editor
-preview below.
+The compiled element type is `custom:hp_bar`. A missing required prop, a prop
+kind mismatch, or an undeclared prop produces a compile error, and the Rust
+host registers its `custom:*` renderer on `ElementRegistry`.
 
 ## The preview-check loop
 
-1. **Edit** the layout in the dotzuki-editor's UI activity. The editor's
-   preview compiles the source, injects a theme, binds the editor's data,
-   and rasterizes the result, so a broken layout shows a compile error
-   instead of a picture.
-2. **Check** with `dotzuki check` — it compiles every layout under the `ui`
-   activity's `guiRoot` (and every `ui { }` block in scenes) and prints
-   diagnostics; exit code 0 means the layouts compile.
-3. **Ship** — the compiled schema-v2 JSON is the game-side contract; see
-   [the codegen contract](../reference/dsl/codegen.md) for the exact
-   shapes.
+1. **Edit** the layout in **dotzuki-editor > UI** (or **Title Screen** for
+   `title.gui`). The preview compiles the source, applies the theme, binds mock
+   data, and rasterizes the frame immediately.
+2. **Check** with `dotzuki check` — it compiles every layout under `guiRoot`
+   and every inline `ui { }` block, reporting any syntax or schema errors.
+3. **Play** in **dotzuki-editor > Play** or `dotzuki run` — `dotzuki run
+   --watch` hot-reloads `.gui`, `.theme`, and `.style` edits on disk while the
+   game runs, whereas **dotzuki-editor > Play** picks up changes when you
+   restart the playtest session.

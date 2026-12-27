@@ -100,6 +100,9 @@ pub struct GameSection {
         skip_serializing_if = "Option::is_none"
     )]
     pub screen_height: Option<u32>,
+    /// Optional active `@theme` name for built-in UI widgets and `.gui` screens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     /// Optional default UI/battle SFX cue overrides (`cursor`, `confirm`,
     /// `cancel`, `hit`, `heal`, `level_up` → track id).
     #[serde(default, skip_serializing_if = "Option::is_none")]

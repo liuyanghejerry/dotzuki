@@ -24,6 +24,36 @@ enum Overlay<'a> {
     Choice(Cow<'a, str>, Cow<'a, [String]>, usize),
     RootMenu(usize),
     Panel(Panel, usize),
+    SystemGui(system_ui::SystemScreenSlot, u64, SystemGuiKey<'a>),
+}
+
+#[derive(PartialEq)]
+enum SystemGuiKey<'a> {
+    Dialog(Cow<'a, str>, Option<Cow<'a, str>>),
+    Choice(Cow<'a, str>, Cow<'a, [String]>, usize),
+    Menu {
+        view_disc: u8,
+        cursor: usize,
+        scroll: usize,
+        party_member: usize,
+        money: u32,
+        note: Option<Cow<'a, str>>,
+    },
+    Shop {
+        view_disc: u8,
+        cursor: usize,
+        money: u32,
+        note: Option<Cow<'a, str>>,
+    },
+    Battle {
+        in_menu: bool,
+        cursor: usize,
+        line: Option<Cow<'a, str>>,
+        prompt: Cow<'a, str>,
+        p_hp: u32,
+        p_mp: u32,
+        e_hp: u32,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -51,6 +81,7 @@ impl<'a> Overlay<'a> {
             ),
             Self::RootMenu(cursor) => Overlay::RootMenu(cursor),
             Self::Panel(panel, cursor) => Overlay::Panel(panel, cursor),
+            Self::SystemGui(slot, rev, key) => Overlay::SystemGui(slot, rev, key.owned()),
         }
     }
 
@@ -60,7 +91,7 @@ impl<'a> Overlay<'a> {
             Self::Choice(..) | Self::RootMenu(_) if touch_ui => {
                 touch::list_damage_for(matches!(self, Self::Choice(..)), screen_w, screen_h)
             }
-            Self::Panel(..) => DirtyRegion::full(screen_w, screen_h),
+            Self::Panel(..) | Self::SystemGui(..) => DirtyRegion::full(screen_w, screen_h),
             Self::Text(_) => {
                 let dialog_area = dialog_area_for(screen_w, screen_h);
                 DirtyRegion::new(0, (dialog_area.ty * 8) as i32, screen_w, dialog_area.th * 8)
@@ -78,6 +109,65 @@ impl<'a> Overlay<'a> {
                 DirtyRegion::new(0, top as i32, screen_w, screen_h.saturating_sub(top))
             }
             Self::RootMenu(_) => DirtyRegion::new(0, 8, screen_w, list::box_height(4) * 8),
+        }
+    }
+}
+
+impl SystemGuiKey<'_> {
+    fn owned(self) -> SystemGuiKey<'static> {
+        match self {
+            Self::Dialog(text, portrait) => SystemGuiKey::Dialog(
+                Cow::Owned(text.into_owned()),
+                portrait.map(|p| Cow::Owned(p.into_owned())),
+            ),
+            Self::Choice(prompt, options, cursor) => SystemGuiKey::Choice(
+                Cow::Owned(prompt.into_owned()),
+                Cow::Owned(options.into_owned()),
+                cursor,
+            ),
+            Self::Menu {
+                view_disc,
+                cursor,
+                scroll,
+                party_member,
+                money,
+                note,
+            } => SystemGuiKey::Menu {
+                view_disc,
+                cursor,
+                scroll,
+                party_member,
+                money,
+                note: note.map(|n| Cow::Owned(n.into_owned())),
+            },
+            Self::Shop {
+                view_disc,
+                cursor,
+                money,
+                note,
+            } => SystemGuiKey::Shop {
+                view_disc,
+                cursor,
+                money,
+                note: note.map(|n| Cow::Owned(n.into_owned())),
+            },
+            Self::Battle {
+                in_menu,
+                cursor,
+                line,
+                prompt,
+                p_hp,
+                p_mp,
+                e_hp,
+            } => SystemGuiKey::Battle {
+                in_menu,
+                cursor,
+                line: line.map(|l| Cow::Owned(l.into_owned())),
+                prompt: Cow::Owned(prompt.into_owned()),
+                p_hp,
+                p_mp,
+                e_hp,
+            },
         }
     }
 }
@@ -187,42 +277,116 @@ impl RunnerGame {
         {
             return None;
         }
-        let overlay = match &self.mode {
-            Mode::Overworld | Mode::Delay(_) => Overlay::None,
-            Mode::Title(_) | Mode::Cutscene(_) | Mode::Approach(_) => return None,
-            Mode::Text(s) if s.portrait.is_some() => return None,
-            Mode::Text(s) => Overlay::Text(Cow::Borrowed(
-                s.pages.front().map(String::as_str).unwrap_or(""),
-            )),
-            Mode::Choice(s) => Overlay::Choice(
-                Cow::Borrowed(&s.context_text),
-                Cow::Borrowed(&s.options),
-                s.cursor,
-            ),
-            Mode::Menu(s) if matches!(s.view, menu::MenuView::Root) => Overlay::RootMenu(s.cursor),
-            Mode::Menu(s)
-                if matches!(s.view, menu::MenuView::Party)
-                    && (s.scroll > 0 || s.party_member > 0) =>
-            {
-                return None
-            }
-            Mode::Menu(s) => Overlay::Panel(
-                match s.view {
-                    menu::MenuView::Party => Panel::Party,
-                    menu::MenuView::Bag => Panel::Bag,
-                    menu::MenuView::BagTarget { .. } => Panel::Target,
-                    menu::MenuView::Equip { .. } => Panel::Equip,
-                    menu::MenuView::SaveSlots { .. } => Panel::SaveSlots,
-                    menu::MenuView::ConfirmOverwriteSave { .. } => Panel::ConfirmOverwrite,
-                    menu::MenuView::Note { .. } => Panel::Note,
-                    menu::MenuView::Root => unreachable!(),
+        let overlay = if let Some(slot) = self.active_system_gui_slot() {
+            let rev = self.project.system_ui().revision();
+            let key = match &self.mode {
+                Mode::Text(s) => SystemGuiKey::Dialog(
+                    Cow::Borrowed(s.pages.front().map(String::as_str).unwrap_or("")),
+                    s.portrait.as_deref().map(Cow::Borrowed),
+                ),
+                Mode::Whiteout(s) if s.blackout > 0 => return None,
+                Mode::Whiteout(s) => SystemGuiKey::Dialog(
+                    Cow::Borrowed(s.pages.front().map(String::as_str).unwrap_or("")),
+                    None,
+                ),
+                Mode::Choice(s) => SystemGuiKey::Choice(
+                    Cow::Borrowed(&s.context_text),
+                    Cow::Borrowed(&s.options),
+                    s.cursor,
+                ),
+                Mode::Menu(s) => {
+                    let (view_disc, note) = match &s.view {
+                        menu::MenuView::Root => (0, None),
+                        menu::MenuView::Party => (1, None),
+                        menu::MenuView::Bag => (2, None),
+                        menu::MenuView::BagTarget { .. } => (3, None),
+                        menu::MenuView::SaveSlots {
+                            mode: menu::SaveSlotMode::Save,
+                        } => (4, None),
+                        menu::MenuView::SaveSlots {
+                            mode: menu::SaveSlotMode::Load,
+                        } => (5, None),
+                        menu::MenuView::ConfirmOverwriteSave { .. } => (6, None),
+                        menu::MenuView::Equip { .. } => (7, None),
+                        menu::MenuView::Note { text, .. } => {
+                            (8, Some(Cow::Borrowed(text.as_str())))
+                        }
+                    };
+                    SystemGuiKey::Menu {
+                        view_disc,
+                        cursor: s.cursor,
+                        scroll: s.scroll,
+                        party_member: s.party_member,
+                        money: self.money,
+                        note,
+                    }
+                }
+                Mode::Shop(s) => {
+                    let view_disc = match s.view {
+                        menu::ShopView::Root => 0,
+                        menu::ShopView::Buy => 1,
+                        menu::ShopView::Sell => 2,
+                    };
+                    SystemGuiKey::Shop {
+                        view_disc,
+                        cursor: s.cursor,
+                        money: self.money,
+                        note: s.note.as_deref().map(Cow::Borrowed),
+                    }
+                }
+                Mode::Battle(s) if s.battle.is_animating() => return None,
+                Mode::Battle(s) => SystemGuiKey::Battle {
+                    in_menu: s.battle.in_menu(),
+                    cursor: s.battle.cursor(),
+                    line: s.battle.current_line().map(Cow::Borrowed),
+                    prompt: Cow::Borrowed(s.battle.command_prompt()),
+                    p_hp: s.battle.player().hp,
+                    p_mp: s.battle.player().mp,
+                    e_hp: s.battle.enemy().hp,
                 },
-                s.cursor,
-            ),
-            Mode::Shop(s) => Overlay::Panel(Panel::Shop, s.cursor),
-            Mode::Battle(s) if s.battle.is_animating() => return None,
-            Mode::Battle(s) => Overlay::Panel(Panel::Battle, s.battle.cursor()),
-            _ => return None,
+                _ => return None,
+            };
+            Overlay::SystemGui(slot, rev, key)
+        } else {
+            match &self.mode {
+                Mode::Overworld | Mode::Delay(_) => Overlay::None,
+                Mode::Title(_) | Mode::Cutscene(_) | Mode::Approach(_) => return None,
+                Mode::Text(s) if s.portrait.is_some() => return None,
+                Mode::Text(s) => Overlay::Text(Cow::Borrowed(
+                    s.pages.front().map(String::as_str).unwrap_or(""),
+                )),
+                Mode::Choice(s) => Overlay::Choice(
+                    Cow::Borrowed(&s.context_text),
+                    Cow::Borrowed(&s.options),
+                    s.cursor,
+                ),
+                Mode::Menu(s) if matches!(s.view, menu::MenuView::Root) => {
+                    Overlay::RootMenu(s.cursor)
+                }
+                Mode::Menu(s)
+                    if matches!(s.view, menu::MenuView::Party)
+                        && (s.scroll > 0 || s.party_member > 0) =>
+                {
+                    return None
+                }
+                Mode::Menu(s) => Overlay::Panel(
+                    match s.view {
+                        menu::MenuView::Party => Panel::Party,
+                        menu::MenuView::Bag => Panel::Bag,
+                        menu::MenuView::BagTarget { .. } => Panel::Target,
+                        menu::MenuView::Equip { .. } => Panel::Equip,
+                        menu::MenuView::SaveSlots { .. } => Panel::SaveSlots,
+                        menu::MenuView::ConfirmOverwriteSave { .. } => Panel::ConfirmOverwrite,
+                        menu::MenuView::Note { .. } => Panel::Note,
+                        menu::MenuView::Root => unreachable!(),
+                    },
+                    s.cursor,
+                ),
+                Mode::Shop(s) => Overlay::Panel(Panel::Shop, s.cursor),
+                Mode::Battle(s) if s.battle.is_animating() => return None,
+                Mode::Battle(s) => Overlay::Panel(Panel::Battle, s.battle.cursor()),
+                _ => return None,
+            }
         };
         let camera = self.camera_pixels();
         let tile = self.map.as_ref().map_or(16, |m| m.tile_size().0 as i32);

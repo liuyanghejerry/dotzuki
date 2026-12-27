@@ -2685,7 +2685,7 @@ impl RunnerGame {
                     }
                 }
             }
-            if ext == "scene" {
+            if matches!(ext, "scene" | "gui" | "theme" | "style") {
                 scenes_changed = true;
             } else if map_dir
                 .as_ref()
@@ -2751,19 +2751,7 @@ impl RunnerGame {
             }
         }
         if matches!(self.mode, Mode::Title(_)) {
-            let gfx_root = self.project.gfx_root_rel();
-            let reloaded_bg = [
-                join_path(&gfx_root, "title.png"),
-                join_path(&gfx_root, "ui/title.png"),
-            ]
-            .into_iter()
-            .find_map(|p| {
-                self.project
-                    .files()
-                    .read_bytes(&p)
-                    .ok()
-                    .and_then(|b| BattleSprite::from_png_bytes(&b, Some(1)).ok())
-            });
+            let reloaded_bg = self.load_title_bg();
             if let Mode::Title(state) = &mut self.mode {
                 state.bg = reloaded_bg;
             }
@@ -2792,6 +2780,10 @@ impl RunnerGame {
     pub fn reload_scenes(&mut self) -> bool {
         match self.project.recompile_scripts() {
             Ok(()) => {
+                self.ui_images = OnceCell::new();
+                self.refresh_mounted_ui_layouts();
+                self.retained.invalidate();
+                self.invalidate_overlay();
                 log::info!("hot-reload: scenes recompiled");
                 true
             }
@@ -3773,23 +3765,93 @@ impl RunnerGame {
                 }
             }
             Mode::Choice(state) => {
-                if !state.context_text.is_empty() {
-                    self.draw_prompt(fb, &state.context_text);
-                }
-                if !self.touch_ui {
-                    list::draw_list(
-                        fb, &state.options, state.cursor, list::Placement::AboveDialogue, false,
-                    );
+                let drew_custom = if !self.touch_ui {
+                    if let Some(cached) = self
+                        .project
+                        .system_ui()
+                        .system_screen(system_ui::SystemScreenSlot::ChoiceBox)
+                    {
+                        let mut ctx = self.ui_context(&serde_json::Map::new());
+                        ctx.set("prompt", dotzuki_renderer::layout_engine::types::DataValue::Str(state.context_text.clone()));
+                        ctx.set("text", dotzuki_renderer::layout_engine::types::DataValue::Str(state.context_text.clone()));
+                        ctx.set(
+                            "has_prompt",
+                            dotzuki_renderer::layout_engine::types::DataValue::Bool(!state.context_text.is_empty()),
+                        );
+                        ctx.set("cursor", dotzuki_renderer::layout_engine::types::DataValue::Int(state.cursor as i64));
+                        let opt_vals: Vec<dotzuki_renderer::layout_engine::types::DataValue> = state
+                            .options
+                            .iter()
+                            .cloned()
+                            .map(dotzuki_renderer::layout_engine::types::DataValue::Str)
+                            .collect();
+                        ctx.set("options", dotzuki_renderer::layout_engine::types::DataValue::List(opt_vals.clone()));
+                        ctx.set("items", dotzuki_renderer::layout_engine::types::DataValue::List(opt_vals));
+                        self.render_cached_gui(fb, cached, &ctx)
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !drew_custom {
+                    if !state.context_text.is_empty() {
+                        if !self.touch_ui
+                            && self
+                                .project
+                                .system_ui()
+                                .system_screen(system_ui::SystemScreenSlot::DialogBox)
+                                .is_some()
+                        {
+                            self.draw_textbox_with_portrait(fb, &state.context_text, None);
+                        } else {
+                            self.draw_prompt(fb, &state.context_text);
+                        }
+                    }
+                    if !self.touch_ui {
+                        list::draw_list_themed(
+                            fb,
+                            &state.options,
+                            state.cursor,
+                            list::Placement::AboveDialogue,
+                            false,
+                            self.project.ui_theme(),
+                        );
+                    }
                 }
             }
             Mode::Battle(state) => {
-                cursor = state.battle.draw_with_cursor(fb, retain, self.touch_ui, self.panel.is_some());
+                let mut drew_custom = false;
+                if !self.touch_ui && self.panel.is_none() {
+                    if let Some(cached) = self
+                        .project
+                        .system_ui()
+                        .system_screen(system_ui::SystemScreenSlot::BattleHud)
+                    {
+                        state.battle.draw_stage_only(fb);
+                        let mut ctx = self.ui_context(&serde_json::Map::new());
+                        state.battle.hud_context_bindings(&mut ctx);
+                        if self.render_cached_gui(fb, cached, &ctx) {
+                            state.battle.draw_entry_wipe_overlay(fb);
+                            drew_custom = true;
+                        }
+                    }
+                }
+                if !drew_custom {
+                    cursor = state.battle.draw_with_cursor_themed(
+                        fb,
+                        retain,
+                        self.touch_ui,
+                        self.panel.is_some(),
+                        self.project.ui_theme(),
+                    );
+                }
             }
             Mode::Menu(state) => cursor = self.draw_menu(fb, state, retain),
             Mode::Shop(state) => cursor = self.draw_shop(fb, state, retain),
             Mode::Whiteout(state) => {
                 if let Some(page) = state.pages.front() {
-                    draw_textbox(fb, page);
+                    self.draw_textbox_with_portrait(fb, page, None);
                 }
             }
             Mode::Idle if self.map.is_none() => {
@@ -4369,6 +4431,119 @@ mod round44_watch_tests {
         assert_ne!(
             fb_before.data, fb_after.data,
             "rendered Party framebuffer must update without closing and reopening the menu"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_watch_batch_and_watcher_reload_gui_and_theme_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "dotzuki_watch_gui_theme_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("assets/ui")).unwrap();
+        fs::create_dir_all(dir.join("assets/scenes")).unwrap();
+        fs::write(
+            dir.join(".dotzuki-editor.json"),
+            r#"{
+              "name": "WatchGuiTheme",
+              "dataRoot": "./data",
+              "activities": [
+                { "id": "ui", "type": "ui", "enabled": true, "config": { "guiRoot": "assets/ui" } }
+              ],
+              "game": { "scenesDir": "assets/scenes", "entryScene": "Intro", "titleScreen": false }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("assets/scenes/Intro.scene"),
+            "game_scene Intro {\n  @storylines {\n    @speaker(\"Guide\") {\n      \"Hello watch!\"\n    }\n  }\n}\n",
+        )
+        .unwrap();
+        let theme_path = dir.join("assets/ui/main.theme");
+        fs::write(
+            &theme_path,
+            "@theme default {\n  surface = \"#112233\"\n  badge = \"#445566\"\n}\n",
+        )
+        .unwrap();
+
+        let mut watcher =
+            crate::watch::ProjectWatcher::new(&[dir.join("assets/ui")]).expect("watch assets/ui");
+
+        let proj = LoadedProject::load(&dir).unwrap();
+        let mut game = RunnerGame::new(
+            proj,
+            RunnerOptions {
+                headless: true,
+                write_saves: false,
+                external_saves: false,
+                ..RunnerOptions::default()
+            },
+        )
+        .unwrap();
+
+        let mut fb = FrameBuffer::new(RenderConfig::new(320, 240), Rgba::BLACK);
+        game.draw(&mut fb);
+        let has_col = |buf: &FrameBuffer, c: [u8; 3]| {
+            buf.data
+                .chunks_exact(4)
+                .any(|p| p[0] == c[0] && p[1] == c[1] && p[2] == c[2])
+        };
+        assert!(has_col(&fb, [0x11, 0x22, 0x33]));
+
+        // Modify `.theme` and write a new `dialog_box.gui` on disk, then route through `apply_watch_batch`!
+        let gui_path = dir.join("assets/ui/dialog_box.gui");
+        fs::write(
+            &theme_path,
+            "@theme default {\n  surface = \"#224433\"\n  badge = \"#ee7733\"\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            &gui_path,
+            r#"screen DialogBox {
+  panel {
+    rect = {tx: 0, ty: 24, tw: 40, th: 6}
+    pixel_rect {
+      rect = {tx: 1, ty: 25, tw: 1, th: 1}
+      px = 10
+      py = 200
+      pw = 10
+      ph = 10
+      color = "@theme.badge"
+    }
+  }
+}"#,
+        )
+        .unwrap();
+
+        // Wait briefly for OS fs notify events so we also exercise ProjectWatcher's `.gui`/`.theme` filter,
+        // falling back to the explicit paths if the CI container coalesces inotify delivery.
+        let mut polled = Vec::new();
+        for _ in 0..20 {
+            polled.extend(watcher.poll_events());
+            if polled.iter().any(|p| p.extension().and_then(|e| e.to_str()) == Some("gui"))
+                && polled.iter().any(|p| p.extension().and_then(|e| e.to_str()) == Some("theme"))
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if polled.is_empty() {
+            polled.push(fs::canonicalize(&theme_path).unwrap_or(theme_path));
+            polled.push(fs::canonicalize(&gui_path).unwrap_or(gui_path));
+        }
+        game.apply_watch_batch(polled);
+
+        game.draw(&mut fb);
+        assert!(
+            has_col(&fb, [0x22, 0x44, 0x33]) && has_col(&fb, [0xEE, 0x77, 0x33]),
+            "apply_watch_batch on .theme and .gui edits must hot-reload theme tokens and system .gui screens"
         );
 
         let _ = fs::remove_dir_all(&dir);

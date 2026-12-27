@@ -27,4 +27,5 @@ pub mod elements;
 pub mod registry;
 pub mod renderer;
 pub mod static_layout;
+pub mod theme_tokens;
 pub mod types;

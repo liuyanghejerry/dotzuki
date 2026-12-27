@@ -11,7 +11,9 @@
 //! - Footer text (e.g. "CANCEL") drawn below the list
 
 use dotzuki_engine::render::painter::Painter;
-use dotzuki_engine::render::{Rgba, TilePos};
+#[cfg(test)]
+use dotzuki_engine::render::Rgba;
+use dotzuki_engine::render::TilePos;
 
 use crate::layout_engine::types::{DataContext, DataValue, ListParams, Theme};
 
@@ -101,6 +103,8 @@ pub fn render_list(
         return;
     }
 
+    let ink = theme.ink_color();
+    let cur = theme.cursor_ink();
     let mut row_ty = ty;
 
     // ── Scroll-up indicator ▲ ────────────────────────────────────────
@@ -108,7 +112,7 @@ pub fn render_list(
         painter.draw_glyph(
             TilePos::new(tx, row_ty),
             '\u{25B2}', // ▲
-            Rgba::INK_BLACK,
+            ink,
         );
         row_ty += 1;
     }
@@ -122,12 +126,12 @@ pub fn render_list(
             painter.draw_glyph(
                 TilePos::new(tx, row_ty),
                 '\u{25B6}', // ▶
-                Rgba::INK_BLACK,
+                cur,
             );
-            painter.draw_text(TilePos::new(tx + 1, row_ty), &item_text, Rgba::INK_BLACK);
+            painter.draw_text(TilePos::new(tx + 1, row_ty), &item_text, ink);
         } else {
             // Non-active item — indented one tile to align with cursor row
-            painter.draw_text(TilePos::new(tx + 1, row_ty), &item_text, Rgba::INK_BLACK);
+            painter.draw_text(TilePos::new(tx + 1, row_ty), &item_text, ink);
         }
         row_ty += row_height + gap;
     }
@@ -137,7 +141,7 @@ pub fn render_list(
         painter.draw_glyph(
             TilePos::new(tx, row_ty),
             '\u{25BC}', // ▼
-            Rgba::INK_BLACK,
+            ink,
         );
         row_ty += 1;
     }
@@ -145,7 +149,7 @@ pub fn render_list(
     // ── Footer ───────────────────────────────────────────────────────
     if let Some(footer) = &params.footer {
         let footer_text = ctx.resolve(footer);
-        painter.draw_text(TilePos::new(tx, row_ty), &footer_text, Rgba::INK_BLACK);
+        painter.draw_text(TilePos::new(tx, row_ty), &footer_text, ink);
     }
 }
 
@@ -301,6 +305,8 @@ mod tests {
             selected: Some(cursor.into()),
             max_visible: Some(max_visible),
             footer: footer.map(|s| s.to_string()),
+            format: None,
+            style: None,
         }
     }
 

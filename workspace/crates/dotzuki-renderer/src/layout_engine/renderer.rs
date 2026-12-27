@@ -108,10 +108,10 @@ fn render_border_element(
         element.rect.th.unwrap_or(1),
     );
 
-    // Draw a Game Boy-style rounded text box (corners, edges, white fill).
+    // Draw a Game Boy-style rounded text box (corners, edges, themed fill/border).
     // This uses the painter's native box rendering, which draws the proper
     // 8-piece border instead of the placeholder per-tile fallback.
-    painter.draw_text_box(rect, Rgba::INK_BLACK);
+    painter.draw_text_box(rect, render_ctx.theme.panel_border_color());
     // tileset/style unused in MVP — always default box tiles.
 
     // Render any nested children (e.g. a dialog box's text). Unlike `group`,
@@ -307,7 +307,7 @@ fn render_group_element(
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-fn parse_bg_color(hex: &str) -> Rgba {
+pub fn parse_bg_color(hex: &str) -> Rgba {
     match hex.to_lowercase().as_str() {
         // Preserve the exact Game Boy ink-ramp mappings (pokered relies on these:
         // e.g. "#FFFFFF" → the off-white INK_WHITE, not pure 0xFFFFFF).

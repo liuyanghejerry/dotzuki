@@ -1801,18 +1801,24 @@ impl Parser {
                 })
             }
             "list" => {
-                // `source = …` is parsed as a generic property (into props.custom)
-                // by parse_component_props above. Lift it into the dedicated
-                // `source` field and drop it from custom so it does not leak into
-                // the compiled JSON as an unknown field (which would otherwise
-                // make the renderer reject the element via deny_unknown_fields).
-                let source = props
-                    .custom
-                    .remove("source")
-                    .unwrap_or_else(|| Expression::Variable("items".into()));
+                // Accept positional `list("{rows}")` / `list("rows")` / `list(rows)`
+                // as well as `source = …` inside `{ … }`; lift `source` / `format`
+                // out of `props.custom` so they do not leak as unknown fields.
+                let prop_source = props.custom.remove("source");
+                let format = match props.custom.remove("format") {
+                    Some(Expression::StringLit(s)) => Some(s),
+                    _ => None,
+                };
+                let source = match expr_arg.or(prop_source) {
+                    Some(Expression::StringLit(s)) if !s.is_empty() && !s.starts_with('{') => {
+                        Expression::Variable(s)
+                    }
+                    Some(expr) => expr,
+                    None => Expression::Variable("items".into()),
+                };
                 Ok(UiComponent::List {
                     source,
-                    format: None,
+                    format,
                     props,
                     span: end_span,
                 })
@@ -1853,13 +1859,21 @@ impl Parser {
                 })
             }
             "flex_list" => {
-                let source = match expr_arg {
+                let prop_source = props.custom.remove("source");
+                let format = match props.custom.remove("format") {
+                    Some(Expression::StringLit(s)) => Some(s),
+                    _ => None,
+                };
+                let source = match expr_arg.or(prop_source) {
+                    Some(Expression::StringLit(s)) if !s.is_empty() && !s.starts_with('{') => {
+                        Expression::Variable(s)
+                    }
                     Some(expr) => expr,
                     None => Expression::Variable("items".into()),
                 };
                 Ok(UiComponent::FlexList {
                     source,
-                    format: None,
+                    format,
                     props,
                     span: end_span,
                 })

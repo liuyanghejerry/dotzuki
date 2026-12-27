@@ -41,7 +41,7 @@ pub use battle_move::{draw_move_menu, MoveEntry, MoveMenuData};
 pub use battle_party::{draw_battle_party, BattlePartyData, BattlePartyEntry};
 pub use battle_text::draw_battle_text;
 pub use dex::{draw_dex, DexEntry};
-pub use dialog::{draw_dialog, wrap_lines};
+pub use dialog::{draw_dialog, draw_dialog_styled, wrap_lines};
 pub use flex_menu::{clamp, draw_flex_menu, FlexMenuState};
 pub use main_menu_or_start::{draw_list_menu, ListMenuData};
 pub use mart::{

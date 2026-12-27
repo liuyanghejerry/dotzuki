@@ -5,7 +5,7 @@ The zero-Rust project contract: directory layout, manifest schema, and run/check
 > - **Audience**: game authors, tool developers
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 A **game project** is a plain directory of DSL, data, and asset files plus a
 single manifest, `.dotzuki-editor.json`. There is no Cargo workspace, no
@@ -133,6 +133,7 @@ lack it without complaint.
 | `scenesDir` | string (rel. project dir) | `"assets/scenes"` |
 | `entryScene` | string (scene file stem under `scenesDir`) | The first `.scene` file discovered under `scenesDir`, sorted by path, with its extension stripped |
 | `entryMap` | string | The first map directory under the map activity's `mapsDir`, sorted by name |
+| `theme` | string (`@theme` name) | `@theme default`, then `@theme main`, else the first compiled `@theme` (see [Themes & Styles](../how-to/themes.md)); `dotzuki check` errors on an unknown name |
 
 Derivation rules a consumer applies, in order: resolve `scenesDir`
 (`game.scenesDir` or the default), scan it for `.scene` files, and take

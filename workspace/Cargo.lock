@@ -1333,11 +1333,14 @@ dependencies = [
 name = "dotzuki-web"
 version = "0.13.0"
 dependencies = [
+ "base64 0.22.1",
  "console_error_panic_hook",
  "dotzuki-audio",
  "dotzuki-engine",
  "dotzuki-engine-dsl",
  "dotzuki-renderer",
+ "dotzuki-rules",
+ "dotzuki-runner",
  "dotzuki-ui",
  "error-iter",
  "js-sys",

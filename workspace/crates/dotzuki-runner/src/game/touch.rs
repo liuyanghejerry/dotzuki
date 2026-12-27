@@ -394,7 +394,16 @@ impl RunnerGame {
         if self.touch_ui {
             config.cursor.tile = None;
         }
-        draw_dialog(text, &[config], &mut FrameBufferPainter::new(fb));
+        let theme = self.project.ui_theme();
+        let mut painter = FrameBufferPainter::new(fb).with_box_bg(theme.box_bg);
+        draw_dialog_styled(
+            text,
+            &[config],
+            theme.box_border,
+            theme.box_ink,
+            theme.box_cursor,
+            &mut painter,
+        );
     }
 }
 

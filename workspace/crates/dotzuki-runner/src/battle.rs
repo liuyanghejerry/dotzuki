@@ -149,7 +149,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use crate::game::list::{draw_list, ListCursor, Placement};
+use crate::game::list::{draw_list_themed, ListCursor, Placement};
+use crate::game::system_ui::UiTheme;
 use anyhow::{Context, Result};
 use dotzuki_engine::battle::stack::{
     run_event, BattleCtx, CollectedHandler, EffectId, Event, FirstMover, RelayVar, StackDriver,
@@ -159,9 +160,10 @@ use dotzuki_engine::battle::BattlerRef;
 use dotzuki_engine::render::{FrameBuffer, Rgba};
 use dotzuki_renderer::embedded_font;
 use dotzuki_renderer::input::{GbButton, InputState};
+use dotzuki_renderer::layout_engine::types::{DataContext, DataValue};
 use dotzuki_rules::{HookHolder, ResolverKind};
 
-use crate::game::draw_textbox;
+use crate::game::draw_textbox_themed;
 use crate::manifest::{BattleLevels, BattleStats, DEFAULT_RULES_FILE};
 use crate::project::LoadedProject;
 use crate::vfs::join_path;
@@ -2650,10 +2652,30 @@ pub(crate) fn text(fb: &mut FrameBuffer, s: &str, x: u32, y: u32, color: Rgba) {
     embedded_font::draw_text(s, x, y, color, fb);
 }
 
-/// A bordered info panel.
+/// A bordered info panel (classic palette).
+#[allow(dead_code)]
 pub(crate) fn draw_panel(fb: &mut FrameBuffer, x: u32, y: u32, w: u32, h: u32) {
     fb.fill_rect(x, y, w, h, Rgba::rgb(0xC8, 0xC8, 0xD0));
     fb.fill_rect(x + 1, y + 1, w - 2, h - 2, Rgba::rgb(0x28, 0x28, 0x38));
+}
+
+/// A bordered info panel styled with `theme`.
+pub(crate) fn draw_panel_themed(
+    fb: &mut FrameBuffer,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    theme: &UiTheme,
+) {
+    fb.fill_rect(x, y, w, h, theme.panel_border);
+    fb.fill_rect(
+        x + 1,
+        y + 1,
+        w.saturating_sub(2),
+        h.saturating_sub(2),
+        theme.panel_bg,
+    );
 }
 
 /// A proportional HP bar with smooth tweening and a damage-trail highlight.

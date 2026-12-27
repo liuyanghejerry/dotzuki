@@ -51,11 +51,11 @@ pub fn compile_screen(screen: &ScreenLayout) -> Result<String, String> {
         "screen": screen.name,
         "elements": elements,
     });
+    if let Some(theme) = &screen.theme {
+        root["palette_name"] = json!(theme);
+    }
     if !responsive.is_empty() {
         root["responsive"] = Value::Array(responsive);
-        if let Some(theme) = &screen.theme {
-            root["palette_name"] = json!(theme);
-        }
     }
     serde_json::to_string_pretty(&root).map_err(|e| format!("JSON serialization failed: {e}"))
 }

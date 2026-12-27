@@ -168,6 +168,18 @@ impl BattleProvider for GenericProvider {
 impl EffectProvider for GenericProvider {
     type EffectStateKind = VolatileKind;
 
+    fn handler_speed(state: &BattleState<Self>, who: BattlerRef) -> u32 {
+        let party = if who.side == 0 {
+            &state.player_battlers
+        } else {
+            &state.opponent_battlers
+        };
+        party
+            .get(who.slot as usize)
+            .map(|b| eff_stat(b, "speed"))
+            .unwrap_or(0)
+    }
+
     /// The runner collects from the compiled registry directly (per-record),
     /// never through the resolvers.
     fn effect_for_move(&self, _m: &Self::Move) -> Option<&'static Effect<Self>> {

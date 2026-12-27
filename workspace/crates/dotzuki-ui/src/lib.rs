@@ -50,6 +50,7 @@ pub use dotzuki_engine::render::{Frame, Painter, Rgba, TilePos, TileRect, Ui};
 pub struct FrameBufferPainter<'fb> {
     fb: &'fb mut FrameBuffer,
     custom_tiles: HashMap<u8, &'static str>,
+    box_bg: Rgba,
 }
 
 impl<'fb> FrameBufferPainter<'fb> {
@@ -58,7 +59,15 @@ impl<'fb> FrameBufferPainter<'fb> {
         Self {
             fb,
             custom_tiles: HashMap::default(),
+            box_bg: Rgba::INK_WHITE,
         }
+    }
+
+    /// Override the interior fill colour used by [`Painter::draw_text_box`]
+    /// (defaults to [`Rgba::INK_WHITE`]).
+    pub fn with_box_bg(mut self, bg: Rgba) -> Self {
+        self.box_bg = bg;
+        self
     }
 
     /// Register game-specific GB tile ids that should render as short text
@@ -84,7 +93,7 @@ impl Painter for FrameBufferPainter<'_> {
             return;
         }
         let ink = color;
-        let bg = Rgba::INK_WHITE;
+        let bg = self.box_bg;
         let t: u32 = 8;
         let bx = rect.tx * t;
         let by = rect.ty * t;
@@ -219,7 +228,7 @@ impl Painter for FrameBufferPainter<'_> {
     fn draw_gb_tile(&mut self, pos: TilePos, tile_id: u8, fallback: &str, color: Rgba) {
         let (px, py) = pos.to_pixels();
         let ink = color;
-        let bg = Rgba::INK_WHITE;
+        let bg = self.box_bg;
         // Map the common Game Boy UI tile ids to real glyphs so cursors,
         // arrows and box borders render as graphics rather than `[NNN]` text.
         match tile_id {

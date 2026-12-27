@@ -11,7 +11,8 @@ use winit::event::{Event, WindowEvent, ElementState};
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::WindowAttributes;
-use dotzuki_engine_dsl::bridge::register_dsl_scenes;
+use dotzuki_engine_dsl::compiler::compile_dirs;
+use dotzuki_engine_dsl::loader::register_compiled;
 use dotzuki_engine_script::loader::ScriptLoader;
 
 const SCREEN_W: u32 = 160;
@@ -156,7 +157,11 @@ fn main() -> Result<()> {
 
     // ── DSL scene engine ──────────────────────────────────────────
     let mut dsl_loader = ScriptLoader::new();
-    register_dsl_scenes(&mut dsl_loader);
+    let dsl_report = compile_dirs(&[std::path::Path::new("assets")], None);
+    for diag in &dsl_report.diagnostics {
+        log::warn!("DSL compile diagnostic: {diag}");
+    }
+    register_compiled(&mut dsl_loader, &dsl_report);
     let mut script_engine = dotzuki_engine_script::ScriptEngine::new();
 
     let mut last_frame = Instant::now();

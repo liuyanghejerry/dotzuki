@@ -86,7 +86,7 @@ use dotzuki_engine_script::command::{CommandResult, ScriptCommand};
 use dotzuki_renderer::embedded_font;
 use dotzuki_renderer::input::{GbButton, InputState};
 use dotzuki_renderer::walk_sprite::WalkSprite;
-use dotzuki_ui::widgets::{draw_dialog, wrap_lines};
+use dotzuki_ui::widgets::{draw_dialog, draw_dialog_styled, wrap_lines};
 use dotzuki_ui::FrameBufferPainter;
 
 use crate::audio::RunnerAudio;
@@ -110,6 +110,7 @@ mod host;
 pub(crate) mod list;
 mod menu;
 mod retained;
+pub mod system_ui;
 mod title;
 mod touch;
 mod ui_overlay;
@@ -951,11 +952,26 @@ fn dialog_config_for(screen_w: u32, screen_h: u32) -> MenuConfig {
     )
 }
 
-/// Draw the bottom dialogue textbox with one page of text.
+/// Draw the bottom dialogue textbox with one page of text (classic palette).
+#[allow(dead_code)]
 pub(crate) fn draw_textbox(fb: &mut FrameBuffer, text: &str) {
     let cfg = dialog_config_for(fb.width, fb.height);
     let mut painter = FrameBufferPainter::new(fb);
     draw_dialog(text, &[cfg], &mut painter);
+}
+
+/// Draw the bottom dialogue textbox styled with `theme`.
+pub(crate) fn draw_textbox_themed(fb: &mut FrameBuffer, text: &str, theme: &system_ui::UiTheme) {
+    let cfg = dialog_config_for(fb.width, fb.height);
+    let mut painter = FrameBufferPainter::new(fb).with_box_bg(theme.box_bg);
+    draw_dialog_styled(
+        text,
+        &[cfg],
+        theme.box_border,
+        theme.box_ink,
+        theme.box_cursor,
+        &mut painter,
+    );
 }
 
 /// Centered end card for dialogue-only projects whose entry scene finished:

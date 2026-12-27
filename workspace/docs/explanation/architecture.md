@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, engine contributors
 > - **Type**: explanation
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.13.0
 
 How the engine crates, the runner, the CLI and the editor fit together, and
 how a zero-Rust project flows from DSL files to a running game.
@@ -34,6 +34,30 @@ game project (zero-Rust)          editor (Vue/Vite + Play via WASM runner)
   `loader::register_compiled`; the runner loads zero-Rust projects.
 - Game repositories consume the engine as crates.io deps or tag-pinned git
   deps (see the repo `README.md`).
+
+## Dual-kernel model
+
+Two runtime kernels coexist in the workspace on one shared foundation:
+
+- **`dotzuki-engine` (compile-time Rust SDK)** — serves standalone Rust games
+  and bare-metal `no_std` targets (such as GBA) through
+  [`GameData`](../reference/glossary.md#engine) generic associated types,
+  static identifiers, and zero platform I/O.
+- **`dotzuki-runner` (dynamic zero-Rust runtime)** — boots
+  [zero-Rust projects](../reference/glossary.md#project--authoring) from a
+  [manifest](../reference/glossary.md#project--authoring), JSON
+  [data tables](../reference/glossary.md#project--authoring), and `.dzpk`
+  packs across desktop, web, mobile, and mini-program shells without
+  compile-time game enums.
+
+Both kernels share the mechanism crates rather than duplicating domain rules:
+the battle [effect stack](../reference/glossary.md#engine)
+(`dotzuki_engine::battle::stack`), [`rules.ron`](../reference/glossary.md#engine)
+compilation (`dotzuki-rules`), the
+[Game DSL](../reference/glossary.md#project--authoring) compiler and native
+AST interpreter (`dotzuki-engine-dsl`), overworld actor and navigation
+primitives, rendering (`dotzuki-renderer`, `dotzuki-ui`), and audio
+(`dotzuki-audio`).
 
 ## From DSL to a running game
 

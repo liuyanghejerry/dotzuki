@@ -455,7 +455,7 @@ describe('closed-loop AI studio tools (rules, inspect_map, map-tiles, audio, che
     const bad = await propose.propose_rules_write({
       content: 'Ruleset(stats:["hp"], types:["Fire"], resources:[], type_chart:[], effects:[Effect(id:"m", kind:Move, hooks:[Hook(on:"ModifyMove", do:[NotARealOp])])])',
     })
-    expect(String(bad)).toMatch(/ERROR[\s\S]*unknown hook op/)
+    expect(String(bad)).toMatch(/ERROR[\s\S]*NotARealOp/)
     expect(cs.proposals).toHaveLength(0)
 
     const validRon = [
