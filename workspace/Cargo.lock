@@ -1278,7 +1278,6 @@ dependencies = [
  "log",
  "notify",
  "rmp-serde",
- "scoped-tls",
  "serde",
  "serde_json",
 ]
