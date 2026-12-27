@@ -78,7 +78,7 @@ pub use model::{
     Predicate, Rational, ResourceCost, Ruleset, Selector, StatRef, TypeChartEntry, TypeName,
     CLOSED_EVENTS,
 };
-pub use patch::{extract_ruleset_header_fallback, update_type_chart_in_ron};
+pub use patch::{extract_ruleset_header_fallback, update_type_chart_in_ron, RulesetHeaderFallback};
 pub use registry::{CompiledHook, CompiledRuleset, ResolverKind, RulesHost, RulesProvider};
 pub use source::RuleSource;
 pub use trace::{PendingBoost, TraceEvent, TraceSink};

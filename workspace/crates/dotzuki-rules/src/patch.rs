@@ -1,14 +1,14 @@
 //! Comment-preserving surgical updater for `types: [...]` and
 //! `type_chart: [...]` inside an existing `rules.ron` buffer.
 //!
-//! Moves the canonical matrix patcher out of `dotzuki-editor/server/rulesEngine.ts`
-//! into Rust so both the editor (`dotzuki-web/pkg-node`) and any Rust tooling
-//! share a single `dotzuki-rules` implementation. Zero `unsafe`, `no_std`-clean.
+//! Uses a single shared byte-level RON scanner (ordinary strings with escapes,
+//! raw strings `r(#*)"..."(#*)`, `//` line comments, nested `/* ... */` block
+//! comments) so spans remain exact across all Unicode and raw-string inputs.
+//! Zero `unsafe`, `no_std`-clean.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
-use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::model::{LoadError, Rational, Ruleset, TypeChartEntry};
@@ -28,12 +28,25 @@ Ruleset(
 )
 "#;
 
+/// Recovered top-level header metadata from a `Ruleset(...)` buffer whose full
+/// deserialization failed (e.g. due to a schema error inside `effects: [...]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RulesetHeaderFallback {
+    pub stats: Vec<String>,
+    pub types: Vec<String>,
+    pub resources: Vec<String>,
+    pub type_chart: Vec<TypeChartEntry>,
+    pub unparsed_type_entries: usize,
+    pub unparsed_type_chart_entries: usize,
+}
+
 /// Rewrite `types: [...]` and `type_chart: [...]` inside `existing_ron` while
 /// preserving comments (both outside and inside those arrays), `stats`,
 /// `resources`, and `effects: [...]`.
 ///
-/// Refuses to rewrite malformed RON or silently discard comments attached to
-/// deleted/reordered entries.
+/// Refuses to rewrite malformed RON, silently discard comments attached to
+/// deleted/reordered entries, or return corrupted output (always re-parses the
+/// final result via [`Ruleset::from_ron`] before returning `Ok`).
 pub fn update_type_chart_in_ron(
     existing_ron: &str,
     types: &[String],
@@ -45,6 +58,12 @@ pub fn update_type_chart_in_ron(
                 "Refusing to rewrite rules.ron: existing file has unparseable RON syntax or schema ({err}). Fix the error in rules.ron first."
             ))
         })?;
+    }
+
+    for edge in edges {
+        if edge.mult.den == 0 {
+            return Err(LoadError::BadChance(edge.mult.num, edge.mult.den));
+        }
     }
 
     let base = if existing_ron.trim().is_empty() {
@@ -64,7 +83,7 @@ pub fn update_type_chart_in_ron(
 
     let non_neutral: Vec<&TypeChartEntry> = edges
         .iter()
-        .filter(|e| e.mult.num != e.mult.den && e.mult.den > 0)
+        .filter(|e| e.mult.num != e.mult.den)
         .collect();
     let max_atk = non_neutral
         .iter()
@@ -100,17 +119,17 @@ pub fn update_type_chart_in_ron(
         None => out = insert_field_at_struct_top(&out, &formatted_types)?,
     }
 
-    match patch_type_chart_in_ron(
-        &out,
-        types,
-        &non_neutral,
-        &formatted_chart,
-        max_atk,
-        max_def,
-    )? {
+    match patch_type_chart_in_ron(&out, types, &non_neutral, &formatted_chart, max_atk, max_def)? {
         Some(updated) => out = updated,
         None => out = insert_field_at_struct_top(&out, &formatted_chart)?,
     }
+
+    // Re-validate final rewritten RON so callers can never receive corrupt text with `Ok`.
+    Ruleset::from_ron(&out).map_err(|err| {
+        LoadError::Ron(format!(
+            "Internal error: rewritten rules.ron failed RON validation ({err})"
+        ))
+    })?;
 
     Ok(out)
 }
@@ -123,8 +142,8 @@ fn pad_right(s: &str, width: usize) -> String {
     out
 }
 
-/// Format a string as a RON double-quoted string literal (matching JS `JSON.stringify`
-/// for ASCII/printable Unicode and using valid RON `\u{...}` escapes for controls).
+/// Format a string as a RON double-quoted string literal (matching JSON
+/// escaping for printable Unicode and using valid RON `\u{...}` for controls).
 fn ron_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -144,87 +163,128 @@ fn ron_quote(s: &str) -> String {
     out
 }
 
+// ── Shared byte-level RON scanner (strings, raw strings, comments) ──────────
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// If `bytes[i..]` starts a RON raw string (`r"..."`, `r#"..."#`, ...) not
+/// preceded by an identifier character, return the exclusive end index just
+/// after the closing quote + matching `#` run.
+fn scan_raw_string_end(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes.get(i) != Some(&b'r') {
+        return None;
+    }
+    if i > 0 && is_ident_byte(bytes[i - 1]) {
+        return None;
+    }
+    let mut j = i + 1;
+    let mut hashes = 0usize;
+    while bytes.get(j) == Some(&b'#') {
+        hashes += 1;
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'"') {
+        return None;
+    }
+    j += 1; // past opening quote
+    while j < bytes.len() {
+        if bytes[j] == b'"' {
+            let mut matched = 0usize;
+            while matched < hashes && bytes.get(j + 1 + matched) == Some(&b'#') {
+                matched += 1;
+            }
+            if matched == hashes {
+                return Some(j + 1 + hashes);
+            }
+        }
+        j += 1;
+    }
+    Some(bytes.len())
+}
+
+/// If `bytes[i..]` starts an ordinary double-quoted string `"..."`, return the
+/// exclusive end index just after the closing quote (respecting `\` escapes).
+fn scan_string_end(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes.get(i) != Some(&b'"') {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < bytes.len() {
+        match bytes[j] {
+            b'\\' => j = (j + 2).min(bytes.len()),
+            b'"' => return Some(j + 1),
+            _ => j += 1,
+        }
+    }
+    Some(bytes.len())
+}
+
+/// If `bytes[i..]` starts a `//` line comment or nested `/* ... */` block
+/// comment, return the exclusive end index of the comment (stopping before
+/// `\n` for line comments so the newline stays intact).
+fn scan_comment_end(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes.get(i) == Some(&b'/') && bytes.get(i + 1) == Some(&b'/') {
+        let mut j = i + 2;
+        while j < bytes.len() && bytes[j] != b'\n' {
+            j += 1;
+        }
+        return Some(j);
+    }
+    if bytes.get(i) == Some(&b'/') && bytes.get(i + 1) == Some(&b'*') {
+        let mut j = i + 2;
+        let mut depth = 1usize;
+        while j < bytes.len() && depth > 0 {
+            if bytes[j] == b'/' && bytes.get(j + 1) == Some(&b'*') {
+                depth += 1;
+                j += 2;
+            } else if bytes[j] == b'*' && bytes.get(j + 1) == Some(&b'/') {
+                depth -= 1;
+                j += 2;
+            } else {
+                j += 1;
+            }
+        }
+        return Some(j);
+    }
+    None
+}
+
 /// Strip `//` line comments and nested `/* ... */` block comments while keeping
 /// exact byte length (`out.len() == src.len()`) and preserving string literals
-/// and UTF-8 multi-byte characters verbatim.
+/// (including raw strings `r#"..."#`) and UTF-8 bytes verbatim.
 fn strip_ron_comments(src: &str) -> String {
     let bytes = src.as_bytes();
-    let mut out = vec![b' '; bytes.len()];
+    let mut out = bytes.to_vec();
     let mut i = 0;
-    let mut in_str = false;
-    let mut block_depth = 0usize;
 
     while i < bytes.len() {
-        let b = bytes[i];
-        if block_depth > 0 {
-            if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-                block_depth += 1;
-                i += 2;
-            } else if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                block_depth -= 1;
-                i += 2;
-            } else {
-                if b == b'\n' {
-                    out[i] = b'\n';
+        if let Some(end) = scan_raw_string_end(bytes, i) {
+            i = end;
+            continue;
+        }
+        if let Some(end) = scan_string_end(bytes, i) {
+            i = end;
+            continue;
+        }
+        if let Some(end) = scan_comment_end(bytes, i) {
+            for b in &mut out[i..end] {
+                if *b != b'\n' {
+                    *b = b' ';
                 }
-                i += 1;
             }
+            i = end;
             continue;
         }
-        if in_str {
-            out[i] = b;
-            if b == b'\\' && i + 1 < bytes.len() {
-                out[i + 1] = bytes[i + 1];
-                i += 2;
-            } else {
-                if b == b'"' {
-                    in_str = false;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'"' {
-            in_str = true;
-            out[i] = b;
-            i += 1;
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            block_depth = 1;
-            i += 2;
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            if i < bytes.len() {
-                out[i] = b'\n';
-                i += 1;
-            }
-            continue;
-        }
-        out[i] = b;
         i += 1;
     }
 
-    // All non-ASCII bytes are either preserved verbatim (inside strings / code)
-    // or replaced completely across every byte of a comment with ASCII ` ` / `\n`.
     String::from_utf8(out).unwrap_or_else(|_| src.to_string())
 }
 
-#[derive(Clone, Copy)]
-struct TopFieldSpan {
-    val_start: usize,
-    val_end: usize,
-}
-
-struct TopStructSpans {
-    open_paren: usize,
-    fields: BTreeMap<String, TopFieldSpan>,
-}
-
+/// Return the index of the matching closing delimiter for `clean[open_idx]`,
+/// skipping ordinary and raw string literals via the shared scanner.
 fn find_balanced_end(clean: &str, open_idx: usize) -> Option<usize> {
     let bytes = clean.as_bytes();
     let open = *bytes.get(open_idx)?;
@@ -235,26 +295,17 @@ fn find_balanced_end(clean: &str, open_idx: usize) -> Option<usize> {
         _ => return None,
     };
     let mut depth = 0usize;
-    let mut in_str = false;
     let mut i = open_idx;
     while i < bytes.len() {
+        if let Some(end) = scan_raw_string_end(bytes, i) {
+            i = end;
+            continue;
+        }
+        if let Some(end) = scan_string_end(bytes, i) {
+            i = end;
+            continue;
+        }
         let b = bytes[i];
-        if in_str {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
-                in_str = false;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'"' {
-            in_str = true;
-            i += 1;
-            continue;
-        }
         if b == open {
             depth += 1;
         } else if b == close {
@@ -266,6 +317,17 @@ fn find_balanced_end(clean: &str, open_idx: usize) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+#[derive(Clone, Copy)]
+struct TopFieldSpan {
+    val_start: usize,
+    val_end: usize,
+}
+
+struct TopStructSpans {
+    open_paren: usize,
+    fields: BTreeMap<String, TopFieldSpan>,
 }
 
 fn locate_top_level_struct_spans(clean: &str) -> Option<TopStructSpans> {
@@ -288,9 +350,12 @@ fn locate_top_level_struct_spans(clean: &str) -> Option<TopStructSpans> {
         break;
     }
     if clean[i..].starts_with("Ruleset") {
-        i += "Ruleset".len();
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
+        let after_kw = i + "Ruleset".len();
+        if bytes.get(after_kw).is_none_or(|&b| !is_ident_byte(b)) {
+            i = after_kw;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
         }
     }
     if bytes.get(i) != Some(&b'(') {
@@ -301,7 +366,6 @@ fn locate_top_level_struct_spans(clean: &str) -> Option<TopStructSpans> {
 
     let mut fields = BTreeMap::new();
     let mut depth = 0usize;
-    let mut in_str = false;
     let mut entry_start = open_paren + 1;
 
     let mut record_entry = |start: usize, end: usize| {
@@ -331,21 +395,16 @@ fn locate_top_level_struct_spans(clean: &str) -> Option<TopStructSpans> {
 
     let mut j = open_paren + 1;
     while j < close_paren {
-        let b = bytes[j];
-        if in_str {
-            if b == b'\\' {
-                j += 2;
-                continue;
-            }
-            if b == b'"' {
-                in_str = false;
-            }
-            j += 1;
+        if let Some(end) = scan_raw_string_end(bytes, j) {
+            j = end.min(close_paren);
             continue;
         }
-        if b == b'"' {
-            in_str = true;
-        } else if matches!(b, b'(' | b'[' | b'{') {
+        if let Some(end) = scan_string_end(bytes, j) {
+            j = end.min(close_paren);
+            continue;
+        }
+        let b = bytes[j];
+        if matches!(b, b'(' | b'[' | b'{') {
             depth += 1;
         } else if matches!(b, b')' | b']' | b'}') {
             depth = depth.saturating_sub(1);
@@ -366,7 +425,7 @@ fn parse_field_key_colon(slice: &str) -> Option<(&str, usize)> {
         return None;
     }
     let mut i = 1;
-    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+    while i < bytes.len() && is_ident_byte(bytes[i]) {
         i += 1;
     }
     let key = &slice[..i];
@@ -409,7 +468,6 @@ fn locate_array_elem_spans(
     let bytes = clean.as_bytes();
     let mut out = Vec::new();
     let mut depth = 0usize;
-    let mut in_str = false;
     let mut seg_start = open_bracket + 1;
 
     let mut record = |start: usize, end: usize, comma_idx: Option<usize>| {
@@ -432,21 +490,16 @@ fn locate_array_elem_spans(
 
     let mut i = open_bracket + 1;
     while i < close_bracket {
-        let b = bytes[i];
-        if in_str {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
-                in_str = false;
-            }
-            i += 1;
+        if let Some(end) = scan_raw_string_end(bytes, i) {
+            i = end.min(close_bracket);
             continue;
         }
-        if b == b'"' {
-            in_str = true;
-        } else if matches!(b, b'(' | b'[' | b'{') {
+        if let Some(end) = scan_string_end(bytes, i) {
+            i = end.min(close_bracket);
+            continue;
+        }
+        let b = bytes[i];
+        if matches!(b, b'(' | b'[' | b'{') {
             depth += 1;
         } else if matches!(b, b')' | b']' | b'}') {
             depth = depth.saturating_sub(1);
@@ -540,19 +593,14 @@ fn parse_ron_rational(raw: &str) -> Option<Rational> {
     if !t.starts_with('[') || find_balanced_end(t, 0)? != t.len() - 1 {
         return None;
     }
-    let inner = &t[1..t.len() - 1];
-    let elems = locate_array_elem_spans(inner, 0, inner.len());
-    let _ = elems;
-    let parts: Vec<&str> = inner
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if parts.len() != 2 {
+    let elems = locate_array_elem_spans(t, 0, t.len() - 1);
+    if elems.len() != 2 {
         return None;
     }
-    let num = parts[0].parse::<u32>().ok()?;
-    let den = parts[1].parse::<u32>().ok()?;
+    let num_s = t[elems[0].token_start..elems[0].token_end].replace('_', "");
+    let den_s = t[elems[1].token_start..elems[1].token_end].replace('_', "");
+    let num = num_s.parse::<u32>().ok()?;
+    let den = den_s.parse::<u32>().ok()?;
     Some(Rational { num, den })
 }
 
@@ -604,13 +652,17 @@ fn locate_chart_entry_mult_span(clean: &str, sp: ArrayElemSpan) -> Option<Parsed
     })
 }
 
+/// Compute a strictly forward-only, non-overlapping removal range for `elem`.
+///
+/// Unlike backtracking to `prev.comma_idx`, forward-only ranges guarantee that
+/// deleting any subset of adjacent inline elements never produces overlapping
+/// byte intervals (and RON permits trailing commas on surviving elements).
 fn compute_elem_removal_range(
     src: &str,
     clean: &str,
     open_bracket: usize,
     close_bracket: usize,
     elem: ArrayElemSpan,
-    prev_elem: Option<ArrayElemSpan>,
 ) -> (usize, usize, bool) {
     let sb = src.as_bytes();
     let raw_end = elem.comma_idx.map(|c| c + 1).unwrap_or(elem.token_end);
@@ -648,19 +700,10 @@ fn compute_elem_removal_range(
         while re < close_bracket && matches!(sb[re], b' ' | b'\t') {
             re += 1;
         }
-        return (elem.token_start, re, has_comment);
+        return (elem.token_start, re.min(close_bracket), has_comment);
     }
 
-    if let Some(prev) = prev_elem {
-        if let Some(prev_comma) = prev.comma_idx {
-            if !has_ron_comment(src, clean, prev_comma + 1, elem.token_start)
-                && !src[prev_comma + 1..elem.token_start].contains('\n')
-            {
-                return (prev_comma, elem.token_end, has_comment);
-            }
-        }
-    }
-    (elem.token_start, raw_end, has_comment)
+    (elem.token_start, raw_end.min(close_bracket), has_comment)
 }
 
 fn append_items_to_commented_array(
@@ -688,8 +731,7 @@ fn append_items_to_commented_array(
     let sb = src.as_bytes();
     if is_multiline {
         let mut close_line_start = close_bracket;
-        while close_line_start > open_bracket + 1
-            && matches!(sb[close_line_start - 1], b' ' | b'\t')
+        while close_line_start > open_bracket + 1 && matches!(sb[close_line_start - 1], b' ' | b'\t')
         {
             close_line_start -= 1;
         }
@@ -743,16 +785,63 @@ fn append_items_to_commented_array(
     });
 }
 
-fn apply_span_edits(src: &str, mut edits: Vec<SpanEdit>) -> String {
+/// Apply `edits` safely in reverse byte order, merging pure-deletion spans
+/// that touch/overlap and rejecting invalid bounds, non-char boundaries, or
+/// overlapping non-deletion edits instead of panicking.
+fn apply_span_edits(src: &str, mut edits: Vec<SpanEdit>) -> Result<String, LoadError> {
     if edits.is_empty() {
-        return src.to_string();
+        return Ok(src.to_string());
     }
-    edits.sort_by(|a, b| b.start.cmp(&a.start).then(b.order.cmp(&a.order)));
+    for ed in &edits {
+        if ed.start > ed.end
+            || ed.end > src.len()
+            || !src.is_char_boundary(ed.start)
+            || !src.is_char_boundary(ed.end)
+        {
+            return Err(LoadError::Ron(
+                "Internal error: invalid edit span while rewriting rules.ron".to_string(),
+            ));
+        }
+    }
+
+    // Merge overlapping/adjacent pure deletions so batched removals stay disjoint.
+    let mut deletions: Vec<SpanEdit> = Vec::new();
+    let mut others: Vec<SpanEdit> = Vec::new();
+    for ed in edits.drain(..) {
+        if ed.text.is_empty() && ed.start < ed.end {
+            deletions.push(ed);
+        } else {
+            others.push(ed);
+        }
+    }
+    deletions.sort_by(|a, b| a.start.cmp(&b.start).then(a.end.cmp(&b.end)));
+    let mut merged_deletions: Vec<SpanEdit> = Vec::with_capacity(deletions.len());
+    for del in deletions {
+        if let Some(last) = merged_deletions.last_mut() {
+            if del.start <= last.end {
+                last.end = last.end.max(del.end);
+                continue;
+            }
+        }
+        merged_deletions.push(del);
+    }
+
+    let mut all = others;
+    all.extend(merged_deletions);
+    all.sort_by(|a, b| b.start.cmp(&a.start).then(b.order.cmp(&a.order)));
+
+    let mut prev_start = src.len();
     let mut out = src.to_string();
-    for ed in edits {
+    for ed in all {
+        if ed.end > prev_start {
+            return Err(LoadError::Ron(
+                "Internal error: overlapping edit spans while rewriting rules.ron".to_string(),
+            ));
+        }
         out.replace_range(ed.start..ed.end, &ed.text);
+        prev_start = ed.start;
     }
-    out
+    Ok(out)
 }
 
 fn insert_field_at_struct_top(src: &str, formatted_field: &str) -> Result<String, LoadError> {
@@ -763,10 +852,16 @@ fn insert_field_at_struct_top(src: &str, formatted_field: &str) -> Result<String
                 .to_string(),
         )
     })?;
+    let after = &src[spans.open_paren + 1..];
+    let first_non_ws = after.bytes().position(|b| !b.is_ascii_whitespace());
+    let has_leading_newline = match first_non_ws {
+        Some(pos) => after[..pos].contains('\n'),
+        None => after.contains('\n'),
+    };
+    let trailing_sep = if has_leading_newline { "" } else { "\n    " };
     Ok(format!(
-        "{}\n    {formatted_field},{}",
+        "{}\n    {formatted_field},{trailing_sep}{after}",
         &src[..=spans.open_paren],
-        &src[spans.open_paren + 1..]
     ))
 }
 
@@ -801,9 +896,7 @@ fn patch_types_in_ron(src: &str, types: &[String]) -> Result<Option<String>, Loa
     let elem_spans = locate_array_elem_spans(&clean, open_bracket, close_bracket);
     let existing: Vec<String> = elem_spans
         .iter()
-        .map(|sp| {
-            parse_ron_string_literal(&clean[sp.token_start..sp.token_end]).unwrap_or_default()
-        })
+        .map(|sp| parse_ron_string_literal(&clean[sp.token_start..sp.token_end]).unwrap_or_default())
         .collect();
     if existing.len() == types.len() && existing.iter().zip(types).all(|(a, b)| a == b) {
         return Ok(Some(src.to_string()));
@@ -835,7 +928,7 @@ fn patch_types_in_ron(src: &str, types: &[String]) -> Result<Option<String>, Loa
                 order: 0,
             });
         }
-        return Ok(Some(apply_span_edits(src, edits)));
+        return Ok(Some(apply_span_edits(src, edits)?));
     }
 
     let mut surviving_indices = Vec::new();
@@ -864,18 +957,12 @@ fn patch_types_in_ron(src: &str, types: &[String]) -> Result<Option<String>, Loa
 
     let mut edits = Vec::new();
     for del_idx in deleted_indices {
-        let prev = if del_idx > 0 {
-            Some(elem_spans[del_idx - 1])
-        } else {
-            None
-        };
         let (start, end, has_comment) = compute_elem_removal_range(
             src,
             &clean,
             open_bracket,
             close_bracket,
             elem_spans[del_idx],
-            prev,
         );
         if has_comment {
             return Err(LoadError::Ron(
@@ -922,7 +1009,7 @@ fn patch_types_in_ron(src: &str, types: &[String]) -> Result<Option<String>, Loa
         &trailing,
         &mut edits,
     );
-    Ok(Some(apply_span_edits(src, edits)))
+    Ok(Some(apply_span_edits(src, edits)?))
 }
 
 fn patch_type_chart_in_ron(
@@ -971,7 +1058,7 @@ fn patch_type_chart_in_ron(
     let mut surviving = Vec::new();
     let mut edits = Vec::new();
 
-    for (i, &sp) in elem_spans.iter().enumerate() {
+    for &sp in &elem_spans {
         let parsed = locate_chart_entry_mult_span(&clean, sp).ok_or_else(|| {
             LoadError::Ron(
                 "Refusing to rewrite type_chart: existing rules.ron has an unparseable type_chart entry. Fix the RON syntax first."
@@ -1000,9 +1087,8 @@ fn patch_type_chart_in_ron(
                 continue;
             }
         }
-        let prev = if i > 0 { Some(elem_spans[i - 1]) } else { None };
         let (start, end, has_comment) =
-            compute_elem_removal_range(src, &clean, open_bracket, close_bracket, sp, prev);
+            compute_elem_removal_range(src, &clean, open_bracket, close_bracket, sp);
         if !has_comment {
             edits.push(SpanEdit {
                 start,
@@ -1053,44 +1139,41 @@ fn patch_type_chart_in_ron(
             e.mult.num, e.mult.den
         ));
     }
-    append_items_to_commented_array(
-        src,
-        open_bracket,
-        close_bracket,
-        &surviving,
-        &added,
-        &mut edits,
-    );
-    Ok(Some(apply_span_edits(src, edits)))
+    append_items_to_commented_array(src, open_bracket, close_bracket, &surviving, &added, &mut edits);
+    Ok(Some(apply_span_edits(src, edits)?))
 }
 
 /// Best-effort recovery of top-level `stats`, `types`, `resources`, and
-/// `type_chart` entries when whole-struct RON deserialization fails (e.g. an
-/// `Effect` record has a schema error). Returns `None` when the input does not
-/// start with a balanced `Ruleset(...)` / `(...)` struct.
-pub fn extract_ruleset_header_fallback(
-    src: &str,
-) -> Option<(Vec<String>, Vec<String>, Vec<String>, Vec<TypeChartEntry>)> {
+/// `type_chart` entries (plus `unparsed_*` counts matching the editor contract)
+/// when whole-struct RON deserialization fails (e.g. an `Effect` schema error).
+pub fn extract_ruleset_header_fallback(src: &str) -> Option<RulesetHeaderFallback> {
     let clean = strip_ron_comments(src);
     let spans = locate_top_level_struct_spans(&clean)?;
-    let read_list = |field: &str| -> Vec<String> {
+    let read_list = |field: &str| -> (Vec<String>, usize) {
         let Some(sp) = spans.fields.get(field) else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
         if clean.as_bytes().get(sp.val_start) != Some(&b'[')
             || clean.as_bytes().get(sp.val_end.saturating_sub(1)) != Some(&b']')
         {
-            return Vec::new();
+            return (Vec::new(), 1);
         }
-        locate_array_elem_spans(&clean, sp.val_start, sp.val_end - 1)
-            .into_iter()
-            .filter_map(|el| parse_ron_string_literal(&clean[el.token_start..el.token_end]))
-            .collect()
+        let mut items = Vec::new();
+        let mut unparsed = 0usize;
+        for el in locate_array_elem_spans(&clean, sp.val_start, sp.val_end - 1) {
+            if let Some(s) = parse_ron_string_literal(&clean[el.token_start..el.token_end]) {
+                items.push(s);
+            } else {
+                unparsed += 1;
+            }
+        }
+        (items, unparsed)
     };
-    let stats = read_list("stats");
-    let types = read_list("types");
-    let resources = read_list("resources");
+    let (stats, _) = read_list("stats");
+    let (types, unparsed_type_entries) = read_list("types");
+    let (resources, _) = read_list("resources");
     let mut type_chart = Vec::new();
+    let mut unparsed_type_chart_entries = 0usize;
     if let Some(sp) = spans.fields.get("type_chart") {
         if clean.as_bytes().get(sp.val_start) == Some(&b'[')
             && clean.as_bytes().get(sp.val_end.saturating_sub(1)) == Some(&b']')
@@ -1102,11 +1185,22 @@ pub fn extract_ruleset_header_fallback(
                         def: entry.def,
                         mult: entry.mult,
                     });
+                } else {
+                    unparsed_type_chart_entries += 1;
                 }
             }
+        } else {
+            unparsed_type_chart_entries = 1;
         }
     }
-    Some((stats, types, resources, type_chart))
+    Some(RulesetHeaderFallback {
+        stats,
+        types,
+        resources,
+        type_chart,
+        unparsed_type_entries,
+        unparsed_type_chart_entries,
+    })
 }
 
 #[cfg(test)]
@@ -1165,5 +1259,66 @@ Ruleset(
         let src = "Ruleset(types: [\"Fire\", \"Ice\" /* keep */], type_chart: [], effects: [])";
         let err = update_type_chart_in_ron(src, &["Fire".into()], &[]).unwrap_err();
         assert!(err.to_string().contains("commented entry"));
+    }
+
+    #[test]
+    fn deleting_adjacent_inline_trailing_elements_never_panics_or_corrupts() {
+        let spaced = r#"Ruleset(types:[/*n*/"A","B",        "C"])"#;
+        let out1 = update_type_chart_in_ron(spaced, &["A".into()], &[]).unwrap();
+        let p1 = Ruleset::from_ron(&out1).unwrap();
+        assert_eq!(p1.types, vec!["A"]);
+        assert!(out1.contains("/*n*/"));
+
+        let multiline = "Ruleset(\ntypes: [ /*note*/ \"A\", \"B\", \"C\" ],\n effects: []\n)";
+        let out2 = update_type_chart_in_ron(multiline, &["A".into()], &[]).unwrap();
+        let p2 = Ruleset::from_ron(&out2).unwrap();
+        assert_eq!(p2.types, vec!["A"]);
+        assert!(out2.contains("/*note*/"));
+
+        let multibyte = "Ruleset(types: [/*注释*/\"火\", \"水\", \"木\"])";
+        let out3 = update_type_chart_in_ron(multibyte, &["火".into()], &[]).unwrap();
+        assert_eq!(Ruleset::from_ron(&out3).unwrap().types, vec!["火"]);
+    }
+
+    #[test]
+    fn handles_raw_strings_with_embedded_quotes_and_comment_markers() {
+        let src = r##"Ruleset(
+    types: [r#"a"b"#, r#"c//d"#, "E"],
+    type_chart: [(atk: r#"a"b"#, def: "E", mult: [2, 1])],
+    effects: [],
+)"##;
+        let updated = update_type_chart_in_ron(
+            src,
+            &["a\"b".into(), "c//d".into(), "E".into()],
+            &[TypeChartEntry {
+                atk: "a\"b".into(),
+                def: "E".into(),
+                mult: Rational { num: 3, den: 2 },
+            }],
+        )
+        .unwrap();
+        let parsed = Ruleset::from_ron(&updated).unwrap();
+        assert_eq!(parsed.types, vec!["a\"b", "c//d", "E"]);
+        assert_eq!(parsed.type_chart[0].mult, Rational { num: 3, den: 2 });
+    }
+
+    #[test]
+    fn header_fallback_reports_unparsed_counts_and_insert_formats_cleanly() {
+        let broken = r#"Ruleset(
+            stats: ["hp"],
+            types: ["Fire", 123],
+            type_chart: [(atk: "Fire", def: "Ice", mult: [2, 1]), (bad)],
+            effects: [Effect(id: "x", kind: BadKind, hooks: [])],
+        )"#;
+        let fb = extract_ruleset_header_fallback(broken).unwrap();
+        assert_eq!(fb.types, vec!["Fire"]);
+        assert_eq!(fb.unparsed_type_entries, 1);
+        assert_eq!(fb.type_chart.len(), 1);
+        assert_eq!(fb.unparsed_type_chart_entries, 1);
+
+        let compact = "Ruleset(types: [\"Fire\"], effects: [])";
+        let inserted = update_type_chart_in_ron(compact, &["Fire".into()], &[]).unwrap();
+        assert!(inserted.contains("type_chart: [],\n    types:"), "{inserted}");
+        assert!(Ruleset::from_ron(&inserted).is_ok());
     }
 }

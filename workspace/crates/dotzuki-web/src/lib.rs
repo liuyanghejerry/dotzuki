@@ -544,11 +544,12 @@ fn ruleset_summary_json(ruleset: &dotzuki_rules::Ruleset) -> serde_json::Value {
 /// Returns a JSON string:
 /// - `{ "ok": true, "parsed": { stats, types, resources, type_chart, effects }, "diagnostics": [] }`
 ///   when both RON deserialization and closed-vocabulary compilation succeed;
-/// - `{ "ok": false, "parsed": { ... }, "diagnostics": ["..."] }` when RON syntax
-///   succeeds but a closed-vocabulary reference (unknown event/type/stat/resource/status
-///   or zero denominator) fails;
-/// - `{ "ok": false, "parsed": null, "diagnostics": ["..."] }` when RON syntax or
-///   field schema deserialization fails.
+/// - `{ "ok": false, "parsed": { ... }, "diagnostics": ["..."] }` when closed-vocabulary
+///   validation fails, or when a balanced `Ruleset(...)` header can still be
+///   recovered (including `unparsed_type_entries` / `unparsed_type_chart_entries`
+///   when non-zero);
+/// - `{ "ok": false, "parsed": null, "diagnostics": ["..."] }` when input is
+///   empty or does not start with a balanced `Ruleset(...)` / `(...)` struct.
 #[cfg(feature = "project-tools")]
 #[wasm_bindgen]
 pub fn parse_rules_ron(source: &str) -> String {
@@ -579,27 +580,38 @@ pub fn parse_rules_ron(source: &str) -> String {
             }
         }
         Err(err) => {
-            let parsed = dotzuki_rules::extract_ruleset_header_fallback(source).map(
-                |(stats, types, resources, type_chart)| {
-                    let edges: Vec<serde_json::Value> = type_chart
-                        .into_iter()
-                        .map(|edge| {
-                            serde_json::json!({
-                                "atk": edge.atk,
-                                "def": edge.def,
-                                "mult": [edge.mult.num, edge.mult.den],
-                            })
+            let parsed = dotzuki_rules::extract_ruleset_header_fallback(source).map(|fb| {
+                let edges: Vec<serde_json::Value> = fb
+                    .type_chart
+                    .into_iter()
+                    .map(|edge| {
+                        serde_json::json!({
+                            "atk": edge.atk,
+                            "def": edge.def,
+                            "mult": [edge.mult.num, edge.mult.den],
                         })
-                        .collect();
-                    serde_json::json!({
-                        "stats": stats,
-                        "types": types,
-                        "resources": resources,
-                        "type_chart": edges,
-                        "effects": [],
                     })
-                },
-            );
+                    .collect();
+                let mut obj = serde_json::Map::new();
+                obj.insert("stats".to_string(), serde_json::json!(fb.stats));
+                obj.insert("types".to_string(), serde_json::json!(fb.types));
+                obj.insert("resources".to_string(), serde_json::json!(fb.resources));
+                obj.insert("type_chart".to_string(), serde_json::json!(edges));
+                obj.insert("effects".to_string(), serde_json::json!([]));
+                if fb.unparsed_type_entries > 0 {
+                    obj.insert(
+                        "unparsed_type_entries".to_string(),
+                        serde_json::json!(fb.unparsed_type_entries),
+                    );
+                }
+                if fb.unparsed_type_chart_entries > 0 {
+                    obj.insert(
+                        "unparsed_type_chart_entries".to_string(),
+                        serde_json::json!(fb.unparsed_type_chart_entries),
+                    );
+                }
+                serde_json::Value::Object(obj)
+            });
             serde_json::json!({
                 "ok": false,
                 "parsed": parsed,
@@ -737,12 +749,26 @@ pub fn update_type_chart_ron(existing_ron: &str, types_json: &str, edges_json: &
             return serde_json::json!({ "ok": false, "error": "edge 'mult' values must be non-negative integers" })
                 .to_string();
         };
+        if num > u64::from(u32::MAX) || den > u64::from(u32::MAX) {
+            return serde_json::json!({
+                "ok": false,
+                "error": format!("edge 'mult' values [{num}, {den}] exceed u32::MAX"),
+            })
+            .to_string();
+        }
+        if den == 0 {
+            return serde_json::json!({
+                "ok": false,
+                "error": format!("edge 'mult' denominator cannot be zero for {atk} -> {def}"),
+            })
+            .to_string();
+        }
         edges.push(dotzuki_rules::TypeChartEntry {
             atk: atk.to_string(),
             def: def.to_string(),
             mult: dotzuki_rules::Rational {
-                num: num.min(u64::from(u32::MAX)) as u32,
-                den: den.min(u64::from(u32::MAX)) as u32,
+                num: num as u32,
+                den: den as u32,
             },
         });
     }

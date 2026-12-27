@@ -217,12 +217,6 @@ impl EffectProvider for GenericProvider {
 impl RulesProvider for GenericProvider {
     type Bindings = GenericBindings;
 
-    fn compiled(&self) -> &CompiledRuleset {
-        panic!("GenericProvider borrows its RulesHost via BattleCtx::host")
-    }
-    fn bindings(&self) -> &Self::Bindings {
-        panic!("GenericProvider borrows its RulesHost via BattleCtx::host")
-    }
     fn with_rules_host<R>(read: impl FnOnce(Option<&RulesHost<Self>>) -> R) -> R {
         read(None)
     }

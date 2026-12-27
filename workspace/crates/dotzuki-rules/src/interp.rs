@@ -22,10 +22,10 @@ use crate::trace;
 
 /// **THE bridge** (doc 11 §2): the single zero-capture `fn` every data hook's
 /// `call` points at. Keyed entirely off `source_effect` — the engine already
-/// threads it to every handler (`dispatch.rs:128`). Prefers the borrowed
-/// [`RulesHost<P>`] attached to [`BattleCtx::host`] (zero TLS, re-entrant),
-/// falling back to [`RulesProvider::with_rules_host`] only when `ctx.host` is
-/// absent (legacy static-host games).
+/// threads it to every handler (`dispatch.rs:128`). When [`BattleCtx::host`] is
+/// `Some`, it MUST match `RulesHost<P>` (a mismatched host returns `Unchanged`
+/// rather than leaking into a global registry). [`RulesProvider::with_rules_host`]
+/// is consulted **only** when `ctx.host` is `None` (legacy static-host games).
 ///
 /// Signature matches [`HandlerFn<P>`](dotzuki_engine::battle::stack::HandlerFn)
 /// exactly so it is a valid `call` field.
@@ -36,18 +36,20 @@ pub fn interpret<P: RulesProvider>(
     source: BattlerRef,
     source_effect: EffectId,
 ) -> HandlerResult {
-    let host_ref = ctx.host;
-    if let Some(host) = host_ref.and_then(|h| h.downcast_ref::<RulesHost<P>>()) {
-        return interpret_with_host(ctx, host, relay, target, source, source_effect);
+    match ctx.host {
+        Some(host_any) => {
+            let Some(host) = host_any.downcast_ref::<RulesHost<P>>() else {
+                return HandlerResult::Unchanged;
+            };
+            interpret_with_host(ctx, host, relay, target, source, source_effect)
+        }
+        None => P::with_rules_host(|host| {
+            let Some(host) = host else {
+                return HandlerResult::Unchanged;
+            };
+            interpret_with_host(ctx, host, relay, target, source, source_effect)
+        }),
     }
-    P::with_rules_host(|host| {
-        let Some(host) = host else {
-            // No registry installed ⇒ inert (relay passes through), identical to a
-            // game with no data hooks.
-            return HandlerResult::Unchanged;
-        };
-        interpret_with_host(ctx, host, relay, target, source, source_effect)
-    })
 }
 
 fn interpret_with_host<P: RulesProvider>(
@@ -88,7 +90,8 @@ fn interpret_with_host<P: RulesProvider>(
 /// numeric op produces `Set`; a side-effecting op produces `Unchanged` (the relay
 /// is threaded through).
 ///
-/// Prefers `ctx.host` for vocabulary lookups; falls back to
+/// Uses `ctx.host` when `Some` (returning `Unchanged` on a mismatched type
+/// rather than falling back to a global registry); falls back to
 /// [`RulesProvider::with_rules_host`] only when `ctx.host` is `None`.
 pub fn run_ops<P: RulesProvider>(
     ctx: &mut BattleCtx<'_, P>,
@@ -98,16 +101,20 @@ pub fn run_ops<P: RulesProvider>(
     bindings: &P::Bindings,
     hook: &CompiledHook,
 ) -> HandlerResult {
-    let host_ref = ctx.host;
-    if let Some(host) = host_ref.and_then(|h| h.downcast_ref::<RulesHost<P>>()) {
-        return run_ops_with_compiled(ctx, relay, target, source, bindings, &host.compiled, hook);
+    match ctx.host {
+        Some(host_any) => {
+            let Some(host) = host_any.downcast_ref::<RulesHost<P>>() else {
+                return HandlerResult::Unchanged;
+            };
+            run_ops_with_compiled(ctx, relay, target, source, bindings, &host.compiled, hook)
+        }
+        None => P::with_rules_host(|host| {
+            let Some(host) = host else {
+                return HandlerResult::Unchanged;
+            };
+            run_ops_with_compiled(ctx, relay, target, source, bindings, &host.compiled, hook)
+        }),
     }
-    P::with_rules_host(|host| {
-        let Some(host) = host else {
-            return HandlerResult::Unchanged;
-        };
-        run_ops_with_compiled(ctx, relay, target, source, bindings, &host.compiled, hook)
-    })
 }
 
 fn record_trace<P: RulesProvider>(

@@ -262,12 +262,6 @@ fn install_host(host: RulesHost<TestProvider>) {
 
 impl RulesProvider for TestProvider {
     type Bindings = TestBindings;
-    fn compiled(&self) -> &CompiledRuleset {
-        &Self::rules_host().expect("host installed").compiled
-    }
-    fn bindings(&self) -> &Self::Bindings {
-        &Self::rules_host().expect("host installed").bindings
-    }
     fn rules_host() -> Option<&'static RulesHost<TestProvider>> {
         HOST.with(|h| *h.borrow())
     }
@@ -1932,12 +1926,6 @@ fn stack_driver_drains_reentrant_intimidate_defiant_boost_cascade() {
 
     impl RulesProvider for CascadeProvider {
         type Bindings = CascadeBindings;
-        fn compiled(&self) -> &CompiledRuleset {
-            unreachable!("cascade uses ctx.host exclusively")
-        }
-        fn bindings(&self) -> &Self::Bindings {
-            unreachable!("cascade uses ctx.host exclusively")
-        }
         fn rules_host() -> Option<&'static RulesHost<Self>> {
             None
         }
@@ -2202,4 +2190,177 @@ fn ron_enum_struct_variants_reject_unknown_fields() {
             "snippet #{idx} with unknown enum-variant field should fail deserialization: {src}"
         );
     }
+}
+
+#[test]
+fn try_boost_relay_modification_and_mismatched_host_isolation() {
+    use dotzuki_engine::battle::stack::{EffectType, EventHook, HandlerResult, StackDriver};
+
+    // 1. Mismatched ctx.host must return Unchanged instead of falling back to global host (L2).
+    compile_and_install(
+        r#"Ruleset(effects: [Effect(id: "double", kind: Move, hooks: [
+            Hook(on: "ModifyDamage", do: [ScaleRelay(num: 2, den: 1)])
+        ])])"#,
+    )
+    .unwrap();
+    let mut h = Harness::new(MType::Normal, MType::Normal);
+    let mut rng = ScriptedRng::new(vec![]);
+    let effs = TestProvider::rules_host()
+        .unwrap()
+        .compiled
+        .build_effects::<TestProvider>();
+    let bogus_host: u32 = 42;
+    let mut ctx = BattleCtx::new(&mut h.state, &mut h.effects, &mut h.mv, &mut rng)
+        .with_host(&bogus_host);
+    let mut hs = Vec::new();
+    for eff in &effs {
+        collect_handlers(
+            &ctx,
+            &TestProvider,
+            Some(eff),
+            Event::ModifyDamage,
+            BattlerRef::OPPONENT,
+            BattlerRef::PLAYER,
+            &mut hs,
+        );
+    }
+    let out = run_event(&mut ctx, hs, RelayVar::Damage(50), false);
+    assert_eq!(
+        out,
+        RelayVar::Damage(50),
+        "mismatched ctx.host must not silently fall back to TLS global host"
+    );
+
+    // 2. StackDriver::drain_pending_boosts honors modified RelayVar::Int(v) (M1)
+    //    and clears unconsumed boosts at the wave cap.
+    struct ModBoostProvider;
+    impl BattleProvider for ModBoostProvider {
+        type Monster = ();
+        type Move = ();
+        type Ability = ();
+        type Status = Status;
+        type Stat = Stat;
+        type Species = Species;
+        type Type = MType;
+        type Item = ();
+        fn calculate_damage(
+            &self,
+            _: &(),
+            _: &BattlerState<Self>,
+            _: &BattlerState<Self>,
+            _: u8,
+            _: bool,
+        ) -> DamageResult {
+            DamageResult {
+                damage: 0,
+                effectiveness: 1.0,
+                is_miss: false,
+            }
+        }
+        fn select_move(&self, _: &BattlerState<Self>, _: &BattleState<Self>) {}
+        fn apply_move_effect(
+            &self,
+            _: MoveEffect,
+            _: &mut BattlerState<Self>,
+            _: &mut BattlerState<Self>,
+        ) -> EffectResult {
+            EffectResult::NoEffect
+        }
+        fn create_monster(&self, s: Species, _: u8) -> BattlerState<Self> {
+            BattlerState::new(s, 100, 100, EnumMap::new(), vec![])
+        }
+    }
+    fn double_boost(
+        _ctx: &mut BattleCtx<'_, ModBoostProvider>,
+        relay: RelayVar,
+        _t: BattlerRef,
+        _s: BattlerRef,
+        _e: EffectId,
+    ) -> HandlerResult {
+        HandlerResult::Set(RelayVar::Int(relay.as_int() * 2))
+    }
+    static DOUBLE_HOOKS: [EventHook<ModBoostProvider>; 1] = [EventHook {
+        event: Event::TryBoost,
+        call: double_boost,
+        order: 10,
+        priority: 0,
+        sub_order: None,
+    }];
+    static DOUBLE_EFFECT: Effect<ModBoostProvider> = Effect {
+        id: EffectId(0x901),
+        kind: EffectType::Condition,
+        hooks: &DOUBLE_HOOKS,
+    };
+    impl EffectProvider for ModBoostProvider {
+        type EffectStateKind = ();
+        fn effect_for_move(&self, _: &()) -> Option<&'static Effect<Self>> {
+            None
+        }
+        fn effect_for_status(&self, _: &Status) -> Option<&'static Effect<Self>> {
+            None
+        }
+        fn effect_for_ability(&self, b: &BattlerState<Self>) -> Option<&'static Effect<Self>> {
+            (b.species.level == 50).then_some(&DOUBLE_EFFECT)
+        }
+        fn turn_order_rank(&self, _: &BattleState<Self>, _: BattlerRef, _: &()) -> (i32, i32) {
+            (0, 0)
+        }
+        fn apply_queued_boost(
+            &self,
+            state: &mut BattleState<Self>,
+            boost: crate::PendingBoost,
+        ) -> bool {
+            let b = &mut state.opponent_battlers[boost.target.slot as usize];
+            let cur = b.stat_stages.get(Stat::Atk).copied().unwrap_or(0);
+            b.stat_stages.set(Stat::Atk, cur + boost.stages);
+            true
+        }
+    }
+    let mut state = BattleState::new(
+        vec![BattlerState::new(
+            Species {
+                mtype: MType::Normal,
+                level: 1,
+            },
+            100,
+            100,
+            EnumMap::new(),
+            vec![],
+        )],
+        vec![BattlerState::new(
+            Species {
+                mtype: MType::Normal,
+                level: 50,
+            },
+            100,
+            100,
+            EnumMap::new(),
+            vec![],
+        )],
+    );
+    let mut effects = Vec::new();
+    let mut mv = MoveContext::default();
+    let mut pending = vec![crate::PendingBoost {
+        target: BattlerRef::OPPONENT,
+        source: BattlerRef::PLAYER,
+        stat_index: 1,
+        stages: -1,
+    }];
+    let mut rng2 = ScriptedRng::new(vec![]);
+    StackDriver::drain_pending_boosts(
+        &ModBoostProvider,
+        &mut state,
+        &mut effects,
+        &mut mv,
+        &mut rng2,
+        &mut pending,
+        None,
+        None,
+    );
+    assert!(pending.is_empty());
+    assert_eq!(
+        state.opponent_battlers[0].stat_stages.get(Stat::Atk),
+        Some(&-2),
+        "drain_pending_boosts must apply the modified TryBoost relay (-1 * 2 = -2)"
+    );
 }

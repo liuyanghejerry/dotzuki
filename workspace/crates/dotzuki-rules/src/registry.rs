@@ -513,12 +513,23 @@ pub trait RulesProvider: EffectProvider {
     /// and supplying the chart fold.
     type Bindings: RuleBindings<Self>;
 
-    /// The compiled ruleset (the side registry the interpreter reads by
-    /// `source_effect`). Typically a `&'static` built once via `OnceLock`.
-    fn compiled(&self) -> &CompiledRuleset;
+    /// Optional static compiled ruleset (returns `None` for providers that
+    /// borrow their [`RulesHost`] via `BattleCtx::host` instead of globals).
+    fn compiled(&self) -> Option<&CompiledRuleset>
+    where
+        Self: Sized,
+    {
+        Self::rules_host().map(|h| &h.compiled)
+    }
 
-    /// The game binding instance.
-    fn bindings(&self) -> &Self::Bindings;
+    /// Optional static game binding (returns `None` for providers that borrow
+    /// their [`RulesHost`] via `BattleCtx::host`).
+    fn bindings(&self) -> Option<&Self::Bindings>
+    where
+        Self: Sized,
+    {
+        Self::rules_host().map(|h| &h.bindings)
+    }
 
     /// Borrow the active registry and bindings for one interpreter call. A provider
     /// with project-owned rules can supply a scoped borrow here. Static providers

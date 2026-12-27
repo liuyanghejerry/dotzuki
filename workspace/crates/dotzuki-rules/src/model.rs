@@ -102,7 +102,7 @@ pub type TypeName = String;
 /// One `(atk, def, mult)` chart edge (doc 12 §2). `mult` is an integer rational
 /// `[num, den]`; `[2,1]` = super-effective, `[1,2]` = resisted, `[0,1]` = immune.
 /// Omitted pairs default to `[1,1]` (neutral) at lookup time.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypeChartEntry {
     /// Attacking type name (must be in `types:`).

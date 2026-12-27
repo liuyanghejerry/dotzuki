@@ -241,12 +241,6 @@ pub fn install_compiled(compiled: CompiledRuleset) {
 impl RulesProvider for MinimonProvider {
     type Bindings = MinimonBindings;
 
-    fn compiled(&self) -> &CompiledRuleset {
-        &Self::rules_host().expect("rules host installed").compiled
-    }
-    fn bindings(&self) -> &Self::Bindings {
-        &Self::rules_host().expect("rules host installed").bindings
-    }
     fn rules_host() -> Option<&'static RulesHost<MinimonProvider>> {
         HOST.with(|h| *h.borrow())
     }
