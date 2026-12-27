@@ -2210,8 +2210,8 @@ fn try_boost_relay_modification_and_mismatched_host_isolation() {
         .compiled
         .build_effects::<TestProvider>();
     let bogus_host: u32 = 42;
-    let mut ctx = BattleCtx::new(&mut h.state, &mut h.effects, &mut h.mv, &mut rng)
-        .with_host(&bogus_host);
+    let mut ctx =
+        BattleCtx::new(&mut h.state, &mut h.effects, &mut h.mv, &mut rng).with_host(&bogus_host);
     let mut hs = Vec::new();
     for eff in &effs {
         collect_handlers(

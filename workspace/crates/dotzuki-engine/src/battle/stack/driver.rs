@@ -103,7 +103,9 @@ impl StackDriver {
         actions: [BattleAction<P>; 2],
         rng: &mut dyn BattleRng,
     ) -> StackTurnResult {
-        Self::execute_turn_inner(provider, state, effects, actions, rng, None, None, None, None)
+        Self::execute_turn_inner(
+            provider, state, effects, actions, rng, None, None, None, None,
+        )
     }
 
     /// Execute a turn with an explicit per-battle `host` (e.g. `&RulesHost<P>`)

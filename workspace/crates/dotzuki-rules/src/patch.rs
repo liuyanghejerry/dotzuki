@@ -81,10 +81,8 @@ pub fn update_type_chart_in_ron(
             .join(", ")
     );
 
-    let non_neutral: Vec<&TypeChartEntry> = edges
-        .iter()
-        .filter(|e| e.mult.num != e.mult.den)
-        .collect();
+    let non_neutral: Vec<&TypeChartEntry> =
+        edges.iter().filter(|e| e.mult.num != e.mult.den).collect();
     let max_atk = non_neutral
         .iter()
         .map(|e| ron_quote(&e.atk).len())
@@ -119,7 +117,14 @@ pub fn update_type_chart_in_ron(
         None => out = insert_field_at_struct_top(&out, &formatted_types)?,
     }
 
-    match patch_type_chart_in_ron(&out, types, &non_neutral, &formatted_chart, max_atk, max_def)? {
+    match patch_type_chart_in_ron(
+        &out,
+        types,
+        &non_neutral,
+        &formatted_chart,
+        max_atk,
+        max_def,
+    )? {
         Some(updated) => out = updated,
         None => out = insert_field_at_struct_top(&out, &formatted_chart)?,
     }
@@ -731,7 +736,8 @@ fn append_items_to_commented_array(
     let sb = src.as_bytes();
     if is_multiline {
         let mut close_line_start = close_bracket;
-        while close_line_start > open_bracket + 1 && matches!(sb[close_line_start - 1], b' ' | b'\t')
+        while close_line_start > open_bracket + 1
+            && matches!(sb[close_line_start - 1], b' ' | b'\t')
         {
             close_line_start -= 1;
         }
@@ -896,7 +902,9 @@ fn patch_types_in_ron(src: &str, types: &[String]) -> Result<Option<String>, Loa
     let elem_spans = locate_array_elem_spans(&clean, open_bracket, close_bracket);
     let existing: Vec<String> = elem_spans
         .iter()
-        .map(|sp| parse_ron_string_literal(&clean[sp.token_start..sp.token_end]).unwrap_or_default())
+        .map(|sp| {
+            parse_ron_string_literal(&clean[sp.token_start..sp.token_end]).unwrap_or_default()
+        })
         .collect();
     if existing.len() == types.len() && existing.iter().zip(types).all(|(a, b)| a == b) {
         return Ok(Some(src.to_string()));
@@ -1139,7 +1147,14 @@ fn patch_type_chart_in_ron(
             e.mult.num, e.mult.den
         ));
     }
-    append_items_to_commented_array(src, open_bracket, close_bracket, &surviving, &added, &mut edits);
+    append_items_to_commented_array(
+        src,
+        open_bracket,
+        close_bracket,
+        &surviving,
+        &added,
+        &mut edits,
+    );
     Ok(Some(apply_span_edits(src, edits)?))
 }
 
@@ -1318,7 +1333,10 @@ Ruleset(
 
         let compact = "Ruleset(types: [\"Fire\"], effects: [])";
         let inserted = update_type_chart_in_ron(compact, &["Fire".into()], &[]).unwrap();
-        assert!(inserted.contains("type_chart: [],\n    types:"), "{inserted}");
+        assert!(
+            inserted.contains("type_chart: [],\n    types:"),
+            "{inserted}"
+        );
         assert!(Ruleset::from_ron(&inserted).is_ok());
     }
 }
