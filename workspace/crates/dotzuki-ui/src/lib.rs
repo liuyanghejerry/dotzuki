@@ -8,31 +8,8 @@
 
 // no_std port (GBA / thumbv4t): see dotzuki-engine's header for the pattern.
 #![cfg_attr(target_os = "none", no_std)]
-#![cfg_attr(target_os = "none", feature(prelude_import))]
-#![cfg_attr(target_os = "none", allow(internal_features))]
 
 extern crate alloc;
-
-#[allow(unused_imports)]
-mod alloc_prelude {
-    pub use alloc::borrow::ToOwned;
-    pub use alloc::boxed::Box;
-    pub use alloc::format;
-    pub use alloc::string::{String, ToString};
-    pub use alloc::vec;
-    pub use alloc::vec::Vec;
-    pub use core::convert::{TryFrom, TryInto};
-    pub use core::iter::FromIterator;
-    pub use core::prelude::v1::*;
-    // Macros that std injects via `#[macro_use] extern crate std` but core
-    // does not export through its prelude.
-    pub use core::debug_assert;
-    pub use core::{assert_eq, assert_ne, matches, todo, unimplemented, write, writeln};
-}
-
-#[cfg_attr(target_os = "none", prelude_import)]
-#[allow(unused_imports)]
-use alloc_prelude::*;
 
 /// Built-in JRPG UI widgets rendered through [`Painter`].
 pub mod widgets;

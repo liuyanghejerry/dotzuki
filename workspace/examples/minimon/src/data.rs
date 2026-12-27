@@ -173,7 +173,13 @@ impl RuleBindings<MinimonProvider> for MinimonBindings {
         // oracle (lib.rs `type_chart_mult`) is the *separate* path the parity test
         // checks this against — they must AGREE, which proves the RON chart matches
         // the hand-authored relation.
-        let host = MinimonProvider::rules_host().expect("rules host installed");
+        let host = match ctx
+            .host
+            .and_then(|h| h.downcast_ref::<RulesHost<MinimonProvider>>())
+        {
+            Some(h) => h,
+            None => MinimonProvider::rules_host().expect("rules host installed"),
+        };
         let def_index = match Self::ruleset_type_index(ctx.battler(defender).species.mtype) {
             Some(i) => i,
             None => return (1, 1),
@@ -235,12 +241,6 @@ pub fn install_compiled(compiled: CompiledRuleset) {
 impl RulesProvider for MinimonProvider {
     type Bindings = MinimonBindings;
 
-    fn compiled(&self) -> &CompiledRuleset {
-        &Self::rules_host().expect("rules host installed").compiled
-    }
-    fn bindings(&self) -> &Self::Bindings {
-        &Self::rules_host().expect("rules host installed").bindings
-    }
     fn rules_host() -> Option<&'static RulesHost<MinimonProvider>> {
         HOST.with(|h| *h.borrow())
     }
@@ -399,12 +399,14 @@ impl DataBattle {
         // collected — the native oracle's `&'static Effect`s are never pulled in.
         let effs = self.effects_for(move_record_id);
         let provider = &self.provider;
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng: &mut self.rng,
-        };
+        let host = MinimonProvider::rules_host().expect("rules host installed");
+        let mut ctx = BattleCtx::new(
+            &mut self.state,
+            &mut self.effects,
+            &mut self.mv,
+            &mut self.rng,
+        )
+        .with_host(host);
 
         // ModifyDamage (the move's DealMoveDamage marker rides here).
         let mut hs = Vec::new();
@@ -469,12 +471,14 @@ impl DataBattle {
         let has_leftovers = self.battler_ref(who).species.item == crate::Item::Leftovers;
         let effs = self.all_effects();
         let provider = &self.provider;
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng: &mut self.rng,
-        };
+        let host = MinimonProvider::rules_host().expect("rules host installed");
+        let mut ctx = BattleCtx::new(
+            &mut self.state,
+            &mut self.effects,
+            &mut self.mv,
+            &mut self.rng,
+        )
+        .with_host(host);
         let mut hs = Vec::new();
         for eff in &effs {
             // Gate by which residual sources are actually present on `who`, exactly
@@ -510,12 +514,14 @@ impl DataBattle {
         for who in [BattlerRef::PLAYER, BattlerRef::OPPONENT] {
             let effs = self.sandstorm_effects();
             let provider = &self.provider;
-            let mut ctx = BattleCtx {
-                state: &mut self.state,
-                effects: &mut self.effects,
-                mv: &mut self.mv,
-                rng: &mut self.rng,
-            };
+            let host = MinimonProvider::rules_host().expect("rules host installed");
+            let mut ctx = BattleCtx::new(
+                &mut self.state,
+                &mut self.effects,
+                &mut self.mv,
+                &mut self.rng,
+            )
+            .with_host(host);
             let mut hs = Vec::new();
             for eff in &effs {
                 collect_handlers(
@@ -551,12 +557,14 @@ impl DataBattle {
         self.mv.last_damage = (SPD_STAT_INDEX as u16) + 1;
         let effs = self.sandstorm_effects();
         let provider = &self.provider;
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng: &mut self.rng,
-        };
+        let host = MinimonProvider::rules_host().expect("rules host installed");
+        let mut ctx = BattleCtx::new(
+            &mut self.state,
+            &mut self.effects,
+            &mut self.mv,
+            &mut self.rng,
+        )
+        .with_host(host);
         let mut hs = Vec::new();
         for eff in &effs {
             collect_handlers(
@@ -614,12 +622,14 @@ impl DataBattle {
     fn fire_switch_in_boost(&mut self, entrant: BattlerRef) {
         let effs = self.all_effects();
         let provider = &self.provider;
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng: &mut self.rng,
-        };
+        let host = MinimonProvider::rules_host().expect("rules host installed");
+        let mut ctx = BattleCtx::new(
+            &mut self.state,
+            &mut self.effects,
+            &mut self.mv,
+            &mut self.rng,
+        )
+        .with_host(host);
         let mut hs = Vec::new();
         for eff in &effs {
             if ctx_source_id(&ctx, eff).as_deref() == Some("ability.intimidate")
@@ -647,12 +657,14 @@ impl DataBattle {
     pub fn try_boost(&mut self, target: BattlerRef, source: BattlerRef, delta: i64) -> bool {
         let effs = self.all_effects();
         let provider = &self.provider;
-        let mut ctx = BattleCtx {
-            state: &mut self.state,
-            effects: &mut self.effects,
-            mv: &mut self.mv,
-            rng: &mut self.rng,
-        };
+        let host = MinimonProvider::rules_host().expect("rules host installed");
+        let mut ctx = BattleCtx::new(
+            &mut self.state,
+            &mut self.effects,
+            &mut self.mv,
+            &mut self.rng,
+        )
+        .with_host(host);
         let mut hs = Vec::new();
         for eff in &effs {
             // Only the holder's Clear Body subscribes to TryBoost; gate to the

@@ -1,3 +1,7 @@
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use dotzuki_engine::hash::HashMap;
 use dotzuki_engine::render::Rgba;
 use serde::de::{self, Deserializer};

@@ -22,6 +22,7 @@
 //! phrasing, animation choice) is the frontend's job: the engine reports the
 //! structural truth in order, the game translates it to text/animation.
 
+use alloc::vec::Vec;
 use core::fmt;
 
 use crate::battle::stack::ctx::EffectProvider;

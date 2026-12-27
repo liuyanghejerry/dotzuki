@@ -1,4 +1,5 @@
 use crate::render::{BracketSides, Rgba, TilePos, TileRect};
+use alloc::string::String;
 
 pub trait Painter {
     fn clear(&mut self, color: Rgba);

@@ -462,14 +462,6 @@ pub fn simulate_battle(
     let mut sample_log = Vec::new();
     let mut sample_trace = Vec::new();
 
-    struct TraceCleanupGuard;
-    impl Drop for TraceCleanupGuard {
-        fn drop(&mut self) {
-            let _ = dotzuki_rules::take_trace();
-        }
-    }
-    let _trace_guard = TraceCleanupGuard;
-
     for run_idx in 0..runs {
         let rng = Box::new(XorshiftRng::seed(run_seed(opts.seed, run_idx)));
         let mut battle = setup.start_with_roster_and_levels(
@@ -482,8 +474,7 @@ pub fn simulate_battle(
             None,
         )?;
         if run_idx == 0 {
-            let _ = dotzuki_rules::take_trace();
-            dotzuki_rules::enable_trace();
+            battle.enable_trace();
         }
         battle.begin();
         drain_narration(&mut battle);
@@ -653,7 +644,7 @@ pub fn simulate_battle(
 
         if run_idx == 0 {
             sample_log = battle.log().iter().take(80).cloned().collect();
-            if let Some(sink) = dotzuki_rules::take_trace() {
+            if let Some(sink) = battle.take_trace() {
                 sample_trace = sink
                     .events
                     .into_iter()
@@ -2485,9 +2476,7 @@ game_scene Arena {
         ))
         .unwrap();
 
-        // 1. Failing battle init (`party_override` naming nonexistent member) must
-        //    NOT leave thread-local `dotzuki_rules` tracing enabled!
-        let _ = dotzuki_rules::take_trace();
+        // 1. Failing battle init (`party_override` naming nonexistent member) returns cleanly.
         let err = simulate_battle(
             &proj,
             &BattleSimOptions {
@@ -2498,10 +2487,6 @@ game_scene Arena {
             },
         );
         assert!(err.is_err());
-        assert!(
-            dotzuki_rules::take_trace().is_none(),
-            "failed simulate_battle initialization must never leave thread-local tracing enabled"
-        );
 
         // 2. Large u32 HP (> 42,949,672) must simulate without multiplication overflow!
         let big_rep = simulate_battle(
@@ -2515,7 +2500,6 @@ game_scene Arena {
         )
         .unwrap();
         assert_eq!(big_rep.runs, 5);
-        assert!(dotzuki_rules::take_trace().is_none());
 
         // 3. Headless Monte Carlo `simulate_battle` must perform ZERO `.png`
         //    sprite reads across all runs!

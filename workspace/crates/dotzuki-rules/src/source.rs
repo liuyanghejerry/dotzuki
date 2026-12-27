@@ -22,6 +22,9 @@
 //! [`poll_changed`]: RuleSource::poll_changed
 //! [`EffectId`]: dotzuki_engine::battle::stack::EffectId
 
+use alloc::format;
+use alloc::string::String;
+
 #[cfg(not(target_os = "none"))]
 use std::path::{Path, PathBuf};
 

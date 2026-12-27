@@ -2,6 +2,9 @@
 //! expansion, and [`Theme`] synthesis used across both `dotzuki-runner` and
 //! `dotzuki-web`'s editor `.gui` preview (`no_std` + `alloc` clean).
 
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use dotzuki_engine::hash::HashMap;
 use serde_json::Value;
 

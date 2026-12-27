@@ -1,6 +1,7 @@
 //! Platform-neutral, timestamped input in logical window units.
 //! Resolve the topmost target on *every* sample. A pointer never falls through
 //! a UI layer, even when it leaves that layer or a different screen is mounted.
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

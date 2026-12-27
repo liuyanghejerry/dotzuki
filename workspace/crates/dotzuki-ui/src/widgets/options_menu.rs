@@ -2,6 +2,8 @@
 //! Uses `&[MenuConfig]` — configs[0..3] are bordered option boxes,
 //! configs[3] is the unbordered cancel region.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

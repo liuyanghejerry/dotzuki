@@ -189,12 +189,7 @@ fn both_abilities_collected_on_one_try_boost_in_order() {
     // Build the same dispatch switch_in's step 2 fires: TryBoost on the foe
     // (target = opponent w/ Clear Body), source = the intimidator (player).
     let provider = &b.provider;
-    let ctx = BattleCtx {
-        state: &mut b.state,
-        effects: &mut b.effects,
-        mv: &mut b.mv,
-        rng: &mut b.rng,
-    };
+    let ctx = BattleCtx::new(&mut b.state, &mut b.effects, &mut b.mv, &mut b.rng);
     let mut hs = Vec::new();
     collect_handlers(
         &ctx,
@@ -651,12 +646,7 @@ fn sandstorm_is_field_hosted() {
     let mut effects: Vec<EffectState<MinimonProvider>> = Vec::new();
     let mut mv = MoveContext::default();
     let mut rng = ScriptedRng::new(vec![]);
-    let ctx = BattleCtx {
-        state: &mut state,
-        effects: &mut effects,
-        mv: &mut mv,
-        rng: &mut rng,
-    };
+    let ctx = BattleCtx::new(&mut state, &mut effects, &mut mv, &mut rng);
     let fields = provider.field_effects(&ctx);
     assert_eq!(fields.len(), 1, "Sandstorm is the one live field effect");
     assert_eq!(

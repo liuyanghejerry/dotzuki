@@ -1,7 +1,8 @@
 // ───────────────────────────────────────────────────────────────────────────
 // rulesEngine.ts — Declarative Battle Rules (`rules.ron`) WASM bridge
-// (powered by `dotzuki-rules` via `dotzuki-web/pkg-node`), comment-preserving
-// type-chart matrix updater, and CLI bridge (`dotzuki check` & `dotzuki simulate`).
+// (powered by `dotzuki-rules` via `dotzuki-web/pkg-node`), shared Rust
+// scaffolding & project query bridges, and CLI bridge (`dotzuki check` &
+// `dotzuki simulate`).
 // ───────────────────────────────────────────────────────────────────────────
 import { spawn, spawnSync } from 'child_process'
 import fs from 'fs'
@@ -55,7 +56,7 @@ Ruleset(
 )
 `
 
-// ── In-process `dotzuki-web` Node WASM bridge (`dotzuki-rules` SSOT) ────────
+// ── In-process `dotzuki-web` Node WASM bridge (Rust SSOT) ───────────────────
 
 const EDITOR_ROOT = process.env.DOTZUKI_EDITOR_ROOT
   ? path.resolve(process.env.DOTZUKI_EDITOR_ROOT)
@@ -64,6 +65,9 @@ const EDITOR_ROOT = process.env.DOTZUKI_EDITOR_ROOT
 interface WasmRulesBridge {
   parse_rules_ron(source: string): string
   validate_rules_ron(source: string): string
+  update_type_chart_ron?(existingRon: string, typesJson: string, edgesJson: string): string
+  scaffold_skeleton_json?(optsJson: string): string
+  query_project_json?(filesB64Json: string, op: string, argJson: string): string
   check_project_files?(filesB64Json: string, strict: boolean): string
 }
 
@@ -115,258 +119,6 @@ export function _resetWasmRulesForTests(): void {
   wasmRulesBridge = undefined
 }
 
-// Strip `//` line comments and nested RON block comments (`/* ... */`) while
-// preserving exact character offsets, string literals, and newlines (`out.length === src.length`).
-export function stripRonComments(src: string): string {
-  let out = ''
-  let inStr = false
-  let blockDepth = 0
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i]!
-    if (blockDepth > 0) {
-      if (c === '/' && src[i + 1] === '*') {
-        blockDepth++
-        out += '  '
-        i++
-      } else if (c === '*' && src[i + 1] === '/') {
-        blockDepth--
-        out += '  '
-        i++
-      } else {
-        out += c === '\n' ? '\n' : ' '
-      }
-      continue
-    }
-    if (inStr) {
-      out += c
-      if (c === '\\' && i + 1 < src.length) {
-        out += src[++i]!
-      } else if (c === '"') {
-        inStr = false
-      }
-      continue
-    }
-    if (c === '"') {
-      inStr = true
-      out += c
-      continue
-    }
-    if (c === '/' && src[i + 1] === '*') {
-      blockDepth = 1
-      out += '  '
-      i++
-      continue
-    }
-    if (c === '/' && src[i + 1] === '/') {
-      while (i < src.length && src[i] !== '\n') {
-        out += ' '
-        i++
-      }
-      if (i < src.length) out += '\n'
-      continue
-    }
-    out += c
-  }
-  return out
-}
-
-interface TopLevelFieldSpan {
-  keyStart: number
-  valStart: number
-  valEnd: number
-}
-
-/**
- * Locate the top-level `Ruleset(...)` / `(...)` struct and index its direct
- * `field: value` spans in exact character offsets (skipping strings and nested delimiters).
- */
-function locateTopLevelStructSpans(
-  clean: string,
-): { openParen: number; closeParen: number; fields: Map<string, TopLevelFieldSpan> } | null {
-  const head = /^\s*(?:#!\[[^\]]*\]\s*)*(?:Ruleset\s*)?\(/.exec(clean)
-  if (!head) return null
-  const openParen = head[0].length - 1
-  const closeParen = findBalancedEnd(clean, openParen)
-  if (closeParen < 0) return null
-
-  const fields = new Map<string, TopLevelFieldSpan>()
-  let depth = 0
-  let inStr = false
-  let entryStart = openParen + 1
-
-  const recordEntry = (start: number, end: number) => {
-    let ks = start
-    while (ks < end && /\s/.test(clean[ks]!)) ks++
-    if (ks >= end) return
-    const slice = clean.slice(ks, end)
-    const m = /^([A-Za-z_]\w*)\s*:\s*/.exec(slice)
-    if (!m) return
-    const vs = ks + m[0].length
-    let ve = end
-    while (ve > vs && /\s/.test(clean[ve - 1]!)) ve--
-    fields.set(m[1]!, { keyStart: ks, valStart: vs, valEnd: ve })
-  }
-
-  for (let i = openParen + 1; i < closeParen; i++) {
-    const c = clean[i]!
-    if (inStr) {
-      if (c === '\\') i++
-      else if (c === '"') inStr = false
-      continue
-    }
-    if (c === '"') { inStr = true; continue }
-    if (c === '(' || c === '[' || c === '{') depth++
-    else if (c === ')' || c === ']' || c === '}') depth--
-    else if (c === ',' && depth === 0) {
-      recordEntry(entryStart, i)
-      entryStart = i + 1
-    }
-  }
-  recordEntry(entryStart, closeParen)
-  return { openParen, closeParen, fields }
-}
-
-/** Extract a balanced `[...]` or `(...)` span starting at `openIdx`. */
-function findBalancedEnd(src: string, openIdx: number): number {
-  const open = src[openIdx]
-  const close = open === '[' ? ']' : open === '(' ? ')' : '}'
-  let depth = 0
-  let inStr = false
-  for (let i = openIdx; i < src.length; i++) {
-    const c = src[i]!
-    if (inStr) {
-      if (c === '\\') i++
-      else if (c === '"') inStr = false
-      continue
-    }
-    if (c === '"') { inStr = true; continue }
-    if (c === open) depth++
-    else if (c === close) {
-      depth--
-      if (depth === 0) return i
-    }
-  }
-  return -1
-}
-
-/**
- * Decode a RON/Rust double-quoted string body (`\"`, `\\`, `\'`, `\n`, `\r`,
- * `\t`, `\0`, `\x00`..`\x7F`, `\u{...}` 1..6 hex digits with optional `_`, and
- * trailing-backslash line continuations). Returns `null` on any unrecognized or
- * out-of-range escape. Used by the comment-preserving matrix span patcher.
- */
-function unescapeRonString(raw: string): string | null {
-  let out = ''
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i]!
-    if (ch !== '\\') {
-      out += ch
-      continue
-    }
-    i++
-    if (i >= raw.length) return null
-    const esc = raw[i]!
-    switch (esc) {
-      case '"':
-        out += '"'
-        break
-      case '\\':
-        out += '\\'
-        break
-      case "'":
-        out += "'"
-        break
-      case 'n':
-        out += '\n'
-        break
-      case 'r':
-        out += '\r'
-        break
-      case 't':
-        out += '\t'
-        break
-      case '0':
-        out += '\0'
-        break
-      case 'x': {
-        const hex = raw.slice(i + 1, i + 3)
-        if (!/^[0-7][0-9a-fA-F]$/.test(hex)) return null
-        out += String.fromCharCode(parseInt(hex, 16))
-        i += 2
-        break
-      }
-      case 'u': {
-        if (raw[i + 1] !== '{') return null
-        const closeBrace = raw.indexOf('}', i + 2)
-        if (closeBrace < 0) return null
-        const rawHex = raw.slice(i + 2, closeBrace).replace(/_/g, '')
-        if (!/^[0-9a-fA-F]{1,6}$/.test(rawHex)) return null
-        const cp = parseInt(rawHex, 16)
-        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return null
-        out += String.fromCodePoint(cp)
-        i = closeBrace
-        break
-      }
-      case '\n':
-      case '\r': {
-        while (i + 1 < raw.length && /[ \t\r\n]/.test(raw[i + 1]!)) {
-          i++
-        }
-        break
-      }
-      default:
-        return null
-    }
-  }
-  return out
-}
-
-/** Split top-level comma-separated items inside a balanced `(...)` or `[...]` slice. */
-function splitTopLevelItems(inner: string): string[] {
-  const items: string[] = []
-  let depth = 0
-  let inStr = false
-  let start = 0
-  for (let i = 0; i < inner.length; i++) {
-    const c = inner[i]!
-    if (inStr) {
-      if (c === '\\') i++
-      else if (c === '"') inStr = false
-      continue
-    }
-    if (c === '"') { inStr = true; continue }
-    if (c === '(' || c === '[' || c === '{') depth++
-    else if (c === ')' || c === ']' || c === '}') depth--
-    else if (c === ',' && depth === 0) {
-      const piece = inner.slice(start, i).trim()
-      if (piece) items.push(piece)
-      start = i + 1
-    }
-  }
-  const tail = inner.slice(start).trim()
-  if (tail) items.push(tail)
-  return items
-}
-
-function parseRonStringLiteral(raw: string | undefined): string | null {
-  if (!raw) return null
-  const t = raw.trim()
-  const rawMatch = /^r(#*)"([\s\S]*)"\1$/.exec(t)
-  if (rawMatch) return rawMatch[2]!
-  const m = /^"((?:[^"\\]|\\[\s\S])*)"$/.exec(t)
-  return m ? unescapeRonString(m[1]!) : null
-}
-
-function parseRonRational(raw: string | undefined): [number, number] | null {
-  if (!raw) return null
-  const t = raw.trim()
-  if (!t.startsWith('[') || findBalancedEnd(t, 0) !== t.length - 1) return null
-  const items = splitTopLevelItems(t.slice(1, -1))
-  if (items.length !== 2) return null
-  if (!/^\d+$/.test(items[0]!) || !/^\d+$/.test(items[1]!)) return null
-  return [Number(items[0]), Number(items[1])]
-}
-
 function emptyParsedRuleset(extra?: Partial<ParsedRuleset>): ParsedRuleset {
   return {
     stats: [],
@@ -375,56 +127,6 @@ function emptyParsedRuleset(extra?: Partial<ParsedRuleset>): ParsedRuleset {
     type_chart: [],
     effects: [],
     ...extra,
-  }
-}
-
-function extractSpanFallbackRuleset(src: string): ParsedRuleset {
-  const clean = stripRonComments(src)
-  const topSpans = locateTopLevelStructSpans(clean)
-  if (!topSpans) {
-    return emptyParsedRuleset({ unparsed_type_entries: 1 })
-  }
-  const readList = (field: string): { items: string[]; unparsed: number } => {
-    const sp = topSpans.fields.get(field)
-    if (!sp) return { items: [], unparsed: 0 }
-    const raw = clean.slice(sp.valStart, sp.valEnd)
-    if (!raw.startsWith('[') || findBalancedEnd(raw, 0) !== raw.length - 1) {
-      return { items: [], unparsed: 1 }
-    }
-    const items: string[] = []
-    let unparsed = 0
-    for (const elem of splitTopLevelItems(raw.slice(1, -1))) {
-      const s = parseRonStringLiteral(elem)
-      if (s !== null) items.push(s)
-      else unparsed++
-    }
-    return { items, unparsed }
-  }
-  const types = readList('types')
-  const chartSp = topSpans.fields.get('type_chart')
-  const type_chart: TypeChartEdge[] = []
-  let unparsedChart = 0
-  if (chartSp) {
-    const raw = clean.slice(chartSp.valStart, chartSp.valEnd)
-    if (raw.startsWith('[') && findBalancedEnd(raw, 0) === raw.length - 1) {
-      const elemSpans = locateArrayElemSpans(clean, chartSp.valStart, chartSp.valEnd - 1)
-      for (const sp of elemSpans) {
-        const parsed = locateChartEntryMultSpan(clean, sp)
-        if (parsed) type_chart.push({ atk: parsed.atk, def: parsed.def, mult: parsed.mult })
-        else unparsedChart++
-      }
-    } else {
-      unparsedChart = 1
-    }
-  }
-  return {
-    stats: readList('stats').items,
-    types: types.items,
-    resources: readList('resources').items,
-    type_chart,
-    effects: [],
-    ...(unparsedChart > 0 ? { unparsed_type_chart_entries: unparsedChart } : {}),
-    ...(types.unparsed > 0 ? { unparsed_type_entries: types.unparsed } : {}),
   }
 }
 
@@ -437,18 +139,16 @@ export function parseRulesRon(src: string): ParsedRuleset {
     return emptyParsedRuleset()
   }
   const wasm = loadWasmRulesBridge()
-  if (wasm) {
-    const res = JSON.parse(wasm.parse_rules_ron(src)) as WasmParseRulesResult
-    if (res.parsed) {
-      return res.parsed
-    }
-    // An Effect/Hook schema error rejects whole-struct RON deserialization; extract
-    // top-level lists via span scanner so the Type Chart editor only reports type
-    // corruption when `types` or `type_chart` is genuinely malformed.
-    return extractSpanFallbackRuleset(src)
+  if (!wasm) {
+    throw new Error(
+      'dotzuki-web WASM pkg is unavailable — run `pnpm build:wasm` to parse rules.ron.',
+    )
   }
-
-  return extractSpanFallbackRuleset(src)
+  const res = JSON.parse(wasm.parse_rules_ron(src)) as WasmParseRulesResult
+  if (res.parsed) {
+    return res.parsed
+  }
+  return emptyParsedRuleset({ unparsed_type_entries: 1 })
 }
 
 function validateRulesRonViaCli(src: string): string[] | null {
@@ -510,489 +210,107 @@ export function validateRulesRonText(src: string): string[] {
 }
 
 /**
- * Validate a `rules.ron` buffer with the Rust `dotzuki-rules` runtime compiler
- * (in-process `dotzuki-web/pkg-node` WASM first, CLI `dotzuki check --rules-only` fallback).
+ * Validate a `rules.ron` buffer with the Rust `dotzuki-rules` runtime compiler.
  */
 export function validateRulesRonWithRuntime(src: string): string[] {
   return validateRulesRonText(src)
 }
 
-// ── Comment-preserving surgical `types` & `type_chart` span updater ─────────
-
-interface ArrayElemSpan {
-  tokenStart: number
-  tokenEnd: number
-  commaIdx: number | null
-}
-
-interface SpanEdit {
-  start: number
-  end: number
-  text: string
-  order?: number
-}
-
-function hasRonComment(src: string, clean: string, start: number, end: number): boolean {
-  return src.slice(start, end) !== clean.slice(start, end)
-}
-
-function locateArrayElemSpans(clean: string, openBracket: number, closeBracket: number): ArrayElemSpan[] {
-  const out: ArrayElemSpan[] = []
-  let depth = 0
-  let inStr = false
-  let segStart = openBracket + 1
-
-  const recordSeg = (start: number, end: number, commaIdx: number | null) => {
-    let ts = start
-    while (ts < end && /\s/.test(clean[ts]!)) ts++
-    let te = end
-    while (te > ts && /\s/.test(clean[te - 1]!)) te--
-    if (ts < te) {
-      out.push({ tokenStart: ts, tokenEnd: te, commaIdx })
-    }
-  }
-
-  for (let i = openBracket + 1; i < closeBracket; i++) {
-    const c = clean[i]!
-    if (inStr) {
-      if (c === '\\') i++
-      else if (c === '"') inStr = false
-      continue
-    }
-    if (c === '"') { inStr = true; continue }
-    if (c === '(' || c === '[' || c === '{') depth++
-    else if (c === ')' || c === ']' || c === '}') depth--
-    else if (c === ',' && depth === 0) {
-      recordSeg(segStart, i, i)
-      segStart = i + 1
-    }
-  }
-  recordSeg(segStart, closeBracket, null)
-  return out
-}
-
-function computeElemRemovalRange(
-  src: string,
-  clean: string,
-  openBracket: number,
-  closeBracket: number,
-  elem: ArrayElemSpan,
-  prevElem: ArrayElemSpan | null,
-): { start: number; end: number; hasAttachedComment: boolean } {
-  const rawEnd = elem.commaIdx !== null ? elem.commaIdx + 1 : elem.tokenEnd
-  const hasInternal = hasRonComment(src, clean, elem.tokenStart, rawEnd)
-
-  let lineEnd = rawEnd
-  while (lineEnd < closeBracket && src[lineEnd] !== '\n') lineEnd++
-  const noOtherTokenOnLine = clean.slice(rawEnd, lineEnd).trim() === ''
-  const hasTrailingSameLine = noOtherTokenOnLine && hasRonComment(src, clean, rawEnd, lineEnd)
-  const hasAttachedComment = hasInternal || hasTrailingSameLine
-
-  let ls = elem.tokenStart
-  while (ls > openBracket + 1 && (src[ls - 1] === ' ' || src[ls - 1] === '\t')) ls--
-  const startsOwnLine = ls > openBracket && src[ls - 1] === '\n'
-
-  if (startsOwnLine) {
-    let re = rawEnd
-    while (re < closeBracket && (src[re] === ' ' || src[re] === '\t')) re++
-    if (re < closeBracket && src[re] === '\n') {
-      return { start: ls, end: re + 1, hasAttachedComment }
-    }
-    if (re + 1 < closeBracket && src[re] === '\r' && src[re + 1] === '\n') {
-      return { start: ls, end: re + 2, hasAttachedComment }
-    }
-    return { start: ls, end: rawEnd, hasAttachedComment }
-  }
-
-  if (elem.commaIdx !== null) {
-    let re = rawEnd
-    while (re < closeBracket && (src[re] === ' ' || src[re] === '\t')) re++
-    return { start: elem.tokenStart, end: re, hasAttachedComment }
-  }
-
-  if (
-    prevElem &&
-    prevElem.commaIdx !== null &&
-    !hasRonComment(src, clean, prevElem.commaIdx + 1, elem.tokenStart) &&
-    !src.slice(prevElem.commaIdx + 1, elem.tokenStart).includes('\n')
-  ) {
-    return { start: prevElem.commaIdx, end: elem.tokenEnd, hasAttachedComment }
-  }
-  return { start: elem.tokenStart, end: rawEnd, hasAttachedComment }
-}
-
-function appendItemsToCommentedArray(
-  src: string,
-  openBracket: number,
-  closeBracket: number,
-  survivingSpans: ArrayElemSpan[],
-  formattedItems: string[],
-  edits: SpanEdit[],
-): void {
-  if (formattedItems.length === 0) return
-  const isMultiLine = src.slice(openBracket, closeBracket + 1).includes('\n')
-  const lastSurviving = survivingSpans.length > 0 ? survivingSpans[survivingSpans.length - 1]! : null
-  if (lastSurviving && lastSurviving.commaIdx === null) {
-    edits.push({ start: lastSurviving.tokenEnd, end: lastSurviving.tokenEnd, text: ',', order: 0 })
-  }
-
-  if (isMultiLine) {
-    let closeLineStart = closeBracket
-    while (closeLineStart > openBracket + 1 && (src[closeLineStart - 1] === ' ' || src[closeLineStart - 1] === '\t')) {
-      closeLineStart--
-    }
-    const closeIndent = src.slice(closeLineStart, closeBracket)
-    let elemIndent = `${closeIndent}    `
-    for (const sp of survivingSpans) {
-      let ls = sp.tokenStart
-      while (ls > openBracket + 1 && (src[ls - 1] === ' ' || src[ls - 1] === '\t')) ls--
-      if (ls > openBracket && src[ls - 1] === '\n') {
-        elemIndent = src.slice(ls, sp.tokenStart)
-        break
-      }
-    }
-    const block = formattedItems.map(it => `${elemIndent}${it},`).join('\n')
-    if (closeLineStart > openBracket && src[closeLineStart - 1] === '\n') {
-      edits.push({ start: closeLineStart, end: closeLineStart, text: `${block}\n`, order: 1 })
-    } else {
-      edits.push({ start: closeBracket, end: closeBracket, text: `\n${block}\n${closeIndent}`, order: 1 })
-    }
-    return
-  }
-
-  const joined = formattedItems.join(', ')
-  const needsLeadSpace = closeBracket > openBracket + 1 && !/[\s[]/.test(src[closeBracket - 1]!)
-  edits.push({
-    start: closeBracket,
-    end: closeBracket,
-    text: `${needsLeadSpace ? ' ' : ''}${joined}`,
-    order: 1,
-  })
-}
-
-function applySpanEdits(src: string, edits: SpanEdit[]): string {
-  if (edits.length === 0) return src
-  const sorted = [...edits].sort((a, b) => (b.start - a.start) || ((b.order ?? 0) - (a.order ?? 0)))
-  let out = src
-  for (const ed of sorted) {
-    out = out.slice(0, ed.start) + ed.text + out.slice(ed.end)
-  }
-  return out
-}
-
-function locateChartEntryMultSpan(
-  clean: string,
-  sp: ArrayElemSpan,
-): { atk: string; def: string; mult: [number, number]; multStart: number; multEnd: number } | null {
-  const relParen = clean.slice(sp.tokenStart, sp.tokenEnd).indexOf('(')
-  if (relParen < 0 || clean[sp.tokenEnd - 1] !== ')') return null
-  const parenOpen = sp.tokenStart + relParen
-  const parenClose = sp.tokenEnd - 1
-  const fieldSpans = locateArrayElemSpans(clean, parenOpen, parenClose)
-  let atk: string | null = null
-  let def: string | null = null
-  let mult: [number, number] | null = null
-  let multStart = -1
-  let multEnd = -1
-  for (const fs of fieldSpans) {
-    const piece = clean.slice(fs.tokenStart, fs.tokenEnd)
-    const m = /^([A-Za-z_]\w*)\s*:\s*/.exec(piece)
-    if (!m) return null
-    const key = m[1]!
-    const vs = fs.tokenStart + m[0].length
-    const ve = fs.tokenEnd
-    const valRaw = clean.slice(vs, ve)
-    if (key === 'atk') atk = parseRonStringLiteral(valRaw)
-    else if (key === 'def') def = parseRonStringLiteral(valRaw)
-    else if (key === 'mult') {
-      mult = parseRonRational(valRaw)
-      multStart = vs
-      multEnd = ve
-    } else return null
-  }
-  if (atk === null || def === null || mult === null || multStart < 0) return null
-  return { atk, def, mult, multStart, multEnd }
-}
-
-function patchTypesInRon(src: string, types: string[]): string | null {
-  const clean = stripRonComments(src)
-  const spans = locateTopLevelStructSpans(clean)
-  const hit = spans?.fields.get('types')
-  if (!hit) return null
-
-  const openBracket = hit.valStart
-  const closeBracket = hit.valEnd - 1
-  const formattedTypesArray = `[${types.map(t => JSON.stringify(t)).join(', ')}]`
-  if (clean[openBracket] !== '[' || clean[closeBracket] !== ']') {
-    return src.slice(0, hit.valStart) + formattedTypesArray + src.slice(hit.valEnd)
-  }
-
-  const elemSpans = locateArrayElemSpans(clean, openBracket, closeBracket)
-  const existingTypes = elemSpans.map(sp => parseRonStringLiteral(clean.slice(sp.tokenStart, sp.tokenEnd)) ?? '')
-  if (existingTypes.length === types.length && existingTypes.every((t, i) => t === types[i])) {
-    return src
-  }
-
-  if (!hasRonComment(src, clean, openBracket, closeBracket + 1)) {
-    return src.slice(0, hit.valStart) + formattedTypesArray + src.slice(hit.valEnd)
-  }
-
-  if (elemSpans.length === types.length) {
-    const edits: SpanEdit[] = []
-    for (let i = 0; i < elemSpans.length; i++) {
-      if (existingTypes[i] === types[i]) continue
-      const sp = elemSpans[i]!
-      if (hasRonComment(src, clean, sp.tokenStart, sp.tokenEnd)) {
-        throw new Error(
-          'Refusing to overwrite comment inside types: [...] — edit types in the Raw RON editor.',
-        )
-      }
-      edits.push({ start: sp.tokenStart, end: sp.tokenEnd, text: JSON.stringify(types[i]!) })
-    }
-    return applySpanEdits(src, edits)
-  }
-
-  const desiredSet = new Set(types)
-  const survivingIndices: number[] = []
-  const deletedIndices: number[] = []
-  for (let i = 0; i < existingTypes.length; i++) {
-    if (desiredSet.has(existingTypes[i]!)) survivingIndices.push(i)
-    else deletedIndices.push(i)
-  }
-
-  let cursor = 0
-  const matchedDesiredIndices: number[] = []
-  for (const survIdx of survivingIndices) {
-    const targetName = existingTypes[survIdx]!
-    let found = -1
-    for (let j = cursor; j < types.length; j++) {
-      if (types[j] === targetName) {
-        found = j
-        break
-      }
-    }
-    if (found < 0) {
-      throw new Error(
-        'Refusing to reorder commented entries in types: [...] — edit types in the Raw RON editor so comments stay aligned.',
-      )
-    }
-    matchedDesiredIndices.push(found)
-    cursor = found + 1
-  }
-
-  const edits: SpanEdit[] = []
-  for (const delIdx of deletedIndices) {
-    const prev = delIdx > 0 ? elemSpans[delIdx - 1]! : null
-    const rem = computeElemRemovalRange(src, clean, openBracket, closeBracket, elemSpans[delIdx]!, prev)
-    if (rem.hasAttachedComment) {
-      throw new Error(
-        'Refusing to remove commented entry from types: [...] — update or remove its comment in the Raw RON editor first.',
-      )
-    }
-    edits.push({ start: rem.start, end: rem.end, text: '' })
-  }
-
-  let prevDesiredIdx = -1
-  for (let k = 0; k < survivingIndices.length; k++) {
-    const desiredIdx = matchedDesiredIndices[k]!
-    if (desiredIdx > prevDesiredIdx + 1) {
-      const midItems = types.slice(prevDesiredIdx + 1, desiredIdx).map(t => `${JSON.stringify(t)}, `)
-      const anchor = elemSpans[survivingIndices[k]!]!.tokenStart
-      edits.push({ start: anchor, end: anchor, text: midItems.join('') })
-    }
-    prevDesiredIdx = desiredIdx
-  }
-
-  const trailingNew = types.slice(prevDesiredIdx + 1).map(t => JSON.stringify(t))
-  const survivingSpans = survivingIndices.map(i => elemSpans[i]!)
-  appendItemsToCommentedArray(src, openBracket, closeBracket, survivingSpans, trailingNew, edits)
-  return applySpanEdits(src, edits)
-}
-
-function patchTypeChartInRon(
-  src: string,
-  types: string[],
-  nonNeutral: TypeChartEdge[],
-  formattedChart: string,
-  maxAtk: number,
-  maxDef: number,
-): string | null {
-  const clean = stripRonComments(src)
-  const spans = locateTopLevelStructSpans(clean)
-  const hit = spans?.fields.get('type_chart')
-  if (!hit) return null
-
-  const openBracket = hit.valStart
-  const closeBracket = hit.valEnd - 1
-  const formattedChartArray = formattedChart.replace(/^type_chart:\s*/, '')
-  if (
-    clean[openBracket] !== '[' ||
-    clean[closeBracket] !== ']' ||
-    !hasRonComment(src, clean, openBracket, closeBracket + 1)
-  ) {
-    return src.slice(0, hit.valStart) + formattedChartArray + src.slice(hit.valEnd)
-  }
-
-  const elemSpans = locateArrayElemSpans(clean, openBracket, closeBracket)
-  const pairKey = (atk: string, def: string) => `${JSON.stringify(atk)}=>${JSON.stringify(def)}`
-  const desiredMap = new Map<string, TypeChartEdge>()
-  for (const e of nonNeutral) {
-    desiredMap.set(pairKey(e.atk, e.def), e)
-  }
-  const validTypeSet = new Set(types)
-  const matchedKeys = new Set<string>()
-  const survivingSpans: ArrayElemSpan[] = []
-  const edits: SpanEdit[] = []
-
-  for (let i = 0; i < elemSpans.length; i++) {
-    const sp = elemSpans[i]!
-    const parsedEntry = locateChartEntryMultSpan(clean, sp)
-    if (!parsedEntry) {
-      throw new Error(
-        'Refusing to rewrite type_chart: existing rules.ron has an unparseable type_chart entry. Fix the RON syntax first.',
-      )
-    }
-    const key = pairKey(parsedEntry.atk, parsedEntry.def)
-    const desired = !matchedKeys.has(key) ? desiredMap.get(key) : undefined
-    if (desired) {
-      matchedKeys.add(key)
-      survivingSpans.push(sp)
-      if (desired.mult[0] !== parsedEntry.mult[0] || desired.mult[1] !== parsedEntry.mult[1]) {
-        if (hasRonComment(src, clean, parsedEntry.multStart, parsedEntry.multEnd)) {
-          throw new Error(
-            'Refusing to overwrite comment inside mult: [...] — edit this matchup in the Raw RON editor.',
-          )
-        }
-        edits.push({
-          start: parsedEntry.multStart,
-          end: parsedEntry.multEnd,
-          text: `[${desired.mult[0]}, ${desired.mult[1]}]`,
-        })
-      }
-      continue
-    }
-
-    const prev = i > 0 ? elemSpans[i - 1]! : null
-    const rem = computeElemRemovalRange(src, clean, openBracket, closeBracket, sp, prev)
-    if (!rem.hasAttachedComment) {
-      edits.push({ start: rem.start, end: rem.end, text: '' })
-      continue
-    }
-
-    if (
-      !matchedKeys.has(key) &&
-      validTypeSet.has(parsedEntry.atk) &&
-      validTypeSet.has(parsedEntry.def)
-    ) {
-      if (hasRonComment(src, clean, parsedEntry.multStart, parsedEntry.multEnd)) {
-        throw new Error(
-          'Refusing to overwrite comment inside mult: [...] — edit this matchup in the Raw RON editor.',
-        )
-      }
-      matchedKeys.add(key)
-      survivingSpans.push(sp)
-      if (parsedEntry.mult[0] !== 1 || parsedEntry.mult[1] !== 1) {
-        edits.push({
-          start: parsedEntry.multStart,
-          end: parsedEntry.multEnd,
-          text: '[1, 1]',
-        })
-      }
-      continue
-    }
-
-    throw new Error(
-      'Refusing to remove commented entry from type_chart: [...] — update or remove its comment in the Raw RON editor first.',
-    )
-  }
-
-  const addedFormatted: string[] = []
-  for (const [key, e] of desiredMap) {
-    if (matchedKeys.has(key)) continue
-    const a = (JSON.stringify(e.atk) + ',').padEnd(maxAtk + 2)
-    const d = (JSON.stringify(e.def) + ',').padEnd(maxDef + 2)
-    addedFormatted.push(`( atk: ${a} def: ${d} mult: [${e.mult[0]}, ${e.mult[1]}] )`)
-  }
-  appendItemsToCommentedArray(src, openBracket, closeBracket, survivingSpans, addedFormatted, edits)
-  return applySpanEdits(src, edits)
-}
-
 /**
- * Rewrite `types: [...]` and `type_chart: [...]` inside an existing `rules.ron`
- * buffer while preserving comments (both outside and inside `types` / `type_chart`),
- * stats, resources, and `effects: [...]`. Throws rather than silently discarding
- * annotations when an edit would delete or reorder a commented entry.
+ * Rewrite `types: [...]` and `type_chart: [...]` inside `existingRon` via the
+ * authoritative Rust `dotzuki-rules` comment-preserving span patcher exposed by
+ * `dotzuki-web/pkg-node`.
  */
 export function updateTypeChartInRon(
   existingRon: string,
   types: string[],
   edges: TypeChartEdge[],
 ): string {
-  if (existingRon.trim()) {
-    const wasm = loadWasmRulesBridge()
-    if (wasm) {
-      const res = JSON.parse(wasm.parse_rules_ron(existingRon)) as WasmParseRulesResult
-      if (!res.parsed) {
-        throw new Error(
-          `Refusing to rewrite rules.ron: existing file has unparseable RON syntax or schema (${res.diagnostics[0] ?? 'invalid RON'}). Fix the error in rules.ron first.`,
-        )
-      }
-    } else {
-      const existingParsed = parseRulesRon(existingRon)
-      if (existingParsed.unparsed_type_entries && existingParsed.unparsed_type_entries > 0) {
-        throw new Error(
-          `Refusing to rewrite types: existing rules.ron has ${existingParsed.unparsed_type_entries} unparseable entry(ies) in types: [...]. Fix the RON syntax first.`,
-        )
-      }
-      if (existingParsed.unparsed_type_chart_entries && existingParsed.unparsed_type_chart_entries > 0) {
-        throw new Error(
-          `Refusing to rewrite type_chart: existing rules.ron has ${existingParsed.unparsed_type_chart_entries} unparseable type_chart entry(ies). Fix the RON syntax first.`,
-        )
-      }
+  const wasm = loadWasmRulesBridge()
+  if (!wasm || typeof wasm.update_type_chart_ron !== 'function') {
+    throw new Error(
+      'dotzuki-web WASM pkg is missing update_type_chart_ron — rebuild it with `pnpm build:wasm`.',
+    )
+  }
+  const raw = wasm.update_type_chart_ron(
+    existingRon,
+    JSON.stringify(types),
+    JSON.stringify(edges),
+  )
+  const parsed = JSON.parse(raw) as { ok: boolean; ron?: string; error?: string }
+  if (!parsed.ok || typeof parsed.ron !== 'string') {
+    throw new Error(parsed.error || 'Failed to update type_chart in rules.ron')
+  }
+  return parsed.ron
+}
+
+export interface WasmSkeletonOptions {
+  name: string
+  dataRoot?: string
+  gfxRoot?: string
+  tables?: unknown[]
+  map?: Record<string, unknown>
+  assets?: Record<string, unknown>
+  battle?: Record<string, unknown>
+  shop?: Record<string, unknown>
+  includeGameSection?: boolean
+  creator?: string
+  mainScene?: string
+}
+
+export interface WasmSkeletonResult {
+  ok: true
+  config: Record<string, any>
+  dirs: string[]
+  files: Array<{ path: string; content: string }>
+}
+
+/** Build the canonical project skeleton via `dotzuki_runner::scaffold`. */
+export function scaffoldSkeletonViaWasm(opts: WasmSkeletonOptions): WasmSkeletonResult {
+  const wasm = loadWasmRulesBridge()
+  if (!wasm || typeof wasm.scaffold_skeleton_json !== 'function') {
+    throw new Error(
+      'dotzuki-web WASM pkg is missing scaffold_skeleton_json — rebuild it with `pnpm build:wasm`.',
+    )
+  }
+  const raw = wasm.scaffold_skeleton_json(JSON.stringify(opts))
+  const parsed = JSON.parse(raw) as { ok: boolean; error?: string } & Partial<WasmSkeletonResult>
+  if (!parsed.ok || !parsed.config || !parsed.dirs || !parsed.files) {
+    throw new Error(parsed.error || 'Failed to generate project skeleton')
+  }
+  return parsed as WasmSkeletonResult
+}
+
+/** Run shared VFS-backed queries from `dotzuki_runner::project_query`.
+ *  For `list_map_objects`, pass either a map id string or `{ mapId: string }`. */
+export function queryProjectViaWasm(
+  projectRoot: string | null,
+  op: 'list_scenes' | 'scan_flags' | 'discover_dsl_dirs' | 'list_map_objects' | 'validate_record',
+  arg: unknown = {},
+): any {
+  const wasm = loadWasmRulesBridge()
+  if (!wasm || typeof wasm.query_project_json !== 'function') {
+    throw new Error(
+      'dotzuki-web WASM pkg is missing query_project_json — rebuild it with `pnpm build:wasm`.',
+    )
+  }
+  let filesJson = '{}'
+  if (op === 'discover_dsl_dirs' && projectRoot) {
+    const manifestPath = path.join(projectRoot, '.dotzuki-editor.json')
+    if (fs.existsSync(manifestPath)) {
+      filesJson = JSON.stringify({
+        '.dotzuki-editor.json': fs.readFileSync(manifestPath).toString('base64'),
+      })
     }
+  } else if (op !== 'validate_record' && projectRoot) {
+    filesJson = JSON.stringify(collectProjectFilesBase64(projectRoot, undefined, TEXT_QUERY_EXTS).files)
   }
-  const base = existingRon.trim() ? existingRon : DEFAULT_RULES_RON_TEMPLATE
-  const formattedTypes = `types: [${types.map(t => JSON.stringify(t)).join(', ')}]`
-  const nonNeutral = edges.filter(e => !(e.mult[0] === e.mult[1]) && e.mult[1] > 0)
-  const maxAtk = nonNeutral.reduce((m, e) => Math.max(m, JSON.stringify(e.atk).length), 4)
-  const maxDef = nonNeutral.reduce((m, e) => Math.max(m, JSON.stringify(e.def).length), 4)
-  const formattedChart = nonNeutral.length === 0
-    ? 'type_chart: []'
-    : [
-        'type_chart: [',
-        ...nonNeutral.map(e => {
-          const a = (JSON.stringify(e.atk) + ',').padEnd(maxAtk + 2)
-          const d = (JSON.stringify(e.def) + ',').padEnd(maxDef + 2)
-          return `        ( atk: ${a} def: ${d} mult: [${e.mult[0]}, ${e.mult[1]}] ),`
-        }),
-        '    ]',
-      ].join('\n')
-
-  let out = base
-  const insertFieldAtStructTop = (src: string, formattedField: string): string => {
-    const clean = stripRonComments(src)
-    const spans = locateTopLevelStructSpans(clean)
-    if (!spans) {
-      throw new Error('Cannot update type_chart: rules.ron must start with a top-level `Ruleset(...)` or `(...)` struct.')
-    }
-    const openParenIdx = spans.openParen
-    return `${src.slice(0, openParenIdx + 1)}\n    ${formattedField},${src.slice(openParenIdx + 1)}`
+  const raw = wasm.query_project_json(filesJson, op, JSON.stringify(arg))
+  const parsed = JSON.parse(raw)
+  if (!parsed.ok && op !== 'validate_record') {
+    throw new Error(parsed.error || `query_project_json(${op}) failed`)
   }
-
-  const withTypes = patchTypesInRon(out, types)
-  if (withTypes !== null) {
-    out = withTypes
-  } else {
-    out = insertFieldAtStructTop(out, formattedTypes)
-  }
-
-  const withChart = patchTypeChartInRon(out, types, nonNeutral, formattedChart, maxAtk, maxDef)
-  if (withChart !== null) {
-    out = withChart
-  } else {
-    out = insertFieldAtStructTop(out, formattedChart)
-  }
-  return out
+  return parsed
 }
 
 // ── CLI execution helpers (`dotzuki check` / `dotzuki simulate`) ────────────
@@ -1024,6 +342,7 @@ function runCliJson(cli: string, args: string[], cwd: string, timeoutMs = 60_000
 
 const SKIP_SCAN_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'dist-electron'])
 const MAX_WASM_CHECK_FILE_BYTES = 32 * 1024 * 1024
+const TEXT_QUERY_EXTS = new Set(['.json', '.scene', '.js'])
 const CHECK_RELEVANT_EXTS = new Set([
   '.json',
   '.ron',
@@ -1091,6 +410,7 @@ function collectAllowedHiddenSegments(manifestRaw: string | null): Set<string> {
 function collectProjectFilesBase64(
   projectRoot: string,
   overlay?: Record<string, Buffer | string>,
+  allowedExts: Set<string> = CHECK_RELEVANT_EXTS,
 ): { files: Record<string, string>; oversized: string[] } {
   const out: Record<string, string> = {}
   const oversized: string[] = []
@@ -1144,7 +464,7 @@ function collectProjectFilesBase64(
         walk(full, rel)
       } else if (st.isFile()) {
         const ext = path.extname(ent.name).toLowerCase()
-        if (rel !== '.dotzuki-editor.json' && !CHECK_RELEVANT_EXTS.has(ext)) {
+        if (rel !== '.dotzuki-editor.json' && !allowedExts.has(ext)) {
           continue
         }
         if (st.size > MAX_WASM_CHECK_FILE_BYTES) {
@@ -1233,12 +553,6 @@ export interface BattleSimRequest {
 
 const U64_MAX = 0xffff_ffff_ffff_ffffn
 
-/**
- * Normalize a 64-bit unsigned PRNG seed to its exact base-10 string without
- * routing decimal/hex strings through IEEE-754 `Number`. Rejects unsafe JS
- * numbers (`> Number.MAX_SAFE_INTEGER`) so rounded seeds fail loudly instead
- * of silently replaying a different PRNG stream.
- */
 export function normalizeU64Seed(raw: unknown): string | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined
   if (typeof raw === 'bigint') {
@@ -1270,11 +584,6 @@ export function normalizeU64Seed(raw: unknown): string | undefined {
   throw new Error('seed must be a decimal string or non-negative safe integer')
 }
 
-/**
- * Quote raw unquoted integer `"seed": <digits>` tokens inside JSON text before
- * `JSON.parse` so 64-bit integers beyond `Number.MAX_SAFE_INTEGER` are never
- * rounded by V8's JSON parser.
- */
 export function preserveJson64BitSeeds(rawJson: string): string {
   let out = ''
   let i = 0
@@ -1284,80 +593,33 @@ export function preserveJson64BitSeeds(rawJson: string): string {
 
   while (i < n) {
     const ch = rawJson[i]!
-    if (ch === '{') {
-      containers.push('{')
-      expectingObjectKey = true
-      out += ch
-      i++
-      continue
-    }
-    if (ch === '[') {
-      containers.push('[')
-      expectingObjectKey = false
-      out += ch
-      i++
-      continue
-    }
-    if (ch === '}' || ch === ']') {
-      containers.pop()
-      expectingObjectKey = false
-      out += ch
-      i++
-      continue
-    }
-    if (ch === ',') {
-      expectingObjectKey = containers[containers.length - 1] === '{'
-      out += ch
-      i++
-      continue
-    }
-    if (ch === ':') {
-      expectingObjectKey = false
-      out += ch
-      i++
-      continue
-    }
+    if (ch === '{') { containers.push('{'); expectingObjectKey = true; out += ch; i++; continue }
+    if (ch === '[') { containers.push('['); expectingObjectKey = false; out += ch; i++; continue }
+    if (ch === '}' || ch === ']') { containers.pop(); expectingObjectKey = false; out += ch; i++; continue }
+    if (ch === ',') { expectingObjectKey = containers[containers.length - 1] === '{'; out += ch; i++; continue }
+    if (ch === ':') { expectingObjectKey = false; out += ch; i++; continue }
     if (ch === '"') {
-      const isTopLevelKey =
-        containers.length === 1 &&
-        containers[0] === '{' &&
-        expectingObjectKey
+      const isTopLevelKey = containers.length === 1 && containers[0] === '{' && expectingObjectKey
       const start = i
       i++
       while (i < n) {
-        if (rawJson[i] === '\\') {
-          i += 2
-          continue
-        }
-        if (rawJson[i] === '"') {
-          i++
-          break
-        }
+        if (rawJson[i] === '\\') { i += 2; continue }
+        if (rawJson[i] === '"') { i++; break }
         i++
       }
       const lit = rawJson.slice(start, i)
       out += lit
       if (isTopLevelKey && lit === '"seed"') {
         let j = i
-        while (j < n && (rawJson[j] === ' ' || rawJson[j] === '\t' || rawJson[j] === '\r' || rawJson[j] === '\n')) {
-          j++
-        }
+        while (j < n && /\s/.test(rawJson[j]!)) j++
         if (rawJson[j] === ':') {
           expectingObjectKey = false
           j++
-          while (j < n && (rawJson[j] === ' ' || rawJson[j] === '\t' || rawJson[j] === '\r' || rawJson[j] === '\n')) {
-            j++
-          }
+          while (j < n && /\s/.test(rawJson[j]!)) j++
           const numStart = j
-          while (j < n && rawJson[j]! >= '0' && rawJson[j]! <= '9') {
-            j++
-          }
+          while (j < n && rawJson[j]! >= '0' && rawJson[j]! <= '9') j++
           const nextCh = rawJson[j]
-          const isPureInt =
-            j > numStart &&
-            nextCh !== '.' &&
-            nextCh !== 'e' &&
-            nextCh !== 'E'
+          const isPureInt = j > numStart && nextCh !== '.' && nextCh !== 'e' && nextCh !== 'E'
           if (isPureInt) {
             out += rawJson.slice(i, numStart) + `"${rawJson.slice(numStart, j)}"`
             i = j
@@ -1404,9 +666,7 @@ function badPlaytestStep(msg: string): Error {
 }
 
 function parsePlaytestStepU32(raw: string, label: string, token: string): number {
-  if (!/^\+?\d+$/.test(raw)) {
-    throw badPlaytestStep(`invalid ${label} in '${token}'`)
-  }
+  if (!/^\+?\d+$/.test(raw)) throw badPlaytestStep(`invalid ${label} in '${token}'`)
   const n = Number(raw)
   if (!Number.isSafeInteger(n) || n < 0 || n > 0xffff_ffff) {
     throw badPlaytestStep(`invalid ${label} in '${token}'`)
@@ -1426,17 +686,9 @@ function validatePlaytestButtonChord(spec: string): void {
     }
     count++
   }
-  if (count === 0) {
-    throw badPlaytestStep('empty button specification')
-  }
+  if (count === 0) throw badPlaytestStep('empty button specification')
 }
 
-/**
- * Parse a playtest step DSL specification (`frames:N`, `press:BTN[:SETTLE]`,
- * `hold:BTN:N`, `move:DIR:TILES`, `auto_advance:N[:CADENCE]`) and enforce the
- * aggregate frame budget (`MAX_PLAYTEST_FRAMES` = 36,000) before spawning the CLI,
- * matching `dotzuki-cli/src/mcp.rs::validate_playtest_step_budget`.
- */
 export function validatePlaytestStepsBudget(
   spec: string,
   maxFrames: number = MAX_PLAYTEST_FRAMES,
@@ -1449,40 +701,29 @@ export function validatePlaytestStepsBudget(
     const kind = parts[0]!.toLowerCase()
     let stepCost = 0
     if (kind === 'frames' || kind === 'wait') {
-      if (parts.length !== 2) {
-        throw badPlaytestStep(`expected 'frames:<N>', got '${token}'`)
-      }
+      if (parts.length !== 2) throw badPlaytestStep(`expected 'frames:<N>', got '${token}'`)
       stepCost = parsePlaytestStepU32(parts[1]!, 'frame count', token)
     } else if (kind === 'press' || kind === 'tap') {
       if (parts.length < 2 || parts.length > 3) {
         throw badPlaytestStep(`expected 'press:<Button>[:<settle_frames>]', got '${token}'`)
       }
       validatePlaytestButtonChord(parts[1]!)
-      const settle =
-        parts.length === 3 ? parsePlaytestStepU32(parts[2]!, 'settle frames', token) : 1
+      const settle = parts.length === 3 ? parsePlaytestStepU32(parts[2]!, 'settle frames', token) : 1
       stepCost = 1 + settle
     } else if (kind === 'hold') {
-      if (parts.length !== 3) {
-        throw badPlaytestStep(`expected 'hold:<Button>:<frames>', got '${token}'`)
-      }
+      if (parts.length !== 3) throw badPlaytestStep(`expected 'hold:<Button>:<frames>', got '${token}'`)
       validatePlaytestButtonChord(parts[1]!)
       stepCost = parsePlaytestStepU32(parts[2]!, 'frame count', token)
     } else if (kind === 'move' || kind === 'walk') {
-      if (parts.length !== 3) {
-        throw badPlaytestStep(`expected 'move:<Direction>:<tiles>', got '${token}'`)
-      }
+      if (parts.length !== 3) throw badPlaytestStep(`expected 'move:<Direction>:<tiles>', got '${token}'`)
       validatePlaytestButtonChord(parts[1]!)
-      const tiles = parsePlaytestStepU32(parts[2]!, 'tile count', token)
-      stepCost = tiles
+      stepCost = parsePlaytestStepU32(parts[2]!, 'tile count', token)
     } else if (kind === 'auto_advance' || kind === 'auto') {
       if (parts.length < 2 || parts.length > 3) {
         throw badPlaytestStep(`expected 'auto_advance:<frames>[:<cadence>]', got '${token}'`)
       }
-      const frames = parsePlaytestStepU32(parts[1]!, 'frame count', token)
-      if (parts.length === 3) {
-        parsePlaytestStepU32(parts[2]!, 'cadence', token)
-      }
-      stepCost = frames
+      stepCost = parsePlaytestStepU32(parts[1]!, 'frame count', token)
+      if (parts.length === 3) parsePlaytestStepU32(parts[2]!, 'cadence', token)
     } else {
       throw badPlaytestStep(
         `unknown playtest step '${token}' (expected frames:N, press:BTN, hold:BTN:N, move:DIR:TILES, or auto_advance:N)`,

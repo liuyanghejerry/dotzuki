@@ -7,6 +7,10 @@
 
 use crate::ast::{Expression, GameScene, SourceSpan, StoryStmt};
 use crate::interpreter::Value;
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use dotzuki_engine_script::ScriptCommand;
 
 /// Every asynchronous `game.*` verb owned by the generic dotzuki protocol.

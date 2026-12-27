@@ -2,6 +2,7 @@
 //! Requests are explicit, bounded and never wait for a platform callback.
 use crate::interaction::{Pointer, Source};
 use alloc::collections::VecDeque;
+use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

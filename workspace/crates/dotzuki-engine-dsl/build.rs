@@ -7,6 +7,8 @@
 //! unused in this compilation unit, hence the crate-level `dead_code` allow.
 #![allow(dead_code)]
 
+extern crate alloc;
+
 use std::env;
 use std::path::Path;
 
@@ -49,7 +51,7 @@ mod codegen {
     }
 }
 mod compiler {
-    include!("src/compiler.rs");
+    include!("src/compiler/mod.rs");
 }
 mod conflict {
     include!("src/conflict.rs");

@@ -9,6 +9,7 @@
 //! | [`EquipmentSlots<I, S>`] | Slot → item mapping with mutation methods |
 //! | [`EquipError`] | Error conditions for equipment operations |
 
+use alloc::vec::Vec;
 use core::fmt::Debug;
 use core::hash::Hash;
 

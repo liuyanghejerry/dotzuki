@@ -1,7 +1,7 @@
 # Scene DSL 参考（`.scene`）
 
-> 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.13.0
->（源文档 commit 9c1ddc72a5c31f9f98fa9ccb83b171b598169031）。
+> 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.14.0
+>（源文档 commit b5b54538f756c9ddadc370c1a3aa2809296640d0）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.scene` 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -10,10 +10,11 @@
 > - **Audience**: DSL authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.13.0
+> - **Last verified**: v0.14.0
 
 本页按代码实现来描述[游戏 DSL](../glossary.md) 的 `.scene` 文件；当代码与旧文档不一致时，
-以代码为准。`文件:行号` 引用均相对于仓库中的 `crates/dotzuki-engine-dsl/src/`。各构造
+以代码为准。`文件:行号` 或 `文件`（`symbol`）引用均相对于仓库中的
+`crates/dotzuki-engine-dsl/src/`。各构造
 编译成什么，见 [codegen 约定](./codegen.md)；场景内的 `ui { }` 块见
 [GUI DSL 参考](./gui.md)；`@theme` / `@style` / `@atlas` 见
 [主题与样式参考](./theme-style.md)。分步上手见[快速入门](../../tutorials/quickstart.md)。
@@ -40,14 +41,15 @@ game_scene StartTown {
 - `@theme` / `@style` / `@atlas` 块
 
 `game_scene` 外部的顶层可以出现零条或多条 `@import "<relative-path>.scene"` 指令
-（compiler.rs:782-897）；见下文 [`@import`](#import)。编译器在项目配置的 DSL 目录中
-按扩展名发现文件（compiler.rs:74、1498-1595）。顶层的 `screen` 与 `component` 形式属于
+（`compiler/pipeline_compile.rs`，`strip_scene_imports`）；见下文 [`@import`](#import)。
+编译器在项目配置的 DSL 目录中按扩展名发现文件（`compiler/discover.rs`，
+`DSL_EXTENSIONS` / `discover_dsl_files`）。顶层的 `screen` 与 `component` 形式属于
 `.gui` 文件而非场景（parser.rs:568-596）；见 [GUI DSL 参考](./gui.zh-CN.md)。
 
 ### `@import`
 
 `@import "<relative-path>.scene"` 将另一场景的 `@variables` 与可调用 `@storyline`
-定义引入当前场景（compiler.rs:985-1102）：
+定义引入当前场景（`compiler/pipeline_resolve.rs`，`resolve_scene_recursive`）：
 
 ```dsl
 // assets/scenes/TownHelpers.scene
@@ -76,17 +78,20 @@ game_scene StartTown {
 路径解析与合并规则：
 
 - **相对路径**——编译器在项目配置的 DSL 目录范围内，相对于发起导入的 `.scene` 文件解析
-  路径（compiler.rs:899-957、1498-1595）。目标缺失、绝对路径、逃出根目录的 `..` 路径段
-  以及循环导入都会使编译失败（compiler.rs:990-997）。
+  路径（`compiler/pipeline_compile.rs`，`resolve_import_path`；`compiler/discover.rs`）。
+  目标缺失、绝对路径、逃出根目录的 `..` 路径段以及循环导入都会使编译失败
+  （`compiler/pipeline_resolve.rs`，`resolve_scene_recursive`）。
 - **菱形去重与命名冲突**——对同一规范路径的重复导入按后序遍历去重
-  （compiler.rs:985-1017）。两个不同的被导入文件若声明同名的 `@variables` 或
-  `@storyline`，编译会报错（compiler.rs:1032-1056）。
+  （`compiler/pipeline_resolve.rs`，`resolve_scene_recursive`）。两个不同的被导入文件
+  若声明同名的 `@variables` 或 `@storyline`，编译会报错
+  （`compiler/pipeline_resolve.rs`，`resolve_scene_recursive`）。
 - **本地优先**——导入方场景本地声明的 `@variables` 与 `@storyline` 会覆盖同名导入项
-  （compiler.rs:1040-1042、1053-1064）。
+  （`compiler/pipeline_resolve.rs`，`resolve_scene_recursive`）。
 - **触发器归属**——`@trigger` 绑定保留在声明该剧情线的原场景上。编译器会剥离导入副本上的
   `@trigger` 块以避免路由重复，并在 `CompileReport.imported_storylines` 中记录
   `(importing_scene, storyline, declaring_scene)` 来源三元组
-  （compiler.rs:514-518、1054-1064）。
+  （`compiler/pipeline_compile.rs`，`CompileReport`；
+  `compiler/pipeline_resolve.rs`，`resolve_scene_recursive`）。
 
 ## 词法规则
 
@@ -101,8 +106,9 @@ game_scene StartTown {
 - **标识符**——字母、数字、`_`、`.`、`-`（lexer.rs:438-447）。`true` / `false` 是布尔
   字面量，`game_scene` / `screen` / `ui` 是保留字（lexer.rs:449-458）。
 - **指令**——`@name` token（lexer.rs:460-489）。顶层 `@import` 指令在词法分析前先行解析
-  （compiler.rs:782-897）。词法器识别的指令名：`variables`、`theme`、`style`、`atlas`、
-  `storylines`、`storyline`、`load`、`speaker`、`say`、`choice`、`option`、`run`、`if`、
+  （`compiler/pipeline_compile.rs`，`strip_scene_imports`）。词法器识别的指令名：
+  `variables`、`theme`、`style`、`atlas`、`storylines`、`storyline`、`load`、`speaker`、
+  `say`、`choice`、`option`、`run`、`if`、
   `else`、`each`、`command`、`trigger` 与 `t`。任何其他 `@name` 会词法化为文本为 `@name`
   的标识符 token，从而解析为以该字面量为名字的裸命令
   （lexer.rs:487；parser.rs:1218-1245）——见[裸命令与剧情线调用](#裸命令与剧情线调用)。
@@ -122,7 +128,8 @@ game_scene StartTown {
   而不是 `game.getFlag("X")`（codegen/js_storyline.rs:99-109）。由于剧情线以异步方式
   执行，在表达式内部调用同场景或经 `@import` 引入的 `@storyline`（如
   `@if (greetVisitor())`、`@variables` 初始化器或另一调用的实参）会使编译失败
-  （compiler.rs:580-700）。
+  （`compiler/pipeline_compile.rs`，`validate_scene_storyline_calls` /
+  `validate_merged_scene_semantics`）。
 - **圆括号**用于分组子表达式（parser.rs:394-398）。
 
 运算符优先级，从最高到最低：
@@ -180,7 +187,7 @@ game_scene StartTown {
 ### `@storylines` —— 未命名剧情线
 
 `@storylines { ... }` 容纳语句；编译器把这条剧情线命名为 `main`（parser.rs:684-692），
-并输出 `export async function storyline_main()`（compiler.rs:257-268；
+并输出 `export async function storyline_main()`（`compiler/disk.rs`，`emit_scene_js`；
 js_storyline.rs:483-513）。
 
 ### `@storyline("name")` —— 具名剧情线
@@ -220,7 +227,7 @@ game_scene ProfLab {
 ### `ui { }`、`@theme`、`@style`、`@atlas`
 
 - `ui { ... }`——内联 UI 布局（parser.rs:711、1306-1320），编译为 `<SceneName>_ui.json`
-  （compiler.rs:296-307）。组件语法见 [GUI DSL 参考](./gui.md)。
+  （`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`）。组件语法见 [GUI DSL 参考](./gui.md)。
 - `@theme` / `@style` / `@atlas`——颜色主题、可复用样式与纹理 atlas（parser.rs:708-710）。
   语法与输出见[主题与样式参考](./theme-style.md)。
 
@@ -402,7 +409,7 @@ game_scene StartTown {
 - **仅限语句或直接赋值右侧**——剧情线调用可以作为独立语句（`grantStarterPack()`），或作为
   赋值的直接右侧（`outcome = grantStarterPack()`，子程序结束时绑定 `undefined`）。在
   `@if` 条件、`@each` 数据源、`@variables` 初始化器、`@speaker` 头部或实参表达式内部调用
-  剧情线都会使编译失败（compiler.rs:580-700）。
+  剧情线都会使编译失败（`compiler/pipeline_compile.rs`，`validate_merged_scene_semantics`）。
 - **提前返回与递归深度上限**——子程序内的 `return` 退出当前子程序并回到调用方剧情线继续
   执行（interpreter.rs:766-783）。原生解释器将嵌套剧情线调用深度限制为 `32` 层
   （interpreter.rs:791-796）。
@@ -505,9 +512,9 @@ game_scene StartTown {
 
 | Key | 接受的值 | 用途 |
 |---|---|---|
-| `map` | 字符串 | 路由地图 id（compiler.rs:271-279） |
+| `map` | 字符串 | 路由地图 id（`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`） |
 | `npc` | 数字或数字字符串 | `script_config.json` 中的 NPC 对象/text id（config_gen.rs:28-43） |
-| `npc` | 非数字字符串 | `storyline_routes.json` 中的旧式 NPC key（compiler.rs:272-278）；冲突检测按它分组（conflict.rs:38-44） |
+| `npc` | 非数字字符串 | `storyline_routes.json` 中的旧式 NPC key（`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`）；冲突检测按它分组（conflict.rs:38-44） |
 | `sign` | 数字或数字字符串 | `script_config.json` 中的 sign 条目（config_gen.rs:45-47） |
 | `coord` | `[x, y]` | 一个 coord 事件（config_gen.rs:49-72） |
 | `coords` | `[[x, y], ...]` | 多个 coord 事件（config_gen.rs:49-72） |
@@ -516,9 +523,9 @@ game_scene StartTown {
 | `script` / `scriptId` | 字符串 | NPC `scriptId`（config_gen.rs:37-39） |
 | `hidden` / `defaultHidden` | 布尔值 | NPC `defaultHidden`（config_gen.rs:40-42） |
 | `no_talk` / `noTalk` | 布尔值 | 省略 NPC talk 处理器（config_gen.rs:31-33） |
-| `on_enter` / `onEnter` | 布尔值 | `onEnter` 路由标志（compiler.rs:271-279） |
-| `after` | 字符串（剧情线名或标记名） | 路由上的 `after` 前置条件（`compiler.rs`:271-279）；两条位于同一（`map`, `npc`）且没有 `after` 链的剧情线会产生冲突警告（`conflict.rs`:26-33）。`dotzuki-runner` 在具名剧情线执行完毕（持久化于 `GameSave::completed_storylines`）或同名剧情标记为真时解锁该路由，并在相同 `priority` 下优先匹配 `after` 链中更靠后的阶段 |
-| `priority` | 数字 | 路由上的 `priority` 字段（`ast.rs`:176；`compiler.rs`:271-279）。`dotzuki-runner` 按 `priority` 降序（默认为 `0`）派发 `on_enter`、`npc` 与 `coord`/`coords` 路由，优先级相同时按 `after` 链深度与编译顺序决胜 |
+| `on_enter` / `onEnter` | 布尔值 | `onEnter` 路由标志（`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`） |
+| `after` | 字符串（剧情线名或标记名） | 路由上的 `after` 前置条件（`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`）；两条位于同一（`map`, `npc`）且没有 `after` 链的剧情线会产生冲突警告（`conflict.rs`:26-33）。`dotzuki-runner` 在具名剧情线执行完毕（持久化于 `GameSave::completed_storylines`）或同名剧情标记为真时解锁该路由，并在相同 `priority` 下优先匹配 `after` 链中更靠后的阶段 |
+| `priority` | 数字 | 路由上的 `priority` 字段（`ast.rs`:176；`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`）。`dotzuki-runner` 按 `priority` 降序（默认为 `0`）派发 `on_enter`、`npc` 与 `coord`/`coords` 路由，优先级相同时按 `after` 链深度与编译顺序决胜 |
 
 ```dsl
 game_scene ProfLab {
@@ -543,16 +550,18 @@ game_scene ProfLab {
 }
 ```
 
-编译期冲突警告（`CONFLICT: ...`）经由 `compile_files` 输出（compiler.rs:602-604）。
+编译期冲突警告（`CONFLICT: ...`）经由 `compile_files`（`compiler/pipeline_resolve.rs`）输出。
 
 ## 编译产物
 
 编译一个场景会产出：
 
 - `<SceneName>.js`——模块作用域变量声明、每条剧情线各一个导出的 async 函数加 on-load
-  函数，以及 sourcemap 页脚（compiler.rs:233-288）。
-- `storyline_routes.json`——由构建管线序列化的路由表（compiler.rs:640-645）。
-- `<SceneName>_ui.json`——场景含 `ui { }` 块时产出（compiler.rs:296-307）。
+  函数，以及 sourcemap 页脚（`compiler/disk.rs`，`emit_scene_js`）。
+- `storyline_routes.json`——由构建管线序列化的路由表
+  （`compiler/codegen_emit.rs`，`generate_routing_table`）。
+- `<SceneName>_ui.json`——场景含 `ui { }` 块时产出
+  （`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`）。
 - `script_config.json`——由 `gen_map_config` bin 依据 `@trigger` / `@load` 重新生成的
   地图绑定契约（gen_map_config.rs:14-67；config_gen.rs:102-137）。
 

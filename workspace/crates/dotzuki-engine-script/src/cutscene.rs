@@ -35,6 +35,8 @@
 //! and `await game.showChoice()` can proceed.
 
 use alloc::collections::VecDeque;
+use alloc::string::String;
+use alloc::string::ToString;
 
 /// Manages cutscene execution state.
 ///

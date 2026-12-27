@@ -1,6 +1,7 @@
 // ─── Constants ───────────────────────────────────────────────────────
 
 /// Base tile ID added to frame block tile indices (original: $31).
+use alloc::vec::Vec;
 
 pub const ANIM_BASE_TILE_ID: u8 = 0x31;
 

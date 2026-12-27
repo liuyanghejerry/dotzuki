@@ -3,6 +3,7 @@ use crate::layout_engine::registry::ElementRegistry;
 use crate::layout_engine::types::{
     Coord, DataContext, ElementParams, LayoutElement, RenderContext, RenderError, ScreenLayout,
 };
+use alloc::vec::Vec;
 use dotzuki_engine::render::painter::Painter;
 use dotzuki_engine::render::{Rgba, TileRect};
 

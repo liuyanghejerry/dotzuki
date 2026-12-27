@@ -8,6 +8,7 @@
 
 use crate::battle::rng::BattleRng;
 use crate::battle::{BattleAction, BattleProvider, BattleState, BattlerRef, BattlerState};
+use alloc::vec::Vec;
 
 use super::event::{Effect, EffectId, Event, HookScope};
 
@@ -214,6 +215,33 @@ pub trait EffectProvider: BattleProvider + 'static {
         let _ = ctx;
         &[]
     }
+
+    /// Apply a deferred stat-stage boost emitted via [`QueuedBoost`] after
+    /// `Event::TryBoost` allowed it (i.e. no handler vetoed with `Fail` /
+    /// `FailSilent`). Defaulted to `false` (inert) so existing providers are
+    /// unaffected.
+    fn apply_queued_boost(&self, state: &mut BattleState<Self>, boost: QueuedBoost) -> bool
+    where
+        Self: Sized,
+    {
+        let _ = (state, boost);
+        false
+    }
+}
+
+/// One deferred `TryBoost` sub-event emitted by a handler for the outer driver
+/// to dispatch through `Event::TryBoost` (enabling veto / reactive cascades
+/// such as Intimidate → Clear Body / Defiant without TLS or global queues).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueuedBoost {
+    /// Battler receiving the proposed stat-stage change.
+    pub target: BattlerRef,
+    /// Battler responsible for the proposed stat-stage change.
+    pub source: BattlerRef,
+    /// Game-defined stat index (mapped by the host's [`EffectProvider::apply_queued_boost`]).
+    pub stat_index: usize,
+    /// Signed stage delta to propose on `Event::TryBoost`.
+    pub stages: i8,
 }
 
 /// Where an effect is hosted (design §3.1, the broadened addressing). A
@@ -336,9 +364,54 @@ pub struct BattleCtx<'a, P: EffectProvider + ?Sized> {
     pub mv: &'a mut MoveContext,
     /// The ONLY randomness source (design §4).
     pub rng: &'a mut dyn BattleRng,
+    /// Optional immutable per-battle host context (e.g. a borrowed
+    /// `RulesHost<P>`), replacing thread-local / global rule registries.
+    pub host: Option<&'a dyn core::any::Any>,
+    /// Optional mutable per-battle observer (e.g. a `TraceSink`), replacing
+    /// thread-local / `static mut` trace sinks.
+    pub observer: Option<&'a mut dyn core::any::Any>,
+    /// Optional per-dispatch queue for deferred [`QueuedBoost`] sub-events,
+    /// drained by the outer driver through `Event::TryBoost`.
+    pub pending_boosts: Option<&'a mut Vec<QueuedBoost>>,
 }
 
 impl<'a, P: EffectProvider + ?Sized> BattleCtx<'a, P> {
+    /// Construct a [`BattleCtx`] with no host, observer, or boost queue attached.
+    pub fn new(
+        state: &'a mut BattleState<P>,
+        effects: &'a mut Vec<EffectState<P>>,
+        mv: &'a mut MoveContext,
+        rng: &'a mut dyn BattleRng,
+    ) -> Self {
+        Self {
+            state,
+            effects,
+            mv,
+            rng,
+            host: None,
+            observer: None,
+            pending_boosts: None,
+        }
+    }
+
+    /// Attach an immutable host context (e.g. `&RulesHost<P>`).
+    pub fn with_host(mut self, host: &'a dyn core::any::Any) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// Attach a mutable observer (e.g. `&mut TraceSink`).
+    pub fn with_observer(mut self, observer: &'a mut dyn core::any::Any) -> Self {
+        self.observer = Some(observer);
+        self
+    }
+
+    /// Attach a deferred [`QueuedBoost`] queue for vetoable boost cascades.
+    pub fn with_pending_boosts(mut self, pending_boosts: &'a mut Vec<QueuedBoost>) -> Self {
+        self.pending_boosts = Some(pending_boosts);
+        self
+    }
+
     /// One battler as `&mut`. Cross-side is trivial (two different `Vec`s).
     pub fn battler_mut(&mut self, r: BattlerRef) -> &mut BattlerState<P> {
         match r.side {

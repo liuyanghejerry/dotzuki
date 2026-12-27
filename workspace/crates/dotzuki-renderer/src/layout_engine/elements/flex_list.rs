@@ -10,6 +10,11 @@
 //! - `gap` between rows, `padding` around the content area
 //! - Cursor ▶ on the active row
 
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
 use dotzuki_engine::render::painter::Painter;
 #[cfg(test)]
 use dotzuki_engine::render::Rgba;

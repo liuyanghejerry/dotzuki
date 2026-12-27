@@ -9,15 +9,20 @@
 //! the byte-stream draw order is auditable and pinnable to a legacy oracle
 //! (design §4).
 
+use alloc::vec::Vec;
 use core::ops::ControlFlow;
 
 use crate::battle::rng::BattleRng;
 use crate::battle::{BattleAction, BattleProvider, BattleState, BattlerRef, EnumMap};
 
-use super::ctx::{BattleCtx, EffectProvider, EffectState, MoveContext};
+use super::ctx::{BattleCtx, EffectProvider, EffectState, MoveContext, QueuedBoost};
 use super::dispatch::{collect_from_effect, collect_handlers, run_event, CollectedHandler};
 use super::event::{EffectId, Event, RelayVar};
 use super::log::{TurnEvent, TurnLog};
+
+/// Hard cap on chained `TryBoost` cascade waves to prevent infinite reactive
+/// loops (e.g. two handlers endlessly queueing boosts at each other).
+pub const MAX_BOOST_CASCADE_WAVES: usize = 16;
 
 /// Which side moved first this turn, surfaced for the caller / parity oracle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +103,27 @@ impl StackDriver {
         actions: [BattleAction<P>; 2],
         rng: &mut dyn BattleRng,
     ) -> StackTurnResult {
-        Self::execute_turn_inner(provider, state, effects, actions, rng, None, None)
+        Self::execute_turn_inner(
+            provider, state, effects, actions, rng, None, None, None, None,
+        )
+    }
+
+    /// Execute a turn with an explicit per-battle `host` (e.g. `&RulesHost<P>`)
+    /// and optional mutable `observer` (e.g. `&mut TraceSink`), threading both
+    /// into every handler dispatch and `drain_pending_boosts` wave.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_turn_with<P: EffectProvider>(
+        provider: &P,
+        state: &mut BattleState<P>,
+        effects: &mut Vec<EffectState<P>>,
+        actions: [BattleAction<P>; 2],
+        rng: &mut dyn BattleRng,
+        host: Option<&dyn core::any::Any>,
+        observer: Option<&mut dyn core::any::Any>,
+    ) -> StackTurnResult {
+        Self::execute_turn_inner(
+            provider, state, effects, actions, rng, None, None, host, observer,
+        )
     }
 
     /// Like [`execute_turn`](Self::execute_turn) but also returns a generic
@@ -118,8 +143,44 @@ impl StackDriver {
         rng: &mut dyn BattleRng,
     ) -> (StackTurnResult, TurnLog<P>) {
         let mut log = TurnLog::new();
-        let result =
-            Self::execute_turn_inner(provider, state, effects, actions, rng, Some(&mut log), None);
+        let result = Self::execute_turn_inner(
+            provider,
+            state,
+            effects,
+            actions,
+            rng,
+            Some(&mut log),
+            None,
+            None,
+            None,
+        );
+        (result, log)
+    }
+
+    /// Like [`execute_turn_logged`](Self::execute_turn_logged), additionally
+    /// threading explicit `host` and `observer` references into every dispatch.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_turn_logged_with<P: EffectProvider>(
+        provider: &P,
+        state: &mut BattleState<P>,
+        effects: &mut Vec<EffectState<P>>,
+        actions: [BattleAction<P>; 2],
+        rng: &mut dyn BattleRng,
+        host: Option<&dyn core::any::Any>,
+        observer: Option<&mut dyn core::any::Any>,
+    ) -> (StackTurnResult, TurnLog<P>) {
+        let mut log = TurnLog::new();
+        let result = Self::execute_turn_inner(
+            provider,
+            state,
+            effects,
+            actions,
+            rng,
+            Some(&mut log),
+            None,
+            host,
+            observer,
+        );
         (result, log)
     }
 
@@ -150,6 +211,8 @@ impl StackDriver {
             rng,
             Some(&mut log),
             Some(before_action),
+            None,
+            None,
         );
         (result, log)
     }
@@ -158,6 +221,7 @@ impl StackDriver {
     /// byte-identical) and `Some` for the logged path (snapshot + diff at each
     /// event site). All recording is gated behind `log`, so the `None` path runs
     /// exactly the original sequence.
+    #[allow(clippy::too_many_arguments)]
     fn execute_turn_inner<P: EffectProvider>(
         provider: &P,
         state: &mut BattleState<P>,
@@ -174,6 +238,8 @@ impl StackDriver {
                 &mut dyn BattleRng,
             ),
         >,
+        host: Option<&dyn core::any::Any>,
+        mut observer: Option<&mut dyn core::any::Any>,
     ) -> StackTurnResult {
         // ── 1. Turn order (draws the order/speed-tie byte first, like pokered
         //       turn_order.rs:41 / move_execution draw order §4). ──
@@ -181,6 +247,10 @@ impl StackDriver {
         let mut mv = MoveContext::default();
         let result = Self::drive_turn(first, actions.map(Some), |actor, phase, selected| {
             let target = Self::opposing(actor);
+            let obs = match &mut observer {
+                Some(o) => Some(&mut **o),
+                None => None,
+            };
             match phase {
                 TurnPhase::Action => {
                     if let Some(callback) = before_action.as_deref_mut() {
@@ -198,6 +268,8 @@ impl StackDriver {
                         forced.as_ref().unwrap_or(selected),
                         rng,
                         log.as_deref_mut(),
+                        host,
+                        obs,
                     );
                     if let Some(log) = log.as_deref_mut() {
                         Self::diff_pair(log, state, [target, actor], pre);
@@ -212,6 +284,8 @@ impl StackDriver {
                         actor,
                         rng,
                         log.as_deref_mut(),
+                        host,
+                        obs,
                     );
                     if fainted || Self::is_fainted(state, target) {
                         return ControlFlow::Break(());
@@ -226,9 +300,74 @@ impl StackDriver {
         }
     }
 
+    /// Drain deferred [`QueuedBoost`] sub-events through `Event::TryBoost` in
+    /// bounded waves (up to [`MAX_BOOST_CASCADE_WAVES`]).
+    ///
+    /// Each queued boost dispatches `Event::TryBoost` across all live sources
+    /// via [`collect_handlers`] with `RelayVar::Int(boost.stages as i64)`. If
+    /// no handler vetoes (`Bool(false)` / `Unit`), the provider applies the
+    /// folded stage delta (honoring handlers that modify the relay integer via
+    /// [`EffectProvider::apply_queued_boost`]). Any reactive handler (e.g.
+    /// Defiant) that pushes follow-up boosts into `ctx.pending_boosts` runs in
+    /// the subsequent wave. Residual items remaining after
+    /// [`MAX_BOOST_CASCADE_WAVES`] are cleared so they never leak into later
+    /// dispatches.
+    #[allow(clippy::too_many_arguments)]
+    pub fn drain_pending_boosts<P: EffectProvider>(
+        provider: &P,
+        state: &mut BattleState<P>,
+        effects: &mut Vec<EffectState<P>>,
+        mv: &mut MoveContext,
+        rng: &mut dyn BattleRng,
+        pending: &mut Vec<QueuedBoost>,
+        host: Option<&dyn core::any::Any>,
+        mut observer: Option<&mut dyn core::any::Any>,
+    ) {
+        let mut waves = 0usize;
+        while !pending.is_empty() && waves < MAX_BOOST_CASCADE_WAVES {
+            waves += 1;
+            let batch = core::mem::take(pending);
+            for boost in batch {
+                let mut ctx = BattleCtx::new(state, effects, mv, rng);
+                ctx.host = host;
+                ctx.observer = match &mut observer {
+                    Some(obs) => Some(&mut **obs),
+                    None => None,
+                };
+                ctx.pending_boosts = Some(pending);
+                let mut hs: Vec<CollectedHandler<P>> = Vec::new();
+                collect_handlers(
+                    &ctx,
+                    provider,
+                    None,
+                    Event::TryBoost,
+                    boost.target,
+                    boost.source,
+                    &mut hs,
+                );
+                let verdict =
+                    run_event(&mut ctx, hs, RelayVar::Int(i64::from(boost.stages)), false);
+                let applied = match verdict {
+                    RelayVar::Bool(false) | RelayVar::Unit => None,
+                    RelayVar::Int(v) => Some(QueuedBoost {
+                        stages: v.clamp(i64::from(i8::MIN), i64::from(i8::MAX)) as i8,
+                        ..boost
+                    }),
+                    _ => Some(boost),
+                };
+                if let Some(effective) = applied {
+                    provider.apply_queued_boost(ctx.state, effective);
+                }
+            }
+        }
+        // Never leave unconsumed boosts behind when hitting the wave cap.
+        pending.clear();
+    }
+
     /// Resolve a single actor's `Fight` action through the event chain
     /// (design §2 step 2a/2b). Switch/UseItem/Run/Nothing are no-ops for the
     /// POC slice (one damaging move per side).
+    #[allow(clippy::too_many_arguments)]
     fn resolve_action<P: EffectProvider>(
         provider: &P,
         state: &mut BattleState<P>,
@@ -237,7 +376,57 @@ impl StackDriver {
         actor: BattlerRef,
         action: &BattleAction<P>,
         rng: &mut dyn BattleRng,
+        log: Option<&mut TurnLog<P>>,
+        host: Option<&dyn core::any::Any>,
+        mut observer: Option<&mut dyn core::any::Any>,
+    ) {
+        let mut pending_boosts: Vec<QueuedBoost> = Vec::new();
+        {
+            let obs = match &mut observer {
+                Some(o) => Some(&mut **o),
+                None => None,
+            };
+            Self::resolve_action_body(
+                provider,
+                state,
+                effects,
+                mv,
+                actor,
+                action,
+                rng,
+                log,
+                host,
+                obs,
+                &mut pending_boosts,
+            );
+        }
+        if !pending_boosts.is_empty() {
+            Self::drain_pending_boosts(
+                provider,
+                state,
+                effects,
+                mv,
+                rng,
+                &mut pending_boosts,
+                host,
+                observer,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_action_body<P: EffectProvider>(
+        provider: &P,
+        state: &mut BattleState<P>,
+        effects: &mut Vec<EffectState<P>>,
+        mv: &mut MoveContext,
+        actor: BattlerRef,
+        action: &BattleAction<P>,
+        rng: &mut dyn BattleRng,
         mut log: Option<&mut TurnLog<P>>,
+        host: Option<&dyn core::any::Any>,
+        observer: Option<&mut dyn core::any::Any>,
+        pending_boosts: &mut Vec<QueuedBoost>,
     ) {
         let move_ = match action {
             BattleAction::Fight { move_ } => move_.clone(),
@@ -248,12 +437,10 @@ impl StackDriver {
         };
         let target = Self::opposing(actor);
 
-        let mut ctx = BattleCtx {
-            state,
-            effects,
-            mv,
-            rng,
-        };
+        let mut ctx = BattleCtx::new(state, effects, mv, rng);
+        ctx.host = host;
+        ctx.observer = observer;
+        ctx.pending_boosts = Some(pending_boosts);
 
         // 2a. BeforeMove gate (status draws here — para full-para in the POC).
         // The gate handler returns `Fail`/`FailSilent` to abort the move; a
@@ -267,13 +454,10 @@ impl StackDriver {
             RelayVar::Bool(true),
         );
         if matches!(gate, RelayVar::Bool(false) | RelayVar::Unit) {
-            // The move was PREVENTED by a BeforeMove gate (asleep / frozen / fully
-            // paralyzed / a confusion self-hit). Record it so a frontend can narrate
-            // "X is fast asleep!" etc.; no MoveUsed is logged for a blocked move.
             if let Some(l) = log.as_deref_mut() {
                 l.push(TurnEvent::Blocked { actor });
             }
-            return; // move aborted (e.g. fully paralyzed)
+            return;
         }
 
         let move_ = provider.resolved_move(ctx.state, ctx.effects, actor, &move_);
@@ -495,6 +679,7 @@ impl StackDriver {
     /// `/16`, or the "status damage then leech" Gen-1 sequencing. The game makes
     /// the ASM order hold by stamping its volatiles' arena ids (toxic < leech) and
     /// hook `order` values — so a single `if gen==1` never enters the engine.
+    #[allow(clippy::too_many_arguments)]
     fn residual_and_faint<P: EffectProvider>(
         provider: &P,
         state: &mut BattleState<P>,
@@ -503,30 +688,43 @@ impl StackDriver {
         actor: BattlerRef,
         rng: &mut dyn BattleRng,
         mut log: Option<&mut TurnLog<P>>,
+        host: Option<&dyn core::any::Any>,
+        mut observer: Option<&mut dyn core::any::Any>,
     ) -> bool {
         use super::log::HpChangeCause;
         let opp = Self::opposing(actor);
-        // Each residual SOURCE is snapshot-diffed on its OWN (not once for the whole
-        // phase), so the per-source HP change carries its cause — the game narrates
-        // "hurt by POISON!" (status) vs "sapped by LEECH SEED!" (volatile) as distinct
-        // lines. Byte-identical to the old single-diff for state + consumed (the parity
-        // oracle checks those, not the event list); only MULTI-source residual logs
-        // split into multiple tagged events.
 
         // 1. Non-volatile status residual (burn/poison) → `Status(s)`.
         let status = state_status(state, actor);
         if let Some(s) = status {
             if let Some(eff) = provider.effect_for_status(&s) {
                 let pre = Self::snap_pair(state, actor, opp, &log);
+                let mut pending_boosts: Vec<QueuedBoost> = Vec::new();
                 {
-                    let mut ctx = BattleCtx {
+                    let mut ctx = BattleCtx::new(state, effects, mv, rng);
+                    ctx.host = host;
+                    ctx.observer = match &mut observer {
+                        Some(o) => Some(&mut **o),
+                        None => None,
+                    };
+                    ctx.pending_boosts = Some(&mut pending_boosts);
+                    Self::fire(&mut ctx, eff, Event::Residual, actor, actor, RelayVar::Unit);
+                }
+                if !pending_boosts.is_empty() {
+                    let obs = match &mut observer {
+                        Some(o) => Some(&mut **o),
+                        None => None,
+                    };
+                    Self::drain_pending_boosts(
+                        provider,
                         state,
                         effects,
                         mv,
                         rng,
-                    };
-                    // Residual fires "on" the acting battler (host == target == source).
-                    Self::fire(&mut ctx, eff, Event::Residual, actor, actor, RelayVar::Unit);
+                        &mut pending_boosts,
+                        host,
+                        obs,
+                    );
                 }
                 if let Some(l) = log.as_deref_mut() {
                     let cause = HpChangeCause::Status(s.clone());
@@ -540,12 +738,7 @@ impl StackDriver {
             }
         }
 
-        // 2. Volatile residuals, in the arena's stable id order → `Volatile`. Snapshot
-        //    the resolved effects FIRST (sorted by arena id, the deterministic RNG-free
-        //    order) so a handler that mutates the arena (e.g. a leech KO removing a
-        //    volatile) cannot perturb the iteration.
-        // Capture each source's opaque `kind` alongside its effect so the per-source HP
-        // diff can be tagged `Volatile(kind)` — the game maps it back to Toxic / Leech Seed.
+        // 2. Volatile residuals, in the arena's stable id order → `Volatile`.
         let mut volatiles: Vec<(
             EffectId,
             P::EffectStateKind,
@@ -562,17 +755,32 @@ impl StackDriver {
         volatiles.sort_by_key(|(id, _, _)| *id);
         for (_id, kind, eff) in volatiles {
             let pre = Self::snap_pair(state, actor, opp, &log);
+            let mut pending_boosts: Vec<QueuedBoost> = Vec::new();
             {
-                // A prior volatile (e.g. Toxic) may have KO'd the actor this tick. The
-                // engine does NOT skip the later volatile (it fires unconditionally);
-                // each game handler is responsible for its own post-faint guard.
-                let mut ctx = BattleCtx {
+                let mut ctx = BattleCtx::new(state, effects, mv, rng);
+                ctx.host = host;
+                ctx.observer = match &mut observer {
+                    Some(o) => Some(&mut **o),
+                    None => None,
+                };
+                ctx.pending_boosts = Some(&mut pending_boosts);
+                Self::fire(&mut ctx, eff, Event::Residual, actor, actor, RelayVar::Unit);
+            }
+            if !pending_boosts.is_empty() {
+                let obs = match &mut observer {
+                    Some(o) => Some(&mut **o),
+                    None => None,
+                };
+                Self::drain_pending_boosts(
+                    provider,
                     state,
                     effects,
                     mv,
                     rng,
-                };
-                Self::fire(&mut ctx, eff, Event::Residual, actor, actor, RelayVar::Unit);
+                    &mut pending_boosts,
+                    host,
+                    obs,
+                );
             }
             if let Some(l) = log.as_deref_mut() {
                 // Both the actor's Damaged AND the opponent's paired Healed (Leech Seed's

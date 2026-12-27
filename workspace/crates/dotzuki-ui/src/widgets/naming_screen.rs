@@ -1,6 +1,9 @@
 //! Naming screen widget. Title, name display, and keyboard grid.
 //! Uses `&[MenuConfig]` — configs[0] is the main naming box.
 
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

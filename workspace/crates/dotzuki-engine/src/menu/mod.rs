@@ -17,6 +17,8 @@
 //! trait, so menus work identically across pixel and recording backends.
 
 use crate::render::{Painter, Rgba, TilePos, TileRect, Ui};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 // ---------------------------------------------------------------------------
 // MenuInput — abstracted directional + confirm/cancel input

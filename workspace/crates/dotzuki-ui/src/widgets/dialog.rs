@@ -7,6 +7,10 @@
 //! All positions are in tile units (8×8 pixels per tile).  The dialog
 //! uses the [`Painter`] trait for rendering, making it backend-agnostic.
 
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 #[cfg(test)]
 use dotzuki_engine::render::TileRect;

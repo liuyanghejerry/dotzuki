@@ -5,6 +5,12 @@
 //! Pixel colors are indices 0–3 into a palette.
 
 use crate::palette::{GbColor, Palette};
+#[cfg(any(feature = "gpu", feature = "image-assets"))]
+use alloc::format;
+#[cfg(any(feature = "gpu", feature = "image-assets"))]
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 use dotzuki_engine::render::Rgba;
 
 /// Number of bytes per tile row in 2bpp format (low byte + high byte).

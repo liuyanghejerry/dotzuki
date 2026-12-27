@@ -10,6 +10,7 @@
 import type { AiAction, ActionContext } from '../types'
 import type { ProjectContext } from '../../context/projectContext'
 import { buildModel } from '../../ai'
+import { formatSystemGuiPromptContext } from '../../../src/lib/systemGuiCatalog'
 
 function pickExamples(project: ProjectContext, n = 2): string {
   const sized = project.listGui()
@@ -19,14 +20,17 @@ function pickExamples(project: ProjectContext, n = 2): string {
   return sized.slice(0, n).map(s => `# ${s.name}\n${s.text.slice(0, 2500)}`).join('\n\n')
 }
 
-function guiSystemPrompt(project: ProjectContext): string {
+function guiSystemPrompt(project: ProjectContext, fileName?: string): string {
   const examples = pickExamples(project)
+  const systemContract = formatSystemGuiPromptContext(fileName)
   return [
     'You are a UI-layout agent. You write ONE `.gui` DSL file for a 2D JRPG built on a custom engine.',
-    'The `.gui` DSL is a declarative tile-grid + flex layout language (screen / panel / text / flex_list / cursor + custom:* components, with rect tile coordinates and style refs).',
+    'The `.gui` DSL is a declarative tile-grid + flex layout language (screen / panel / text / list / flex_list / cursor / pixel_rect + custom:* components, with rect tile coordinates and style refs).',
     'Rules:',
     '- Study the existing `.gui` layouts with list_gui / read_gui so your components, properties, and syntax match THIS engine EXACTLY. Do NOT invent components or syntax.',
     '- Produce a COMPLETE, compilable file. When ready, call submit_gui exactly once with the full file content and nothing else.',
+    '',
+    systemContract,
     examples ? '\nExample layouts from this project:\n' + examples : '',
   ].filter(Boolean).join('\n')
 }
@@ -56,6 +60,7 @@ export const generateGuiAction: AiAction = {
     if (!prompt) throw new Error('prompt is required')
     const existing = typeof ctx.input.existingContent === 'string' ? ctx.input.existingContent : null
     const previousError = typeof ctx.input.previousError === 'string' ? ctx.input.previousError : null
+    const fileName = typeof ctx.input.fileName === 'string' ? ctx.input.fileName : undefined
 
     const model = await buildModel(ctx.profile, ctx.apiKey)
     let captured = ''
@@ -78,7 +83,7 @@ export const generateGuiAction: AiAction = {
 
     const result = streamText({
       model,
-      system: guiSystemPrompt(ctx.project),
+      system: guiSystemPrompt(ctx.project, fileName),
       prompt: guiUserPrompt(prompt, existing, previousError),
       tools,
       stopWhen: [stepCountIs(10), hasToolCall('submit_gui')],

@@ -7,6 +7,7 @@
 
 use crate::tile::RgbaTile;
 use crate::{FbSurface, FrameBuffer, TILE_SIZE};
+use alloc::vec::Vec;
 use dotzuki_engine::hash::HashMap;
 use dotzuki_engine::render::Rgba;
 use dotzuki_engine::render::{BlendMode, MapLayer};

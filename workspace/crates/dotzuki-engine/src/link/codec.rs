@@ -18,6 +18,8 @@
 //! pure serde, so it is defined (and tested) here rather than inside any
 //! one transport.
 
+use alloc::string::String;
+use alloc::string::ToString;
 use serde::{Deserialize, Serialize};
 
 use super::TransportError;

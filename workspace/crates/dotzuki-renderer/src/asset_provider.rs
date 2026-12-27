@@ -2,6 +2,7 @@
 // Games provide a ResourceProvider implementation for asset loading.
 
 use crate::tile::TileSet;
+use alloc::string::String;
 
 /// Trait for loading graphical assets.
 ///

@@ -2,6 +2,8 @@
 //! Uses `&[MenuConfig]` — configs[0] is the info box. Additional
 //! configs handle different phases (ask prompt, saving, done, etc.).
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

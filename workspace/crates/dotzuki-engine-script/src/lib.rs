@@ -29,29 +29,8 @@
 // `CommandResult`, `MapScriptConfig`, `CutsceneManager`), which is what
 // bare-metal downstreams consume. See the cfg gates below for what drops out.
 #![cfg_attr(target_os = "none", no_std)]
-#![cfg_attr(target_os = "none", feature(prelude_import))]
-#![cfg_attr(target_os = "none", allow(internal_features))]
 
 extern crate alloc;
-
-#[allow(unused_imports)]
-mod alloc_prelude {
-    pub use alloc::borrow::ToOwned;
-    pub use alloc::boxed::Box;
-    pub use alloc::format;
-    pub use alloc::string::{String, ToString};
-    pub use alloc::vec;
-    pub use alloc::vec::Vec;
-    pub use core::convert::{TryFrom, TryInto};
-    pub use core::debug_assert;
-    pub use core::iter::FromIterator;
-    pub use core::prelude::v1::*;
-    pub use core::{assert_eq, assert_ne, matches, todo, unimplemented, write, writeln};
-}
-
-#[cfg_attr(target_os = "none", prelude_import)]
-#[allow(unused_imports)]
-use alloc_prelude::*;
 
 pub mod command;
 pub mod config;
@@ -81,6 +60,8 @@ pub mod loader;
 #[cfg(target_os = "none")]
 pub mod loader {
     use crate::MapScriptConfig;
+    use alloc::string::String;
+    use alloc::vec::Vec;
 
     #[derive(Debug, Clone, Default)]
     pub struct ScriptLoader;

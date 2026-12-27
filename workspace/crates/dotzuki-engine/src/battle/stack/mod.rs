@@ -28,7 +28,7 @@ pub mod driver;
 pub mod event;
 pub mod log;
 
-pub use ctx::{BattleCtx, EffectHost, EffectProvider, EffectState, MoveContext};
+pub use ctx::{BattleCtx, EffectHost, EffectProvider, EffectState, MoveContext, QueuedBoost};
 pub use dispatch::{collect_handlers, compare, run_event, run_event_checked, CollectedHandler};
 pub use driver::{FirstMover, StackDriver, StackTurnResult, TurnPhase};
 pub use event::{
@@ -215,12 +215,7 @@ mod tests {
     fn fold_dispatch_runs_and_threads_relay() {
         let (mut state, mut effects, mut mv) = make_ctx_parts(100, 100);
         let mut rng = ScriptedRng::new(vec![0]);
-        let mut ctx = BattleCtx {
-            state: &mut state,
-            effects: &mut effects,
-            mv: &mut mv,
-            rng: &mut rng,
-        };
+        let mut ctx = BattleCtx::new(&mut state, &mut effects, &mut mv, &mut rng);
         // Two handlers, both targeting the opponent; the second reads & bumps
         // the int relay set by nothing (starts at Int(0)).
         let hs = vec![
@@ -258,12 +253,7 @@ mod tests {
     fn pair_mut_cross_side_branch_works() {
         let (mut state, mut effects, mut mv) = make_ctx_parts(100, 50);
         let mut rng = ScriptedRng::new(vec![0]);
-        let mut ctx = BattleCtx {
-            state: &mut state,
-            effects: &mut effects,
-            mv: &mut mv,
-            rng: &mut rng,
-        };
+        let mut ctx = BattleCtx::new(&mut state, &mut effects, &mut mv, &mut rng);
         let (player, opp) = ctx.pair_mut(BattlerRef::PLAYER, BattlerRef::OPPONENT);
         assert_eq!(player.hp, 100);
         assert_eq!(opp.hp, 50);
@@ -283,12 +273,7 @@ mod tests {
         let mut effects: Vec<EffectState<TProvider>> = Vec::new();
         let mut mv = MoveContext::default();
         let mut rng = ScriptedRng::new(vec![0]);
-        let mut ctx = BattleCtx {
-            state: &mut state,
-            effects: &mut effects,
-            mv: &mut mv,
-            rng: &mut rng,
-        };
+        let mut ctx = BattleCtx::new(&mut state, &mut effects, &mut mv, &mut rng);
         // Higher slot first, to also prove the order-swap path.
         let a = BattlerRef::new(0, 1);
         let b = BattlerRef::new(0, 0);
@@ -307,12 +292,7 @@ mod tests {
     fn counter_shaped_handler_compiles_no_refcell() {
         let (mut state, mut effects, mut mv) = make_ctx_parts(100, 70);
         let mut rng = ScriptedRng::new(vec![0]);
-        let mut ctx = BattleCtx {
-            state: &mut state,
-            effects: &mut effects,
-            mv: &mut mv,
-            rng: &mut rng,
-        };
+        let mut ctx = BattleCtx::new(&mut state, &mut effects, &mut mv, &mut rng);
         // Player's handler reflects opponent's hp/10 onto opponent? No: it
         // mutates `target` reading `source`. Here target=OPPONENT, source=PLAYER.
         let hs = vec![CollectedHandler {
@@ -343,12 +323,7 @@ mod tests {
             kind: TKind::Toxic { counter: 0 },
         });
         let mut rng = ScriptedRng::new(vec![0]);
-        let mut ctx = BattleCtx {
-            state: &mut state,
-            effects: &mut effects,
-            mv: &mut mv,
-            rng: &mut rng,
-        };
+        let mut ctx = BattleCtx::new(&mut state, &mut effects, &mut mv, &mut rng);
         let n = match &mut ctx.effect_mut(EffectId(7)).unwrap().kind {
             TKind::Toxic { counter } => {
                 *counter = counter.saturating_add(1);
@@ -1286,12 +1261,7 @@ mod multi_source_tests {
         mv: &'a mut MoveContext,
         rng: &'a mut crate::battle::rng::ScriptedRng,
     ) -> BattleCtx<'a, TProvider> {
-        BattleCtx {
-            state,
-            effects,
-            mv,
-            rng,
-        }
+        BattleCtx::new(state, effects, mv, rng)
     }
 
     // ── Proof 1: multi-source collection gathers from ability + item + field,
@@ -2193,12 +2163,7 @@ mod doubles_multitarget_tests {
         }];
         let mut rng = EngineScriptedRng::new(vec![0, 1]);
         let mut mv = MoveContext::default();
-        let mut ctx = BattleCtx {
-            state: &mut state,
-            effects: &mut effects,
-            rng: &mut rng,
-            mv: &mut mv,
-        };
+        let mut ctx = BattleCtx::new(&mut state, &mut effects, &mut mv, &mut rng);
 
         // 1. fast_exit target redirection: slot 1 redirects single-target hit from slot 0 → slot 1.
         let redirect_hs = vec![CollectedHandler {

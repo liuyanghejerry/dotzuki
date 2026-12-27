@@ -1,6 +1,8 @@
 //! Generic list menu widget — covers main menu and start menu use-cases.
 //! Uses `&[MenuConfig]` — configs[0] is the menu box.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

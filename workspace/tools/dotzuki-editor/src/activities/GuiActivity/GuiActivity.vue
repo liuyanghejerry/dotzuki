@@ -18,6 +18,21 @@
         @click="showGen = !showGen"
       >✨ {{ $t('gui.generate') }}</button>
       <div class="flex items-center gap-1 text-xs text-ink-muted">
+        <span>{{ $t('gui.activeTheme') }}</span>
+        <select
+          :value="activeGameTheme"
+          class="bg-raised rounded-control px-1 py-0.5 border border-border-strong text-ink-secondary"
+          @change="onSelectGameTheme(($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)"
+        >
+          <option value="">{{ availableThemes.length === 0 ? $t('gui.classicLabel') : $t('gui.classicTheme') }}</option>
+          <option v-for="tName in availableThemes" :key="tName" :value="tName">{{ tName }}</option>
+        </select>
+      </div>
+      <span
+        v-if="activeSystemSlot"
+        class="px-1.5 py-0.5 text-tiny rounded-control bg-raised border border-border text-ink-secondary"
+      >{{ $t('gui.systemSlotBadge', { slot: activeSystemSlot.slot }) }}</span>
+      <div class="flex items-center gap-1 text-xs text-ink-muted">
         <span>Lang</span>
         <select v-model.number="lang" class="bg-raised rounded-control px-1 py-0.5 border border-border-strong">
           <option :value="0">en</option>
@@ -59,10 +74,79 @@
       <!-- source editor -->
       <div ref="editorContainer" class="w-2/5 min-w-[280px] border-r border-border overflow-hidden" />
 
-      <!-- live preview -->
+      <!-- live preview / visual theme palette editor -->
       <div class="flex-1 flex flex-col items-center justify-start gap-2 p-4 overflow-auto bg-canvas-deep">
-        <!-- .theme / .style stylesheet preview state -->
-        <div v-if="isThemeOrStyle" class="flex-1 flex flex-col items-center justify-center gap-2 text-center max-w-sm">
+        <!-- .theme visual token palette editor -->
+        <div v-if="isThemeFile" class="w-full max-w-xl space-y-3">
+          <div>
+            <div class="text-sm font-medium text-ink-secondary">{{ $t('gui.themePaletteEditor') }}</div>
+            <div class="text-xs text-ink-faint">{{ $t('gui.themeOrStyleHint') }}</div>
+          </div>
+          <div v-if="!themeBlocks.length" class="p-3 rounded-control bg-surface border border-border text-xs text-ink-faint">
+            {{ $t('gui.noThemesParsed') }}
+          </div>
+          <div
+            v-for="block in themeBlocks"
+            :key="block.name"
+            class="p-3 rounded-control bg-surface border border-border space-y-3"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-semibold text-ink">{{ block.name }}</span>
+                <span
+                  v-if="activeGameTheme === block.name"
+                  class="px-1.5 py-0.5 text-tiny rounded-control bg-accent text-white"
+                >{{ $t('gui.activeBadge') }}</span>
+              </div>
+              <button
+                v-if="activeGameTheme !== block.name"
+                type="button"
+                class="px-2 py-0.5 text-xs rounded-control bg-raised hover:bg-overlay text-ink-secondary border border-border"
+                @click="onSelectGameTheme(block.name)"
+              >{{ $t('gui.useTheme') }}</button>
+            </div>
+            <!-- live widget swatch preview -->
+            <div
+              class="p-3 rounded-control space-y-1"
+              :style="previewSwatchStyle(block)"
+            >
+              <div class="text-xs font-semibold" :style="{ color: swatchInk(block) }">
+                {{ $t('gui.themePreviewTitle') }}
+              </div>
+              <div class="text-tiny" :style="{ color: swatchMuted(block) }">
+                {{ $t('gui.themePreviewBody') }}
+              </div>
+              <div class="text-xs font-medium" :style="{ color: swatchAccent(block) }">
+                ▶ {{ $t('gui.themePreviewCursor') }}
+              </div>
+            </div>
+            <!-- token editors -->
+            <div class="space-y-1.5">
+              <div
+                v-for="tok in block.tokens"
+                :key="tok.key"
+                class="flex items-center gap-2"
+              >
+                <span class="w-32 text-xs font-mono text-ink-secondary truncate" :title="tok.key">{{ tok.key }}</span>
+                <input
+                  v-if="tok.isHexColor"
+                  type="color"
+                  :value="toColorPickerHex(tok.value)"
+                  class="w-7 h-6 rounded-control bg-inset border border-border cursor-pointer"
+                  @input="onUpdateThemeToken(block.name, tok.key, mergeColorPickerHex(tok.value, ($event.target as HTMLInputElement).value))"
+                />
+                <input
+                  type="text"
+                  :value="tok.value"
+                  class="flex-1 bg-inset border border-border rounded-control px-2 py-0.5 text-xs font-mono text-ink focus:outline-none focus:border-accent-strong"
+                  @change="onUpdateThemeToken(block.name, tok.key, ($event.target as HTMLInputElement).value)"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- .style stylesheet preview state -->
+        <div v-else-if="isThemeOrStyle" class="flex-1 flex flex-col items-center justify-center gap-2 text-center max-w-sm">
           <div class="text-sm font-medium text-ink-secondary">{{ $t('gui.themeOrStyleFile') }}</div>
           <div class="text-xs text-ink-faint">{{ $t('gui.themeOrStyleHint') }}</div>
         </div>
@@ -90,9 +174,16 @@
 
       <!-- mock-data panel -->
       <div class="w-72 shrink-0 border-l border-border flex flex-col bg-surface">
-        <div class="px-3 py-2 text-xs font-semibold text-ink-body border-b border-border flex items-center justify-between">
+        <div class="px-3 py-2 text-xs font-semibold text-ink-body border-b border-border flex items-center justify-between gap-1">
           <span>{{ $t('gui.mockData') }}</span>
-          <button class="px-1.5 py-0.5 rounded-control bg-raised hover:bg-overlay" @click="fillSkeleton">⟳ {{ $t('gui.fillVars') }}</button>
+          <div class="flex items-center gap-1">
+            <button
+              v-if="activeSystemSlot"
+              class="px-1.5 py-0.5 rounded-control bg-raised hover:bg-overlay"
+              @click="applySystemPreset"
+            >{{ $t('gui.loadPreset') }}</button>
+            <button class="px-1.5 py-0.5 rounded-control bg-raised hover:bg-overlay" @click="fillSkeleton">⟳ {{ $t('gui.fillVars') }}</button>
+          </div>
         </div>
         <p class="px-3 pt-2 text-tiny text-ink-faint leading-snug">
           {{ $t('gui.mockDataHint') }}
@@ -125,6 +216,18 @@ import { useGuiActivity } from '@/composables/useGuiActivity'
 import { useWasmPreview } from '@/composables/useWasmPreview'
 import { useAiGenerate } from '@/composables/useAiGenerate'
 import { guiLanguage, guiFold } from '@/composables/useGuiMode'
+import {
+  findSystemGuiSlotByFile,
+  extractDeclaredScreenName,
+  parseThemeBlocks,
+  pickThemePreviewColor,
+  computeSwatchMuted,
+  toColorPickerHex,
+  mergeColorPickerHex,
+  updateThemeToken,
+  extractThemeNames,
+  type ParsedThemeBlock,
+} from '@/lib/systemGuiCatalog'
 import AiKeyPrompt from '@/activities/StoryActivity/AiKeyPrompt.vue'
 import type { GuiActivityConfig } from '@/types'
 
@@ -147,12 +250,73 @@ const dataText = ref('{}')
 const dataError = ref<string | null>(null)
 const compileError = ref<string | null>(null)
 const componentLib = ref<string[] | null>(null)
+const availableThemes = ref<string[]>([])
 let cmView: EditorView | null = null
 let renderTimer: ReturnType<typeof setTimeout> | null = null
 
 const previewW = computed(() => cfg.width * zoom.value)
 const previewH = computed(() => cfg.height * zoom.value)
+const isThemeFile = computed(() => /\.theme$/i.test(store.activeFile))
 const isThemeOrStyle = computed(() => /\.(theme|style)$/i.test(store.activeFile))
+const activeSystemSlot = computed(() =>
+  findSystemGuiSlotByFile(store.activeFile, extractDeclaredScreenName(content.value)),
+)
+const themeBlocks = computed(() => (isThemeFile.value ? parseThemeBlocks(content.value) : []))
+const activeGameTheme = computed(() => project.config?.game?.theme ?? '')
+
+function swatchBg(block: ParsedThemeBlock): string {
+  return pickThemePreviewColor(block, ['panel_bg', 'surface', 'background', 'bg_color'], '#282838')
+}
+function swatchBorder(block: ParsedThemeBlock): string {
+  return pickThemePreviewColor(block, ['panel_border', 'border', 'primary', 'ink', 'text'], '#c8c8d0')
+}
+function swatchInk(block: ParsedThemeBlock): string {
+  return pickThemePreviewColor(block, ['ink', 'text'], '#f0f0f0')
+}
+function swatchMuted(block: ParsedThemeBlock): string {
+  return computeSwatchMuted(block)
+}
+function swatchAccent(block: ParsedThemeBlock): string {
+  return pickThemePreviewColor(block, ['cursor_color', 'cursor', 'accent', 'primary'], '#ffe680')
+}
+function previewSwatchStyle(block: ParsedThemeBlock): Record<string, string> {
+  return {
+    backgroundColor: swatchBg(block),
+    border: `2px solid ${swatchBorder(block)}`,
+  }
+}
+
+let themesGen = 0
+async function refreshAvailableThemes() {
+  const gen = ++themesGen
+  const fromFiles = await store.fetchAvailableThemes()
+  if (gen !== themesGen) return
+  const merged = new Set(fromFiles)
+  if (isThemeFile.value) {
+    for (const name of extractThemeNames([content.value])) merged.add(name)
+  }
+  availableThemes.value = [...merged].sort((a, b) => a.localeCompare(b))
+}
+
+async function onSelectGameTheme(theme: string, selectEl?: HTMLSelectElement) {
+  const ok = await project.setGameTheme(theme || null)
+  if (!ok) {
+    if (selectEl) selectEl.value = activeGameTheme.value
+    return
+  }
+  scheduleRender()
+}
+
+function onUpdateThemeToken(themeName: string, key: string, value: string) {
+  const next = updateThemeToken(content.value, themeName, key, value.trim())
+  if (next === content.value) return
+  applyGenerated(next)
+}
+
+function applySystemPreset() {
+  if (!activeSystemSlot.value) return
+  dataText.value = JSON.stringify(activeSystemSlot.value.mockData, null, 2)
+}
 
 // Variables referenced in the source as `{name}` (top-level key only).
 const vars = computed<string[]>(() => {
@@ -299,31 +463,51 @@ async function generateLayout(previousError?: string) {
   try {
     const res = await aiGen.run(
       'generate-gui',
-      { prompt: genPrompt.value.trim(), existingContent: content.value || '', previousError },
+      {
+        prompt: genPrompt.value.trim(),
+        existingContent: content.value || '',
+        previousError,
+        fileName: store.activeFile,
+      },
       { onText: (d) => { genText.value += d } },
     )
     if (res?.content) applyGenerated(res.content) // triggers scheduleRender → compileScreen
   } catch { /* surfaced via aiGen.error */ }
 }
 
-// Re-create the editor + reset mock data whenever a different file loads.
+// Re-create the editor + seed matching preset or skeleton whenever a different file loads.
 watch(activeFile, async (name) => {
   if (!name) return
   await nextTick()
+  if (store.activeFile !== name) return
   createEditor(content.value)
-  fillSkeleton()
+  if (activeSystemSlot.value) {
+    applySystemPreset()
+  } else {
+    fillSkeleton()
+  }
+  await refreshAvailableThemes()
+  if (store.activeFile !== name) return
   scheduleRender()
 })
 
 watch([content, dataText, lang], scheduleRender)
+watch(content, () => {
+  if (isThemeFile.value) void refreshAvailableThemes()
+})
 
 onMounted(async () => {
   aiGen.ensure()
   await store.fetchFiles()
+  await refreshAvailableThemes()
   if (store.activeFile && content.value) {
     await nextTick()
     createEditor(content.value)
-    fillSkeleton()
+    if (activeSystemSlot.value) {
+      applySystemPreset()
+    } else {
+      fillSkeleton()
+    }
     scheduleRender()
   }
 })

@@ -16,6 +16,8 @@ use crate::palette::{GbColor, Palette};
 use crate::sprite::{SpriteLayer, SpriteOamEntry, OAM_X_FLIP};
 use crate::tile::{TileSet, TILE_PIXELS};
 use crate::{Rgba, TILE_SIZE};
+use alloc::vec;
+use alloc::vec::Vec;
 
 use super::types::ANIM_BASE_TILE_ID;
 use super::AnimEffect;

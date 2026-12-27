@@ -17,10 +17,6 @@ mod sim_cmd;
 mod templates;
 mod wasi_runtime;
 
-// The manifest model lives in dotzuki-runner (shared with the runtime); this
-// re-export keeps `crate::manifest::…` paths in check/scaffold unchanged.
-use dotzuki_runner::manifest;
-
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Parser, Subcommand};

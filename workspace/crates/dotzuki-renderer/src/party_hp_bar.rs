@@ -5,6 +5,10 @@
 //! [`ScreenTileBuffer`].  Tile graphics are fetched from `font_battle_extra.png`
 //! and indexed at `tile_id - 0x62` (matching the `game_font` module).
 
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+
 #[cfg(not(target_os = "none"))]
 use std::sync::Mutex;
 // thumbv4t has no atomics; single-threaded game loop.

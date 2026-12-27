@@ -14,6 +14,8 @@
 //! DV/IV generation) it computes the value itself and hands the result to the
 //! engine, which only ever stores it.
 
+use alloc::vec::Vec;
+
 mod monster;
 mod party;
 

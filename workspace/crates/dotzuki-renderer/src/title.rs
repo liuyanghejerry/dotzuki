@@ -16,6 +16,8 @@
 
 use crate::input::{GbButton, InputState};
 use crate::layout_engine::types::{DataContext, DataValue};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 /// One title-menu entry.
 #[derive(Debug, Clone)]

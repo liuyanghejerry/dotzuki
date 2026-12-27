@@ -59,21 +59,117 @@
         >🗑</button>
       </li>
     </ul>
+
+    <div class="mt-2 pt-2 border-t border-border shrink-0">
+      <button
+        type="button"
+        class="w-full px-2 py-1 flex items-center justify-between text-xs font-semibold text-ink-muted uppercase tracking-wide hover:text-ink-secondary"
+        @click="showSystemSlots = !showSystemSlots"
+      >
+        <span>{{ $t('gui.systemScreens') }}</span>
+        <span>{{ showSystemSlots ? '▾' : '▸' }}</span>
+      </button>
+      <ul v-if="showSystemSlots" class="mt-1 space-y-0.5 max-h-56 overflow-y-auto">
+        <li v-for="slot in SYSTEM_GUI_SLOTS" :key="slot.slot">
+          <button
+            type="button"
+            class="w-full px-2 py-1 flex items-center justify-between gap-2 text-xs rounded-control text-ink-body hover:bg-raised"
+            :class="{ 'bg-accent text-white hover:bg-accent': activeSlotId === slot.slot }"
+            :title="slotDescription(slot)"
+            @click="openOrCreateSlot(slot)"
+          >
+            <span class="truncate">{{ slot.slot }}</span>
+            <span
+              class="text-tiny shrink-0"
+              :class="existingFileFor(slot) ? (activeSlotId === slot.slot ? 'text-white' : 'text-accent-ink') : 'text-ink-faint'"
+            >
+              {{ existingFileFor(slot) ? '●' : '+' }}
+            </span>
+          </button>
+        </li>
+      </ul>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useGuiActivity } from '@/composables/useGuiActivity'
+import {
+  SYSTEM_GUI_SLOTS,
+  extractDeclaredScreenName,
+  findSystemGuiSlotByFile,
+  type SystemGuiSlotDef,
+} from '@/lib/systemGuiCatalog'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const store = useGuiActivity()
 
 const dialogMode = ref<'create' | 'rename' | null>(null)
 const dialogValue = ref('')
 const renameTarget = ref('')
 const dialogInput = ref<HTMLInputElement | null>(null)
+const showSystemSlots = ref(true)
+const declaredScreens = ref<Record<string, string | undefined>>({})
+
+let screenScanGen = 0
+async function refreshDeclaredScreens(files: string[]) {
+  const gen = ++screenScanGen
+  const next: Record<string, string | undefined> = {}
+  const guiFiles = files.filter(f => /\.gui$/i.test(f))
+  await Promise.all(guiFiles.map(async (name) => {
+    if (store.activeFile === name) {
+      next[name] = extractDeclaredScreenName(store.content)
+      return
+    }
+    try {
+      const resp = await fetch(`api/gui/${encodeURIComponent(name)}`)
+      if (resp.ok) {
+        next[name] = extractDeclaredScreenName(await resp.text())
+      }
+    } catch {
+      // keep stem fallback
+    }
+  }))
+  if (gen === screenScanGen) {
+    declaredScreens.value = next
+  }
+}
+
+const activeSlotId = computed(() =>
+  findSystemGuiSlotByFile(store.activeFile, declaredScreens.value[store.activeFile])?.slot ?? null,
+)
+
+function existingFileFor(slot: SystemGuiSlotDef): string | undefined {
+  // Match declared `screen <Name>` first, then filename stem fallback (mirrors SystemUiCache).
+  const byDeclared = store.files.find(name => {
+    const screen = declaredScreens.value[name]
+    if (!screen) return false
+    const lower = screen.toLowerCase()
+    return slot.slot.toLowerCase() === lower || slot.aliases.some(a => a.toLowerCase() === lower)
+  })
+  if (byDeclared) return byDeclared
+  return store.files.find(name => {
+    const matched = findSystemGuiSlotByFile(name, declaredScreens.value[name])
+    return matched?.slot === slot.slot
+  })
+}
+
+function slotDescription(slot: SystemGuiSlotDef): string {
+  return locale.value.startsWith('zh') ? slot.description.zh : slot.description.en
+}
+
+async function openOrCreateSlot(slot: SystemGuiSlotDef) {
+  if (store.saving) return
+  const existing = existingFileFor(slot)
+  if (existing) {
+    await open(existing)
+    return
+  }
+  if (!confirmDiscardIfDirty()) return
+  await store.createFile(slot.fileName, slot.starterTemplate)
+}
 
 function iconFor(name: string): string {
   if (name.endsWith('.theme')) return '🎭'
@@ -144,6 +240,19 @@ async function onDelete(name: string) {
   if (!window.confirm(t('gui.deleteConfirm', { name }))) return
   await store.deleteFile(name)
 }
+
+watch(() => store.files, (files) => {
+  void refreshDeclaredScreens(files)
+}, { immediate: true })
+
+watch(() => [store.activeFile, store.content] as const, ([name, body]) => {
+  if (name && /\.gui$/i.test(name)) {
+    declaredScreens.value = {
+      ...declaredScreens.value,
+      [name]: extractDeclaredScreenName(body),
+    }
+  }
+})
 
 onMounted(() => {
   if (!store.files.length) store.fetchFiles()

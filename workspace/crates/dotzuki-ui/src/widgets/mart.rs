@@ -7,6 +7,9 @@
 //! - result: [result_box]
 //! - message: [message_box]
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

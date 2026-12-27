@@ -7,6 +7,9 @@
 //! Game Boy `.bst` block format (16-byte blocks, 4×4 tiles).
 
 use crate::tile_meta::CollisionType;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 
 // ---------------------------------------------------------------------------
 // MetatileCell — a single tile placed inside a metatile

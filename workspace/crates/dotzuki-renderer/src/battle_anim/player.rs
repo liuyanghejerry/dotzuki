@@ -1,4 +1,5 @@
 use crate::sprite::SpriteOamEntry;
+use alloc::vec::Vec;
 
 use super::*;
 

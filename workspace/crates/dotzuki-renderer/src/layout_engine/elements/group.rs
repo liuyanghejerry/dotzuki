@@ -18,6 +18,7 @@ use crate::layout_engine::elements::border::Border;
 use crate::layout_engine::types::{
     DataContext, Direction, LayoutConfig, LayoutElement, RenderContext, RenderError,
 };
+use alloc::vec::Vec;
 use dotzuki_engine::render::{Painter, TilePos, TileRect};
 
 // ── ChildRect ────────────────────────────────────────────────────────────

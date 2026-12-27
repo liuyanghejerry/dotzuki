@@ -461,3 +461,90 @@ describe('GET /api/project/root', () => {
     expect(res.json().projectRoot).toBe(ROOT)
   })
 })
+
+describe('POST /api/project/create path validation and POST /api/project/game-theme', () => {
+  it('rejects dataRoot/gfxRoot traversal with 400', async () => {
+    const badData = await createProject({ name: 'Bad', template: 'empty', dir: 'bad-data', dataRoot: '../outside' })
+    expect(badData.status).toBe(400)
+    const badGfx = await createProject({ name: 'Bad', template: 'empty', dir: 'bad-gfx', gfxRoot: '/abs/gfx' })
+    expect(badGfx.status).toBe(400)
+  })
+
+  it('validates theme names, preserves sibling game fields, handles array game, and resets config cache', async () => {
+    const server = makeServer()
+    registerProject(server)
+
+    // Missing manifest -> 404.
+    const missing = await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: null }))
+    expect(missing.status).toBe(404)
+
+    // Seed project with inline @theme in .scene AND .theme file + sibling game field.
+    const proj = path.join(ROOT, 'theme-proj')
+    fs.mkdirSync(path.join(proj, 'assets', 'ui'), { recursive: true })
+    fs.mkdirSync(path.join(proj, 'assets', 'scenes'), { recursive: true })
+    fs.writeFileSync(
+      path.join(proj, '.dotzuki-editor.json'),
+      JSON.stringify({
+        name: 'ThemeTest',
+        dataRoot: './data',
+        game: { entryScene: 'main', scenesDir: 'assets/scenes' },
+        activities: [{ id: 'ui', type: 'ui', enabled: true, config: { guiRoot: 'assets/ui' } }],
+      }),
+    )
+    fs.writeFileSync(path.join(proj, 'assets', 'ui', 'palette.theme'), '@theme royal { surface = "#111122" }\n')
+    fs.writeFileSync(
+      path.join(proj, 'assets', 'scenes', 'intro.scene'),
+      '// @theme fake_comment { surface = "#000000" }\n@theme inline_dawn { surface = "#221111" }\n',
+    )
+    setProjectRootDir(proj)
+
+    // Prime config cache.
+    const before = await call(server.routes, '/api/project', mockReq('GET'))
+    expect(before.json().game.theme).toBeUndefined()
+
+    // Malformed JSON -> 400.
+    const badJsonReq = new Readable({ read() {} }) as any
+    badJsonReq.method = 'POST'
+    badJsonReq.url = '/'
+    badJsonReq.headers = { host: 'localhost' }
+    badJsonReq.push('{not json')
+    badJsonReq.push(null)
+    expect((await call(server.routes, '/api/project/game-theme', badJsonReq)).status).toBe(400)
+
+    // Unknown or commented fake theme -> 400.
+    expect((await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'fake_comment' }))).status).toBe(400)
+    expect((await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'bad-name' }))).status).toBe(400)
+
+    // Real .theme name -> 200, sibling preserved, cache invalidated.
+    const setRoyal = await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'royal' }))
+    expect(setRoyal.status).toBe(200)
+    expect(setRoyal.json().config.game).toEqual({ entryScene: 'main', scenesDir: 'assets/scenes', theme: 'royal' })
+    const after = await call(server.routes, '/api/project', mockReq('GET'))
+    expect(after.json().game.theme).toBe('royal')
+
+    // Inline .scene @theme name is discovered and accepted too.
+    const setInline = await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'inline_dawn' }))
+    expect(setInline.status).toBe(200)
+    expect(setInline.json().theme).toBe('inline_dawn')
+
+    // Malformed array `game` is replaced with a plain object rather than silently dropping `theme`.
+    fs.writeFileSync(
+      path.join(proj, '.dotzuki-editor.json'),
+      JSON.stringify({
+        name: 'ThemeTest',
+        dataRoot: './data',
+        game: ['oops'],
+        activities: [{ id: 'ui', type: 'ui', enabled: true, config: { guiRoot: 'assets/ui' } }],
+      }),
+    )
+    const repaired = await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'royal' }))
+    expect(repaired.status).toBe(200)
+    expect(repaired.json().config.game).toEqual({ theme: 'royal' })
+    expect(readConfig(proj).game).toEqual({ theme: 'royal' })
+
+    // Clear theme -> deletes key.
+    const cleared = await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: null }))
+    expect(cleared.status).toBe(200)
+    expect(cleared.json().config.game.theme).toBeUndefined()
+  })
+})

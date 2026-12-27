@@ -13,6 +13,8 @@
 //! The actual compositing logic lives in `pokered-renderer`; this crate
 //! only provides the **data model**.
 
+use alloc::vec::Vec;
+
 pub mod color;
 pub mod framebuffer;
 pub mod geometry;

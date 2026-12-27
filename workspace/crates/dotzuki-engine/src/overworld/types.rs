@@ -7,6 +7,7 @@
 
 use crate::map::MapTrait;
 use crate::tileset::TilesetTrait;
+use alloc::vec::Vec;
 
 use core::fmt::Debug;
 use core::hash::Hash;

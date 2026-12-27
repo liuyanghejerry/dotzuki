@@ -3,6 +3,8 @@
 use super::{DisplayList, Widget};
 use crate::{embedded_font, FrameBuffer, RenderConfig, Rgba};
 use ab_glyph::{point, Font, FontArc, ScaleFont};
+use alloc::string::String;
+use alloc::vec::Vec;
 use dotzuki_engine::viewport::{Rect, Viewport};
 
 #[derive(Default)]

@@ -21,6 +21,8 @@
 // ── TilePos ────────────────────────────────────────────────────────
 
 /// A position on the tile grid, measured in tiles.
+use alloc::vec;
+use alloc::vec::Vec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TilePos {

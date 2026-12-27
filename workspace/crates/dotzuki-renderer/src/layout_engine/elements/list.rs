@@ -10,6 +10,9 @@
 //! - Scroll indicators ▲/▼ when content overflows
 //! - Footer text (e.g. "CANCEL") drawn below the list
 
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use dotzuki_engine::render::painter::Painter;
 #[cfg(test)]
 use dotzuki_engine::render::Rgba;

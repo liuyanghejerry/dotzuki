@@ -1,3 +1,5 @@
+use alloc::format;
+use alloc::string::String;
 use dotzuki_engine::menu::MenuConfig;
 use dotzuki_engine::render::{Painter, Rgba, Ui};
 

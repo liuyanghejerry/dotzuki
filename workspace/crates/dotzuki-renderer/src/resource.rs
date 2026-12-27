@@ -12,6 +12,10 @@
 //! layout) and named load helpers — live in the game crate, which implements
 //! [`AssetKind`] for its own category type.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec::Vec;
 use dotzuki_engine::hash::HashMap;
 use std::path::{Path, PathBuf};
 

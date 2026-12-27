@@ -26,6 +26,7 @@
 
 use super::rng::BattleRng;
 use super::{BattleAction, BattleProvider, BattleState, BattlerRef};
+use alloc::vec::Vec;
 
 /// Engine-owned AI scaffold: enumerate legal actions, ask the game to score
 /// each, pick the best with an injected tie-break. **No game logic here.**
