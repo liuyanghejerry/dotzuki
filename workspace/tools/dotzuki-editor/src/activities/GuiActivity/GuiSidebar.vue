@@ -93,11 +93,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useGuiActivity } from '@/composables/useGuiActivity'
 import {
   SYSTEM_GUI_SLOTS,
+  extractDeclaredScreenName,
   findSystemGuiSlotByFile,
   type SystemGuiSlotDef,
 } from '@/lib/systemGuiCatalog'
@@ -110,12 +111,47 @@ const dialogValue = ref('')
 const renameTarget = ref('')
 const dialogInput = ref<HTMLInputElement | null>(null)
 const showSystemSlots = ref(true)
+const declaredScreens = ref<Record<string, string | undefined>>({})
 
-const activeSlotId = computed(() => findSystemGuiSlotByFile(store.activeFile)?.slot ?? null)
+let screenScanGen = 0
+async function refreshDeclaredScreens(files: string[]) {
+  const gen = ++screenScanGen
+  const next: Record<string, string | undefined> = {}
+  const guiFiles = files.filter(f => /\.gui$/i.test(f))
+  await Promise.all(guiFiles.map(async (name) => {
+    if (store.activeFile === name) {
+      next[name] = extractDeclaredScreenName(store.content)
+      return
+    }
+    try {
+      const resp = await fetch(`api/gui/${encodeURIComponent(name)}`)
+      if (resp.ok) {
+        next[name] = extractDeclaredScreenName(await resp.text())
+      }
+    } catch {
+      // keep stem fallback
+    }
+  }))
+  if (gen === screenScanGen) {
+    declaredScreens.value = next
+  }
+}
+
+const activeSlotId = computed(() =>
+  findSystemGuiSlotByFile(store.activeFile, declaredScreens.value[store.activeFile])?.slot ?? null,
+)
 
 function existingFileFor(slot: SystemGuiSlotDef): string | undefined {
+  // Match declared `screen <Name>` first, then filename stem fallback (mirrors SystemUiCache).
+  const byDeclared = store.files.find(name => {
+    const screen = declaredScreens.value[name]
+    if (!screen) return false
+    const lower = screen.toLowerCase()
+    return slot.slot.toLowerCase() === lower || slot.aliases.some(a => a.toLowerCase() === lower)
+  })
+  if (byDeclared) return byDeclared
   return store.files.find(name => {
-    const matched = findSystemGuiSlotByFile(name)
+    const matched = findSystemGuiSlotByFile(name, declaredScreens.value[name])
     return matched?.slot === slot.slot
   })
 }
@@ -204,6 +240,19 @@ async function onDelete(name: string) {
   if (!window.confirm(t('gui.deleteConfirm', { name }))) return
   await store.deleteFile(name)
 }
+
+watch(() => store.files, (files) => {
+  void refreshDeclaredScreens(files)
+}, { immediate: true })
+
+watch(() => [store.activeFile, store.content] as const, ([name, body]) => {
+  if (name && /\.gui$/i.test(name)) {
+    declaredScreens.value = {
+      ...declaredScreens.value,
+      [name]: extractDeclaredScreenName(body),
+    }
+  }
+})
 
 onMounted(() => {
   if (!store.files.length) store.fetchFiles()

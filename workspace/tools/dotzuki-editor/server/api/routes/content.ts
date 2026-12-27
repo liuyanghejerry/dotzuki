@@ -4,6 +4,7 @@ import fs from 'fs'
 import { fileURLToPath } from 'url'
 import { sendJson, sendError, readBody, parseUrl } from '../http'
 import { loadConfig, resolveDataPath, getProjectRoot } from '../projectConfig'
+import { collectProjectThemes } from '../themeSources'
 
 // The editor root (tools/dotzuki-editor/) — reconstructed from this module's URL since
 // `__dirname` isn't defined in ESM. Vite shimmed `__dirname` for the inline config;
@@ -425,6 +426,18 @@ export function registerContent(server: any) {
       if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return sendError(res, 'File not found', 404)
       fs.unlinkSync(resolved)
       sendJson(res, { ok: true })
+    } catch (e) {
+      sendError(res, (e as Error).message, 500)
+    }
+  })
+
+  // ── GET /api/gui/themes — all @theme sources (including inline .scene blocks) ──
+  server.middlewares.use('/api/gui/themes', (req, res) => {
+    if (req.method !== 'GET') return nextMiddleware(req, res)
+    try {
+      const cfg = loadConfig()
+      const { names, sources, byFile } = collectProjectThemes(getProjectRoot(), cfg)
+      sendJson(res, { names, sources, byFile })
     } catch (e) {
       sendError(res, (e as Error).message, 500)
     }

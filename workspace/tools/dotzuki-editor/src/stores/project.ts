@@ -63,7 +63,10 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  let themeSeq = 0
+
   async function setGameTheme(theme: string | null): Promise<boolean> {
+    const seq = ++themeSeq
     error.value = null
     try {
       const resp = await fetch('api/project/game-theme', {
@@ -75,6 +78,7 @@ export const useProjectStore = defineStore('project', () => {
       if (!resp.ok || !body.ok) {
         throw new Error(body.error ?? 'Failed to update game theme')
       }
+      if (seq !== themeSeq) return true
       if (body.config) {
         config.value = body.config
       } else if (config.value) {
@@ -85,7 +89,9 @@ export const useProjectStore = defineStore('project', () => {
       }
       return true
     } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Failed to update game theme'
+      if (seq === themeSeq) {
+        error.value = e instanceof Error ? e.message : 'Failed to update game theme'
+      }
       return false
     }
   }

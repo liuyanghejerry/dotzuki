@@ -409,8 +409,65 @@ export const SYSTEM_GUI_SLOTS: readonly SystemGuiSlotDef[] = [
   },
 ]
 
-/** Match a `.gui` filename against the 8 standard system screen slots. */
-export function findSystemGuiSlotByFile(fileName: string): SystemGuiSlotDef | undefined {
+/** Extract the first top-level `screen <Name>` identifier from a `.gui` file,
+ *  ignoring line/block comments and string literals. */
+export function extractDeclaredScreenName(source: string): string | undefined {
+  let i = 0
+  let depth = 0
+  while (i < source.length) {
+    const ch = source[i]!
+    const next = source[i + 1]
+    if (ch === '/' && next === '/') {
+      i = skipLineComment(source, i + 2)
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i = skipBlockComment(source, i + 2)
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      i = scanQuotedString(source, i).end
+      continue
+    }
+    if (ch === '{') {
+      depth++
+      i++
+      continue
+    }
+    if (ch === '}') {
+      if (depth > 0) depth--
+      i++
+      continue
+    }
+    if (depth === 0 && source.startsWith('screen', i)) {
+      const prev = i > 0 ? source[i - 1]! : ''
+      const after = source[i + 6] ?? ''
+      if (!isIdentContinue(prev) && /\s/.test(after)) {
+        let j = i + 6
+        while (j < source.length && /\s/.test(source[j]!)) j++
+        const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(source.slice(j))
+        if (m) return m[1]
+      }
+    }
+    i++
+  }
+  return undefined
+}
+
+/** Match a `.gui` file against the 8 standard system screen slots.
+ *  Matches `dotzuki-runner`'s `SystemUiCache` precedence: declared `screen`
+ *  name first, then filename stem fallback. */
+export function findSystemGuiSlotByFile(
+  fileName: string,
+  declaredScreenName?: string,
+): SystemGuiSlotDef | undefined {
+  if (declaredScreenName) {
+    const lowerScreen = declaredScreenName.toLowerCase()
+    const byScreen = SYSTEM_GUI_SLOTS.find(
+      s => s.slot.toLowerCase() === lowerScreen || s.aliases.some(a => a.toLowerCase() === lowerScreen),
+    )
+    if (byScreen) return byScreen
+  }
   const stem = fileName
     .replace(/^.*[\\/]/, '')
     .replace(/\.gui$/i, '')
@@ -441,12 +498,16 @@ export interface ParsedThemeToken {
   key: string
   value: string
   isHexColor: boolean
+  /** Start index of the raw value literal (including quotes if quoted) in the original source. */
+  valueStart: number
+  /** Exclusive end index of the raw value literal in the original source. */
+  valueEnd: number
 }
 
 export interface ParsedThemeBlock {
   name: string
   tokens: ParsedThemeToken[]
-  /** Offset of opening `{` in the original source. */
+  /** Offset right after opening `{` in the original source. */
   bodyStart: number
   /** Offset of closing `}` in the original source. */
   bodyEnd: number
@@ -469,37 +530,262 @@ export function toColorPickerHex(value: string): string {
   return `#${hex.slice(0, 6)}`.toLowerCase()
 }
 
-/** Parse all `@theme <name> { ... }` blocks from a `.theme` or `.scene` source. */
-export function parseThemeBlocks(source: string): ParsedThemeBlock[] {
-  const blocks: ParsedThemeBlock[] = []
-  const headerRe = /@theme\s+([A-Za-z_][A-Za-z0-9_-]*)\s*\{/g
-  let m: RegExpExecArray | null
-  while ((m = headerRe.exec(source)) !== null) {
-    const name = m[1]!
-    const bodyStart = m.index + m[0].length
-    let depth = 1
-    let i = bodyStart
-    while (i < source.length && depth > 0) {
-      const ch = source[i]
-      if (ch === '{') depth++
-      else if (ch === '}') depth--
+/** Preserve alpha suffix when updating an `#rgba` / `#rrggbbaa` token from `<input type="color">`. */
+export function mergeColorPickerHex(original: string, pickedRgb: string): string {
+  const orig = original.trim()
+  const rgb = pickedRgb.trim().toLowerCase()
+  if (!HEX_COLOR_RE.test(orig) || !/^#[0-9a-f]{6}$/.test(rgb)) return pickedRgb
+  const hex = orig.slice(1)
+  if (hex.length === 4) return `${rgb}${hex[3]}${hex[3]}`.toLowerCase()
+  if (hex.length === 8) return `${rgb}${hex.slice(6, 8)}`.toLowerCase()
+  return rgb
+}
+
+function isIdentStart(ch: string): boolean {
+  return ch.length === 1 && /[A-Za-z_]/.test(ch)
+}
+
+function isIdentContinue(ch: string): boolean {
+  return ch.length === 1 && /[A-Za-z0-9_]/.test(ch)
+}
+
+function skipLineComment(src: string, pos: number): number {
+  const nl = src.indexOf('\n', pos)
+  return nl === -1 ? src.length : nl + 1
+}
+
+function skipBlockComment(src: string, pos: number): number {
+  let i = pos
+  let depth = 1
+  while (i < src.length && depth > 0) {
+    const ch = src[i]!
+    const next = src[i + 1]
+    if (ch === '/' && next === '*') {
+      depth++
+      i += 2
+    } else if (ch === '*' && next === '/') {
+      depth--
+      i += 2
+    } else {
       i++
     }
-    if (depth !== 0) break
-    const bodyEnd = i - 1
-    const body = source.slice(bodyStart, bodyEnd)
-    const tokens: ParsedThemeToken[] = []
-    const entryRe = /^[ \t]*([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\r\n/#]+))/gm
-    let em: RegExpExecArray | null
-    while ((em = entryRe.exec(body)) !== null) {
-      const key = em[1]!
-      const value = (em[2] ?? em[3] ?? em[4] ?? '').trim()
-      tokens.push({ key, value, isHexColor: isHexColor(value) })
+  }
+  return i
+}
+
+function scanQuotedString(src: string, start: number): { value: string; end: number; closed: boolean } {
+  const quote = src[start]!
+  let i = start + 1
+  let out = ''
+  while (i < src.length) {
+    const ch = src[i]!
+    if (ch === '\\' && i + 1 < src.length) {
+      const esc = src[i + 1]!
+      switch (esc) {
+        case '"': out += '"'; break
+        case "'": out += "'"; break
+        case '\\': out += '\\'; break
+        case 'n': out += '\n'; break
+        case 'r': out += '\r'; break
+        case 't': out += '\t'; break
+        default: out += esc; break
+      }
+      i += 2
+      continue
     }
-    blocks.push({ name, tokens, bodyStart, bodyEnd })
-    headerRe.lastIndex = i
+    if (ch === quote) {
+      return { value: out, end: i + 1, closed: true }
+    }
+    out += ch
+    i++
+  }
+  return { value: out, end: src.length, closed: false }
+}
+
+function skipWsAndComments(src: string, pos: number): number {
+  let i = pos
+  while (i < src.length) {
+    const ch = src[i]!
+    const next = src[i + 1]
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i++
+    } else if (ch === '/' && next === '/') {
+      i = skipLineComment(src, i + 2)
+    } else if (ch === '/' && next === '*') {
+      i = skipBlockComment(src, i + 2)
+    } else {
+      break
+    }
+  }
+  return i
+}
+
+function escapeThemeString(value: string): string {
+  const escaped = value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\t/g, '\\t')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+  return `"${escaped}"`
+}
+
+function parseHexToRgba(hex: string): [number, number, number, number] | null {
+  const v = hex.trim()
+  if (!HEX_COLOR_RE.test(v)) return null
+  const raw = v.slice(1)
+  if (raw.length === 3 || raw.length === 4) {
+    const r = parseInt(raw[0]! + raw[0]!, 16)
+    const g = parseInt(raw[1]! + raw[1]!, 16)
+    const b = parseInt(raw[2]! + raw[2]!, 16)
+    const a = raw.length === 4 ? parseInt(raw[3]! + raw[3]!, 16) : 255
+    return [r, g, b, a]
+  }
+  const r = parseInt(raw.slice(0, 2), 16)
+  const g = parseInt(raw.slice(2, 4), 16)
+  const b = parseInt(raw.slice(4, 6), 16)
+  const a = raw.length === 8 ? parseInt(raw.slice(6, 8), 16) : 255
+  return [r, g, b, a]
+}
+
+/** Parse all `@theme <Ident> { ... }` blocks from a `.theme` or `.scene` source
+ *  using a comment- and string-aware lexer matching `dotzuki-engine-dsl`'s Ident rules. */
+export function parseThemeBlocks(source: string): ParsedThemeBlock[] {
+  const blocks: ParsedThemeBlock[] = []
+  let i = 0
+  while (i < source.length) {
+    const ch = source[i]!
+    const next = source[i + 1]
+    if (ch === '/' && next === '/') {
+      i = skipLineComment(source, i + 2)
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i = skipBlockComment(source, i + 2)
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      i = scanQuotedString(source, i).end
+      continue
+    }
+    if (source.startsWith('@theme', i) && !isIdentContinue(source[i + 6] ?? '')) {
+      let j = skipWsAndComments(source, i + 6)
+      if (!isIdentStart(source[j] ?? '')) {
+        i += 6
+        continue
+      }
+      const nameStart = j
+      j++
+      while (j < source.length && isIdentContinue(source[j]!)) j++
+      const name = source.slice(nameStart, j)
+      j = skipWsAndComments(source, j)
+      if (source[j] !== '{') {
+        i = j
+        continue
+      }
+      const bodyStart = j + 1
+      let k = bodyStart
+      let depth = 1
+      while (k < source.length && depth > 0) {
+        const bc = source[k]!
+        const bn = source[k + 1]
+        if (bc === '/' && bn === '/') {
+          k = skipLineComment(source, k + 2)
+          continue
+        }
+        if (bc === '/' && bn === '*') {
+          k = skipBlockComment(source, k + 2)
+          continue
+        }
+        if (bc === '"' || bc === "'") {
+          k = scanQuotedString(source, k).end
+          continue
+        }
+        if (bc === '{') depth++
+        else if (bc === '}') depth--
+        k++
+      }
+      if (depth !== 0) break
+      const bodyEnd = k - 1
+      const tokens = parseThemeBodyTokens(source, bodyStart, bodyEnd)
+      blocks.push({ name, tokens, bodyStart, bodyEnd })
+      i = k
+      continue
+    }
+    i++
   }
   return blocks
+}
+
+function parseThemeBodyTokens(source: string, bodyStart: number, bodyEnd: number): ParsedThemeToken[] {
+  const tokens: ParsedThemeToken[] = []
+  let i = bodyStart
+  while (i < bodyEnd) {
+    i = skipWsAndComments(source, i)
+    if (i >= bodyEnd) break
+    const ch = source[i]!
+    if (ch === ';' || ch === ',') {
+      i++
+      continue
+    }
+    if (!isIdentStart(ch)) {
+      if (ch === '"' || ch === "'") {
+        i = Math.min(bodyEnd, scanQuotedString(source, i).end)
+      } else {
+        i++
+      }
+      continue
+    }
+    const keyStart = i
+    i++
+    while (i < bodyEnd && (isIdentContinue(source[i]!) || source[i] === '.' || source[i] === '-')) i++
+    const key = source.slice(keyStart, i)
+    i = skipWsAndComments(source, i)
+    if (i >= bodyEnd || source[i] !== '=') continue
+    i = skipWsAndComments(source, i + 1)
+    if (i >= bodyEnd) break
+    const valStart = i
+    if (source[i] === '"' || source[i] === "'") {
+      const scanned = scanQuotedString(source, i)
+      const valEnd = Math.min(bodyEnd, scanned.end)
+      if (!scanned.closed || scanned.end > bodyEnd) break
+      const value = scanned.value
+      tokens.push({
+        key,
+        value,
+        isHexColor: isHexColor(value),
+        valueStart: valStart,
+        valueEnd: valEnd,
+      })
+      i = valEnd
+      continue
+    }
+    // Bare token until comment, separator, or newline.
+    let end = i
+    while (end < bodyEnd) {
+      const c = source[end]!
+      const n = source[end + 1]
+      if (c === '\r' || c === '\n' || c === ';' || c === ',') break
+      if (c === '/' && (n === '/' || n === '*')) break
+      end++
+    }
+    let trimEnd = end
+    while (trimEnd > valStart && (source[trimEnd - 1] === ' ' || source[trimEnd - 1] === '\t')) {
+      trimEnd--
+    }
+    if (trimEnd > valStart) {
+      const value = source.slice(valStart, trimEnd)
+      tokens.push({
+        key,
+        value,
+        isHexColor: isHexColor(value),
+        valueStart: valStart,
+        valueEnd: trimEnd,
+      })
+    }
+    i = end
+  }
+  return tokens
 }
 
 /** Extract unique sorted `@theme` names across one or more stylesheet/scene sources. */
@@ -514,8 +800,9 @@ export function extractThemeNames(sources: string[]): string[] {
 }
 
 /**
- * Update (or insert) `key = "value"` inside the named `@theme` block while
- * preserving comments and surrounding formatting verbatim.
+ * Update (or insert) `key = "value"` inside the named `@theme` block using
+ * exact lexed literal spans (never regex replacement strings), preserving
+ * comments and surrounding formatting verbatim.
  */
 export function updateThemeToken(
   source: string,
@@ -525,14 +812,12 @@ export function updateThemeToken(
 ): string {
   const block = parseThemeBlocks(source).find(b => b.name === themeName)
   if (!block) return source
-  const body = source.slice(block.bodyStart, block.bodyEnd)
-  const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const lineRe = new RegExp(`^([ \\t]*${escapedKey}\\s*=\\s*)(?:"[^"]*"|'[^']*'|[^\\r\\n/#]+)`, 'm')
-  const quoted = `"${value}"`
-  if (lineRe.test(body)) {
-    const nextBody = body.replace(lineRe, `$1${quoted}`)
-    return source.slice(0, block.bodyStart) + nextBody + source.slice(block.bodyEnd)
+  const quoted = escapeThemeString(value)
+  const existing = block.tokens.find(t => t.key === key)
+  if (existing) {
+    return source.slice(0, existing.valueStart) + quoted + source.slice(existing.valueEnd)
   }
+  const body = source.slice(block.bodyStart, block.bodyEnd)
   const sep = body.length === 0 || body.endsWith('\n') ? '' : '\n'
   const insertion = `${sep}  ${key} = ${quoted}\n`
   return source.slice(0, block.bodyEnd) + insertion + source.slice(block.bodyEnd)
@@ -550,4 +835,21 @@ export function pickThemePreviewColor(
     if (v && isHexColor(v)) return v
   }
   return fallback
+}
+
+/** Compute the muted text preview color matching `dotzuki-runner`'s
+ *  `UiTheme::from_tokens` (explicit `text_muted`/`muted`, else `mix(ink, bg, 96/255)`). */
+export function computeSwatchMuted(block: ParsedThemeBlock): string {
+  const explicit = pickThemePreviewColor(block, ['text_muted', 'muted'], '')
+  if (explicit) return explicit
+  const ink = parseHexToRgba(pickThemePreviewColor(block, ['ink', 'text'], ''))
+  const bg = parseHexToRgba(pickThemePreviewColor(block, ['panel_bg', 'surface', 'background', 'bg_color'], ''))
+  if (ink && bg) {
+    const r = Math.round((ink[0] * 96 + bg[0] * 159) / 255)
+    const g = Math.round((ink[1] * 96 + bg[1] * 159) / 255)
+    const b = Math.round((ink[2] * 96 + bg[2] * 159) / 255)
+    const toHex = (n: number) => n.toString(16).padStart(2, '0')
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`
+  }
+  return '#b8c2cc'
 }

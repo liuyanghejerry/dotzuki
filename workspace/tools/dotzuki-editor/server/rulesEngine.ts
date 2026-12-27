@@ -281,7 +281,8 @@ export function scaffoldSkeletonViaWasm(opts: WasmSkeletonOptions): WasmSkeleton
   return parsed as WasmSkeletonResult
 }
 
-/** Run shared VFS-backed queries from `dotzuki_runner::project_query`. */
+/** Run shared VFS-backed queries from `dotzuki_runner::project_query`.
+ *  For `list_map_objects`, pass either a map id string or `{ mapId: string }`. */
 export function queryProjectViaWasm(
   projectRoot: string | null,
   op: 'list_scenes' | 'scan_flags' | 'discover_dsl_dirs' | 'list_map_objects' | 'validate_record',
@@ -293,10 +294,17 @@ export function queryProjectViaWasm(
       'dotzuki-web WASM pkg is missing query_project_json — rebuild it with `pnpm build:wasm`.',
     )
   }
-  const filesJson =
-    op === 'validate_record' || !projectRoot
-      ? '{}'
-      : JSON.stringify(collectProjectFilesBase64(projectRoot, undefined, TEXT_QUERY_EXTS).files)
+  let filesJson = '{}'
+  if (op === 'discover_dsl_dirs' && projectRoot) {
+    const manifestPath = path.join(projectRoot, '.dotzuki-editor.json')
+    if (fs.existsSync(manifestPath)) {
+      filesJson = JSON.stringify({
+        '.dotzuki-editor.json': fs.readFileSync(manifestPath).toString('base64'),
+      })
+    }
+  } else if (op !== 'validate_record' && projectRoot) {
+    filesJson = JSON.stringify(collectProjectFilesBase64(projectRoot, undefined, TEXT_QUERY_EXTS).files)
+  }
   const raw = wasm.query_project_json(filesJson, op, JSON.stringify(arg))
   const parsed = JSON.parse(raw)
   if (!parsed.ok && op !== 'validate_record') {

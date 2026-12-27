@@ -33,6 +33,28 @@ export const useGuiActivity = defineStore('guiActivity', () => {
   const dirty = computed(() => content.value !== originalContent.value)
 
   async function fetchThemeSources(): Promise<string[]> {
+    try {
+      const resp = await fetch('api/gui/themes')
+      if (resp.ok) {
+        const data = (await resp.json()) as { sources?: string[]; byFile?: Record<string, string> }
+        if (data.byFile && typeof data.byFile === 'object') {
+          const nextByFile: Record<string, string> = { ...data.byFile }
+          if (activeFile.value && /\.theme$/i.test(activeFile.value)) {
+            const matchKey = Object.keys(nextByFile).find(
+              k => k === activeFile.value || k.endsWith('/' + activeFile.value),
+            )
+            if (matchKey) nextByFile[matchKey] = content.value
+            else nextByFile[activeFile.value] = content.value
+          }
+          return Object.keys(nextByFile)
+            .sort((a, b) => a.localeCompare(b))
+            .map(k => nextByFile[k]!)
+        }
+        if (Array.isArray(data.sources)) return data.sources
+      }
+    } catch {
+      // fall back to direct /api/gui listing below
+    }
     let list = files.value
     if (list.length === 0) {
       try {

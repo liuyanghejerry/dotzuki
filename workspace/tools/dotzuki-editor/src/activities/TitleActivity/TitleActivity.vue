@@ -21,9 +21,9 @@
         <select
           :value="activeGameTheme"
           class="bg-raised rounded-control px-1 py-0.5 border border-border-strong text-ink-secondary"
-          @change="onSelectGameTheme(($event.target as HTMLSelectElement).value)"
+          @change="onSelectGameTheme(($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)"
         >
-          <option value="">{{ $t('gui.classicTheme') }}</option>
+          <option value="">{{ availableThemes.length === 0 ? $t('gui.classicLabel') : $t('gui.classicTheme') }}</option>
           <option v-for="tName in availableThemes" :key="tName" :value="tName">{{ tName }}</option>
         </select>
       </div>
@@ -137,7 +137,7 @@ import { useWasmPreview } from '@/composables/useWasmPreview'
 import { useAiImageProviders } from '@/composables/useAiImageProviders'
 import { getStoredKey, setStoredKey } from '@/composables/useAiStream'
 import { guiLanguage, guiFold } from '@/composables/useGuiMode'
-import { findSystemGuiSlotByFile } from '@/lib/systemGuiCatalog'
+import { findSystemGuiSlotByFile, extractDeclaredScreenName } from '@/lib/systemGuiCatalog'
 import AiKeyPrompt from '@/activities/StoryActivity/AiKeyPrompt.vue'
 import type { TitleActivityConfig, ImageProviderProfile } from '@/types'
 
@@ -171,8 +171,12 @@ let renderTimer: ReturnType<typeof setTimeout> | null = null
 
 const activeGameTheme = computed(() => project.config?.game?.theme ?? '')
 
-async function onSelectGameTheme(theme: string) {
-  await project.setGameTheme(theme || null)
+async function onSelectGameTheme(theme: string, selectEl?: HTMLSelectElement) {
+  const ok = await project.setGameTheme(theme || null)
+  if (!ok) {
+    if (selectEl) selectEl.value = activeGameTheme.value
+    return
+  }
   scheduleRender()
 }
 
@@ -219,7 +223,7 @@ function guessDefault(name: string): unknown {
 }
 
 function seedMockData() {
-  const titleSlot = findSystemGuiSlotByFile(layoutName)
+  const titleSlot = findSystemGuiSlotByFile(layoutName, extractDeclaredScreenName(content.value))
   if (titleSlot) {
     dataText.value = JSON.stringify(titleSlot.mockData, null, 2)
   } else {

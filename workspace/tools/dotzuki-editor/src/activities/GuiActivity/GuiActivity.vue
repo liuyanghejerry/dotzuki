@@ -22,9 +22,9 @@
         <select
           :value="activeGameTheme"
           class="bg-raised rounded-control px-1 py-0.5 border border-border-strong text-ink-secondary"
-          @change="onSelectGameTheme(($event.target as HTMLSelectElement).value)"
+          @change="onSelectGameTheme(($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)"
         >
-          <option value="">{{ $t('gui.classicTheme') }}</option>
+          <option value="">{{ availableThemes.length === 0 ? $t('gui.classicLabel') : $t('gui.classicTheme') }}</option>
           <option v-for="tName in availableThemes" :key="tName" :value="tName">{{ tName }}</option>
         </select>
       </div>
@@ -133,7 +133,7 @@
                   type="color"
                   :value="toColorPickerHex(tok.value)"
                   class="w-7 h-6 rounded-control bg-inset border border-border cursor-pointer"
-                  @input="onUpdateThemeToken(block.name, tok.key, ($event.target as HTMLInputElement).value)"
+                  @input="onUpdateThemeToken(block.name, tok.key, mergeColorPickerHex(tok.value, ($event.target as HTMLInputElement).value))"
                 />
                 <input
                   type="text"
@@ -218,9 +218,12 @@ import { useAiGenerate } from '@/composables/useAiGenerate'
 import { guiLanguage, guiFold } from '@/composables/useGuiMode'
 import {
   findSystemGuiSlotByFile,
+  extractDeclaredScreenName,
   parseThemeBlocks,
   pickThemePreviewColor,
+  computeSwatchMuted,
   toColorPickerHex,
+  mergeColorPickerHex,
   updateThemeToken,
   extractThemeNames,
   type ParsedThemeBlock,
@@ -255,7 +258,9 @@ const previewW = computed(() => cfg.width * zoom.value)
 const previewH = computed(() => cfg.height * zoom.value)
 const isThemeFile = computed(() => /\.theme$/i.test(store.activeFile))
 const isThemeOrStyle = computed(() => /\.(theme|style)$/i.test(store.activeFile))
-const activeSystemSlot = computed(() => findSystemGuiSlotByFile(store.activeFile))
+const activeSystemSlot = computed(() =>
+  findSystemGuiSlotByFile(store.activeFile, extractDeclaredScreenName(content.value)),
+)
 const themeBlocks = computed(() => (isThemeFile.value ? parseThemeBlocks(content.value) : []))
 const activeGameTheme = computed(() => project.config?.game?.theme ?? '')
 
@@ -269,7 +274,7 @@ function swatchInk(block: ParsedThemeBlock): string {
   return pickThemePreviewColor(block, ['ink', 'text'], '#f0f0f0')
 }
 function swatchMuted(block: ParsedThemeBlock): string {
-  return pickThemePreviewColor(block, ['text_muted', 'muted'], '#b8c2cc')
+  return computeSwatchMuted(block)
 }
 function swatchAccent(block: ParsedThemeBlock): string {
   return pickThemePreviewColor(block, ['cursor_color', 'cursor', 'accent', 'primary'], '#ffe680')
@@ -281,8 +286,11 @@ function previewSwatchStyle(block: ParsedThemeBlock): Record<string, string> {
   }
 }
 
+let themesGen = 0
 async function refreshAvailableThemes() {
+  const gen = ++themesGen
   const fromFiles = await store.fetchAvailableThemes()
+  if (gen !== themesGen) return
   const merged = new Set(fromFiles)
   if (isThemeFile.value) {
     for (const name of extractThemeNames([content.value])) merged.add(name)
@@ -290,8 +298,12 @@ async function refreshAvailableThemes() {
   availableThemes.value = [...merged].sort((a, b) => a.localeCompare(b))
 }
 
-async function onSelectGameTheme(theme: string) {
-  await project.setGameTheme(theme || null)
+async function onSelectGameTheme(theme: string, selectEl?: HTMLSelectElement) {
+  const ok = await project.setGameTheme(theme || null)
+  if (!ok) {
+    if (selectEl) selectEl.value = activeGameTheme.value
+    return
+  }
   scheduleRender()
 }
 
@@ -467,6 +479,7 @@ async function generateLayout(previousError?: string) {
 watch(activeFile, async (name) => {
   if (!name) return
   await nextTick()
+  if (store.activeFile !== name) return
   createEditor(content.value)
   if (activeSystemSlot.value) {
     applySystemPreset()
@@ -474,6 +487,7 @@ watch(activeFile, async (name) => {
     fillSkeleton()
   }
   await refreshAvailableThemes()
+  if (store.activeFile !== name) return
   scheduleRender()
 })
 

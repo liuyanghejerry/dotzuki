@@ -330,17 +330,46 @@ export function scaffoldProject(targetDir: string, opts: ScaffoldOptions): Scaff
 
   const config = skeleton.config as ScaffoldResult['config']
 
+  const rootAbs = path.resolve(targetDir)
+  fs.mkdirSync(rootAbs, { recursive: true })
+  const realRoot = fs.realpathSync(rootAbs)
+
+  const assertContained = (rel: string): string => {
+    if (path.isAbsolute(rel) || /^[A-Za-z]:/.test(rel) || rel.includes('\\')) {
+      throw new Error(`Scaffold path must be relative: ${rel}`)
+    }
+    const abs = path.resolve(rootAbs, rel)
+    const diff = path.relative(rootAbs, abs)
+    if (!diff || diff === '..' || diff.startsWith('..' + path.sep) || path.isAbsolute(diff)) {
+      throw new Error(`Scaffold path escapes target directory: ${rel}`)
+    }
+    // Check deepest existing ancestor against symlink escapes.
+    let probe = abs
+    while (!fs.existsSync(probe)) {
+      const parent = path.dirname(probe)
+      if (parent === probe) break
+      probe = parent
+    }
+    if (fs.existsSync(probe)) {
+      const realProbe = fs.realpathSync(probe)
+      const realDiff = path.relative(realRoot, realProbe)
+      if (realDiff === '..' || realDiff.startsWith('..' + path.sep) || path.isAbsolute(realDiff)) {
+        throw new Error(`Scaffold path resolves outside target directory: ${rel}`)
+      }
+    }
+    return abs
+  }
+
   const files: string[] = []
   const write = (rel: string, content: string | Buffer) => {
-    const abs = path.join(targetDir, rel)
+    const abs = assertContained(rel)
     fs.mkdirSync(path.dirname(abs), { recursive: true })
     fs.writeFileSync(abs, content)
     files.push(rel)
   }
 
-  fs.mkdirSync(targetDir, { recursive: true })
   for (const dir of skeleton.dirs) {
-    fs.mkdirSync(path.join(targetDir, dir), { recursive: true })
+    fs.mkdirSync(assertContained(dir), { recursive: true })
   }
   for (const f of skeleton.files) {
     write(f.path, f.content)
