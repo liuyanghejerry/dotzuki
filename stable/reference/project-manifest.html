@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-27623046.js";
+            window.path_to_searchindex_js = "../searchindex-a1c6f01f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -187,7 +187,7 @@
 <li><strong>Audience</strong>: game authors, tool developers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>A <strong>game project</strong> is a plain directory of DSL, data, and asset files plus a
@@ -322,6 +322,7 @@ lack it without complaint.</p>
 <tr><td><code>scenesDir</code></td><td>string (rel. project dir)</td><td><code>"assets/scenes"</code></td></tr>
 <tr><td><code>entryScene</code></td><td>string (scene file stem under <code>scenesDir</code>)</td><td>The first <code>.scene</code> file discovered under <code>scenesDir</code>, sorted by path, with its extension stripped</td></tr>
 <tr><td><code>entryMap</code></td><td>string</td><td>The first map directory under the map activity’s <code>mapsDir</code>, sorted by name</td></tr>
+<tr><td><code>theme</code></td><td>string (<code>@theme</code> name)</td><td><code>@theme default</code>, then <code>@theme main</code>, else the first compiled <code>@theme</code> (see <a href="../how-to/themes.html">Themes &amp; Styles</a>); <code>dotzuki check</code> errors on an unknown name</td></tr>
 </tbody>
 </table>
 </div>

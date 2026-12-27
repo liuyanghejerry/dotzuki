@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-27623046.js";
+            window.path_to_searchindex_js = "../searchindex-a1c6f01f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -182,7 +182,7 @@
                     <main>
                         <h1 id="架构概览"><a class="header" href="#架构概览">架构概览</a></h1>
 <blockquote>
-<p>本文是 <code>explanation/architecture.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 38e455a39c8453a2c18a4283af7b343c5b586c6f）。
+<p>本文是 <code>explanation/architecture.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -190,7 +190,7 @@
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>引擎各 crate、运行器、CLI 与编辑器如何组合在一起，以及一个零 Rust 项目如何从 DSL
@@ -217,6 +217,24 @@
 项目由运行器加载。</li>
 <li>游戏仓库以 crates.io 依赖或 tag 固定的 git 依赖消费引擎（见仓库 <code>README.md</code>）。</li>
 </ul>
+<h2 id="双内核模型"><a class="header" href="#双内核模型">双内核模型</a></h2>
+<p>工作区在同一套共享底座之上并行维护两个运行时内核：</p>
+<ul>
+<li><strong><code>dotzuki-engine</code>（编译期 Rust SDK）</strong>——面向独立 Rust 游戏仓库与 <code>no_std</code>
+裸机目标（例如 GBA），通过 <a href="../reference/glossary.html#engine"><code>GameData</code></a>
+泛型关联类型、静态标识符与零平台 I/O 契约运行。</li>
+<li><strong><code>dotzuki-runner</code>（动态零 Rust 运行时）</strong>——无需编译期游戏枚举，直接从
+<a href="../reference/glossary.html#project--authoring">项目清单</a>、JSON
+<a href="../reference/glossary.html#project--authoring">数据表</a>与 <code>.dzpk</code> 资源包启动
+<a href="../reference/glossary.html#project--authoring">零 Rust 项目</a>，覆盖桌面、Web、
+移动端与小程序外壳。</li>
+</ul>
+<p>两个内核复用同一套机制层 crate，避免重复实现领域规则：战斗
+<a href="../reference/glossary.html#engine">效果栈</a>（<code>dotzuki_engine::battle::stack</code>）、
+<a href="../reference/glossary.html#engine"><code>rules.ron</code></a> 规则编译（<code>dotzuki-rules</code>）、
+<a href="../reference/glossary.html#project--authoring">游戏 DSL</a> 编译器与原生 AST 解释器
+（<code>dotzuki-engine-dsl</code>）、大地图角色与寻路原语、渲染层（<code>dotzuki-renderer</code>、
+<code>dotzuki-ui</code>）以及音频层（<code>dotzuki-audio</code>）。</p>
 <h2 id="从-dsl-到可运行的游戏"><a class="header" href="#从-dsl-到可运行的游戏">从 DSL 到可运行的游戏</a></h2>
 <p><code>.scene</code> / <code>.gui</code> / <code>.theme</code> / <code>.style</code> 文件经 <code>dotzuki-engine-dsl</code> 编译：</p>
 <ul>

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-27623046.js";
+            window.path_to_searchindex_js = "searchindex-a1c6f01f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-8f77cf8d.js"></script>
@@ -1690,38 +1690,40 @@ conflict; see <a href="#scene-dsl-reference-scene">the syntax reference</a> for 
 wording and the full trigger table.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="ui-layouts"><a class="header" href="#ui-layouts">UI Layouts</a></h1>
-<p>How to make <code>.gui</code> layouts: the 20×18 tile grid, panels and text, template
-bindings, bilingual labels, custom components, and the preview-check loop.</p>
+<p>Author <code>.gui</code> layouts on the 8×8 tile grid: panels and text, template bindings,
+bilingual labels, system screen overrides, custom components, and the
+preview-check loop.</p>
 <blockquote>
 <ul>
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
-<p>The <a href="#gui-dsl-reference">GUI DSL reference</a> is the authority on every
-component and property — this page is the task view. Layouts pair with
-<a href="#themes--styles-how-to">themes</a> and <a href="#i18n-guide">bilingual text</a>; the manifest contract
-for where files live is in <a href="#game-project-spec--zero-rust-dotzuki-engine-projects">the project manifest</a>.</p>
+<p>Before you start, read <a href="#gui-dsl-reference">the GUI DSL reference</a> for the
+complete component and property catalog. Layouts pair with
+<a href="#themes--styles-how-to">themes</a> and <a href="#i18n-guide">bilingual text</a>; file discovery rules
+live in <a href="#game-project-spec--zero-rust-dotzuki-engine-projects">the project manifest</a>.</p>
 <h2 id="where-layouts-live"><a class="header" href="#where-layouts-live">Where layouts live</a></h2>
-<p>A <code>.gui</code> file holds one <a href="#glossary"><code>screen</code></a> — the top-level
-layout — plus any number of <a href="#glossary"><code>component</code></a>
-declarations before it. Layout files live under the manifest’s <code>ui</code>
-activity: its <code>config.guiRoot</code> (project-root-relative) is the layouts
-directory, and <code>dotzuki check</code> compiles everything in it:</p>
-<pre><code class="language-json">{ "id": "ui", "type": "ui", "config": { "guiRoot": "ui", "extension": ".gui" } }
+<p>A <code>.gui</code> file holds one <code>screen</code> — the top-level layout — plus any number of
+<code>component</code> declarations before it. Layout files live under the
+<a href="#glossary">manifest</a>’s <code>ui</code> <a href="#glossary">activity</a>:
+its <code>config.guiRoot</code> (project-root-relative) names the layouts directory, and
+<code>dotzuki check</code> compiles every <code>.gui</code> file inside it:</p>
+<pre><code class="language-json">{ "id": "ui", "type": "ui", "config": { "guiRoot": "assets/ui", "extension": ".gui" } }
 </code></pre>
-<p>A file may also hold nothing but <code>component</code> declarations — the shared
-prelude pattern, conventionally <code>components.gui</code> in the same directory.
-Finally, a <code>ui { }</code> block inside a <code>.scene</code> file declares an inline layout;
-it compiles to <code>&lt;SceneName&gt;_ui.json</code> alongside the scene (see
-<a href="#scenes">Authoring Scenes</a>). Every form compiles to the same schema-v2
-JSON the renderer expects.</p>
+<p>A file may also hold only <code>component</code> declarations — the shared prelude
+pattern, conventionally <code>components.gui</code> in the same directory. In addition, a
+<code>ui { }</code> block inside a <code>.scene</code> file declares an inline layout that compiles
+to <code>&lt;SceneName&gt;_ui.json</code> alongside the scene (see
+<a href="#scenes">Authoring Scenes</a>). Every form compiles to the schema-v2 JSON
+consumed by the renderer.</p>
 <h2 id="the-tile-grid"><a class="header" href="#the-tile-grid">The tile grid</a></h2>
-<p>All positioning is absolute, on a 20×18 tile grid. Every component carries a
-<code>rect</code>:</p>
-<pre><code>screen Box {
+<p>Positioning uses 8×8 pixel tiles. On a 160×144 viewport the grid spans 20×18
+tiles; on the <a href="#glossary">runner</a>’s default 320×240 viewport the
+grid spans 40×30 tiles. Every component carries a <code>rect</code>:</p>
+<pre><code class="language-dsl">screen Box {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
     }
@@ -1731,11 +1733,10 @@ JSON the renderer expects.</p>
 <li><code>tx</code> / <code>ty</code> — tile column / row of the top-left corner (0-based).</li>
 <li><code>tw</code> / <code>th</code> — width / height in tiles.</li>
 </ul>
-<p>20 tiles wide, 18 tall: a full-width bottom panel is <code>tx: 0, ty: 12, tw: 20, th: 6</code>, a full-screen container is <code>tx: 0, ty: 0, tw: 20, th: 18</code>.</p>
 <h2 id="a-dialog-box"><a class="header" href="#a-dialog-box">A dialog box</a></h2>
-<p>The classic bottom-of-screen text box is a bordered <code>panel</code> with a <code>text</code>
-child and a blinking <code>tile</code> cursor:</p>
-<pre><code>screen Dialog {
+<p>A bottom-of-screen text box combines a bordered <code>panel</code>, a <code>text</code> child, and a
+cursor <code>tile</code>:</p>
+<pre><code class="language-dsl">screen Dialog {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
         style = "default"
@@ -1750,8 +1751,8 @@ child and a blinking <code>tile</code> cursor:</p>
 }
 </code></pre>
 <p><code>style</code> picks the border (<code>"default"</code>, <code>"single"</code>, <code>"double"</code>, or a custom
-object of tile ids); <code>wrap = "word"</code> wraps the text within its <code>rect</code>. The
-compiled JSON is plain data — the shape the renderer draws:</p>
+object of tile ids); <code>wrap = "word"</code> wraps text inside its <code>rect</code>. The compiler
+emits schema-v2 JSON:</p>
 <pre><code class="language-json">{
     "schema_version": 2,
     "screen": "Dialog",
@@ -1764,11 +1765,10 @@ compiled JSON is plain data — the shape the renderer draws:</p>
 }
 </code></pre>
 <h2 id="template-variables"><a class="header" href="#template-variables">Template variables</a></h2>
-<p><code>{name}</code> inside a string is a <a href="#glossary">template variable</a> —
-it passes through the compiler untouched and the renderer resolves it at
-draw time against the runtime data context. Bindings work in text values,
-<code>rect</code> values, and conditions:</p>
-<pre><code>screen BattleHud {
+<p><code>{name}</code> inside a string passes through the compiler and resolves at draw time
+against the runtime data context. Bindings work in text values, <code>rect</code>
+coordinates, and <code>visible</code> conditions:</p>
+<pre><code class="language-dsl">screen StatusCard {
     text("{player_name}") {
         rect = {tx: 1, ty: 1, tw: 7, th: 1}
     }
@@ -1782,16 +1782,53 @@ draw time against the runtime data context. Bindings work in text values,
     }
 }
 </code></pre>
-<p>The game (or the editor preview) supplies the data; the layout names it.
-Menus follow the same pattern: a <code>list</code> or <code>flex_list</code> takes a
-<code>source = "{items}"</code> binding, and a <code>cursor</code> moves by <code>row</code> / <code>col</code>
-bindings — see the <a href="#gui-dsl-reference">GUI DSL reference</a> for the
-list shapes.</p>
+<p>Menus follow the same pattern: <code>list("{items}")</code> or <code>flex_list("{members}")</code>
+binds a row list, and <code>selected = "{cursor}"</code> (or a separate <code>cursor</code> element)
+tracks the active row.</p>
+<h2 id="override-built-in-system-screens"><a class="header" href="#override-built-in-system-screens">Override built-in system screens</a></h2>
+<p>In a <a href="#glossary">zero-Rust project</a>, the runner provides default
+widgets for title, dialogue, menu, shop, and battle screens. To replace any
+built-in screen’s visual layout while keeping the runner’s input handling,
+audio cues, and game state logic, place a <code>.gui</code> file under <code>guiRoot</code> matching
+one of the eight standard screen names (or snake_case file stems):</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Screen name / file stem</th><th>Replaced runner screen</th><th>Key runtime bindings</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Title</code> (<code>title.gui</code>)</td><td>Boot title overlay drawn over <code>gfx/title.png</code></td><td><code>{title}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{view}</code>, <code>{note}</code>, <code>{has_note}</code></td></tr>
+<tr><td><code>DialogBox</code> (<code>dialog_box.gui</code>)</td><td>Dialogue, whiteout, and menu notes</td><td><code>{text}</code>, <code>{line1}</code>, <code>{line2}</code>, <code>{portrait}</code>, <code>{has_portrait}</code></td></tr>
+<tr><td><code>ChoiceBox</code> (<code>choice_box.gui</code>)</td><td><code>@choice</code> prompt and option list</td><td><code>{prompt}</code>, <code>{has_prompt}</code>, <code>{options}</code>, <code>{items}</code>, <code>{cursor}</code></td></tr>
+<tr><td><code>PauseMenu</code> (<code>pause_menu.gui</code>)</td><td>Start root menu and save-slot picker</td><td><code>{view}</code>, <code>{header}</code>, <code>{prompt}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{money}</code>, <code>{map_name}</code></td></tr>
+<tr><td><code>PartyMenu</code> (<code>party_menu.gui</code>)</td><td>Party inspection, item target, and equipment</td><td><code>{view}</code>, <code>{items}</code>, <code>{detail_lines}</code>, <code>{members}</code>, <code>{cursor}</code>, <code>{selected_name}</code>, <code>{selected_hp}</code>, <code>{selected_max_hp}</code></td></tr>
+<tr><td><code>BagMenu</code> (<code>bag_menu.gui</code>)</td><td>Overworld inventory bag</td><td><code>{items}</code>, <code>{bag_table}</code>, <code>{cursor}</code>, <code>{money}</code>, <code>{money_label}</code></td></tr>
+<tr><td><code>ShopMenu</code> (<code>shop_menu.gui</code>)</td><td><code>openShop</code> root, buy, and sell views</td><td><code>{mode}</code>, <code>{prompt}</code>, <code>{note}</code>, <code>{has_note}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{money}</code></td></tr>
+<tr><td><code>BattleHud</code> (<code>battle_hud.gui</code>)</td><td>Battle status panels, prompt, and command menu</td><td><code>{phase}</code>, <code>{in_menu}</code>, <code>{message}</code>, <code>{menu_items}</code>, <code>{cursor}</code>, <code>{player_name}</code>, <code>{player_hp}</code>, <code>{player_max_hp}</code>, <code>{player_mp}</code>, <code>{enemy_name}</code>, <code>{enemy_hp}</code>, <code>{enemy_max_hp}</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Override behavior notes:</p>
+<ul>
+<li><code>Title</code> draws over <code>gfx/title.png</code>. A visible <code>list</code> or <code>flex_list</code> replaces
+the built-in menu box, and binding <code>{note}</code> suppresses the built-in bottom
+note box.</li>
+<li><code>PartyMenu</code> binds one summary row per party member to <code>{items}</code> (matching
+<code>{cursor}</code> 1:1), wrapped stat breakdown lines to <code>{detail_lines}</code>, and a 2D
+table to <code>{members}</code> for multi-column <code>flex_list</code> layouts (<code>BagMenu</code> exposes
+<code>{bag_table}</code> in the same 2D form).</li>
+<li>System <code>.gui</code> overrides target standard gamepad and keyboard framebuffer
+views; touch-screen host panels (<code>touch_ui</code> and external mobile shells) keep
+their dedicated touch hit-target controls.</li>
+</ul>
+<p>Scenes can also mount arbitrary custom HUD overlays at runtime with
+<code>showScene("QuestTracker")</code>, <code>updateUI("QuestTracker", ...)</code>, and
+<code>hideScene("QuestTracker")</code>.</p>
 <h2 id="bilingual-labels"><a class="header" href="#bilingual-labels">Bilingual labels</a></h2>
-<p>Wrap any <code>text(...)</code> or <code>button(...)</code> argument in <code>@t("en", "中文")</code> and the
-label compiles to a per-language object; the renderer picks by the current
-language and falls back to <code>en</code>:</p>
-<pre><code>screen Options {
+<p>Wrap any <code>text(...)</code> or <code>button(...)</code> argument in
+<a href="#glossary"><code>@t("en", "中文")</code></a> to emit a per-locale object; the
+renderer selects the active language and falls back to <code>en</code>:</p>
+<pre><code class="language-dsl">screen Options {
     text(@t("TEXT SPEED", "文字速度")) {
         rect = {tx: 1, ty: 1, tw: 16, th: 1}
     }
@@ -1800,21 +1837,21 @@ language and falls back to <code>en</code>:</p>
     }
 }
 </code></pre>
-<p><code>@t</code> mixes with bindings — <code>@t("MONEY ${balance}", "金钱 ${balance}")</code> — and
-the manifest’s <code>story.locales</code> declares the language list. Runtime rules
-live in <a href="#i18n-guide">Bilingual Text (i18n)</a>.</p>
+<p><code>@t</code> composes with bindings — <code>@t("MONEY {money}", "金钱 {money}")</code>. Runtime
+rules live in <a href="#i18n-guide">Bilingual Text (i18n)</a>.</p>
 <h2 id="custom-components"><a class="header" href="#custom-components">Custom components</a></h2>
-<p>The built-ins cover panels, text, tiles, lists, and cursors. Game-specific
-widgets (an HP bar, a party card) are declared in a shared file and used by
-name; the compiler validates every use site against the declaration:</p>
-<pre><code>// components.gui — prop schema only, shared by all layouts
+<p>The built-in elements cover panels, text, images, pixel rectangles, tiles,
+lists, and cursors. Rust SDK games can also declare game-specific widgets (such
+as a custom gauge) in a shared prelude file so the compiler validates every use
+site:</p>
+<pre><code class="language-dsl">// components.gui — prop schema shared by layouts
 component hp_bar {
-  current: expr required
-  max: expr required
+    current: expr required
+    max: expr required
 }
 </code></pre>
-<pre><code>// battle.gui
-screen BattleHud {
+<pre><code class="language-dsl">// custom_hud.gui
+screen CustomHud {
     hp_bar {
         rect = {tx: 13, ty: 3, tw: 6, th: 1}
         current = "{hp}"
@@ -1822,25 +1859,19 @@ screen BattleHud {
     }
 }
 </code></pre>
-<p>The compiled element type is <code>custom:hp_bar</code>. A missing required prop, a
-prop kind mismatch, or an undeclared prop is a compile error. Rendering the
-element is the game’s part: games register their <code>custom:*</code> implementations
-with the renderer (<code>ElementRegistry</code>). The zero-Rust runner’s own screens
-(dialogue, menus, battle) are engine widgets, not layouts; custom layouts
-appear wherever a game registers their renderers — including the editor
-preview below.</p>
+<p>The compiled element type is <code>custom:hp_bar</code>. A missing required prop, a prop
+kind mismatch, or an undeclared prop produces a compile error, and the Rust
+host registers its <code>custom:*</code> renderer on <code>ElementRegistry</code>.</p>
 <h2 id="the-preview-check-loop"><a class="header" href="#the-preview-check-loop">The preview-check loop</a></h2>
 <ol>
-<li><strong>Edit</strong> the layout in the dotzuki-editor’s UI activity. The editor’s
-preview compiles the source, injects a theme, binds the editor’s data,
-and rasterizes the result, so a broken layout shows a compile error
-instead of a picture.</li>
-<li><strong>Check</strong> with <code>dotzuki check</code> — it compiles every layout under the <code>ui</code>
-activity’s <code>guiRoot</code> (and every <code>ui { }</code> block in scenes) and prints
-diagnostics; exit code 0 means the layouts compile.</li>
-<li><strong>Ship</strong> — the compiled schema-v2 JSON is the game-side contract; see
-<a href="#dsl-codegen-contract">the codegen contract</a> for the exact
-shapes.</li>
+<li><strong>Edit</strong> the layout in <strong>dotzuki-editor &gt; UI</strong> (or <strong>Title Screen</strong> for
+<code>title.gui</code>). The preview compiles the source, applies the theme, binds mock
+data, and rasterizes the frame immediately.</li>
+<li><strong>Check</strong> with <code>dotzuki check</code> — it compiles every layout under <code>guiRoot</code>
+and every inline <code>ui { }</code> block, reporting any syntax or schema errors.</li>
+<li><strong>Play</strong> in <strong>dotzuki-editor &gt; Play</strong> or <code>dotzuki run</code> — <code>dotzuki run --watch</code> hot-reloads <code>.gui</code>, <code>.theme</code>, and <code>.style</code> edits on disk while the
+game runs, whereas <strong>dotzuki-editor &gt; Play</strong> picks up changes when you
+restart the playtest session.</li>
 </ol>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="authoring-battles-on-the-effect-stack"><a class="header" href="#authoring-battles-on-the-effect-stack">Authoring battles on the effect stack</a></h1>
@@ -2675,19 +2706,20 @@ cargo test -p minimon                # the 5-system authoring proof + controls
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
-<p>Declare colors and reusable style sets in <code>.theme</code> / <code>.style</code> files (or inline <code>@theme</code> / <code>@style</code> blocks) and apply them to UI components. The syntax and codegen contract live in <a href="#theme--style-dsl-reference-theme--style">the theme &amp; style reference</a>.</p>
-<p>Themes and styles compile through <code>dotzuki-engine-dsl</code> into JSON consumed by
-the renderer. <code>dotzuki check</code> validates them in memory without writing
-artifacts; disk outputs are produced only when an output directory is given
-(e.g. a game crate’s <code>build.rs</code> via <code>compiler::compile_dirs</code>).</p>
+<p>Declare colors and reusable style sets in <code>.theme</code> and <code>.style</code> files, skin
+the <a href="#glossary">runner</a>’s built-in menus and dialogue boxes, and
+reference palette tokens from <code>.gui</code> layouts.</p>
 <p>Before you start, read <a href="#theme--style-dsl-reference-theme--style">the theme &amp; style syntax
 reference</a> for the syntax and codegen
-contract, and <a href="#gui-dsl-reference">the GUI DSL reference</a> for how
-layouts reference styles.</p>
+contract, and <a href="#ui-layouts">UI Layouts</a> for screen layout authoring.</p>
 <h2 id="file-types-and-outputs"><a class="header" href="#file-types-and-outputs">File types and outputs</a></h2>
+<p>Themes and styles compile through <a href="#glossary">Game DSL</a> into
+JSON consumed by the renderer and runner. <code>dotzuki check</code> validates them in
+memory without writing intermediate files; build pipelines emit JSON files only
+when given an output directory.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -2695,33 +2727,79 @@ layouts reference styles.</p>
 </thead>
 <tbody>
 <tr><td><code>dark.theme</code></td><td>At least one <code>@theme</code> block</td><td>Each <code>@theme &lt;name&gt;</code> → <code>&lt;name&gt;.json</code> (<code>{"name", "tokens"}</code>)</td></tr>
-<tr><td><code>battle.style</code></td><td>At least one <code>@style</code> block</td><td><code>_auto_styles.json</code> (a standalone <code>.style</code> file is always wrapped as scene <code>_auto</code>, independent of the file name; the resolved inheritance chain is included)</td></tr>
+<tr><td><code>battle.style</code></td><td>At least one <code>@style</code> block</td><td><code>_auto_styles.json</code> with resolved inheritance chains</td></tr>
 <tr><td>Inline <code>@theme</code> in a <code>.scene</code></td><td>—</td><td><code>&lt;scene name&gt;_theme_&lt;i&gt;.json</code></td></tr>
 <tr><td>Inline <code>@style</code> in a <code>.scene</code></td><td>—</td><td><code>&lt;scene name&gt;_styles.json</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>All outputs carry a <code>// @generated</code> header plus JSON.</p>
-<h2 id="ways-to-use-themes-and-styles"><a class="header" href="#ways-to-use-themes-and-styles">Ways to use themes and styles</a></h2>
-<ol>
-<li><strong>Standalone files</strong> — <code>*.theme</code> / <code>*.style</code> anywhere under <code>data/</code> or the
-DSL directories; <code>dotzuki check</code> compiles them.</li>
-<li><strong>Inline blocks</strong> — <code>@theme</code> / <code>@style</code> at the top level of a <code>.scene</code>,
-compiled together with the scene.</li>
-<li><strong>Referencing from the GUI</strong> — <code>.gui</code> / <code>ui {}</code> components apply styles via
-<code>style = "&lt;name&gt;"</code>; theme tokens are referenced in property values as
-<code>@theme.&lt;key&gt;</code> (the compiler passes the value through verbatim into the
-JSON, and the consumer/renderer interprets it).</li>
-</ol>
-<p>A minimal standalone theme:</p>
-<pre><code class="language-dsl">@theme dark {
-    primary    = "#c9a03d"
-    background = "#1a1a2e"
-    text       = "#eeeeee"
+<p>All disk outputs carry a <code>// @generated</code> header followed by JSON.</p>
+<h2 id="skin-built-in-screens-in-a-zero-rust-project"><a class="header" href="#skin-built-in-screens-in-a-zero-rust-project">Skin built-in screens in a zero-Rust project</a></h2>
+<p>In a <a href="#glossary">zero-Rust project</a>, dropping a <code>.theme</code> file
+under any DSL directory (<code>assets/ui/</code>, <code>assets/scenes/</code>, or <code>data/maps/</code>) — or
+declaring an inline <code>@theme</code> block inside a <code>.scene</code> file — skins every
+built-in widget without writing <code>.gui</code> files. Covered widgets include dialogue
+boxes, branching choice lists, the boot title menu, the overworld
+pause/party/bag menus, shops, and battle status panels:</p>
+<pre><code class="language-dsl">@theme twilight {
+    surface      = "#16213e"
+    border       = "#c9a03d"
+    text         = "#f2efe9"
+    text_muted   = "#9aa5b4"
+    accent       = "#ffd166"
+}
+</code></pre>
+<p>When a project contains multiple <code>@theme</code> declarations, select the active theme
+in the <a href="#glossary">manifest</a> under <code>game.theme</code>:</p>
+<pre><code class="language-json">{
+  "game": {
+    "entryMap": "Town",
+    "scenesDir": "assets/scenes",
+    "theme": "twilight"
+  }
+}
+</code></pre>
+<p>When <code>game.theme</code> is absent, the runner picks <code>@theme default</code>, then <code>@theme main</code>, and otherwise the first compiled <code>@theme</code>. If <code>game.theme</code> names a theme
+that does not exist in the compiled DSL outputs, <code>dotzuki check</code> reports an
+error. Projects with no <code>@theme</code> retain the classic palette.</p>
+<h3 id="recognized-theme-tokens"><a class="header" href="#recognized-theme-tokens">Recognized theme tokens</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Token keys (checked in order)</th><th>Built-in widget role</th></tr>
+</thead>
+<tbody>
+<tr><td><code>panel_bg</code>, <code>surface</code>, <code>background</code>, <code>bg_color</code></td><td>Interior fill of dialogue boxes, menu lists, and HUD panels</td></tr>
+<tr><td><code>panel_border</code>, <code>border</code>, <code>primary</code>, <code>ink</code>, <code>text</code></td><td>Outer border of dialogue boxes, menu lists, and HUD panels</td></tr>
+<tr><td><code>ink</code>, <code>text</code></td><td>Primary body text inside boxes and panels</td></tr>
+<tr><td><code>text_muted</code>, <code>muted</code></td><td>Secondary stats and detail rows in party and battle panels</td></tr>
+<tr><td><code>cursor_color</code>, <code>cursor</code>, <code>accent</code>, <code>primary</code></td><td>Selection cursor (<code>▶</code>), advance arrow (<code>▼</code>), and active headers</td></tr>
+<tr><td><code>text_mode</code></td><td><code>"tile"</code> (default 8×8 grid) or <code>"proportional"</code> for <code>.gui</code> screens</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="reference-theme-tokens-from-gui-layouts"><a class="header" href="#reference-theme-tokens-from-gui-layouts">Reference theme tokens from <code>.gui</code> layouts</a></h2>
+<p>Custom <code>.gui</code> layouts inherit the active project <code>@theme</code> automatically, or
+bind a named theme on the screen header (<code>screen PauseMenu: twilight { ... }</code>).
+Inside any <code>.gui</code> property, <code>@theme.&lt;key&gt;</code> expands to the active theme’s token
+value:</p>
+<pre><code class="language-dsl">screen PauseMenu: twilight {
+    panel {
+        rect = {tx: 26, ty: 1, tw: 13, th: 12}
+        text(@t("MENU", "菜单")) {
+            rect = {tx: 28, ty: 2, tw: 9, th: 1}
+            color = "@theme.accent"
+        }
+        list("{items}") {
+            rect = {tx: 28, ty: 4, tw: 10, th: 7}
+            selected = "{cursor}"
+        }
+    }
 }
 </code></pre>
 <h2 id="related-pages"><a class="header" href="#related-pages">Related pages</a></h2>
 <ul>
+<li><a href="#ui-layouts">UI Layouts</a></li>
 <li><a href="#theme--style-dsl-reference-theme--style">Theme &amp; style syntax reference</a></li>
 <li><a href="#gui-dsl-reference">GUI DSL reference</a></li>
 <li><a href="#dsl-codegen-contract">DSL codegen contract</a></li>
@@ -3595,7 +3673,7 @@ Silicon Simulator target if you built <code>aarch64-apple-ios-sim</code>) and pr
 <li><strong>Audience</strong>: game authors, tool developers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>A <strong>game project</strong> is a plain directory of DSL, data, and asset files plus a
@@ -3730,6 +3808,7 @@ lack it without complaint.</p>
 <tr><td><code>scenesDir</code></td><td>string (rel. project dir)</td><td><code>"assets/scenes"</code></td></tr>
 <tr><td><code>entryScene</code></td><td>string (scene file stem under <code>scenesDir</code>)</td><td>The first <code>.scene</code> file discovered under <code>scenesDir</code>, sorted by path, with its extension stripped</td></tr>
 <tr><td><code>entryMap</code></td><td>string</td><td>The first map directory under the map activity’s <code>mapsDir</code>, sorted by name</td></tr>
+<tr><td><code>theme</code></td><td>string (<code>@theme</code> name)</td><td><code>@theme default</code>, then <code>@theme main</code>, else the first compiled <code>@theme</code> (see <a href="#themes--styles-how-to">Themes &amp; Styles</a>); <code>dotzuki check</code> errors on an unknown name</td></tr>
 </tbody>
 </table>
 </div>
@@ -9226,7 +9305,7 @@ cargo doc --workspace --no-deps --open
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>How the engine crates, the runner, the CLI and the editor fit together, and
@@ -9255,6 +9334,28 @@ Rust games embed compiled artifacts via <code>compiler::compile_dirs</code> /
 <li>Game repositories consume the engine as crates.io deps or tag-pinned git
 deps (see the repo <code>README.md</code>).</li>
 </ul>
+<h2 id="dual-kernel-model"><a class="header" href="#dual-kernel-model">Dual-kernel model</a></h2>
+<p>Two runtime kernels coexist in the workspace on one shared foundation:</p>
+<ul>
+<li><strong><code>dotzuki-engine</code> (compile-time Rust SDK)</strong> — serves standalone Rust games
+and bare-metal <code>no_std</code> targets (such as GBA) through
+<a href="#engine"><code>GameData</code></a> generic associated types,
+static identifiers, and zero platform I/O.</li>
+<li><strong><code>dotzuki-runner</code> (dynamic zero-Rust runtime)</strong> — boots
+<a href="#project--authoring">zero-Rust projects</a> from a
+<a href="#project--authoring">manifest</a>, JSON
+<a href="#project--authoring">data tables</a>, and <code>.dzpk</code>
+packs across desktop, web, mobile, and mini-program shells without
+compile-time game enums.</li>
+</ul>
+<p>Both kernels share the mechanism crates rather than duplicating domain rules:
+the battle <a href="#engine">effect stack</a>
+(<code>dotzuki_engine::battle::stack</code>), <a href="#engine"><code>rules.ron</code></a>
+compilation (<code>dotzuki-rules</code>), the
+<a href="#project--authoring">Game DSL</a> compiler and native
+AST interpreter (<code>dotzuki-engine-dsl</code>), overworld actor and navigation
+primitives, rendering (<code>dotzuki-renderer</code>, <code>dotzuki-ui</code>), and audio
+(<code>dotzuki-audio</code>).</p>
 <h2 id="from-dsl-to-a-running-game"><a class="header" href="#from-dsl-to-a-running-game">From DSL to a running game</a></h2>
 <p><code>.scene</code> / <code>.gui</code> / <code>.theme</code> / <code>.style</code> files compile through
 <code>dotzuki-engine-dsl</code>:</p>
@@ -16239,9 +16340,9 @@ cardinal 墙体使用变体 10；四周完全填满的 blob 格使用变体 255�
 <p>同一 (map, npc) 路由没有 <code>after</code> 链会在编译期告警为冲突；措辞与完整 trigger 表见<a href="#scene-dsl-reference-scene">语法参考</a>。</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="ui-布局"><a class="header" href="#ui-布局">UI 布局</a></h1>
-<p>如何制作 <code>.gui</code> 布局：20×18 tile 网格、面板与文本、模板绑定、双语标签、自定义组件，以及预览-检查循环。</p>
+<p>在 8×8 tile 网格上编写 <code>.gui</code> 布局：面板与文本、模板绑定、双语标签、内置系统界面覆盖、自定义组件，以及预览-检查循环。</p>
 <blockquote>
-<p>本文是 <code>how-to/ui.md</code> 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+<p>本文是 <code>how-to/ui.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -16249,31 +16350,30 @@ cardinal 墙体使用变体 10；四周完全填满的 blob 格使用变体 255�
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
-<p><a href="#gui-dsl-reference">GUI DSL 参考</a>是每个组件与属性的权威——本页是任务视角。布局与<a href="#themes--styles-how-to">主题</a>、<a href="#i18n-guide">双语文本</a>配套；文件位置的清单契约见<a href="#game-project-spec--zero-rust-dotzuki-engine-projects">项目清单</a>。</p>
+<p>开始前，请先阅读 <a href="#gui-dsl-reference">GUI DSL 参考</a>查看完整的组件与属性目录。布局与<a href="#themes--styles-how-to">主题</a>、<a href="#i18n-guide">双语文本</a>配套使用；文件发现规则见<a href="#game-project-spec--zero-rust-dotzuki-engine-projects">项目清单</a>。</p>
 <h2 id="布局文件放在哪里"><a class="header" href="#布局文件放在哪里">布局文件放在哪里</a></h2>
-<p>一个 <code>.gui</code> 文件包含一个 <a href="#glossary"><code>screen</code></a>——顶层布局——前面可以有任意多个 <a href="#glossary"><code>component</code></a> 声明。布局文件放在清单的 <code>ui</code> 活动下：其 <code>config.guiRoot</code>（相对项目根）是布局目录，<code>dotzuki check</code> 编译其中的全部内容：</p>
-<pre><code class="language-json">{ "id": "ui", "type": "ui", "config": { "guiRoot": "ui", "extension": ".gui" } }
+<p>一个 <code>.gui</code> 文件包含一个顶层布局 <code>screen</code>，前面可声明任意多个 <code>component</code>。布局文件存放在<a href="#glossary">项目清单</a>的 <code>ui</code> <a href="#glossary">活动</a>下：其 <code>config.guiRoot</code>（相对项目根目录）指定布局目录，<code>dotzuki check</code> 会编译其中的全部 <code>.gui</code> 文件：</p>
+<pre><code class="language-json">{ "id": "ui", "type": "ui", "config": { "guiRoot": "assets/ui", "extension": ".gui" } }
 </code></pre>
-<p>一个文件也可以只含 <code>component</code> 声明——共享前奏模式，按惯例是同目录下的 <code>components.gui</code>。此外，<code>.scene</code> 文件里的 <code>ui { }</code> 块声明内联布局；它与场景一起编译为 <code>&lt;SceneName&gt;_ui.json</code>（见<a href="#scenes">编写场景</a>）。所有形式都编译为渲染器期望的同一种 schema-v2 JSON。</p>
+<p>一个文件也可以仅包含 <code>component</code> 声明——共享前奏模式，按惯例命名为同目录下的 <code>components.gui</code>。此外，<code>.scene</code> 文件内的 <code>ui { }</code> 块可声明内联布局，随场景一起编译为 <code>&lt;SceneName&gt;_ui.json</code>（见<a href="#scenes">编写场景</a>）。所有形式都会编译为渲染器消费的 schema-v2 JSON。</p>
 <h2 id="tile-网格"><a class="header" href="#tile-网格">tile 网格</a></h2>
-<p>所有定位都是绝对定位，画布是 20×18 的 tile 网格。每个组件都带一个 <code>rect</code>：</p>
-<pre><code>screen Box {
+<p>定位以 8×8 像素 tile 为单位。在 160×144 视口上网格为 20×18 tile；在<a href="#glossary">运行器</a>默认的 320×240 视口上网格为 40×30 tile。每个组件都带有一个 <code>rect</code>：</p>
+<pre><code class="language-dsl">screen Box {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
     }
 }
 </code></pre>
 <ul>
-<li><code>tx</code> / <code>ty</code> —— 左上角的 tile 列 / 行（从 0 起）。</li>
-<li><code>tw</code> / <code>th</code> —— 宽 / 高，单位为 tile。</li>
+<li><code>tx</code> / <code>ty</code> —— 左上角的 tile 列 / 行（从 0 起算）。</li>
+<li><code>tw</code> / <code>th</code> —— 宽 / 高（以 tile 为单位）。</li>
 </ul>
-<p>宽 20、高 18：全宽底部面板是 <code>tx: 0, ty: 12, tw: 20, th: 6</code>，全屏容器是 <code>tx: 0, ty: 0, tw: 20, th: 18</code>。</p>
 <h2 id="对话框"><a class="header" href="#对话框">对话框</a></h2>
-<p>经典屏幕底部文本框 = 带边框的 <code>panel</code> + <code>text</code> 子元素 + 闪烁的 <code>tile</code> 光标：</p>
-<pre><code>screen Dialog {
+<p>屏幕底部文本框由带边框的 <code>panel</code>、<code>text</code> 子元素与光标 <code>tile</code> 组合而成：</p>
+<pre><code class="language-dsl">screen Dialog {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
         style = "default"
@@ -16287,7 +16387,7 @@ cardinal 墙体使用变体 10；四周完全填满的 blob 格使用变体 255�
     }
 }
 </code></pre>
-<p><code>style</code> 选择边框（<code>"default"</code>、<code>"single"</code>、<code>"double"</code>，或 tile id 的自定义对象）；<code>wrap = "word"</code> 让文本在 <code>rect</code> 内换行。编译出的 JSON 是纯数据——渲染器绘制的形状：</p>
+<p><code>style</code> 选择边框（<code>"default"</code>、<code>"single"</code>、<code>"double"</code> 或自定义 tile id 对象）；<code>wrap = "word"</code> 让文本在 <code>rect</code> 内自动换行。编译器输出 schema-v2 JSON：</p>
 <pre><code class="language-json">{
     "schema_version": 2,
     "screen": "Dialog",
@@ -16300,8 +16400,8 @@ cardinal 墙体使用变体 10；四周完全填满的 blob 格使用变体 255�
 }
 </code></pre>
 <h2 id="模板变量"><a class="header" href="#模板变量">模板变量</a></h2>
-<p>字符串里的 <code>{name}</code> 是<a href="#glossary">模板变量</a>——原样通过编译器，由渲染器在绘制时按运行时数据上下文解析。绑定可用于文本值、<code>rect</code> 值与条件：</p>
-<pre><code>screen BattleHud {
+<p>字符串内的 <code>{name}</code> 原样通过编译器，并在绘制时按运行时数据上下文解析。绑定适用于文本值、<code>rect</code> 坐标与 <code>visible</code> 可见性条件：</p>
+<pre><code class="language-dsl">screen StatusCard {
     text("{player_name}") {
         rect = {tx: 1, ty: 1, tw: 7, th: 1}
     }
@@ -16315,10 +16415,36 @@ cardinal 墙体使用变体 10；四周完全填满的 blob 格使用变体 255�
     }
 }
 </code></pre>
-<p>游戏（或编辑器预览）提供数据；布局负责命名。菜单同理：<code>list</code> 或 <code>flex_list</code> 接受 <code>source = "{items}"</code> 绑定，<code>cursor</code> 按 <code>row</code> / <code>col</code> 绑定移动——各列表形状见 <a href="#gui-dsl-reference">GUI DSL 参考</a>。</p>
+<p>菜单采用同样模式：<code>list("{items}")</code> 或 <code>flex_list("{members}")</code> 绑定行列表，<code>selected = "{cursor}"</code>（或独立的 <code>cursor</code> 元素）跟随当前选中行。</p>
+<h2 id="覆盖内置系统界面"><a class="header" href="#覆盖内置系统界面">覆盖内置系统界面</a></h2>
+<p>在<a href="#glossary">零 Rust 项目</a>中，运行器为标题、对话、菜单、商店与战斗提供默认部件。若要在保留运行器输入控制、音效提示与游戏状态逻辑的同时替换内置界面的视觉布局，可在 <code>guiRoot</code> 下放置匹配以下 8 个标准界面名称（或 snake_case 文件名）的 <code>.gui</code> 文件：</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>界面名 / 文件名</th><th>接管的运行器界面</th><th>核心运行时绑定变量</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Title</code> (<code>title.gui</code>)</td><td>绘制在 <code>gfx/title.png</code> 之上的启动标题覆盖层</td><td><code>{title}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{view}</code>, <code>{note}</code>, <code>{has_note}</code></td></tr>
+<tr><td><code>DialogBox</code> (<code>dialog_box.gui</code>)</td><td>对话框、战败黑屏提示与菜单通知</td><td><code>{text}</code>, <code>{line1}</code>, <code>{line2}</code>, <code>{portrait}</code>, <code>{has_portrait}</code></td></tr>
+<tr><td><code>ChoiceBox</code> (<code>choice_box.gui</code>)</td><td><code>@choice</code> 提示语与分支选项列表</td><td><code>{prompt}</code>, <code>{has_prompt}</code>, <code>{options}</code>, <code>{items}</code>, <code>{cursor}</code></td></tr>
+<tr><td><code>PauseMenu</code> (<code>pause_menu.gui</code>)</td><td>Start 根菜单与存档槽位选择</td><td><code>{view}</code>, <code>{header}</code>, <code>{prompt}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{money}</code>, <code>{map_name}</code></td></tr>
+<tr><td><code>PartyMenu</code> (<code>party_menu.gui</code>)</td><td>队伍检视、道具目标选择与装备栏</td><td><code>{view}</code>, <code>{items}</code>, <code>{detail_lines}</code>, <code>{members}</code>, <code>{cursor}</code>, <code>{selected_name}</code>, <code>{selected_hp}</code>, <code>{selected_max_hp}</code></td></tr>
+<tr><td><code>BagMenu</code> (<code>bag_menu.gui</code>)</td><td>大地图背包物品列表</td><td><code>{items}</code>, <code>{bag_table}</code>, <code>{cursor}</code>, <code>{money}</code>, <code>{money_label}</code></td></tr>
+<tr><td><code>ShopMenu</code> (<code>shop_menu.gui</code>)</td><td><code>openShop</code> 根菜单、购买与出售视图</td><td><code>{mode}</code>, <code>{prompt}</code>, <code>{note}</code>, <code>{has_note}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{money}</code></td></tr>
+<tr><td><code>BattleHud</code> (<code>battle_hud.gui</code>)</td><td>战斗状态面板、指令提示与行动菜单</td><td><code>{phase}</code>, <code>{in_menu}</code>, <code>{message}</code>, <code>{menu_items}</code>, <code>{cursor}</code>, <code>{player_name}</code>, <code>{player_hp}</code>, <code>{player_max_hp}</code>, <code>{player_mp}</code>, <code>{enemy_name}</code>, <code>{enemy_hp}</code>, <code>{enemy_max_hp}</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>覆盖行为说明：</p>
+<ul>
+<li><code>Title</code> 绘制在 <code>gfx/title.png</code> 之上。布局包含可见的 <code>list</code> 或 <code>flex_list</code> 时会接管默认菜单框；绑定 <code>{note}</code> 时会抑制默认的底部提示框。</li>
+<li><code>PartyMenu</code> 把每名队员单行摘要绑定到 <code>{items}</code>（与 <code>{cursor}</code> 一一对应），把换行属性拆解行绑定到 <code>{detail_lines}</code>，并把二维表绑定到 <code>{members}</code> 供多列 <code>flex_list</code> 使用（<code>BagMenu</code> 同样提供二维格式的 <code>{bag_table}</code>）。</li>
+<li>系统 <code>.gui</code> 覆盖作用于标准手柄与键盘帧缓冲视图；触屏宿主面板（<code>touch_ui</code> 与外部移动外壳）保留专用的触控点击控件。</li>
+</ul>
+<p>剧情脚本还可在运行时通过 <code>showScene("QuestTracker")</code>、<code>updateUI("QuestTracker", ...)</code> 与 <code>hideScene("QuestTracker")</code> 挂载任意自定义 HUD 覆盖层。</p>
 <h2 id="双语标签"><a class="header" href="#双语标签">双语标签</a></h2>
-<p>把任意 <code>text(...)</code> 或 <code>button(...)</code> 参数包进 <code>@t("en", "中文")</code>，标签就编译为按语言索引的对象；渲染器按当前语言挑选，回退到 <code>en</code>：</p>
-<pre><code>screen Options {
+<p>把任意 <code>text(...)</code> 或 <code>button(...)</code> 参数包进<a href="#glossary"><code>@t("en", "中文")</code></a>，即可生成按语言索引的对象；渲染器选择当前语言并回退到 <code>en</code>：</p>
+<pre><code class="language-dsl">screen Options {
     text(@t("TEXT SPEED", "文字速度")) {
         rect = {tx: 1, ty: 1, tw: 16, th: 1}
     }
@@ -16327,17 +16453,17 @@ cardinal 墙体使用变体 10；四周完全填满的 blob 格使用变体 255�
     }
 }
 </code></pre>
-<p><code>@t</code> 可与绑定混用——<code>@t("MONEY ${balance}", "金钱 ${balance}")</code>——语言列表由清单的 <code>story.locales</code> 声明。运行时规则见<a href="#i18n-guide">i18n 指南</a>。</p>
+<p><code>@t</code> 可与模板变量组合——<code>@t("MONEY {money}", "金钱 {money}")</code>。运行时语言规则见<a href="#i18n-guide">双语文本（i18n）</a>。</p>
 <h2 id="自定义组件"><a class="header" href="#自定义组件">自定义组件</a></h2>
-<p>内置组件覆盖面板、文本、tile、列表与光标。游戏专属的部件（血条、队伍卡片）在共享文件里声明、按名字使用；编译器对每个使用点做声明校验：</p>
-<pre><code>// components.gui — 仅属性 schema，所有布局共享
+<p>内置元素覆盖面板、文本、图片、像素矩形、tile、列表与光标。Rust SDK 游戏还可在共享前奏文件中声明游戏专属部件（例如自定义量表），由编译器校验每个使用点：</p>
+<pre><code class="language-dsl">// components.gui — 所有布局共享的属性 schema
 component hp_bar {
-  current: expr required
-  max: expr required
+    current: expr required
+    max: expr required
 }
 </code></pre>
-<pre><code>// battle.gui
-screen BattleHud {
+<pre><code class="language-dsl">// custom_hud.gui
+screen CustomHud {
     hp_bar {
         rect = {tx: 13, ty: 3, tw: 6, th: 1}
         current = "{hp}"
@@ -16345,12 +16471,12 @@ screen BattleHud {
     }
 }
 </code></pre>
-<p>编译出的元素类型是 <code>custom:hp_bar</code>。缺少 required 属性、属性类型不符或属性未声明都是编译错误。渲染元素是游戏侧的工作：游戏向渲染器（<code>ElementRegistry</code>）注册自己的 <code>custom:*</code> 实现。zero-Rust runner 自带界面（对话、菜单、战斗）是引擎部件而非布局；自定义布局出现在注册了渲染器的游戏里——包括下面的编辑器预览。</p>
+<p>编译出的元素类型为 <code>custom:hp_bar</code>。缺少必填属性、属性类型不匹配或属性未声明都会产生编译错误，Rust 宿主在 <code>ElementRegistry</code> 上注册对应的 <code>custom:*</code> 渲染实现。</p>
 <h2 id="预览-检查循环"><a class="header" href="#预览-检查循环">预览-检查循环</a></h2>
 <ol>
-<li><strong>编辑</strong> —— 在 dotzuki-editor 的 UI 活动中改布局。编辑器预览会编译源码、注入主题、绑定编辑器数据并光栅化，因此布局坏了会显示编译错误而不是画面。</li>
-<li><strong>检查</strong> —— 运行 <code>dotzuki check</code>：编译 <code>ui</code> 活动 <code>guiRoot</code> 下的每个布局（以及场景里的每个 <code>ui { }</code> 块）并输出诊断；退出码 0 表示布局全部通过编译。</li>
-<li><strong>交付</strong> —— 编译出的 schema-v2 JSON 是游戏侧契约；精确形状见 <a href="#dsl-codegen-contract">codegen 契约</a>。</li>
+<li><strong>编辑</strong> —— 在 <strong>dotzuki-editor &gt; UI</strong>（<code>title.gui</code> 则在 <strong>Title Screen</strong>）中编辑布局。预览面板会编译源码、应用主题、绑定模拟数据并实时光栅化画面。</li>
+<li><strong>检查</strong> —— 运行 <code>dotzuki check</code>：编译 <code>guiRoot</code> 下的每个布局与所有内联 <code>ui { }</code> 块，报告语法或结构错误。</li>
+<li><strong>试玩</strong> —— 在 <strong>dotzuki-editor &gt; Play</strong> 或 <code>dotzuki run</code> 中运行项目：<code>dotzuki run --watch</code> 会在游戏运行期间热重载磁盘上的 <code>.gui</code>、<code>.theme</code> 与 <code>.style</code> 修改；<strong>dotzuki-editor &gt; Play</strong> 则在重新启动试玩会话时加载最新更改。</li>
 </ol>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="在效果栈上编写战斗"><a class="header" href="#在效果栈上编写战斗">在效果栈上编写战斗</a></h1>
@@ -17117,7 +17243,7 @@ cargo test -p minimon                # the 5-system authoring proof + controls
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="主题与样式指南"><a class="header" href="#主题与样式指南">主题与样式指南</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/themes.md</code> 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+<p>本文是 <code>how-to/themes.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -17125,16 +17251,13 @@ cargo test -p minimon                # the 5-system authoring proof + controls
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
-<p>在 <code>.theme</code> / <code>.style</code> 文件（或内联的 <code>@theme</code> / <code>@style</code> 块）中声明颜色与可复用的样式
-集，并把它们应用到 UI 组件上。语法与 codegen 约定见
-<a href="#theme--style-dsl-reference-theme--style">主题与样式参考</a>。</p>
-<p>主题与样式经 <code>dotzuki-engine-dsl</code> 编译成渲染器消费的 JSON。<code>dotzuki check</code> 在内存中校
-验它们而不写任何产物；只有给出输出目录时才会落盘输出（例如游戏 crate 的 <code>build.rs</code>
-通过 <code>compiler::compile_dirs</code>）。</p>
+<p>在 <code>.theme</code> 与 <code>.style</code> 文件中声明颜色与可复用的样式集，为<a href="#glossary">运行器</a>的内置菜单与对话框换肤，并在 <code>.gui</code> 布局中引用调色板令牌。</p>
+<p>开始前，请先阅读<a href="#theme--style-dsl-reference-theme--style">主题与样式语法参考</a>了解语法与 codegen 契约，并阅读 <a href="#ui-layouts">UI 布局</a>了解界面布局编写方式。</p>
 <h2 id="文件类型与产物"><a class="header" href="#文件类型与产物">文件类型与产物</a></h2>
+<p>主题与样式经<a href="#glossary">游戏 DSL</a> 编译为渲染器与运行器消费的 JSON。<code>dotzuki check</code> 在内存中校验它们而不写出中间文件；构建管线仅在指定输出目录时落盘生成 JSON 文件。</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -17142,30 +17265,68 @@ cargo test -p minimon                # the 5-system authoring proof + controls
 </thead>
 <tbody>
 <tr><td><code>dark.theme</code></td><td>至少一个 <code>@theme</code> 块</td><td>每个 <code>@theme &lt;name&gt;</code> → <code>&lt;name&gt;.json</code>（<code>{"name", "tokens"}</code>）</td></tr>
-<tr><td><code>battle.style</code></td><td>至少一个 <code>@style</code> 块</td><td><code>_auto_styles.json</code>（独立的 <code>.style</code> 文件总是包装为 <code>_auto</code> 场景，与文件名无关；解析出的继承链一并包含在内）</td></tr>
+<tr><td><code>battle.style</code></td><td>至少一个 <code>@style</code> 块</td><td>含已解析继承链的 <code>_auto_styles.json</code></td></tr>
 <tr><td><code>.scene</code> 中的内联 <code>@theme</code></td><td>—</td><td><code>&lt;scene name&gt;_theme_&lt;i&gt;.json</code></td></tr>
 <tr><td><code>.scene</code> 中的内联 <code>@style</code></td><td>—</td><td><code>&lt;scene name&gt;_styles.json</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>所有产物都带有一个 <code>// @generated</code> 头部，后面跟着 JSON。</p>
-<h2 id="使用主题与样式的方式"><a class="header" href="#使用主题与样式的方式">使用主题与样式的方式</a></h2>
-<ol>
-<li><strong>独立文件</strong>——<code>*.theme</code> / <code>*.style</code> 放在 <code>data/</code> 或 DSL 目录下的任意位置；
-<code>dotzuki check</code> 会编译它们。</li>
-<li><strong>内联块</strong>——放在 <code>.scene</code> 顶层的 <code>@theme</code> / <code>@style</code>，随场景一并编译。</li>
-<li><strong>从 GUI 引用</strong>——<code>.gui</code> / <code>ui {}</code> 组件通过 <code>style = "&lt;name&gt;"</code> 应用样式；主题 token
-在属性值中以 <code>@theme.&lt;key&gt;</code> 的形式引用（该值原样传入 JSON，由消费方/渲染器解释）。</li>
-</ol>
-<p>一个最小的独立主题：</p>
-<pre><code class="language-dsl">@theme dark {
-    primary    = "#c9a03d"
-    background = "#1a1a2e"
-    text       = "#eeeeee"
+<p>所有落盘产物都带有 <code>// @generated</code> 头部与 JSON 正文。</p>
+<h2 id="为零-rust-项目的内置界面换肤"><a class="header" href="#为零-rust-项目的内置界面换肤">为零 Rust 项目的内置界面换肤</a></h2>
+<p>在<a href="#glossary">零 Rust 项目</a>中，把 <code>.theme</code> 文件放入任意 DSL 目录（<code>assets/ui/</code>、<code>assets/scenes/</code> 或 <code>data/maps/</code>），或在 <code>.scene</code> 文件内声明内联 <code>@theme</code> 块，即可无需编写 <code>.gui</code> 文件一次性为所有内置部件换肤。覆盖范围包括对话框、分支选项列表、启动标题菜单、大地图暂停/队伍/背包菜单、商店与战斗状态面板：</p>
+<pre><code class="language-dsl">@theme twilight {
+    surface      = "#16213e"
+    border       = "#c9a03d"
+    text         = "#f2efe9"
+    text_muted   = "#9aa5b4"
+    accent       = "#ffd166"
+}
+</code></pre>
+<p>当项目包含多个 <code>@theme</code> 声明时，可在<a href="#glossary">项目清单</a>的 <code>game.theme</code> 字段中指定启用主题：</p>
+<pre><code class="language-json">{
+  "game": {
+    "entryMap": "Town",
+    "scenesDir": "assets/scenes",
+    "theme": "twilight"
+  }
+}
+</code></pre>
+<p>未配置 <code>game.theme</code> 时，运行器依次匹配 <code>@theme default</code>、<code>@theme main</code>，否则选用首个编译出的 <code>@theme</code>。若 <code>game.theme</code> 指定的名称不存在于编译出的 DSL 主题中，<code>dotzuki check</code> 会报告错误。未声明任何 <code>@theme</code> 的项目保持经典调色板。</p>
+<h3 id="内置部件识别的主题令牌"><a class="header" href="#内置部件识别的主题令牌">内置部件识别的主题令牌</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>令牌键名（按优先级依次查找）</th><th>内置部件用途</th></tr>
+</thead>
+<tbody>
+<tr><td><code>panel_bg</code>, <code>surface</code>, <code>background</code>, <code>bg_color</code></td><td>对话框、菜单列表与 HUD 面板的内部填充色</td></tr>
+<tr><td><code>panel_border</code>, <code>border</code>, <code>primary</code>, <code>ink</code>, <code>text</code></td><td>对话框、菜单列表与 HUD 面板的外边框颜色</td></tr>
+<tr><td><code>ink</code>, <code>text</code></td><td>文本框与面板内的主文本颜色</td></tr>
+<tr><td><code>text_muted</code>, <code>muted</code></td><td>队伍与战斗面板中的次级属性与详情行颜色</td></tr>
+<tr><td><code>cursor_color</code>, <code>cursor</code>, <code>accent</code>, <code>primary</code></td><td>选择光标（<code>▶</code>）、翻页箭头（<code>▼</code>）与高亮标题颜色</td></tr>
+<tr><td><code>text_mode</code></td><td><code>.gui</code> 界面的文本排版模式：<code>"tile"</code>（默认 8×8 网格）或 <code>"proportional"</code></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="在-gui-布局中引用主题令牌"><a class="header" href="#在-gui-布局中引用主题令牌">在 <code>.gui</code> 布局中引用主题令牌</a></h2>
+<p>自定义 <code>.gui</code> 布局自动继承项目当前生效的 <code>@theme</code>，也可在界面头部绑定具名主题（<code>screen PauseMenu: twilight { ... }</code>）。在任意 <code>.gui</code> 属性中，<code>@theme.&lt;key&gt;</code> 会展开为对应主题的令牌值：</p>
+<pre><code class="language-dsl">screen PauseMenu: twilight {
+    panel {
+        rect = {tx: 26, ty: 1, tw: 13, th: 12}
+        text(@t("MENU", "菜单")) {
+            rect = {tx: 28, ty: 2, tw: 9, th: 1}
+            color = "@theme.accent"
+        }
+        list("{items}") {
+            rect = {tx: 28, ty: 4, tw: 10, th: 7}
+            selected = "{cursor}"
+        }
+    }
 }
 </code></pre>
 <h2 id="相关页面"><a class="header" href="#相关页面">相关页面</a></h2>
 <ul>
+<li><a href="#ui-layouts">UI 布局</a></li>
 <li><a href="#theme--style-dsl-reference-theme--style">主题与样式语法参考</a></li>
 <li><a href="#gui-dsl-reference">GUI DSL 参考</a></li>
 <li><a href="#dsl-codegen-contract">DSL codegen 约定</a></li>
@@ -17954,7 +18115,7 @@ open *.xcodeproj
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="游戏项目规范--零-rust-dotzuki-engine-项目"><a class="header" href="#游戏项目规范--零-rust-dotzuki-engine-项目">游戏项目规范 — 零 Rust dotzuki-engine 项目</a></h1>
 <blockquote>
-<p>本文是 <code>reference/project-manifest.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+<p>本文是 <code>reference/project-manifest.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>零 Rust 项目契约：目录布局、项目清单 schema，以及 run/check/playtest 行为。</p>
@@ -17963,7 +18124,7 @@ open *.xcodeproj
 <li><strong>Audience</strong>: game authors, tool developers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>一个<strong>游戏项目</strong>就是一个普通目录，里面放着 DSL、数据和资产文件，外加唯一一份
@@ -18089,6 +18250,7 @@ tile 库，<code>data/stories/</code> 的 bible 骨架，以及——对于游�
 <tr><td><code>scenesDir</code></td><td>string（相对项目目录）</td><td><code>"assets/scenes"</code></td></tr>
 <tr><td><code>entryScene</code></td><td>string（<code>scenesDir</code> 下的场景文件名主干）</td><td><code>scenesDir</code> 下发现的第一个 <code>.scene</code> 文件，按路径排序，去掉扩展名</td></tr>
 <tr><td><code>entryMap</code></td><td>string</td><td>map 活动的 <code>mapsDir</code> 下的第一个地图目录，按名称排序</td></tr>
+<tr><td><code>theme</code></td><td>string（<code>@theme</code> 名称）</td><td>依次匹配 <code>@theme default</code>、<code>@theme main</code>，否则取首个编译出的 <code>@theme</code>（见<a href="#themes--styles-how-to">主题与样式指南</a>）；名称未知时 <code>dotzuki check</code> 报错</td></tr>
 </tbody>
 </table>
 </div>
@@ -22521,7 +22683,7 @@ provider；JS provider 只编译地图场景。</li>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="架构概览"><a class="header" href="#架构概览">架构概览</a></h1>
 <blockquote>
-<p>本文是 <code>explanation/architecture.md</code> 的中文翻译，同步至引擎版本 v0.12.0（源文档 commit 38e455a39c8453a2c18a4283af7b343c5b586c6f）。
+<p>本文是 <code>explanation/architecture.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -22529,7 +22691,7 @@ provider；JS provider 只编译地图场景。</li>
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>引擎各 crate、运行器、CLI 与编辑器如何组合在一起，以及一个零 Rust 项目如何从 DSL
@@ -22556,6 +22718,24 @@ provider；JS provider 只编译地图场景。</li>
 项目由运行器加载。</li>
 <li>游戏仓库以 crates.io 依赖或 tag 固定的 git 依赖消费引擎（见仓库 <code>README.md</code>）。</li>
 </ul>
+<h2 id="双内核模型"><a class="header" href="#双内核模型">双内核模型</a></h2>
+<p>工作区在同一套共享底座之上并行维护两个运行时内核：</p>
+<ul>
+<li><strong><code>dotzuki-engine</code>（编译期 Rust SDK）</strong>——面向独立 Rust 游戏仓库与 <code>no_std</code>
+裸机目标（例如 GBA），通过 <a href="#engine"><code>GameData</code></a>
+泛型关联类型、静态标识符与零平台 I/O 契约运行。</li>
+<li><strong><code>dotzuki-runner</code>（动态零 Rust 运行时）</strong>——无需编译期游戏枚举，直接从
+<a href="#project--authoring">项目清单</a>、JSON
+<a href="#project--authoring">数据表</a>与 <code>.dzpk</code> 资源包启动
+<a href="#project--authoring">零 Rust 项目</a>，覆盖桌面、Web、
+移动端与小程序外壳。</li>
+</ul>
+<p>两个内核复用同一套机制层 crate，避免重复实现领域规则：战斗
+<a href="#engine">效果栈</a>（<code>dotzuki_engine::battle::stack</code>）、
+<a href="#engine"><code>rules.ron</code></a> 规则编译（<code>dotzuki-rules</code>）、
+<a href="#project--authoring">游戏 DSL</a> 编译器与原生 AST 解释器
+（<code>dotzuki-engine-dsl</code>）、大地图角色与寻路原语、渲染层（<code>dotzuki-renderer</code>、
+<code>dotzuki-ui</code>）以及音频层（<code>dotzuki-audio</code>）。</p>
 <h2 id="从-dsl-到可运行的游戏"><a class="header" href="#从-dsl-到可运行的游戏">从 DSL 到可运行的游戏</a></h2>
 <p><code>.scene</code> / <code>.gui</code> / <code>.theme</code> / <code>.style</code> 文件经 <code>dotzuki-engine-dsl</code> 编译：</p>
 <ul>

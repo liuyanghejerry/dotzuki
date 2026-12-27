@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-27623046.js";
+            window.path_to_searchindex_js = "../searchindex-a1c6f01f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -181,9 +181,9 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="ui-布局"><a class="header" href="#ui-布局">UI 布局</a></h1>
-<p>如何制作 <code>.gui</code> 布局：20×18 tile 网格、面板与文本、模板绑定、双语标签、自定义组件，以及预览-检查循环。</p>
+<p>在 8×8 tile 网格上编写 <code>.gui</code> 布局：面板与文本、模板绑定、双语标签、内置系统界面覆盖、自定义组件，以及预览-检查循环。</p>
 <blockquote>
-<p>本文是 <code>how-to/ui.md</code> 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+<p>本文是 <code>how-to/ui.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -191,31 +191,30 @@
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
-<p><a href="../reference/dsl/gui.html">GUI DSL 参考</a>是每个组件与属性的权威——本页是任务视角。布局与<a href="./themes.html">主题</a>、<a href="./i18n.html">双语文本</a>配套；文件位置的清单契约见<a href="../reference/project-manifest.html">项目清单</a>。</p>
+<p>开始前，请先阅读 <a href="../reference/dsl/gui.html">GUI DSL 参考</a>查看完整的组件与属性目录。布局与<a href="./themes.html">主题</a>、<a href="./i18n.html">双语文本</a>配套使用；文件发现规则见<a href="../reference/project-manifest.html">项目清单</a>。</p>
 <h2 id="布局文件放在哪里"><a class="header" href="#布局文件放在哪里">布局文件放在哪里</a></h2>
-<p>一个 <code>.gui</code> 文件包含一个 <a href="../reference/glossary.html"><code>screen</code></a>——顶层布局——前面可以有任意多个 <a href="../reference/glossary.html"><code>component</code></a> 声明。布局文件放在清单的 <code>ui</code> 活动下：其 <code>config.guiRoot</code>（相对项目根）是布局目录，<code>dotzuki check</code> 编译其中的全部内容：</p>
-<pre><code class="language-json">{ "id": "ui", "type": "ui", "config": { "guiRoot": "ui", "extension": ".gui" } }
+<p>一个 <code>.gui</code> 文件包含一个顶层布局 <code>screen</code>，前面可声明任意多个 <code>component</code>。布局文件存放在<a href="../reference/glossary.html">项目清单</a>的 <code>ui</code> <a href="../reference/glossary.html">活动</a>下：其 <code>config.guiRoot</code>（相对项目根目录）指定布局目录，<code>dotzuki check</code> 会编译其中的全部 <code>.gui</code> 文件：</p>
+<pre><code class="language-json">{ "id": "ui", "type": "ui", "config": { "guiRoot": "assets/ui", "extension": ".gui" } }
 </code></pre>
-<p>一个文件也可以只含 <code>component</code> 声明——共享前奏模式，按惯例是同目录下的 <code>components.gui</code>。此外，<code>.scene</code> 文件里的 <code>ui { }</code> 块声明内联布局；它与场景一起编译为 <code>&lt;SceneName&gt;_ui.json</code>（见<a href="./scenes.html">编写场景</a>）。所有形式都编译为渲染器期望的同一种 schema-v2 JSON。</p>
+<p>一个文件也可以仅包含 <code>component</code> 声明——共享前奏模式，按惯例命名为同目录下的 <code>components.gui</code>。此外，<code>.scene</code> 文件内的 <code>ui { }</code> 块可声明内联布局，随场景一起编译为 <code>&lt;SceneName&gt;_ui.json</code>（见<a href="./scenes.html">编写场景</a>）。所有形式都会编译为渲染器消费的 schema-v2 JSON。</p>
 <h2 id="tile-网格"><a class="header" href="#tile-网格">tile 网格</a></h2>
-<p>所有定位都是绝对定位，画布是 20×18 的 tile 网格。每个组件都带一个 <code>rect</code>：</p>
-<pre><code>screen Box {
+<p>定位以 8×8 像素 tile 为单位。在 160×144 视口上网格为 20×18 tile；在<a href="../reference/glossary.html">运行器</a>默认的 320×240 视口上网格为 40×30 tile。每个组件都带有一个 <code>rect</code>：</p>
+<pre><code class="language-dsl">screen Box {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
     }
 }
 </code></pre>
 <ul>
-<li><code>tx</code> / <code>ty</code> —— 左上角的 tile 列 / 行（从 0 起）。</li>
-<li><code>tw</code> / <code>th</code> —— 宽 / 高，单位为 tile。</li>
+<li><code>tx</code> / <code>ty</code> —— 左上角的 tile 列 / 行（从 0 起算）。</li>
+<li><code>tw</code> / <code>th</code> —— 宽 / 高（以 tile 为单位）。</li>
 </ul>
-<p>宽 20、高 18：全宽底部面板是 <code>tx: 0, ty: 12, tw: 20, th: 6</code>，全屏容器是 <code>tx: 0, ty: 0, tw: 20, th: 18</code>。</p>
 <h2 id="对话框"><a class="header" href="#对话框">对话框</a></h2>
-<p>经典屏幕底部文本框 = 带边框的 <code>panel</code> + <code>text</code> 子元素 + 闪烁的 <code>tile</code> 光标：</p>
-<pre><code>screen Dialog {
+<p>屏幕底部文本框由带边框的 <code>panel</code>、<code>text</code> 子元素与光标 <code>tile</code> 组合而成：</p>
+<pre><code class="language-dsl">screen Dialog {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
         style = "default"
@@ -229,7 +228,7 @@
     }
 }
 </code></pre>
-<p><code>style</code> 选择边框（<code>"default"</code>、<code>"single"</code>、<code>"double"</code>，或 tile id 的自定义对象）；<code>wrap = "word"</code> 让文本在 <code>rect</code> 内换行。编译出的 JSON 是纯数据——渲染器绘制的形状：</p>
+<p><code>style</code> 选择边框（<code>"default"</code>、<code>"single"</code>、<code>"double"</code> 或自定义 tile id 对象）；<code>wrap = "word"</code> 让文本在 <code>rect</code> 内自动换行。编译器输出 schema-v2 JSON：</p>
 <pre><code class="language-json">{
     "schema_version": 2,
     "screen": "Dialog",
@@ -242,8 +241,8 @@
 }
 </code></pre>
 <h2 id="模板变量"><a class="header" href="#模板变量">模板变量</a></h2>
-<p>字符串里的 <code>{name}</code> 是<a href="../reference/glossary.html">模板变量</a>——原样通过编译器，由渲染器在绘制时按运行时数据上下文解析。绑定可用于文本值、<code>rect</code> 值与条件：</p>
-<pre><code>screen BattleHud {
+<p>字符串内的 <code>{name}</code> 原样通过编译器，并在绘制时按运行时数据上下文解析。绑定适用于文本值、<code>rect</code> 坐标与 <code>visible</code> 可见性条件：</p>
+<pre><code class="language-dsl">screen StatusCard {
     text("{player_name}") {
         rect = {tx: 1, ty: 1, tw: 7, th: 1}
     }
@@ -257,10 +256,36 @@
     }
 }
 </code></pre>
-<p>游戏（或编辑器预览）提供数据；布局负责命名。菜单同理：<code>list</code> 或 <code>flex_list</code> 接受 <code>source = "{items}"</code> 绑定，<code>cursor</code> 按 <code>row</code> / <code>col</code> 绑定移动——各列表形状见 <a href="../reference/dsl/gui.html">GUI DSL 参考</a>。</p>
+<p>菜单采用同样模式：<code>list("{items}")</code> 或 <code>flex_list("{members}")</code> 绑定行列表，<code>selected = "{cursor}"</code>（或独立的 <code>cursor</code> 元素）跟随当前选中行。</p>
+<h2 id="覆盖内置系统界面"><a class="header" href="#覆盖内置系统界面">覆盖内置系统界面</a></h2>
+<p>在<a href="../reference/glossary.html">零 Rust 项目</a>中，运行器为标题、对话、菜单、商店与战斗提供默认部件。若要在保留运行器输入控制、音效提示与游戏状态逻辑的同时替换内置界面的视觉布局，可在 <code>guiRoot</code> 下放置匹配以下 8 个标准界面名称（或 snake_case 文件名）的 <code>.gui</code> 文件：</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>界面名 / 文件名</th><th>接管的运行器界面</th><th>核心运行时绑定变量</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Title</code> (<code>title.gui</code>)</td><td>绘制在 <code>gfx/title.png</code> 之上的启动标题覆盖层</td><td><code>{title}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{view}</code>, <code>{note}</code>, <code>{has_note}</code></td></tr>
+<tr><td><code>DialogBox</code> (<code>dialog_box.gui</code>)</td><td>对话框、战败黑屏提示与菜单通知</td><td><code>{text}</code>, <code>{line1}</code>, <code>{line2}</code>, <code>{portrait}</code>, <code>{has_portrait}</code></td></tr>
+<tr><td><code>ChoiceBox</code> (<code>choice_box.gui</code>)</td><td><code>@choice</code> 提示语与分支选项列表</td><td><code>{prompt}</code>, <code>{has_prompt}</code>, <code>{options}</code>, <code>{items}</code>, <code>{cursor}</code></td></tr>
+<tr><td><code>PauseMenu</code> (<code>pause_menu.gui</code>)</td><td>Start 根菜单与存档槽位选择</td><td><code>{view}</code>, <code>{header}</code>, <code>{prompt}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{money}</code>, <code>{map_name}</code></td></tr>
+<tr><td><code>PartyMenu</code> (<code>party_menu.gui</code>)</td><td>队伍检视、道具目标选择与装备栏</td><td><code>{view}</code>, <code>{items}</code>, <code>{detail_lines}</code>, <code>{members}</code>, <code>{cursor}</code>, <code>{selected_name}</code>, <code>{selected_hp}</code>, <code>{selected_max_hp}</code></td></tr>
+<tr><td><code>BagMenu</code> (<code>bag_menu.gui</code>)</td><td>大地图背包物品列表</td><td><code>{items}</code>, <code>{bag_table}</code>, <code>{cursor}</code>, <code>{money}</code>, <code>{money_label}</code></td></tr>
+<tr><td><code>ShopMenu</code> (<code>shop_menu.gui</code>)</td><td><code>openShop</code> 根菜单、购买与出售视图</td><td><code>{mode}</code>, <code>{prompt}</code>, <code>{note}</code>, <code>{has_note}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{money}</code></td></tr>
+<tr><td><code>BattleHud</code> (<code>battle_hud.gui</code>)</td><td>战斗状态面板、指令提示与行动菜单</td><td><code>{phase}</code>, <code>{in_menu}</code>, <code>{message}</code>, <code>{menu_items}</code>, <code>{cursor}</code>, <code>{player_name}</code>, <code>{player_hp}</code>, <code>{player_max_hp}</code>, <code>{player_mp}</code>, <code>{enemy_name}</code>, <code>{enemy_hp}</code>, <code>{enemy_max_hp}</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>覆盖行为说明：</p>
+<ul>
+<li><code>Title</code> 绘制在 <code>gfx/title.png</code> 之上。布局包含可见的 <code>list</code> 或 <code>flex_list</code> 时会接管默认菜单框；绑定 <code>{note}</code> 时会抑制默认的底部提示框。</li>
+<li><code>PartyMenu</code> 把每名队员单行摘要绑定到 <code>{items}</code>（与 <code>{cursor}</code> 一一对应），把换行属性拆解行绑定到 <code>{detail_lines}</code>，并把二维表绑定到 <code>{members}</code> 供多列 <code>flex_list</code> 使用（<code>BagMenu</code> 同样提供二维格式的 <code>{bag_table}</code>）。</li>
+<li>系统 <code>.gui</code> 覆盖作用于标准手柄与键盘帧缓冲视图；触屏宿主面板（<code>touch_ui</code> 与外部移动外壳）保留专用的触控点击控件。</li>
+</ul>
+<p>剧情脚本还可在运行时通过 <code>showScene("QuestTracker")</code>、<code>updateUI("QuestTracker", ...)</code> 与 <code>hideScene("QuestTracker")</code> 挂载任意自定义 HUD 覆盖层。</p>
 <h2 id="双语标签"><a class="header" href="#双语标签">双语标签</a></h2>
-<p>把任意 <code>text(...)</code> 或 <code>button(...)</code> 参数包进 <code>@t("en", "中文")</code>，标签就编译为按语言索引的对象；渲染器按当前语言挑选，回退到 <code>en</code>：</p>
-<pre><code>screen Options {
+<p>把任意 <code>text(...)</code> 或 <code>button(...)</code> 参数包进<a href="../reference/glossary.html"><code>@t("en", "中文")</code></a>，即可生成按语言索引的对象；渲染器选择当前语言并回退到 <code>en</code>：</p>
+<pre><code class="language-dsl">screen Options {
     text(@t("TEXT SPEED", "文字速度")) {
         rect = {tx: 1, ty: 1, tw: 16, th: 1}
     }
@@ -269,17 +294,17 @@
     }
 }
 </code></pre>
-<p><code>@t</code> 可与绑定混用——<code>@t("MONEY ${balance}", "金钱 ${balance}")</code>——语言列表由清单的 <code>story.locales</code> 声明。运行时规则见<a href="./i18n.html">i18n 指南</a>。</p>
+<p><code>@t</code> 可与模板变量组合——<code>@t("MONEY {money}", "金钱 {money}")</code>。运行时语言规则见<a href="./i18n.html">双语文本（i18n）</a>。</p>
 <h2 id="自定义组件"><a class="header" href="#自定义组件">自定义组件</a></h2>
-<p>内置组件覆盖面板、文本、tile、列表与光标。游戏专属的部件（血条、队伍卡片）在共享文件里声明、按名字使用；编译器对每个使用点做声明校验：</p>
-<pre><code>// components.gui — 仅属性 schema，所有布局共享
+<p>内置元素覆盖面板、文本、图片、像素矩形、tile、列表与光标。Rust SDK 游戏还可在共享前奏文件中声明游戏专属部件（例如自定义量表），由编译器校验每个使用点：</p>
+<pre><code class="language-dsl">// components.gui — 所有布局共享的属性 schema
 component hp_bar {
-  current: expr required
-  max: expr required
+    current: expr required
+    max: expr required
 }
 </code></pre>
-<pre><code>// battle.gui
-screen BattleHud {
+<pre><code class="language-dsl">// custom_hud.gui
+screen CustomHud {
     hp_bar {
         rect = {tx: 13, ty: 3, tw: 6, th: 1}
         current = "{hp}"
@@ -287,12 +312,12 @@ screen BattleHud {
     }
 }
 </code></pre>
-<p>编译出的元素类型是 <code>custom:hp_bar</code>。缺少 required 属性、属性类型不符或属性未声明都是编译错误。渲染元素是游戏侧的工作：游戏向渲染器（<code>ElementRegistry</code>）注册自己的 <code>custom:*</code> 实现。zero-Rust runner 自带界面（对话、菜单、战斗）是引擎部件而非布局；自定义布局出现在注册了渲染器的游戏里——包括下面的编辑器预览。</p>
+<p>编译出的元素类型为 <code>custom:hp_bar</code>。缺少必填属性、属性类型不匹配或属性未声明都会产生编译错误，Rust 宿主在 <code>ElementRegistry</code> 上注册对应的 <code>custom:*</code> 渲染实现。</p>
 <h2 id="预览-检查循环"><a class="header" href="#预览-检查循环">预览-检查循环</a></h2>
 <ol>
-<li><strong>编辑</strong> —— 在 dotzuki-editor 的 UI 活动中改布局。编辑器预览会编译源码、注入主题、绑定编辑器数据并光栅化，因此布局坏了会显示编译错误而不是画面。</li>
-<li><strong>检查</strong> —— 运行 <code>dotzuki check</code>：编译 <code>ui</code> 活动 <code>guiRoot</code> 下的每个布局（以及场景里的每个 <code>ui { }</code> 块）并输出诊断；退出码 0 表示布局全部通过编译。</li>
-<li><strong>交付</strong> —— 编译出的 schema-v2 JSON 是游戏侧契约；精确形状见 <a href="../reference/dsl/codegen.html">codegen 契约</a>。</li>
+<li><strong>编辑</strong> —— 在 <strong>dotzuki-editor &gt; UI</strong>（<code>title.gui</code> 则在 <strong>Title Screen</strong>）中编辑布局。预览面板会编译源码、应用主题、绑定模拟数据并实时光栅化画面。</li>
+<li><strong>检查</strong> —— 运行 <code>dotzuki check</code>：编译 <code>guiRoot</code> 下的每个布局与所有内联 <code>ui { }</code> 块，报告语法或结构错误。</li>
+<li><strong>试玩</strong> —— 在 <strong>dotzuki-editor &gt; Play</strong> 或 <code>dotzuki run</code> 中运行项目：<code>dotzuki run --watch</code> 会在游戏运行期间热重载磁盘上的 <code>.gui</code>、<code>.theme</code> 与 <code>.style</code> 修改；<strong>dotzuki-editor &gt; Play</strong> 则在重新启动试玩会话时加载最新更改。</li>
 </ol>
 
                     </main>

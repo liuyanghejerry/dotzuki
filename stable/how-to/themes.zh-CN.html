@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-27623046.js";
+            window.path_to_searchindex_js = "../searchindex-a1c6f01f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -182,7 +182,7 @@
                     <main>
                         <h1 id="主题与样式指南"><a class="header" href="#主题与样式指南">主题与样式指南</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/themes.md</code> 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+<p>本文是 <code>how-to/themes.md</code> 的中文翻译，同步至引擎版本 v0.13.0（源文档 commit 76f5dd1f096515ef6e9f84b2eefd1a946d202969）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -190,16 +190,13 @@
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
-<p>在 <code>.theme</code> / <code>.style</code> 文件（或内联的 <code>@theme</code> / <code>@style</code> 块）中声明颜色与可复用的样式
-集，并把它们应用到 UI 组件上。语法与 codegen 约定见
-<a href="../reference/dsl/theme-style.html">主题与样式参考</a>。</p>
-<p>主题与样式经 <code>dotzuki-engine-dsl</code> 编译成渲染器消费的 JSON。<code>dotzuki check</code> 在内存中校
-验它们而不写任何产物；只有给出输出目录时才会落盘输出（例如游戏 crate 的 <code>build.rs</code>
-通过 <code>compiler::compile_dirs</code>）。</p>
+<p>在 <code>.theme</code> 与 <code>.style</code> 文件中声明颜色与可复用的样式集，为<a href="../reference/glossary.html">运行器</a>的内置菜单与对话框换肤，并在 <code>.gui</code> 布局中引用调色板令牌。</p>
+<p>开始前，请先阅读<a href="../reference/dsl/theme-style.html">主题与样式语法参考</a>了解语法与 codegen 契约，并阅读 <a href="./ui.html">UI 布局</a>了解界面布局编写方式。</p>
 <h2 id="文件类型与产物"><a class="header" href="#文件类型与产物">文件类型与产物</a></h2>
+<p>主题与样式经<a href="../reference/glossary.html">游戏 DSL</a> 编译为渲染器与运行器消费的 JSON。<code>dotzuki check</code> 在内存中校验它们而不写出中间文件；构建管线仅在指定输出目录时落盘生成 JSON 文件。</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -207,30 +204,68 @@
 </thead>
 <tbody>
 <tr><td><code>dark.theme</code></td><td>至少一个 <code>@theme</code> 块</td><td>每个 <code>@theme &lt;name&gt;</code> → <code>&lt;name&gt;.json</code>（<code>{"name", "tokens"}</code>）</td></tr>
-<tr><td><code>battle.style</code></td><td>至少一个 <code>@style</code> 块</td><td><code>_auto_styles.json</code>（独立的 <code>.style</code> 文件总是包装为 <code>_auto</code> 场景，与文件名无关；解析出的继承链一并包含在内）</td></tr>
+<tr><td><code>battle.style</code></td><td>至少一个 <code>@style</code> 块</td><td>含已解析继承链的 <code>_auto_styles.json</code></td></tr>
 <tr><td><code>.scene</code> 中的内联 <code>@theme</code></td><td>—</td><td><code>&lt;scene name&gt;_theme_&lt;i&gt;.json</code></td></tr>
 <tr><td><code>.scene</code> 中的内联 <code>@style</code></td><td>—</td><td><code>&lt;scene name&gt;_styles.json</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>所有产物都带有一个 <code>// @generated</code> 头部，后面跟着 JSON。</p>
-<h2 id="使用主题与样式的方式"><a class="header" href="#使用主题与样式的方式">使用主题与样式的方式</a></h2>
-<ol>
-<li><strong>独立文件</strong>——<code>*.theme</code> / <code>*.style</code> 放在 <code>data/</code> 或 DSL 目录下的任意位置；
-<code>dotzuki check</code> 会编译它们。</li>
-<li><strong>内联块</strong>——放在 <code>.scene</code> 顶层的 <code>@theme</code> / <code>@style</code>，随场景一并编译。</li>
-<li><strong>从 GUI 引用</strong>——<code>.gui</code> / <code>ui {}</code> 组件通过 <code>style = "&lt;name&gt;"</code> 应用样式；主题 token
-在属性值中以 <code>@theme.&lt;key&gt;</code> 的形式引用（该值原样传入 JSON，由消费方/渲染器解释）。</li>
-</ol>
-<p>一个最小的独立主题：</p>
-<pre><code class="language-dsl">@theme dark {
-    primary    = "#c9a03d"
-    background = "#1a1a2e"
-    text       = "#eeeeee"
+<p>所有落盘产物都带有 <code>// @generated</code> 头部与 JSON 正文。</p>
+<h2 id="为零-rust-项目的内置界面换肤"><a class="header" href="#为零-rust-项目的内置界面换肤">为零 Rust 项目的内置界面换肤</a></h2>
+<p>在<a href="../reference/glossary.html">零 Rust 项目</a>中，把 <code>.theme</code> 文件放入任意 DSL 目录（<code>assets/ui/</code>、<code>assets/scenes/</code> 或 <code>data/maps/</code>），或在 <code>.scene</code> 文件内声明内联 <code>@theme</code> 块，即可无需编写 <code>.gui</code> 文件一次性为所有内置部件换肤。覆盖范围包括对话框、分支选项列表、启动标题菜单、大地图暂停/队伍/背包菜单、商店与战斗状态面板：</p>
+<pre><code class="language-dsl">@theme twilight {
+    surface      = "#16213e"
+    border       = "#c9a03d"
+    text         = "#f2efe9"
+    text_muted   = "#9aa5b4"
+    accent       = "#ffd166"
+}
+</code></pre>
+<p>当项目包含多个 <code>@theme</code> 声明时，可在<a href="../reference/glossary.html">项目清单</a>的 <code>game.theme</code> 字段中指定启用主题：</p>
+<pre><code class="language-json">{
+  "game": {
+    "entryMap": "Town",
+    "scenesDir": "assets/scenes",
+    "theme": "twilight"
+  }
+}
+</code></pre>
+<p>未配置 <code>game.theme</code> 时，运行器依次匹配 <code>@theme default</code>、<code>@theme main</code>，否则选用首个编译出的 <code>@theme</code>。若 <code>game.theme</code> 指定的名称不存在于编译出的 DSL 主题中，<code>dotzuki check</code> 会报告错误。未声明任何 <code>@theme</code> 的项目保持经典调色板。</p>
+<h3 id="内置部件识别的主题令牌"><a class="header" href="#内置部件识别的主题令牌">内置部件识别的主题令牌</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>令牌键名（按优先级依次查找）</th><th>内置部件用途</th></tr>
+</thead>
+<tbody>
+<tr><td><code>panel_bg</code>, <code>surface</code>, <code>background</code>, <code>bg_color</code></td><td>对话框、菜单列表与 HUD 面板的内部填充色</td></tr>
+<tr><td><code>panel_border</code>, <code>border</code>, <code>primary</code>, <code>ink</code>, <code>text</code></td><td>对话框、菜单列表与 HUD 面板的外边框颜色</td></tr>
+<tr><td><code>ink</code>, <code>text</code></td><td>文本框与面板内的主文本颜色</td></tr>
+<tr><td><code>text_muted</code>, <code>muted</code></td><td>队伍与战斗面板中的次级属性与详情行颜色</td></tr>
+<tr><td><code>cursor_color</code>, <code>cursor</code>, <code>accent</code>, <code>primary</code></td><td>选择光标（<code>▶</code>）、翻页箭头（<code>▼</code>）与高亮标题颜色</td></tr>
+<tr><td><code>text_mode</code></td><td><code>.gui</code> 界面的文本排版模式：<code>"tile"</code>（默认 8×8 网格）或 <code>"proportional"</code></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="在-gui-布局中引用主题令牌"><a class="header" href="#在-gui-布局中引用主题令牌">在 <code>.gui</code> 布局中引用主题令牌</a></h2>
+<p>自定义 <code>.gui</code> 布局自动继承项目当前生效的 <code>@theme</code>，也可在界面头部绑定具名主题（<code>screen PauseMenu: twilight { ... }</code>）。在任意 <code>.gui</code> 属性中，<code>@theme.&lt;key&gt;</code> 会展开为对应主题的令牌值：</p>
+<pre><code class="language-dsl">screen PauseMenu: twilight {
+    panel {
+        rect = {tx: 26, ty: 1, tw: 13, th: 12}
+        text(@t("MENU", "菜单")) {
+            rect = {tx: 28, ty: 2, tw: 9, th: 1}
+            color = "@theme.accent"
+        }
+        list("{items}") {
+            rect = {tx: 28, ty: 4, tw: 10, th: 7}
+            selected = "{cursor}"
+        }
+    }
 }
 </code></pre>
 <h2 id="相关页面"><a class="header" href="#相关页面">相关页面</a></h2>
 <ul>
+<li><a href="./ui.html">UI 布局</a></li>
 <li><a href="../reference/dsl/theme-style.html">主题与样式语法参考</a></li>
 <li><a href="../reference/dsl/gui.html">GUI DSL 参考</a></li>
 <li><a href="../reference/dsl/codegen.html">DSL codegen 约定</a></li>

@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-27623046.js";
+            window.path_to_searchindex_js = "../searchindex-a1c6f01f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: rust developers, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
 <p>How the engine crates, the runner, the CLI and the editor fit together, and
@@ -215,6 +215,28 @@ Rust games embed compiled artifacts via <code>compiler::compile_dirs</code> /
 <li>Game repositories consume the engine as crates.io deps or tag-pinned git
 deps (see the repo <code>README.md</code>).</li>
 </ul>
+<h2 id="dual-kernel-model"><a class="header" href="#dual-kernel-model">Dual-kernel model</a></h2>
+<p>Two runtime kernels coexist in the workspace on one shared foundation:</p>
+<ul>
+<li><strong><code>dotzuki-engine</code> (compile-time Rust SDK)</strong> — serves standalone Rust games
+and bare-metal <code>no_std</code> targets (such as GBA) through
+<a href="../reference/glossary.html#engine"><code>GameData</code></a> generic associated types,
+static identifiers, and zero platform I/O.</li>
+<li><strong><code>dotzuki-runner</code> (dynamic zero-Rust runtime)</strong> — boots
+<a href="../reference/glossary.html#project--authoring">zero-Rust projects</a> from a
+<a href="../reference/glossary.html#project--authoring">manifest</a>, JSON
+<a href="../reference/glossary.html#project--authoring">data tables</a>, and <code>.dzpk</code>
+packs across desktop, web, mobile, and mini-program shells without
+compile-time game enums.</li>
+</ul>
+<p>Both kernels share the mechanism crates rather than duplicating domain rules:
+the battle <a href="../reference/glossary.html#engine">effect stack</a>
+(<code>dotzuki_engine::battle::stack</code>), <a href="../reference/glossary.html#engine"><code>rules.ron</code></a>
+compilation (<code>dotzuki-rules</code>), the
+<a href="../reference/glossary.html#project--authoring">Game DSL</a> compiler and native
+AST interpreter (<code>dotzuki-engine-dsl</code>), overworld actor and navigation
+primitives, rendering (<code>dotzuki-renderer</code>, <code>dotzuki-ui</code>), and audio
+(<code>dotzuki-audio</code>).</p>
 <h2 id="from-dsl-to-a-running-game"><a class="header" href="#from-dsl-to-a-running-game">From DSL to a running game</a></h2>
 <p><code>.scene</code> / <code>.gui</code> / <code>.theme</code> / <code>.style</code> files compile through
 <code>dotzuki-engine-dsl</code>:</p>

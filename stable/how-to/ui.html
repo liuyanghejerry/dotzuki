@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-27623046.js";
+            window.path_to_searchindex_js = "../searchindex-a1c6f01f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8f77cf8d.js"></script>
@@ -181,38 +181,40 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="ui-layouts"><a class="header" href="#ui-layouts">UI Layouts</a></h1>
-<p>How to make <code>.gui</code> layouts: the 20×18 tile grid, panels and text, template
-bindings, bilingual labels, custom components, and the preview-check loop.</p>
+<p>Author <code>.gui</code> layouts on the 8×8 tile grid: panels and text, template bindings,
+bilingual labels, system screen overrides, custom components, and the
+preview-check loop.</p>
 <blockquote>
 <ul>
 <li><strong>Audience</strong>: game authors</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.13.0</li>
 </ul>
 </blockquote>
-<p>The <a href="../reference/dsl/gui.html">GUI DSL reference</a> is the authority on every
-component and property — this page is the task view. Layouts pair with
-<a href="./themes.html">themes</a> and <a href="./i18n.html">bilingual text</a>; the manifest contract
-for where files live is in <a href="../reference/project-manifest.html">the project manifest</a>.</p>
+<p>Before you start, read <a href="../reference/dsl/gui.html">the GUI DSL reference</a> for the
+complete component and property catalog. Layouts pair with
+<a href="./themes.html">themes</a> and <a href="./i18n.html">bilingual text</a>; file discovery rules
+live in <a href="../reference/project-manifest.html">the project manifest</a>.</p>
 <h2 id="where-layouts-live"><a class="header" href="#where-layouts-live">Where layouts live</a></h2>
-<p>A <code>.gui</code> file holds one <a href="../reference/glossary.html"><code>screen</code></a> — the top-level
-layout — plus any number of <a href="../reference/glossary.html"><code>component</code></a>
-declarations before it. Layout files live under the manifest’s <code>ui</code>
-activity: its <code>config.guiRoot</code> (project-root-relative) is the layouts
-directory, and <code>dotzuki check</code> compiles everything in it:</p>
-<pre><code class="language-json">{ "id": "ui", "type": "ui", "config": { "guiRoot": "ui", "extension": ".gui" } }
+<p>A <code>.gui</code> file holds one <code>screen</code> — the top-level layout — plus any number of
+<code>component</code> declarations before it. Layout files live under the
+<a href="../reference/glossary.html">manifest</a>’s <code>ui</code> <a href="../reference/glossary.html">activity</a>:
+its <code>config.guiRoot</code> (project-root-relative) names the layouts directory, and
+<code>dotzuki check</code> compiles every <code>.gui</code> file inside it:</p>
+<pre><code class="language-json">{ "id": "ui", "type": "ui", "config": { "guiRoot": "assets/ui", "extension": ".gui" } }
 </code></pre>
-<p>A file may also hold nothing but <code>component</code> declarations — the shared
-prelude pattern, conventionally <code>components.gui</code> in the same directory.
-Finally, a <code>ui { }</code> block inside a <code>.scene</code> file declares an inline layout;
-it compiles to <code>&lt;SceneName&gt;_ui.json</code> alongside the scene (see
-<a href="./scenes.html">Authoring Scenes</a>). Every form compiles to the same schema-v2
-JSON the renderer expects.</p>
+<p>A file may also hold only <code>component</code> declarations — the shared prelude
+pattern, conventionally <code>components.gui</code> in the same directory. In addition, a
+<code>ui { }</code> block inside a <code>.scene</code> file declares an inline layout that compiles
+to <code>&lt;SceneName&gt;_ui.json</code> alongside the scene (see
+<a href="./scenes.html">Authoring Scenes</a>). Every form compiles to the schema-v2 JSON
+consumed by the renderer.</p>
 <h2 id="the-tile-grid"><a class="header" href="#the-tile-grid">The tile grid</a></h2>
-<p>All positioning is absolute, on a 20×18 tile grid. Every component carries a
-<code>rect</code>:</p>
-<pre><code>screen Box {
+<p>Positioning uses 8×8 pixel tiles. On a 160×144 viewport the grid spans 20×18
+tiles; on the <a href="../reference/glossary.html">runner</a>’s default 320×240 viewport the
+grid spans 40×30 tiles. Every component carries a <code>rect</code>:</p>
+<pre><code class="language-dsl">screen Box {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
     }
@@ -222,11 +224,10 @@ JSON the renderer expects.</p>
 <li><code>tx</code> / <code>ty</code> — tile column / row of the top-left corner (0-based).</li>
 <li><code>tw</code> / <code>th</code> — width / height in tiles.</li>
 </ul>
-<p>20 tiles wide, 18 tall: a full-width bottom panel is <code>tx: 0, ty: 12, tw: 20, th: 6</code>, a full-screen container is <code>tx: 0, ty: 0, tw: 20, th: 18</code>.</p>
 <h2 id="a-dialog-box"><a class="header" href="#a-dialog-box">A dialog box</a></h2>
-<p>The classic bottom-of-screen text box is a bordered <code>panel</code> with a <code>text</code>
-child and a blinking <code>tile</code> cursor:</p>
-<pre><code>screen Dialog {
+<p>A bottom-of-screen text box combines a bordered <code>panel</code>, a <code>text</code> child, and a
+cursor <code>tile</code>:</p>
+<pre><code class="language-dsl">screen Dialog {
     panel {
         rect = {tx: 0, ty: 12, tw: 20, th: 6}
         style = "default"
@@ -241,8 +242,8 @@ child and a blinking <code>tile</code> cursor:</p>
 }
 </code></pre>
 <p><code>style</code> picks the border (<code>"default"</code>, <code>"single"</code>, <code>"double"</code>, or a custom
-object of tile ids); <code>wrap = "word"</code> wraps the text within its <code>rect</code>. The
-compiled JSON is plain data — the shape the renderer draws:</p>
+object of tile ids); <code>wrap = "word"</code> wraps text inside its <code>rect</code>. The compiler
+emits schema-v2 JSON:</p>
 <pre><code class="language-json">{
     "schema_version": 2,
     "screen": "Dialog",
@@ -255,11 +256,10 @@ compiled JSON is plain data — the shape the renderer draws:</p>
 }
 </code></pre>
 <h2 id="template-variables"><a class="header" href="#template-variables">Template variables</a></h2>
-<p><code>{name}</code> inside a string is a <a href="../reference/glossary.html">template variable</a> —
-it passes through the compiler untouched and the renderer resolves it at
-draw time against the runtime data context. Bindings work in text values,
-<code>rect</code> values, and conditions:</p>
-<pre><code>screen BattleHud {
+<p><code>{name}</code> inside a string passes through the compiler and resolves at draw time
+against the runtime data context. Bindings work in text values, <code>rect</code>
+coordinates, and <code>visible</code> conditions:</p>
+<pre><code class="language-dsl">screen StatusCard {
     text("{player_name}") {
         rect = {tx: 1, ty: 1, tw: 7, th: 1}
     }
@@ -273,16 +273,53 @@ draw time against the runtime data context. Bindings work in text values,
     }
 }
 </code></pre>
-<p>The game (or the editor preview) supplies the data; the layout names it.
-Menus follow the same pattern: a <code>list</code> or <code>flex_list</code> takes a
-<code>source = "{items}"</code> binding, and a <code>cursor</code> moves by <code>row</code> / <code>col</code>
-bindings — see the <a href="../reference/dsl/gui.html">GUI DSL reference</a> for the
-list shapes.</p>
+<p>Menus follow the same pattern: <code>list("{items}")</code> or <code>flex_list("{members}")</code>
+binds a row list, and <code>selected = "{cursor}"</code> (or a separate <code>cursor</code> element)
+tracks the active row.</p>
+<h2 id="override-built-in-system-screens"><a class="header" href="#override-built-in-system-screens">Override built-in system screens</a></h2>
+<p>In a <a href="../reference/glossary.html">zero-Rust project</a>, the runner provides default
+widgets for title, dialogue, menu, shop, and battle screens. To replace any
+built-in screen’s visual layout while keeping the runner’s input handling,
+audio cues, and game state logic, place a <code>.gui</code> file under <code>guiRoot</code> matching
+one of the eight standard screen names (or snake_case file stems):</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Screen name / file stem</th><th>Replaced runner screen</th><th>Key runtime bindings</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Title</code> (<code>title.gui</code>)</td><td>Boot title overlay drawn over <code>gfx/title.png</code></td><td><code>{title}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{view}</code>, <code>{note}</code>, <code>{has_note}</code></td></tr>
+<tr><td><code>DialogBox</code> (<code>dialog_box.gui</code>)</td><td>Dialogue, whiteout, and menu notes</td><td><code>{text}</code>, <code>{line1}</code>, <code>{line2}</code>, <code>{portrait}</code>, <code>{has_portrait}</code></td></tr>
+<tr><td><code>ChoiceBox</code> (<code>choice_box.gui</code>)</td><td><code>@choice</code> prompt and option list</td><td><code>{prompt}</code>, <code>{has_prompt}</code>, <code>{options}</code>, <code>{items}</code>, <code>{cursor}</code></td></tr>
+<tr><td><code>PauseMenu</code> (<code>pause_menu.gui</code>)</td><td>Start root menu and save-slot picker</td><td><code>{view}</code>, <code>{header}</code>, <code>{prompt}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{money}</code>, <code>{map_name}</code></td></tr>
+<tr><td><code>PartyMenu</code> (<code>party_menu.gui</code>)</td><td>Party inspection, item target, and equipment</td><td><code>{view}</code>, <code>{items}</code>, <code>{detail_lines}</code>, <code>{members}</code>, <code>{cursor}</code>, <code>{selected_name}</code>, <code>{selected_hp}</code>, <code>{selected_max_hp}</code></td></tr>
+<tr><td><code>BagMenu</code> (<code>bag_menu.gui</code>)</td><td>Overworld inventory bag</td><td><code>{items}</code>, <code>{bag_table}</code>, <code>{cursor}</code>, <code>{money}</code>, <code>{money_label}</code></td></tr>
+<tr><td><code>ShopMenu</code> (<code>shop_menu.gui</code>)</td><td><code>openShop</code> root, buy, and sell views</td><td><code>{mode}</code>, <code>{prompt}</code>, <code>{note}</code>, <code>{has_note}</code>, <code>{items}</code>, <code>{cursor}</code>, <code>{money}</code></td></tr>
+<tr><td><code>BattleHud</code> (<code>battle_hud.gui</code>)</td><td>Battle status panels, prompt, and command menu</td><td><code>{phase}</code>, <code>{in_menu}</code>, <code>{message}</code>, <code>{menu_items}</code>, <code>{cursor}</code>, <code>{player_name}</code>, <code>{player_hp}</code>, <code>{player_max_hp}</code>, <code>{player_mp}</code>, <code>{enemy_name}</code>, <code>{enemy_hp}</code>, <code>{enemy_max_hp}</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Override behavior notes:</p>
+<ul>
+<li><code>Title</code> draws over <code>gfx/title.png</code>. A visible <code>list</code> or <code>flex_list</code> replaces
+the built-in menu box, and binding <code>{note}</code> suppresses the built-in bottom
+note box.</li>
+<li><code>PartyMenu</code> binds one summary row per party member to <code>{items}</code> (matching
+<code>{cursor}</code> 1:1), wrapped stat breakdown lines to <code>{detail_lines}</code>, and a 2D
+table to <code>{members}</code> for multi-column <code>flex_list</code> layouts (<code>BagMenu</code> exposes
+<code>{bag_table}</code> in the same 2D form).</li>
+<li>System <code>.gui</code> overrides target standard gamepad and keyboard framebuffer
+views; touch-screen host panels (<code>touch_ui</code> and external mobile shells) keep
+their dedicated touch hit-target controls.</li>
+</ul>
+<p>Scenes can also mount arbitrary custom HUD overlays at runtime with
+<code>showScene("QuestTracker")</code>, <code>updateUI("QuestTracker", ...)</code>, and
+<code>hideScene("QuestTracker")</code>.</p>
 <h2 id="bilingual-labels"><a class="header" href="#bilingual-labels">Bilingual labels</a></h2>
-<p>Wrap any <code>text(...)</code> or <code>button(...)</code> argument in <code>@t("en", "中文")</code> and the
-label compiles to a per-language object; the renderer picks by the current
-language and falls back to <code>en</code>:</p>
-<pre><code>screen Options {
+<p>Wrap any <code>text(...)</code> or <code>button(...)</code> argument in
+<a href="../reference/glossary.html"><code>@t("en", "中文")</code></a> to emit a per-locale object; the
+renderer selects the active language and falls back to <code>en</code>:</p>
+<pre><code class="language-dsl">screen Options {
     text(@t("TEXT SPEED", "文字速度")) {
         rect = {tx: 1, ty: 1, tw: 16, th: 1}
     }
@@ -291,21 +328,21 @@ language and falls back to <code>en</code>:</p>
     }
 }
 </code></pre>
-<p><code>@t</code> mixes with bindings — <code>@t("MONEY ${balance}", "金钱 ${balance}")</code> — and
-the manifest’s <code>story.locales</code> declares the language list. Runtime rules
-live in <a href="./i18n.html">Bilingual Text (i18n)</a>.</p>
+<p><code>@t</code> composes with bindings — <code>@t("MONEY {money}", "金钱 {money}")</code>. Runtime
+rules live in <a href="./i18n.html">Bilingual Text (i18n)</a>.</p>
 <h2 id="custom-components"><a class="header" href="#custom-components">Custom components</a></h2>
-<p>The built-ins cover panels, text, tiles, lists, and cursors. Game-specific
-widgets (an HP bar, a party card) are declared in a shared file and used by
-name; the compiler validates every use site against the declaration:</p>
-<pre><code>// components.gui — prop schema only, shared by all layouts
+<p>The built-in elements cover panels, text, images, pixel rectangles, tiles,
+lists, and cursors. Rust SDK games can also declare game-specific widgets (such
+as a custom gauge) in a shared prelude file so the compiler validates every use
+site:</p>
+<pre><code class="language-dsl">// components.gui — prop schema shared by layouts
 component hp_bar {
-  current: expr required
-  max: expr required
+    current: expr required
+    max: expr required
 }
 </code></pre>
-<pre><code>// battle.gui
-screen BattleHud {
+<pre><code class="language-dsl">// custom_hud.gui
+screen CustomHud {
     hp_bar {
         rect = {tx: 13, ty: 3, tw: 6, th: 1}
         current = "{hp}"
@@ -313,25 +350,19 @@ screen BattleHud {
     }
 }
 </code></pre>
-<p>The compiled element type is <code>custom:hp_bar</code>. A missing required prop, a
-prop kind mismatch, or an undeclared prop is a compile error. Rendering the
-element is the game’s part: games register their <code>custom:*</code> implementations
-with the renderer (<code>ElementRegistry</code>). The zero-Rust runner’s own screens
-(dialogue, menus, battle) are engine widgets, not layouts; custom layouts
-appear wherever a game registers their renderers — including the editor
-preview below.</p>
+<p>The compiled element type is <code>custom:hp_bar</code>. A missing required prop, a prop
+kind mismatch, or an undeclared prop produces a compile error, and the Rust
+host registers its <code>custom:*</code> renderer on <code>ElementRegistry</code>.</p>
 <h2 id="the-preview-check-loop"><a class="header" href="#the-preview-check-loop">The preview-check loop</a></h2>
 <ol>
-<li><strong>Edit</strong> the layout in the dotzuki-editor’s UI activity. The editor’s
-preview compiles the source, injects a theme, binds the editor’s data,
-and rasterizes the result, so a broken layout shows a compile error
-instead of a picture.</li>
-<li><strong>Check</strong> with <code>dotzuki check</code> — it compiles every layout under the <code>ui</code>
-activity’s <code>guiRoot</code> (and every <code>ui { }</code> block in scenes) and prints
-diagnostics; exit code 0 means the layouts compile.</li>
-<li><strong>Ship</strong> — the compiled schema-v2 JSON is the game-side contract; see
-<a href="../reference/dsl/codegen.html">the codegen contract</a> for the exact
-shapes.</li>
+<li><strong>Edit</strong> the layout in <strong>dotzuki-editor &gt; UI</strong> (or <strong>Title Screen</strong> for
+<code>title.gui</code>). The preview compiles the source, applies the theme, binds mock
+data, and rasterizes the frame immediately.</li>
+<li><strong>Check</strong> with <code>dotzuki check</code> — it compiles every layout under <code>guiRoot</code>
+and every inline <code>ui { }</code> block, reporting any syntax or schema errors.</li>
+<li><strong>Play</strong> in <strong>dotzuki-editor &gt; Play</strong> or <code>dotzuki run</code> — <code>dotzuki run --watch</code> hot-reloads <code>.gui</code>, <code>.theme</code>, and <code>.style</code> edits on disk while the
+game runs, whereas <strong>dotzuki-editor &gt; Play</strong> picks up changes when you
+restart the playtest session.</li>
 </ol>
 
                     </main>
