@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, engine contributors
 > - **Type**: explanation
 > - **Status**: active
-> - **Last verified**: v0.13.0 and subsequent development builds
+> - **Last verified**: v0.14.0
 
 Why dotzuki uses one Rust runtime contract and a native shell for each mobile
 platform, with Android and HarmonyOS using the same versioned C ABI.
@@ -71,7 +71,7 @@ drags, and multiple fingers. A pointer-enabled shell requires a Rust library tha
 both symbols.
 [`MobileGame`](../reference/glossary.md#engine) implementations ignore pointers by default.
 The `tick` bitmask handles buttons.
-See the [unreleased compatibility notes](../release-notes/changelog.md#unreleased) before
+See the [v0.14.0 migration guide](../release-notes/migration/v0.14.0.md) before
 updating a shell and its runtime library.
 
 The Android and HarmonyOS shells request packed RGBA changes with
