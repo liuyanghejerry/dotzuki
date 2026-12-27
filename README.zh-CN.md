@@ -22,7 +22,7 @@
 </div>
 
 > 本文是 [README.md](README.md) 的中文翻译，
-> 同步至引擎版本 v0.13.0（源文档 commit 50f26c5fe911d7e52fab8e830dc850e584b60d04）。
+> 同步至引擎版本 v0.14.0（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 dotzuki 是一个用来制作经典 Game Boy 风格 JRPG 的游戏引擎 ——
@@ -92,18 +92,18 @@ game_scene Main {
 
 ```toml
 [dependencies]
-dotzuki-engine = "0.13"
-dotzuki-engine-dsl = "0.13"
+dotzuki-engine = "0.14"
+dotzuki-engine-dsl = "0.14"
 ```
 
 也可以固定 git tag —— 所有 crate 都能从这同一个仓库解析：
 
 ```toml
 [dependencies]
-dotzuki-engine = { git = "https://github.com/liuyanghejerry/dotzuki", tag = "v0.13.0" }
+dotzuki-engine = { git = "https://github.com/liuyanghejerry/dotzuki", tag = "v0.14.0" }
 ```
 
-升级现有游戏时，请参阅[迁移指南](workspace/docs/release-notes/migration/v0.13.0.zh-CN.md)。
+升级现有游戏时，请参阅[迁移指南](workspace/docs/release-notes/migration/v0.14.0.zh-CN.md)。
 
 引擎由 trait 驱动、与具体游戏无关：游戏数据通过 `GameData` trait 注入，
 引擎里不含任何游戏内容。参见 [`workspace/examples/minimon`](workspace/examples/minimon/)，其中的战斗演示完全基于 effect stack 构建，
