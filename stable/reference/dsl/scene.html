@@ -35,7 +35,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-b1b93006.js";
+            window.path_to_searchindex_js = "../../searchindex-a3c24599.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-584903ad.js"></script>
@@ -189,13 +189,13 @@ and compiled by <code>dotzuki-engine-dsl</code>.</p>
 <li><strong>Audience</strong>: DSL authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.13.0</li>
+<li><strong>Last verified</strong>: v0.14.0</li>
 </ul>
 </blockquote>
 <p>This page describes the <a href="../glossary.html">Game DSL</a> <code>.scene</code> file as the code
 implements it; where code and older documents disagree, the code wins.
-File:line citations are relative to <code>crates/dotzuki-engine-dsl/src/</code> in the
-repository. For what each construct compiles to, see the
+File:line or file (symbol) citations are relative to
+<code>crates/dotzuki-engine-dsl/src/</code> in the repository. For what each construct compiles to, see the
 <a href="./codegen.html">codegen contract</a>; for the <code>ui { }</code> block inside a scene, see
 <a href="./gui.html">the GUI DSL reference</a>; for <code>@theme</code> / <code>@style</code> / <code>@atlas</code>, see
 <a href="./theme-style.html">the theme &amp; style reference</a>. For a step-by-step
@@ -219,15 +219,16 @@ walkthrough, see <a href="../../tutorials/quickstart.html">the quickstart</a>.</
 <li><code>@theme</code> / <code>@style</code> / <code>@atlas</code> blocks</li>
 </ul>
 <p>Zero or more <code>@import "&lt;relative-path&gt;.scene"</code> directives may appear at top
-level outside <code>game_scene</code> (compiler.rs:782-897); see <a href="#import"><code>@import</code></a>
-below. The compiler discovers files by extension across the project’s
-configured DSL directories (compiler.rs:74, 1498-1595). The top-level <code>screen</code>
-and <code>component</code> forms belong to <code>.gui</code> files, not scenes (parser.rs:568-596);
-see <a href="./gui.html">the GUI DSL reference</a>.</p>
+level outside <code>game_scene</code> (<code>compiler/pipeline_compile.rs</code>,
+<code>strip_scene_imports</code>); see <a href="#import"><code>@import</code></a> below. The compiler discovers
+files by extension across the project’s configured DSL directories
+(<code>compiler/discover.rs</code>, <code>DSL_EXTENSIONS</code> / <code>discover_dsl_files</code>). The
+top-level <code>screen</code> and <code>component</code> forms belong to <code>.gui</code> files, not scenes
+(parser.rs:568-596); see <a href="./gui.html">the GUI DSL reference</a>.</p>
 <h3 id="import"><a class="header" href="#import"><code>@import</code></a></h3>
 <p><code>@import "&lt;relative-path&gt;.scene"</code> brings another scene’s <code>@variables</code> and
 callable <code>@storyline</code> definitions into the importing scene
-(compiler.rs:985-1102):</p>
+(<code>compiler/pipeline_resolve.rs</code>, <code>resolve_scene_recursive</code>):</p>
 <pre><code class="language-dsl">// assets/scenes/TownHelpers.scene
 game_scene TownHelpers {
     @variables {
@@ -252,21 +253,24 @@ game_scene StartTown {
 <ul>
 <li><strong>Relative paths</strong> — the compiler resolves each path relative to the
 importing <code>.scene</code> file within the project’s configured DSL directories
-(compiler.rs:899-957, 1498-1595). Missing targets, absolute paths, <code>..</code>
-segments escaping above the root, and import cycles fail compilation
-(compiler.rs:990-997).</li>
+(<code>compiler/pipeline_compile.rs</code>, <code>resolve_import_path</code>;
+<code>compiler/discover.rs</code>). Missing targets, absolute paths, <code>..</code> segments
+escaping above the root, and import cycles fail compilation
+(<code>compiler/pipeline_resolve.rs</code>, <code>resolve_scene_recursive</code>).</li>
 <li><strong>Diamond deduplication and conflicts</strong> — repeated imports of the same
-canonical file deduplicate in post-order (compiler.rs:985-1017). Two distinct
-imported files that declare the same <code>@variables</code> or <code>@storyline</code> name fail
-compilation (compiler.rs:1032-1056).</li>
+canonical file deduplicate in post-order (<code>compiler/pipeline_resolve.rs</code>,
+<code>resolve_scene_recursive</code>). Two distinct imported files that declare the same
+<code>@variables</code> or <code>@storyline</code> name fail compilation
+(<code>compiler/pipeline_resolve.rs</code>, <code>resolve_scene_recursive</code>).</li>
 <li><strong>Local precedence</strong> — local <code>@variables</code> and <code>@storyline</code> declarations in
 the importing scene override imported declarations of the same name
-(compiler.rs:1040-1042, 1053-1064).</li>
+(<code>compiler/pipeline_resolve.rs</code>, <code>resolve_scene_recursive</code>).</li>
 <li><strong>Trigger ownership</strong> — <code>@trigger</code> bindings stay on the scene that declares
 the storyline. The compiler strips <code>@trigger</code> blocks from imported storyline
 copies so routes do not duplicate, and records
 <code>(importing_scene, storyline, declaring_scene)</code> provenance in
-<code>CompileReport.imported_storylines</code> (compiler.rs:514-518, 1054-1064).</li>
+<code>CompileReport.imported_storylines</code> (<code>compiler/pipeline_compile.rs</code>,
+<code>CompileReport</code>; <code>compiler/pipeline_resolve.rs</code>, <code>resolve_scene_recursive</code>).</li>
 </ul>
 <h2 id="lexical-rules"><a class="header" href="#lexical-rules">Lexical rules</a></h2>
 <ul>
@@ -285,8 +289,9 @@ lexes into the literal (lexer.rs:402-436).</li>
 (lexer.rs:438-447). <code>true</code> / <code>false</code> are boolean literals, and
 <code>game_scene</code> / <code>screen</code> / <code>ui</code> are reserved words (lexer.rs:449-458).</li>
 <li><strong>Directives</strong> — <code>@name</code> tokens (lexer.rs:460-489). Top-level <code>@import</code>
-directives resolve before tokenization (compiler.rs:782-897). Recognized
-lexer directive names: <code>variables</code>, <code>theme</code>, <code>style</code>, <code>atlas</code>, <code>storylines</code>,
+directives resolve before tokenization (<code>compiler/pipeline_compile.rs</code>,
+<code>strip_scene_imports</code>). Recognized lexer directive names: <code>variables</code>,
+<code>theme</code>, <code>style</code>, <code>atlas</code>, <code>storylines</code>,
 <code>storyline</code>, <code>load</code>, <code>speaker</code>, <code>say</code>, <code>choice</code>, <code>option</code>, <code>run</code>, <code>if</code>,
 <code>else</code>, <code>each</code>, <code>command</code>, <code>trigger</code>, and <code>t</code>. Any other <code>@name</code> lexes as an
 identifier token whose text is <code>@name</code>, so it parses as a bare command with
@@ -310,7 +315,8 @@ queries; the DSL has no member access, so write <code>getFlag("X")</code>, not
 <code>game.getFlag("X")</code> (codegen/js_storyline.rs:99-109). Calling a sibling or
 imported <code>@storyline</code> inside an expression (such as <code>@if (greetVisitor())</code>,
 a <code>@variables</code> initializer, or another call’s argument) fails compilation
-because storylines run asynchronously (compiler.rs:580-700).</li>
+because storylines run asynchronously (<code>compiler/pipeline_compile.rs</code>,
+<code>validate_scene_storyline_calls</code> / <code>validate_merged_scene_semantics</code>).</li>
 <li><strong>Parentheses</strong> group subexpressions (parser.rs:394-398).</li>
 </ul>
 <p>Operator precedence, tightest first:</p>
@@ -373,7 +379,7 @@ that references an undefined variable is a semantic error
 (parser.rs:1741-1751).</p>
 <h3 id="storylines--the-unnamed-storyline"><a class="header" href="#storylines--the-unnamed-storyline"><code>@storylines</code> — the unnamed storyline</a></h3>
 <p><code>@storylines { ... }</code> holds statements; the compiler names this storyline
-<code>main</code> (parser.rs:684-692) and emits <code>export async function storyline_main()</code> (compiler.rs:257-268; js_storyline.rs:483-513).</p>
+<code>main</code> (parser.rs:684-692) and emits <code>export async function storyline_main()</code> (<code>compiler/disk.rs</code>, <code>emit_scene_js</code>; js_storyline.rs:483-513).</p>
 <h3 id="storylinename--named-storylines"><a class="header" href="#storylinename--named-storylines"><code>@storyline("name")</code> — named storylines</a></h3>
 <p>A named storyline declares <code>@trigger</code> bindings, then statements. The name
 must be a quoted string (parser.rs:807-840):</p>
@@ -403,7 +409,8 @@ a second is a parse error (parser.rs:697-707):</p>
 <h3 id="ui---theme-style-atlas"><a class="header" href="#ui---theme-style-atlas"><code>ui { }</code>, <code>@theme</code>, <code>@style</code>, <code>@atlas</code></a></h3>
 <ul>
 <li><code>ui { ... }</code> — an inline UI layout (parser.rs:711, 1306-1320), compiled to
-<code>&lt;SceneName&gt;_ui.json</code> (compiler.rs:296-307). Component syntax lives in
+<code>&lt;SceneName&gt;_ui.json</code> (<code>compiler/pipeline_resolve.rs</code>,
+<code>emit_compiled_scene_output</code>). Component syntax lives in
 <a href="./gui.html">the GUI DSL reference</a>.</li>
 <li><code>@theme</code> / <code>@style</code> / <code>@atlas</code> — color themes, reusable styles, and
 texture atlases (parser.rs:708-710). Syntax and output in
@@ -562,7 +569,7 @@ bare statement (<code>grantStarterPack()</code>) or as the direct right-hand sid
 assignment (<code>outcome = grantStarterPack()</code>, which binds <code>undefined</code> when the
 subroutine finishes). Calling a storyline inside an <code>@if</code> condition, <code>@each</code>
 source, <code>@variables</code> initializer, <code>@speaker</code> header, or argument expression
-fails compilation (compiler.rs:580-700).</li>
+fails compilation (<code>compiler/pipeline_compile.rs</code>, <code>validate_merged_scene_semantics</code>).</li>
 <li><strong>Early exit and recursion guard</strong> — <code>return</code> inside a subroutine exits that
 subroutine and resumes the caller storyline (interpreter.rs:766-783). The
 native interpreter caps nested storyline calls at depth <code>32</code>
@@ -660,9 +667,9 @@ wrong kind is ignored, and unknown keys are ignored (parser.rs:882-959).</p>
 <tr><th>Key</th><th>Accepted value</th><th>Consumed as</th></tr>
 </thead>
 <tbody>
-<tr><td><code>map</code></td><td>string</td><td>route map id (compiler.rs:271-279)</td></tr>
+<tr><td><code>map</code></td><td>string</td><td>route map id (<code>compiler/pipeline_resolve.rs</code>, <code>emit_compiled_scene_output</code>)</td></tr>
 <tr><td><code>npc</code></td><td>number or numeric string</td><td>NPC object/text id in <code>script_config.json</code> (config_gen.rs:28-43)</td></tr>
-<tr><td><code>npc</code></td><td>non-numeric string</td><td>legacy NPC key in <code>storyline_routes.json</code> (compiler.rs:272-278); conflict detection groups on it (conflict.rs:38-44)</td></tr>
+<tr><td><code>npc</code></td><td>non-numeric string</td><td>legacy NPC key in <code>storyline_routes.json</code> (<code>compiler/pipeline_resolve.rs</code>, <code>emit_compiled_scene_output</code>); conflict detection groups on it (conflict.rs:38-44)</td></tr>
 <tr><td><code>sign</code></td><td>number or numeric string</td><td>sign entry in <code>script_config.json</code> (config_gen.rs:45-47)</td></tr>
 <tr><td><code>coord</code></td><td><code>[x, y]</code></td><td>one coord event (config_gen.rs:49-72)</td></tr>
 <tr><td><code>coords</code></td><td><code>[[x, y], ...]</code></td><td>several coord events (config_gen.rs:49-72)</td></tr>
@@ -671,9 +678,9 @@ wrong kind is ignored, and unknown keys are ignored (parser.rs:882-959).</p>
 <tr><td><code>script</code> / <code>scriptId</code></td><td>string</td><td>NPC <code>scriptId</code> (config_gen.rs:37-39)</td></tr>
 <tr><td><code>hidden</code> / <code>defaultHidden</code></td><td>bool</td><td>NPC <code>defaultHidden</code> (config_gen.rs:40-42)</td></tr>
 <tr><td><code>no_talk</code> / <code>noTalk</code></td><td>bool</td><td>omits the NPC talk handler (config_gen.rs:31-33)</td></tr>
-<tr><td><code>on_enter</code> / <code>onEnter</code></td><td>bool</td><td><code>onEnter</code> route flag (compiler.rs:271-279)</td></tr>
-<tr><td><code>after</code></td><td>string (storyline or flag name)</td><td><code>after</code> prerequisite on the route (<code>compiler.rs</code>:271-279); two same-(<code>map</code>, <code>npc</code>) storylines without an <code>after</code> chain warn as a conflict (<code>conflict.rs</code>:26-33). <code>dotzuki-runner</code> unlocks the route once the named storyline completes (persisted in <code>GameSave::completed_storylines</code>) or the named story flag is set, and prefers later links in an <code>after</code> chain at equal <code>priority</code></td></tr>
-<tr><td><code>priority</code></td><td>number</td><td><code>priority</code> field on the route (<code>ast.rs</code>:176; <code>compiler.rs</code>:271-279). <code>dotzuki-runner</code> dispatches <code>on_enter</code>, <code>npc</code>, and <code>coord</code>/<code>coords</code> routes in descending <code>priority</code> order (default <code>0</code>), breaking ties by <code>after</code>-chain depth and compilation order</td></tr>
+<tr><td><code>on_enter</code> / <code>onEnter</code></td><td>bool</td><td><code>onEnter</code> route flag (<code>compiler/pipeline_resolve.rs</code>, <code>emit_compiled_scene_output</code>)</td></tr>
+<tr><td><code>after</code></td><td>string (storyline or flag name)</td><td><code>after</code> prerequisite on the route (<code>compiler/pipeline_resolve.rs</code>, <code>emit_compiled_scene_output</code>); two same-(<code>map</code>, <code>npc</code>) storylines without an <code>after</code> chain warn as a conflict (<code>conflict.rs</code>:26-33). <code>dotzuki-runner</code> unlocks the route once the named storyline completes (persisted in <code>GameSave::completed_storylines</code>) or the named story flag is set, and prefers later links in an <code>after</code> chain at equal <code>priority</code></td></tr>
+<tr><td><code>priority</code></td><td>number</td><td><code>priority</code> field on the route (<code>ast.rs</code>:176; <code>compiler/pipeline_resolve.rs</code>, <code>emit_compiled_scene_output</code>). <code>dotzuki-runner</code> dispatches <code>on_enter</code>, <code>npc</code>, and <code>coord</code>/<code>coords</code> routes in descending <code>priority</code> order (default <code>0</code>), breaking ties by <code>after</code>-chain depth and compilation order</td></tr>
 </tbody>
 </table>
 </div>
@@ -699,17 +706,17 @@ wrong kind is ignored, and unknown keys are ignored (parser.rs:882-959).</p>
 }
 </code></pre>
 <p>Compile-time conflict warnings (<code>CONFLICT: ...</code>) surface through
-<code>compile_files</code> (compiler.rs:602-604).</p>
+<code>compile_files</code> (<code>compiler/pipeline_resolve.rs</code>).</p>
 <h2 id="compiled-output"><a class="header" href="#compiled-output">Compiled output</a></h2>
 <p>Compiling a scene produces:</p>
 <ul>
 <li><code>&lt;SceneName&gt;.js</code> — module-scoped variable declarations, one exported
 async function per storyline plus the on-load function, and a sourcemap
-footer (compiler.rs:233-288).</li>
+footer (<code>compiler/disk.rs</code>, <code>emit_scene_js</code>).</li>
 <li><code>storyline_routes.json</code> — the routing table serialized by the build
-pipeline (compiler.rs:640-645).</li>
+pipeline (<code>compiler/codegen_emit.rs</code>, <code>generate_routing_table</code>).</li>
 <li><code>&lt;SceneName&gt;_ui.json</code> — when the scene has a <code>ui { }</code> block
-(compiler.rs:296-307).</li>
+(<code>compiler/pipeline_resolve.rs</code>, <code>emit_compiled_scene_output</code>).</li>
 <li><code>script_config.json</code> — the map binding contract regenerated from
 <code>@trigger</code> / <code>@load</code> by the <code>gen_map_config</code> bin
 (gen_map_config.rs:14-67; config_gen.rs:102-137).</li>
