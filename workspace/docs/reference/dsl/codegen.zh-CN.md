@@ -1,6 +1,7 @@
 # DSL codegen 约定
 
-> 本文是 `reference/dsl/codegen.md` 的中文翻译，同步至引擎版本 v0.14.0。
+> 本文是 `reference/dsl/codegen.md` 的中文翻译，同步至引擎版本 v0.14.0
+>（源文档 commit e2d0b46f11ce3768ef5db504f60d5d65a4ced5f7）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 本页记录 `dotzuki-engine-dsl` 编译器为每种游戏 DSL 构造输出的编译产物——`.scene` 剧情
