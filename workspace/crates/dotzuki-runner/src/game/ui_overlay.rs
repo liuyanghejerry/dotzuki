@@ -2,7 +2,6 @@
 //! rendered via `dotzuki-renderer`'s layout engine.
 
 use dotzuki_engine::render::{FrameBuffer, Rgba};
-use dotzuki_renderer::layout_engine::deserialize::parse_layout;
 use dotzuki_renderer::layout_engine::registry::ElementRegistry;
 use dotzuki_renderer::layout_engine::renderer::render_layout_no_clear as render_screen;
 use dotzuki_renderer::layout_engine::types::{
@@ -19,6 +18,7 @@ pub(crate) struct MountedUiScreen {
     pub name: String,
     pub inline_layout_json: Option<String>,
     pub layout: ScreenLayout,
+    pub box_bg: Rgba,
     pub responsive: dotzuki_renderer::responsive::Document,
     pub data: serde_json::Map<String, serde_json::Value>,
 }
@@ -49,24 +49,27 @@ impl RunnerGame {
         let inline_layout_json = layout_json
             .filter(|j| !j.trim().is_empty())
             .map(str::to_string);
-        let json = match inline_layout_json.as_deref() {
-            Some(j) => j,
-            None => match self.project.ui_layout_json(scene_name) {
-                Some(j) => j,
+        let (resolved_json, layout, box_bg) = match inline_layout_json.as_deref() {
+            Some(raw) => match self.project.system_ui().parse_inline_layout(raw) {
+                Some(parsed) => parsed,
+                None => {
+                    log::warn!("showScene('{scene_name}'): inline layout parse failed");
+                    return;
+                }
+            },
+            None => match self.project.system_ui().layout(scene_name) {
+                Some(cached) => (
+                    cached.resolved_json.clone(),
+                    cached.layout.clone(),
+                    cached.box_bg,
+                ),
                 None => {
                     log::warn!("showScene('{scene_name}'): no compiled .gui layout with that name");
                     return;
                 }
             },
         };
-        let layout = match parse_layout(json) {
-            Ok(l) => l,
-            Err(e) => {
-                log::warn!("showScene('{scene_name}'): layout parse failed: {e:?}");
-                return;
-            }
-        };
-        let responsive = match serde_json::from_str(json) {
+        let responsive = match serde_json::from_str(&resolved_json) {
             Ok(doc) => doc,
             Err(e) => {
                 log::warn!("showScene('{scene_name}'): invalid responsive layout: {e}");
@@ -78,11 +81,38 @@ impl RunnerGame {
             name: scene_name.to_string(),
             inline_layout_json,
             layout,
+            box_bg,
             responsive,
             data: serde_json::Map::new(),
         });
         self.retained.invalidate();
         self.invalidate_overlay();
+    }
+
+    /// Refresh currently mounted `.gui` screens after a DSL hot-reload so
+    /// theme and layout edits apply without remounting.
+    pub(crate) fn refresh_mounted_ui_layouts(&mut self) {
+        if self.mounted_ui.is_empty() {
+            return;
+        }
+        let sys = self.project.system_ui();
+        for screen in &mut self.mounted_ui {
+            if let Some(raw) = screen.inline_layout_json.as_deref() {
+                if let Some((resolved_json, layout, box_bg)) = sys.parse_inline_layout(raw) {
+                    if let Ok(responsive) = serde_json::from_str(&resolved_json) {
+                        screen.layout = layout;
+                        screen.box_bg = box_bg;
+                        screen.responsive = responsive;
+                    }
+                }
+            } else if let Some(cached) = sys.layout(&screen.name) {
+                if let Ok(responsive) = serde_json::from_str(&cached.resolved_json) {
+                    screen.layout = cached.layout.clone();
+                    screen.box_bg = cached.box_bg;
+                    screen.responsive = responsive;
+                }
+            }
+        }
     }
 
     /// Snapshot currently mounted `.gui` screens for save serialization.
@@ -274,7 +304,7 @@ impl RunnerGame {
                 &tilesets,
             )
             .with_images(images);
-            let mut painter = FrameBufferPainter::new(fb);
+            let mut painter = FrameBufferPainter::new(fb).with_box_bg(screen.box_bg);
             if let Err(e) =
                 render_screen(&screen.layout, &ctx, &render_ctx, &registry, &mut painter)
             {

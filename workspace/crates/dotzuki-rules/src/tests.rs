@@ -1699,3 +1699,131 @@ fn queue_try_boost_enables_intimidate_clear_body_nested_veto_cascade() {
     );
     assert_eq!(verdict, RelayVar::Bool(false));
 }
+
+#[test]
+fn event_vocabulary_round_trips_every_engine_variant_including_on_miss() {
+    use crate::{event_static_name, format_event, parse_event, CLOSED_EVENTS};
+
+    assert!(
+        CLOSED_EVENTS.contains(&Event::OnMiss),
+        "CLOSED_EVENTS must include Event::OnMiss"
+    );
+    for &ev in CLOSED_EVENTS {
+        let name = event_static_name(ev).expect("closed event must have static name");
+        assert_eq!(parse_event(name), Ok(ev), "round-trip failed for {name}");
+        assert_eq!(format_event(ev), name);
+    }
+    for id in [0u16, 7, 42, u16::MAX] {
+        let ev = Event::Custom(id);
+        assert_eq!(event_static_name(ev), None);
+        let formatted = format_event(ev);
+        assert_eq!(parse_event(&formatted), Ok(ev));
+    }
+
+    // Verify OnMiss compiles and runs end-to-end as a crash-damage move hook.
+    let ron = r#"Ruleset(
+        effects: [
+            Effect(id:"jump_kick", kind:Move, hooks:[
+                Hook(on:"OnMiss", do:[
+                    DamageFraction(target:Source, num:1, den:8)
+                ])
+            ])
+        ],
+    )"#;
+    compile_and_install(ron).unwrap();
+    let mut h = Harness::new(MType::Normal, MType::Normal);
+    let mut rng = ScriptedRng::new(vec![]);
+    h.fire(Event::OnMiss, RelayVar::Unit, &mut rng);
+    assert_eq!(h.player_hp(), 88, "1/8 of 100 max HP = 12 crash damage");
+}
+
+#[test]
+fn nested_not_and_repeat_hits_final_hit_intern_status_names_at_runtime() {
+    // Regression for H4: `"sleep"` is ONLY referenced inside `Predicate::Not(...)`
+    // and `"poison"` is ONLY referenced inside `RepeatHits(..., final_hit: OnFinal(...))`.
+    // Previously `status_names` missed both, silently falling back to index 0 (`Status::Burn`)!
+    let dream_ron = r#"Ruleset(
+        effects: [
+            Effect(id:"dream_eater", kind:Move, hooks:[
+                Hook(on:"BeforeMove", do:[
+                    VetoIf(cond:Not(TargetHasStatus("sleep")))
+                ])
+            ])
+        ],
+    )"#;
+    compile_and_install(dream_ron).unwrap();
+
+    // Target has `Status::Burn` (index 0!): must still VETO because target is NOT asleep.
+    let mut h_burn = Harness::new(MType::Normal, MType::Normal);
+    h_burn.state.opponent_battlers[0].status = Some(Status::Burn);
+    let mut rng = ScriptedRng::new(vec![]);
+    let burn_verdict = h_burn.fire(Event::BeforeMove, RelayVar::Bool(true), &mut rng);
+    assert_eq!(
+        burn_verdict,
+        RelayVar::Bool(false),
+        "Not(TargetHasStatus(\"sleep\")) must veto when target has Burn (index 0)"
+    );
+
+    // Target has `Status::Sleep` (index 2): must NOT veto!
+    let mut h_sleep = Harness::new(MType::Normal, MType::Normal);
+    h_sleep.state.opponent_battlers[0].status = Some(Status::Sleep);
+    let sleep_verdict = h_sleep.fire(Event::BeforeMove, RelayVar::Bool(true), &mut rng);
+    assert_eq!(
+        sleep_verdict,
+        RelayVar::Bool(true),
+        "Not(TargetHasStatus(\"sleep\")) must allow move when target is asleep"
+    );
+
+    // RepeatHits `final_hit: OnFinal` rider inflicting `"poison"` (index 1, NOT Burn index 0).
+    let twinneedle_ron = r#"Ruleset(
+        effects: [
+            Effect(id:"twinneedle", kind:Move, hooks:[
+                Hook(on:"DamagingHit", do:[
+                    RepeatHits(
+                        count:Fixed(2),
+                        target:Target,
+                        final_hit:OnFinal(
+                            chance:[256, 256],
+                            ops:[InflictStatus(status:"poison", target:Target)]
+                        )
+                    )
+                ])
+            ])
+        ],
+    )"#;
+    compile_and_install(twinneedle_ron).unwrap();
+    let mut h_rider = Harness::new(MType::Normal, MType::Normal);
+    h_rider.mv.damage = 10;
+    let mut rider_rng = ScriptedRng::new(vec![0]);
+    h_rider.fire(Event::DamagingHit, RelayVar::Damage(10), &mut rider_rng);
+    assert_eq!(
+        h_rider.state.opponent_battlers[0].status,
+        Some(Status::Poison),
+        "final_hit OnFinal InflictStatus must intern \"poison\" (index 1) rather than defaulting to index 0 (Burn)"
+    );
+}
+
+#[test]
+fn ron_enum_struct_variants_reject_unknown_fields() {
+    // Regression for H5: misspelled fields inside enum struct variants must fail `Ruleset::from_ron`.
+    let bad_snippets = [
+        // Predicate struct variant typo
+        r#"Ruleset(effects:[Effect(id:"e", kind:Move, hooks:[Hook(on:"BeforeMove", do:[VetoIf(cond:SelfHpBelow(num:1, den:2, typo:1))])])])"#,
+        // Op struct variant typo (`unles` instead of `unless`)
+        r#"Ruleset(effects:[Effect(id:"e", kind:Move, hooks:[Hook(on:"OnMiss", do:[DamageFraction(target:Source, num:1, den:4, unles:[SelfHasStatus("burn")])])])])"#,
+        // DamageValue struct variant typo
+        r#"Ruleset(effects:[Effect(id:"e", kind:Move, hooks:[Hook(on:"ModifyDamage", do:[SetDamage(value:Fixed(amount:10, extra:1))])])])"#,
+        // AmountSpec struct variant typo
+        r#"Ruleset(effects:[Effect(id:"e", kind:Move, hooks:[Hook(on:"Residual", do:[Heal(target:Source, amount:PercentMaxHp(pct:25, extra:1))])])])"#,
+        // HitCount struct variant typo
+        r#"Ruleset(effects:[Effect(id:"e", kind:Move, hooks:[Hook(on:"DamagingHit", do:[RepeatHits(count:Range(min:2, max:5, extra:1), target:Target)])])])"#,
+        // FinalHitRider struct variant typo
+        r#"Ruleset(effects:[Effect(id:"e", kind:Move, hooks:[Hook(on:"DamagingHit", do:[RepeatHits(count:Fixed(2), target:Target, final_hit:OnFinal(chance:[1,1], ops:[], extra:1))])])])"#,
+    ];
+    for (idx, src) in bad_snippets.iter().enumerate() {
+        assert!(
+            Ruleset::from_ron(src).is_err(),
+            "snippet #{idx} with unknown enum-variant field should fail deserialization: {src}"
+        );
+    }
+}

@@ -280,6 +280,8 @@ pub enum HookScope {
     Any,
     /// Observe matching events emitted by the effect's host.
     Source,
+    /// Observe matching events targeting the effect's host.
+    Target,
     /// Observe matching events targeting the opposing side.
     Foe,
     /// Observe matching events targeting the host's side.

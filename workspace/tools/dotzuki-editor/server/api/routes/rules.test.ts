@@ -125,6 +125,24 @@ describe('Battle Rules & Closed-Loop Studio routes (/api/rules, /api/studio/*)',
     const brokenCheck = await call(server.routes, '/api/studio/check', mockReq('POST', {}, '/api/studio/check'))
     expect(brokenCheck.json().ok).toBe(false)
     expect(brokenCheck.json().data_diagnostics.join('\n')).toContain('nonexistent-dragon')
+
+    // Also verify in-process WASM VFS integrity check with an in-memory overlay (zero disk mutation)!
+    const { runProjectIntegrityCheck } = await import('../../rulesEngine')
+    const overlayReport = await runProjectIntegrityCheck(createProjectContext(root()), true, {
+      'data/encounters/bug-catcher.json': JSON.stringify({
+        id: 'bug-catcher',
+        name: 'Bug Catcher',
+        enemies: ['slime'],
+        trainer: true,
+        money: 10,
+      }),
+      'assets/scenes/DraftOverlay.scene':
+        'game_scene DraftOverlay {\n  @storylines {\n    startBattle("phantom-overlord")\n  }\n}\n',
+    })
+    expect(overlayReport.source).toBe('dotzuki-wasm')
+    expect(overlayReport.ok).toBe(false)
+    expect(overlayReport.data_diagnostics).toEqual([])
+    expect(overlayReport.scene_diagnostics.join('\n')).toContain('phantom-overlord')
   })
 
   it('POST /api/map-art initializes art.json + ground.png when absent, and /api/sprites/apply-walk-sheet writes 24×32×4 walk sheet', async () => {
@@ -482,8 +500,8 @@ Ruleset(
     expect(() => updateTypeChartInRon(brokenEscape, ['Fire'], [])).toThrow(/unparseable/)
   })
 
-  it('validateRulesRonText fallback strictly validates nested Hook(...), Cost(...), Predicate, and Op schemas', () => {
-    // 1. Valid rulesets (including scaffolded dotzuki rules.ron and vertical-slice hooks) pass with zero diagnostics
+  it('validateRulesRonText validates nested Hook(...), Cost(...), Predicate, Op, and OnMiss schemas via Rust WASM SSOT', () => {
+    // 1. Valid rulesets (including scaffolded dotzuki rules.ron, OnMiss, and Custom(N)) pass with zero diagnostics
     scaffoldProject(root(), { name: 'FallbackValid', templateId: 'dotzuki' })
     const scaffoldedRon = fs.readFileSync(path.join(root(), 'data/rules.ron'), 'utf-8')
     expect(validateRulesRonText(scaffoldedRon)).toEqual([])
@@ -507,6 +525,10 @@ Ruleset(
             Hook(on: "ModifyDamage", do: [
               ScaleRelay(num: 3, den: 2, when: [Not(HasType("Rock")), SelfHpBelow(num: 1, den: 2)]),
             ]),
+            Hook(on: "OnMiss", do: [
+              DamageFraction(num: 1, den: 8, of: MaxHp, target: Source),
+            ]),
+            Hook(on: "Custom(7)", do: [ApplyTypeChart]),
           ],
         ),
         Effect(id: "burn", kind: Status, hooks: [
@@ -517,43 +539,49 @@ Ruleset(
       ],
     )`
     expect(validateRulesRonText(richValidRon)).toEqual([])
+    expect(parseRulesRon(richValidRon).effects[0]?.hookEvents).toEqual([
+      'DamagingHit',
+      'ModifyDamage',
+      'OnMiss',
+      'Custom(7)',
+    ])
 
-    // 2. Malformed nested Hook/Cost/Op records MUST be rejected in pure-TS fallback mode
+    // 2. Malformed nested Hook/Cost/Op records MUST be rejected by the Rust dotzuki-rules compiler
     const badCases: Array<[string, string, RegExp]> = [
       [
         'Hook missing required `on` field',
         'Ruleset(effects: [Effect(id: "x", kind: Move, hooks: [Hook()])])',
-        /requires string literal `on` event/,
+        /`on`/,
       ],
       [
         'Hook with unknown field',
         'Ruleset(effects: [Effect(id: "x", kind: Move, hooks: [Hook(on: "Residual", bogus: 1)])])',
-        /unknown field `bogus`/,
+        /`bogus`/,
       ],
       [
         'Hook with zero-denominator chance',
         'Ruleset(effects: [Effect(id: "x", kind: Move, hooks: [Hook(on: "Residual", chance: [1, 0])])])',
-        /`chance` must be `\[num, den\]` with den > 0/,
+        /denominator must be > 0/,
       ],
       [
         'Cost missing amount or undeclared resource',
         'Ruleset(resources: ["mp"], effects: [Effect(id: "x", kind: Move, cost: [Cost(resource: "mp")])])',
-        /requires u16 integer `amount`/,
+        /`amount`/,
       ],
       [
         'Op missing required fields inside do: [...]',
         'Ruleset(stats: ["atk"], effects: [Effect(id: "x", kind: Move, hooks: [Hook(on: "BeforeMove", do: [Boost(stat: "atk")])])])',
-        /requires i8 `stages`/,
+        /`stages`|`target`/,
       ],
       [
         'InflictStatus referencing undeclared Status effect',
         'Ruleset(effects: [Effect(id: "x", kind: Move, hooks: [Hook(on: "DamagingHit", do: [InflictStatus(status: "ghost-curse", target: Target)])])])',
-        /unknown status "ghost-curse"/,
+        /unknown status.*"ghost-curse"/i,
       ],
     ]
     for (const [label, src, expected] of badCases) {
       const diags = validateRulesRonText(src)
-      expect(diags.join('\n'), `expected fallback validator to reject: ${label}`).toMatch(expected)
+      expect(diags.join('\n'), `expected validator to reject: ${label}`).toMatch(expected)
     }
   })
 
@@ -883,5 +911,52 @@ Ruleset(
       expect(res.status).toBe(400)
       expect(res.json().error).toMatch(/exceeds limit|out of range/)
     }
+  })
+
+  it('hardens parseRulesRon fallback isolation and WASM runProjectIntegrityCheck symlink cycles & overlay normalization', async () => {
+    const { parseRulesRon, updateTypeChartInRon, runProjectIntegrityCheck } = await import('../../rulesEngine')
+
+    // 1. Fresh arrays on empty/broken inputs (mutating result never leaks across calls - L2)
+    const emptyA = parseRulesRon('')
+    emptyA.types.push('Mutated')
+    const emptyB = parseRulesRon('not valid ron {{{')
+    expect(emptyB.types).toEqual([])
+
+    // 2. Span fallback recovers top-level types & type_chart even when an Effect has a schema error (L2)
+    const brokenEffectRon = `Ruleset(
+      stats: ["hp", "attack"],
+      types: ["Fire", "Ice"],
+      type_chart: [
+        (atk: "Fire", def: "Ice", mult: [2, 1]),
+      ],
+      effects: [
+        Effect(id: "bad", kind: UnknownKind, hooks: []),
+      ],
+    )`
+    const recovered = parseRulesRon(brokenEffectRon)
+    expect(recovered.stats).toEqual(['hp', 'attack'])
+    expect(recovered.types).toEqual(['Fire', 'Ice'])
+    expect(recovered.type_chart).toEqual([{ atk: 'Fire', def: 'Ice', mult: [2, 1] }])
+
+    // 3. updateTypeChartInRon reports accurate error message on structurally broken input (L4)
+    expect(() => updateTypeChartInRon('Ruleset(unclosed', ['Fire'], [])).toThrow(/RON/)
+
+    // 4. WASM VFS integrity check survives symlink loops, ignores irrelevant extensions,
+    //    and normalizes backslash/`..` overlay keys (M5, L3, M11)
+    scaffoldProject(root(), { name: 'WasmCycleSafe', templateId: 'dotzuki' })
+    fs.writeFileSync(path.join(root(), 'gfx/trailer.mp4'), Buffer.alloc(1024, 0xaa))
+    try {
+      fs.symlinkSync(path.join(root(), 'data'), path.join(root(), 'data/cycle_link'), 'dir')
+    } catch {
+      /* symlink creation may be restricted on some filesystems */
+    }
+    const projectCtx = createProjectContext(root())
+    const report = await runProjectIntegrityCheck(projectCtx, false, {
+      'assets\\scenes\\..\\scenes\\draft_check.scene':
+        'game_scene DraftCheck {\n  @storylines {\n    @speaker("Guide") {\n      "Clean overlay!"\n    }\n  }\n}\n',
+    })
+    expect(report.source).toBe('dotzuki-wasm')
+    expect(report.ok).toBe(true)
+    expect(report.total_errors).toBe(0)
   })
 })

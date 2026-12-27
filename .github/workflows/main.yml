@@ -440,6 +440,16 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         run: pnpm install --frozen-lockfile
 
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack@0.15.0
+          fallback: none
+
+      - name: Compile the Node WASM diagnostics (DSL + rules.ron + check)
+        working-directory: workspace/crates/dotzuki-web
+        run: wasm-pack build --target nodejs --out-dir pkg-node --dev -- --features project-tools
+
       - name: Type check
         working-directory: workspace/tools/dotzuki-editor
         run: npx vue-tsc --noEmit
@@ -455,16 +465,6 @@ jobs:
       - name: Install Playwright Chromium
         working-directory: workspace/tools/dotzuki-editor
         run: pnpm exec playwright install --with-deps chromium
-
-      - name: Install wasm-pack
-        uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-pack@0.15.0
-          fallback: none
-
-      - name: Compile the scene diagnostics used by the script editor
-        working-directory: workspace/crates/dotzuki-web
-        run: wasm-pack build --target nodejs --out-dir pkg-node --dev
 
       - name: Compile the in-editor WASM runner
         working-directory: workspace/tools/dotzuki-editor

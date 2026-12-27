@@ -178,6 +178,8 @@ fn scope_matches(
         (HookScope::Direct, EffectHost::Field) => true,
         (HookScope::Source, EffectHost::Battler(who)) => who == source,
         (HookScope::Source, _) => false,
+        (HookScope::Target, EffectHost::Battler(who)) => who == target,
+        (HookScope::Target, _) => false,
         (HookScope::Foe, EffectHost::Battler(who)) => who.side != target.side,
         (HookScope::Foe, EffectHost::Side(side)) => side != target.side,
         (HookScope::Foe, EffectHost::Field) => false,
@@ -221,6 +223,18 @@ mod scope_tests {
         assert!(!scope_matches(
             HookScope::Source,
             target.into(),
+            target,
+            source
+        ));
+        assert!(scope_matches(
+            HookScope::Target,
+            target.into(),
+            target,
+            source
+        ));
+        assert!(!scope_matches(
+            HookScope::Target,
+            source.into(),
             target,
             source
         ));

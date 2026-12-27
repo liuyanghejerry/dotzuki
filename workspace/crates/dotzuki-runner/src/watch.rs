@@ -15,9 +15,9 @@ use std::sync::mpsc;
 
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-/// Extensions a reload can act on: DSL scenes, TMX maps, tileset PNGs and
-/// JSON data (map sidecars, `map.tmx.json`).
-const SUPPORTED_EXTENSIONS: &[&str] = &["scene", "json", "png", "tmx"];
+/// Extensions a reload can act on: DSL files (`.scene`/`.gui`/`.theme`/`.style`),
+/// TMX maps, tileset/sprite PNGs, and JSON data (records, map sidecars, `map.tmx.json`).
+const SUPPORTED_EXTENSIONS: &[&str] = &["scene", "gui", "theme", "style", "json", "png", "tmx"];
 
 fn is_supported_file(path: &Path) -> bool {
     path.extension()

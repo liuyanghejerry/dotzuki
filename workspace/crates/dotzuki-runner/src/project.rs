@@ -18,9 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
-use dotzuki_engine_dsl::compiler::{
-    compile_files_with_scene_asts, CompileReport, RouteEntry, DSL_EXTENSIONS,
-};
+use dotzuki_engine_dsl::compiler::{compile_files_with_scene_asts, CompileReport, RouteEntry};
 use dotzuki_engine_dsl::loader::register_compiled;
 use dotzuki_engine_script::loader::ScriptLoader;
 
@@ -61,6 +59,7 @@ pub struct LoadedProject {
         String,
         std::rc::Rc<crate::scene::NativeScene<crate::compiled_scenes::FunctionBody>>,
     >,
+    system_ui: crate::game::system_ui::SystemUiCache,
 }
 
 impl LoadedProject {
@@ -115,6 +114,7 @@ impl LoadedProject {
             .collect();
 
         let (stem_to_name, name_to_stem) = stem_indexes(&report);
+        let system_ui = crate::game::system_ui::SystemUiCache::build(&manifest, &report);
 
         // Preserve the manifest's first-match semantics for duplicate table ids.
         let mut table_dirs = HashMap::new();
@@ -141,6 +141,7 @@ impl LoadedProject {
             stem_to_name,
             name_to_stem,
             native_scenes,
+            system_ui,
         })
     }
 
@@ -163,6 +164,12 @@ impl LoadedProject {
         validate_dsl(&report, &native_scenes, "recompile")?;
 
         let (stem_to_name, name_to_stem) = stem_indexes(&report);
+        let next_rev = self.system_ui.revision().wrapping_add(1).max(1);
+        let system_ui = crate::game::system_ui::SystemUiCache::build_with_revision(
+            &self.manifest,
+            &report,
+            next_rev,
+        );
 
         self.scripts.take();
         self.report = report;
@@ -172,6 +179,7 @@ impl LoadedProject {
             .into_iter()
             .map(|(k, v)| (k, std::rc::Rc::new(v)))
             .collect();
+        self.system_ui = system_ui;
         Ok(())
     }
 
@@ -368,8 +376,12 @@ impl LoadedProject {
             .context("project compiled no scenes; nothing to boot into")
     }
 
-    /// Compiled `.gui` layout JSON for `name` (exact or case-insensitive match).
+    /// Compiled `.gui` layout JSON for `name` (exact or case-insensitive match),
+    /// with `@theme.<token>` references expanded against the active theme.
     pub fn ui_layout_json(&self, name: &str) -> Option<&str> {
+        if let Some(cached) = self.system_ui.layout(name) {
+            return Some(&cached.resolved_json);
+        }
         self.report
             .ui_layouts
             .iter()
@@ -381,6 +393,18 @@ impl LoadedProject {
                     .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
             })
             .map(|(_, json, _)| json.as_str())
+    }
+
+    /// Pre-parsed system UI layouts and `@theme` cache.
+    #[inline]
+    pub fn system_ui(&self) -> &crate::game::system_ui::SystemUiCache {
+        &self.system_ui
+    }
+
+    /// Active global [`crate::game::system_ui::UiTheme`] resolved from `.theme` files.
+    #[inline]
+    pub fn ui_theme(&self) -> &crate::game::system_ui::UiTheme {
+        self.system_ui.active_theme()
     }
 
     /// Load a map by id from this project's maps dir.
@@ -459,25 +483,21 @@ pub(crate) fn compile_project_dsl(
     let mut read_errors: Vec<String> = Vec::new();
     let mut seen_paths = std::collections::HashSet::new();
     for dir in manifest.dsl_dirs_rel() {
-        for path in files.list(&dir) {
-            // Mirror the disk scanner: skip hidden files/dirs, node_modules
-            // and target anywhere in the path.
-            if path
-                .split('/')
-                .any(|c| c.starts_with('.') || c == "node_modules" || c == "target")
-            {
+        let norm_dir = crate::check::normalize_rel_posix(&dir).unwrap_or_default();
+        for raw_path in files.list(&dir) {
+            let Some(path) = crate::check::normalize_rel_posix(&raw_path) else {
                 continue;
-            }
-            let ext = path.rsplit('.').next().unwrap_or("");
-            if !DSL_EXTENSIONS.contains(&ext) {
+            };
+            let Some(ext) = crate::check::dsl_extension_in_dir(&norm_dir, &path) else {
                 continue;
-            }
+            };
+            let ext = ext.to_string();
             if !seen_paths.insert(path.clone()) {
                 continue;
             }
-            match files.read(&path) {
+            match files.read(&raw_path) {
                 Ok(bytes) => match String::from_utf8(bytes) {
-                    Ok(content) => dsl_files.push((ext.to_string(), path, content)),
+                    Ok(content) => dsl_files.push((ext, path, content)),
                     Err(_) => read_errors.push(format!("Failed to read {path}: not UTF-8")),
                 },
                 Err(e) => read_errors.push(format!("Failed to read {path}: {e:#}")),

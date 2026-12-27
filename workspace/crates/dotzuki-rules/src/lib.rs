@@ -95,9 +95,10 @@ pub use dotzuki_rules_macro::rules_ron;
 pub use bindings::RuleBindings;
 pub use interp::{interpret, run_ops};
 pub use model::{
-    parse_event, parse_kind, AmountSpec, DamageValue, EffectKind, EffectRecord, FinalHitRider,
-    FractionOf, HitCount, HookHolder, HookRecord, LoadError, Op, Predicate, Rational, ResourceCost,
-    Ruleset, Selector, StatRef, TypeChartEntry, TypeName,
+    event_static_name, format_event, parse_event, parse_kind, AmountSpec, DamageValue, EffectKind,
+    EffectRecord, FinalHitRider, FractionOf, HitCount, HookHolder, HookRecord, LoadError, Op,
+    Predicate, Rational, ResourceCost, Ruleset, Selector, StatRef, TypeChartEntry, TypeName,
+    CLOSED_EVENTS,
 };
 pub use registry::{CompiledHook, CompiledRuleset, ResolverKind, RulesHost, RulesProvider};
 pub use source::RuleSource;

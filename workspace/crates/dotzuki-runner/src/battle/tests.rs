@@ -2102,3 +2102,139 @@ fn battle_queues_second_attack_fx_and_preserves_authored_basic_plus_enemy_level_
         "equipped passive matching innate ability must fire ModifyDamage once ({dmg_single}), got {dmg_dup}"
     );
 }
+
+#[test]
+fn ron_on_miss_hook_fires_on_whiff_and_stays_inert_on_hit() {
+    let rules_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(
+                id: "jump-kick",
+                kind: Move,
+                power: 50,
+                accuracy: 50,
+                hooks: [
+                    Hook(on: "OnMiss", do: [
+                        DamageFraction(target: Source, num: 1, den: 4),
+                    ]),
+                ],
+            ),
+        ],
+    )"#;
+    let make_hero = || {
+        let mut sk = skill("jump-kick", 50, 50, SkillCategory::Damage, 0);
+        sk.ron = true;
+        combatant("Hero", 100, 20, 10, 20, 0, vec![sk])
+    };
+    let make_dummy = || {
+        combatant(
+            "Dummy",
+            100,
+            1,
+            10,
+            5,
+            0,
+            vec![skill("Wait", 0, 100, SkillCategory::Buff, 0)],
+        )
+    };
+
+    // Accuracy byte 99 => 99 >= 50 => miss! Hero takes 1/4 max HP (25) crash damage.
+    let mut b_miss = ron_battle(make_hero(), make_dummy(), rules_ron, &[99, 0]);
+    fight(&mut b_miss, 0);
+    assert_eq!(b_miss.enemy().hp, 100, "missed attack deals 0 to enemy");
+    assert_eq!(
+        b_miss.player().hp,
+        75,
+        "OnMiss crash hook should deal 25 damage to user"
+    );
+
+    // Accuracy byte 10 => 10 < 50 => hit! OnMiss must not fire.
+    let mut b_hit = ron_battle(make_hero(), make_dummy(), rules_ron, &[10, 15, 1, 0]);
+    fight(&mut b_hit, 0);
+    assert!(b_hit.enemy().hp < 100, "landed attack deals damage");
+    assert_eq!(b_hit.player().hp, 100, "OnMiss must stay inert on hit");
+}
+
+#[test]
+fn ron_defender_on_miss_hook_fires_with_defender_speed_ordering() {
+    // Regression for M1: `holder: Defender` ability/item `OnMiss` hooks must
+    // fire when an incoming move misses AND must sort using `EffectHost::Battler(target)`
+    // (the defender's speed), not `EffectHost::Battler(source)` (the attacker's speed)!
+    //
+    // Starting Hero at 70/100 HP makes clamped Heal(+50%) and Damage(-25%) non-commutative:
+    // - Defender faster (runs first): 70 - 25 = 45, then + 50 = 95 HP!
+    // - Attacker faster (runs first): min(100, 70 + 50) = 100, then - 25 = 75 HP!
+    let rules_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(
+                id: "wild-swing",
+                kind: Move,
+                power: 40,
+                accuracy: 50,
+                hooks: [],
+            ),
+            Effect(
+                id: "attacker-miss-recover",
+                kind: Ability,
+                hooks: [
+                    Hook(on: "OnMiss", holder: Attacker, do: [
+                        HealFraction(target: Source, num: 1, den: 2),
+                    ]),
+                ],
+            ),
+            Effect(
+                id: "defender-dodge-punish",
+                kind: Ability,
+                hooks: [
+                    Hook(on: "OnMiss", holder: Defender, do: [
+                        DamageFraction(target: Source, num: 1, den: 4),
+                    ]),
+                ],
+            ),
+        ],
+    )"#;
+
+    let run_with_speeds = |hero_spd: u32, foe_spd: u32| -> u32 {
+        let mut sk = skill("wild-swing", 40, 50, SkillCategory::Damage, 0);
+        sk.ron = true;
+        let mut hero = combatant("Hero", 100, 20, 10, hero_spd, 0, vec![sk]);
+        hero.hp = 70;
+        hero.ability = Some("attacker-miss-recover".to_string());
+
+        let mut foe = combatant(
+            "Dodger",
+            100,
+            5,
+            10,
+            foe_spd,
+            0,
+            vec![skill("Wait", 0, 100, SkillCategory::Buff, 0)],
+        );
+        foe.ability = Some("defender-dodge-punish".to_string());
+
+        let mut b = ron_battle(hero, foe, rules_ron, &[99, 99, 99, 99]);
+        fight(&mut b, 0);
+        b.player().hp
+    };
+
+    // Case 1: Defender faster (foe_spd 40 > hero_spd 10) -> Damage(-25) then Heal(+50) => 95 HP!
+    assert_eq!(
+        run_with_speeds(10, 40),
+        95,
+        "faster Defender OnMiss (-25) must run before slower Attacker OnMiss (+50) => 95 HP"
+    );
+
+    // Case 2: Attacker faster (hero_spd 40 > foe_spd 10) -> Heal(+50 clamped to 100) then Damage(-25) => 75 HP!
+    assert_eq!(
+        run_with_speeds(40, 10),
+        75,
+        "faster Attacker OnMiss (+50 clamped to 100) must run before slower Defender OnMiss (-25) => 75 HP"
+    );
+}

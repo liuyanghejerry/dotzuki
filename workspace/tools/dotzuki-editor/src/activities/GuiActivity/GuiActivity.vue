@@ -257,7 +257,20 @@ async function renderPreview() {
     try { data = JSON.parse(dataText.value) } catch (e) { dataError.value = (e as Error).message }
   }
 
-  const bytes = await wasm.renderGui(content.value, cfg.width, cfg.height, cfg.theme, data, lang.value)
+  const themeSources = await store.fetchThemeSources()
+  const mergedTheme: Record<string, unknown> = {
+    ...(cfg.theme ?? {}),
+    ...(project.config?.game?.theme ? { active_theme: project.config.game.theme } : {}),
+    ...(themeSources.length > 0 ? { theme_sources: themeSources } : {}),
+  }
+  const bytes = await wasm.renderGui(
+    content.value,
+    cfg.width,
+    cfg.height,
+    Object.keys(mergedTheme).length > 0 ? mergedTheme : undefined,
+    data,
+    lang.value,
+  )
   if (bytes.length === 0) {
     ctx.clearRect(0, 0, cfg.width, cfg.height)
     return

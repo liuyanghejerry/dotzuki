@@ -537,4 +537,94 @@ mod tests {
         assert_eq!(layout.elements.len(), 1);
         assert_eq!(layout.elements[0].element_type, "flex_list");
     }
+
+    #[test]
+    fn tag_directed_deserialization_matches_dsl_codegen_and_rejects_malformed_builtins() {
+        use crate::layout_engine::types::ElementParams;
+
+        // Schema-v2 shapes emitted directly by `dotzuki-engine-dsl` GUI codegen:
+        // - `list` without `item_template`
+        // - `flex_list` without `item_layout` / `padding` / `gap`
+        // - `button` (`type: "text"` with `interactive: true` and `onClick`)
+        // - `group` without `layout`
+        let json = r##"{
+            "schema_version": 2,
+            "screen": "DslShapes",
+            "elements": [
+                {
+                    "type": "list",
+                    "rect": { "tx": 2, "ty": 4, "tw": 12, "th": 6 },
+                    "items": "{items}",
+                    "selected": "{cursor}"
+                },
+                {
+                    "type": "flex_list",
+                    "rect": { "tx": 2, "ty": 11, "tw": 16, "th": 6 },
+                    "items": "{members}",
+                    "selected": "{cursor}"
+                },
+                {
+                    "type": "text",
+                    "rect": { "tx": 2, "ty": 18, "tw": 10, "th": 1 },
+                    "value": "START",
+                    "interactive": true,
+                    "onClick": "startGame"
+                },
+                {
+                    "type": "group",
+                    "rect": { "tx": 0, "ty": 0, "tw": 20, "th": 4 },
+                    "children": [
+                        { "type": "cursor", "rect": { "tx": 1, "ty": 1, "tw": 1, "th": 1 } },
+                        { "type": "bracket", "rect": { "tx": 2, "ty": 1, "tw": 4, "th": 2 } },
+                        { "type": "divider", "rect": { "tx": 1, "ty": 3, "tw": 18, "th": 1 } }
+                    ]
+                }
+            ]
+        }"##;
+
+        let layout = parse_layout(json).expect("DSL-emitted v2 elements must parse cleanly");
+        assert!(matches!(layout.elements[0].params, ElementParams::List(_)));
+        assert!(matches!(
+            layout.elements[1].params,
+            ElementParams::FlexList(_)
+        ));
+        if let ElementParams::Text(ref tp) = layout.elements[2].params {
+            assert!(tp.interactive);
+            assert_eq!(tp.on_click.as_deref(), Some("startGame"));
+        } else {
+            panic!("button must deserialize into ElementParams::Text");
+        }
+        if let ElementParams::Group(ref gp) = layout.elements[3].params {
+            assert_eq!(gp.children.len(), 3);
+            assert!(matches!(gp.children[0].params, ElementParams::Cursor(_)));
+            assert!(matches!(gp.children[1].params, ElementParams::Bracket(_)));
+            assert!(matches!(gp.children[2].params, ElementParams::Divider(_)));
+        } else {
+            panic!("group must deserialize into ElementParams::Group");
+        }
+
+        // Malformed built-in element (`pixel_rect` missing required `pw`) must error
+        // instead of silently falling through to `ElementParams::Border` / `Custom`.
+        let bad_pixel_rect = r##"{
+            "schema_version": 2,
+            "screen": "BadPixelRect",
+            "elements": [
+                {
+                    "type": "pixel_rect",
+                    "rect": { "tx": 0, "ty": 0, "tw": 2, "th": 2 },
+                    "px": 4,
+                    "py": 4,
+                    "ph": 8,
+                    "color": "#ff0000"
+                }
+            ]
+        }"##;
+        assert!(
+            matches!(
+                parse_layout(bad_pixel_rect),
+                Err(RenderError::InvalidLayout)
+            ),
+            "malformed pixel_rect missing `pw` must return InvalidLayout"
+        );
+    }
 }

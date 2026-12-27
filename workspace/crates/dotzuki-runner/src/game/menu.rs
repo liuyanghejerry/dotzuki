@@ -43,18 +43,20 @@
 
 use std::collections::VecDeque;
 
-use super::list::{draw_list, ListCursor, Placement};
+use super::list::{draw_list_themed, ListCursor, Placement};
+use super::system_ui::SystemScreenSlot;
 use crate::scene::SceneVm;
 use dotzuki_engine::overworld::types::Direction;
 use dotzuki_engine::render::{FrameBuffer, Rgba};
 use dotzuki_engine_script::command::CommandResult;
 use dotzuki_renderer::input::{GbButton, InputState};
+use dotzuki_renderer::layout_engine::types::{DataContext, DataValue};
 
-use super::{draw_textbox, find_spawn, paginate_for, parse_facing, Mode, RunnerGame};
+use super::{find_spawn, paginate_for, parse_facing, Mode, RunnerGame};
 use crate::battle::{
-    apply_stat_bonus, draw_panel, exp_to_next, get_num, get_str, growth_stat, parse_cure_target,
-    parse_equip_item, parse_learnset_entries, parse_revive, resolve_combatant_level, text,
-    CureTarget, EquipBonuses, PartyMemberState, BASIC_ATTACK_NAME,
+    apply_stat_bonus, draw_panel_themed, exp_to_next, get_num, get_str, growth_stat,
+    parse_cure_target, parse_equip_item, parse_learnset_entries, parse_revive,
+    resolve_combatant_level, text, CureTarget, EquipBonuses, PartyMemberState, BASIC_ATTACK_NAME,
 };
 use crate::manifest::{
     DEFAULT_CURE_FIELD, DEFAULT_CURRENCY, DEFAULT_EQUIP_EFFECT_FIELD, DEFAULT_EQUIP_SLOTS,
@@ -1749,8 +1751,182 @@ impl RunnerGame {
         if self.touch_ui {
             super::touch::draw_header(fb, &label);
         } else {
-            text(fb, &label, 16, 12, Rgba::rgb(0xF0, 0xF0, 0xF0));
+            text(fb, &label, 16, 12, self.project.ui_theme().panel_ink);
         }
+    }
+
+    fn menu_gui_context(&self, state: &MenuState) -> DataContext {
+        let l = labels(&self.lang);
+        let mut ctx = self.ui_context(&serde_json::Map::new());
+        let detail_or_menu_rows = self.menu_lines_for(state);
+        ctx.set("scroll", DataValue::Int(state.scroll as i64));
+        ctx.set("detail_scroll", DataValue::Int(state.scroll as i64));
+        ctx.set("money_label", DataValue::Str(self.money_label()));
+        ctx.set("currency", DataValue::Str(self.currency().to_string()));
+        ctx.set(
+            "map_name",
+            DataValue::Str(self.current_map_id().unwrap_or("").to_string()),
+        );
+
+        let (view_name, header, prompt, cursor_idx) = match &state.view {
+            MenuView::Root => ("root", "", "", state.cursor),
+            MenuView::Party => ("party", l.party, "", state.party_member),
+            MenuView::Bag => ("bag", l.bag, "", state.cursor),
+            MenuView::BagTarget { .. } => ("bag_target", l.bag, l.use_on_whom, state.cursor),
+            MenuView::Equip { .. } => ("equip", l.party, "", state.cursor),
+            MenuView::SaveSlots {
+                mode: SaveSlotMode::Save,
+            } => ("save_slots", l.save, l.save_slot_prompt, state.cursor),
+            MenuView::SaveSlots {
+                mode: SaveSlotMode::Load,
+            } => ("save_slots", l.load, l.load_slot_prompt, state.cursor),
+            MenuView::ConfirmOverwriteSave { .. } => (
+                "confirm_overwrite",
+                l.save,
+                l.overwrite_prompt,
+                state.cursor,
+            ),
+            MenuView::Note { text, .. } => ("note", "", text.as_str(), 0),
+        };
+        ctx.set("view", DataValue::Str(view_name.to_string()));
+        ctx.set("header", DataValue::Str(header.to_string()));
+        ctx.set("prompt", DataValue::Str(prompt.to_string()));
+        ctx.set("text", DataValue::Str(prompt.to_string()));
+        ctx.set("has_prompt", DataValue::Bool(!prompt.is_empty()));
+        ctx.set("cursor", DataValue::Int(cursor_idx as i64));
+
+        if matches!(state.view, MenuView::Bag) {
+            let entries = self.bag_entries();
+            let bag_table: Vec<DataValue> = entries
+                .iter()
+                .map(|id| {
+                    let count = self
+                        .inventory
+                        .as_ref()
+                        .and_then(|inv| inv.get(id))
+                        .copied()
+                        .unwrap_or(0);
+                    DataValue::List(vec![
+                        DataValue::Str(item_info(&self.project, id).name),
+                        DataValue::Str(format!("×{count}")),
+                    ])
+                })
+                .collect();
+            ctx.set("bag_table", DataValue::List(bag_table));
+        }
+
+        if matches!(
+            state.view,
+            MenuView::Party | MenuView::BagTarget { .. } | MenuView::Equip { .. }
+        ) {
+            let members = party_info_with_roster(
+                &self.project,
+                self.party_state.as_deref(),
+                self.active_party_roster(),
+            );
+            ctx.set("party_count", DataValue::Int(members.len() as i64));
+            let member_rows: Vec<DataValue> = members
+                .iter()
+                .map(|m| {
+                    DataValue::List(vec![
+                        DataValue::Str(m.name.clone()),
+                        DataValue::Str(format!("Lv{}", m.level)),
+                        DataValue::Str(format!("HP {}/{}", m.hp, m.max_hp)),
+                        DataValue::Str(format!("MP {}/{}", m.mp, m.max_mp)),
+                        DataValue::Str(m.status.clone().unwrap_or_default()),
+                    ])
+                })
+                .collect();
+            ctx.set("members", DataValue::List(member_rows));
+
+            let party_summary: Vec<DataValue> = if members.is_empty() {
+                vec![DataValue::Str(l.no_party.to_string())]
+            } else {
+                members
+                    .iter()
+                    .map(|m| {
+                        let mut s = match m.exp_to_next {
+                            Some(_) => format!(
+                                "{} Lv{} HP {}/{} MP {}/{}",
+                                m.name, m.level, m.hp, m.max_hp, m.mp, m.max_mp
+                            ),
+                            None => {
+                                format!(
+                                    "{} HP {}/{} MP {}/{}",
+                                    m.name, m.hp, m.max_hp, m.mp, m.max_mp
+                                )
+                            }
+                        };
+                        if let Some(st) = &m.status {
+                            s.push_str(&format!(" ({st})"));
+                        }
+                        DataValue::Str(s)
+                    })
+                    .collect()
+            };
+            ctx.set("party_rows", DataValue::List(party_summary.clone()));
+            let sel_idx = match state.view {
+                MenuView::Equip { member_idx } => member_idx,
+                MenuView::BagTarget { .. } => state.cursor,
+                _ => state.party_member,
+            }
+            .min(members.len().saturating_sub(1));
+
+            let all_detail_vals: Vec<DataValue> = detail_or_menu_rows
+                .iter()
+                .cloned()
+                .map(DataValue::Str)
+                .collect();
+            ctx.set("all_detail_lines", DataValue::List(all_detail_vals.clone()));
+
+            // In `MenuView::Party`, `{cursor}` is `state.party_member` (one index per
+            // party member), so `{items}` / `{rows}` bind 1-row-per-member summaries
+            // aligned 1:1 with `{cursor}` while `{detail_lines}` slices the selected
+            // member's wrapped stat/equipment/skills breakdown.
+            if matches!(state.view, MenuView::Party) {
+                let selected_detail_vals: Vec<DataValue> = state
+                    .party_cache
+                    .as_ref()
+                    .cloned()
+                    .unwrap_or_else(|| self.build_party_detail_layout())
+                    .member_spans
+                    .get(sel_idx)
+                    .and_then(|&(start, end)| detail_or_menu_rows.get(start..end))
+                    .map(|slice| slice.iter().cloned().map(DataValue::Str).collect())
+                    .unwrap_or_else(|| all_detail_vals.clone());
+                ctx.set("detail_lines", DataValue::List(selected_detail_vals));
+                ctx.set("items", DataValue::List(party_summary.clone()));
+                ctx.set("rows", DataValue::List(party_summary));
+            } else {
+                ctx.set("detail_lines", DataValue::List(all_detail_vals.clone()));
+                ctx.set("items", DataValue::List(all_detail_vals.clone()));
+                ctx.set("rows", DataValue::List(all_detail_vals));
+            }
+
+            if let Some(sel) = members.get(sel_idx) {
+                ctx.set("selected_name", DataValue::Str(sel.name.clone()));
+                ctx.set("selected_level", DataValue::Int(i64::from(sel.level)));
+                ctx.set("selected_hp", DataValue::Int(i64::from(sel.hp)));
+                ctx.set("selected_max_hp", DataValue::Int(i64::from(sel.max_hp)));
+                ctx.set("selected_mp", DataValue::Int(i64::from(sel.mp)));
+                ctx.set("selected_max_mp", DataValue::Int(i64::from(sel.max_mp)));
+                ctx.set("selected_attack", DataValue::Int(i64::from(sel.attack)));
+                ctx.set("selected_defense", DataValue::Int(i64::from(sel.defense)));
+                ctx.set("selected_speed", DataValue::Int(i64::from(sel.speed)));
+                ctx.set(
+                    "selected_status",
+                    DataValue::Str(sel.status.clone().unwrap_or_default()),
+                );
+            }
+        } else {
+            let row_vals: Vec<DataValue> = detail_or_menu_rows
+                .into_iter()
+                .map(DataValue::Str)
+                .collect();
+            ctx.set("items", DataValue::List(row_vals.clone()));
+            ctx.set("rows", DataValue::List(row_vals));
+        }
+        ctx
     }
 
     /// Draw the Start menu over the frozen overworld.
@@ -1761,6 +1937,26 @@ impl RunnerGame {
         retain: bool,
     ) -> Option<ListCursor> {
         let l = labels(&self.lang);
+        let theme = self.project.ui_theme();
+        if !self.touch_ui {
+            let slot = match &state.view {
+                MenuView::Root
+                | MenuView::SaveSlots { .. }
+                | MenuView::ConfirmOverwriteSave { .. } => Some(SystemScreenSlot::PauseMenu),
+                MenuView::Bag => Some(SystemScreenSlot::BagMenu),
+                MenuView::Party | MenuView::BagTarget { .. } | MenuView::Equip { .. } => {
+                    Some(SystemScreenSlot::PartyMenu)
+                }
+                MenuView::Note { .. } => None,
+            };
+            if let Some(cached) = slot.and_then(|s| self.project.system_ui().system_screen(s)) {
+                let ctx = self.menu_gui_context(state);
+                if self.render_cached_gui(fb, cached, &ctx) {
+                    return None;
+                }
+            }
+        }
+
         match &state.view {
             MenuView::Root
             | MenuView::Bag
@@ -1781,7 +1977,7 @@ impl RunnerGame {
                         if self.touch_ui {
                             super::touch::draw_header(fb, header);
                         } else {
-                            text(fb, header, 16, 12, Rgba::rgb(0xF0, 0xF0, 0xF0));
+                            text(fb, header, 16, 12, theme.panel_ink);
                         }
                         (!self.touch_ui).then_some(prompt)
                     }
@@ -1789,7 +1985,7 @@ impl RunnerGame {
                         if self.touch_ui {
                             super::touch::draw_header(fb, l.overwrite_prompt);
                         } else {
-                            text(fb, l.save, 16, 12, Rgba::rgb(0xF0, 0xF0, 0xF0));
+                            text(fb, l.save, 16, 12, theme.panel_ink);
                         }
                         (!self.touch_ui).then_some(l.overwrite_prompt)
                     }
@@ -1818,7 +2014,7 @@ impl RunnerGame {
                 } else {
                     Placement::Corner
                 };
-                return draw_list(fb, &rows, state.cursor, position, retain);
+                return draw_list_themed(fb, &rows, state.cursor, position, retain, theme);
             }
             MenuView::Party => {
                 if self.touch_ui {
@@ -1827,7 +2023,7 @@ impl RunnerGame {
                 }
                 let panel_w = fb.width.saturating_sub(16).max(64);
                 let panel_h = fb.height.saturating_sub(16).max(48);
-                draw_panel(fb, 8, 8, panel_w, panel_h);
+                draw_panel_themed(fb, 8, 8, panel_w, panel_h, theme);
                 let owned;
                 let layout = match &state.party_cache {
                     Some(cached) if cached.width == fb.width => cached,
@@ -1847,6 +2043,16 @@ impl RunnerGame {
                 };
                 let max_rows = ((panel_h.saturating_sub(24)) / 14).max(1) as usize;
                 let scroll = state.scroll.min(all_lines.len().saturating_sub(max_rows));
+                let sel_detail_col = if theme.is_custom {
+                    theme.panel_ink
+                } else {
+                    Rgba::rgb(0xF8, 0xF8, 0xF8)
+                };
+                let unsel_hdr_col = if theme.is_custom {
+                    theme.panel_ink
+                } else {
+                    Rgba::rgb(0xE0, 0xE6, 0xEC)
+                };
                 for (i, line) in all_lines.iter().skip(scroll).take(max_rows).enumerate() {
                     let line_idx = scroll + i;
                     let y = 20 + i as u32 * 14;
@@ -1859,30 +2065,24 @@ impl RunnerGame {
                             '▶',
                             11,
                             y,
-                            Rgba::rgb(0xFF, 0xE6, 0x80),
+                            theme.panel_accent,
                             fb,
                         );
                     }
                     let color = if in_selected && is_header {
-                        Rgba::rgb(0xFF, 0xE6, 0x80)
+                        theme.panel_accent
                     } else if in_selected {
-                        Rgba::rgb(0xF8, 0xF8, 0xF8)
+                        sel_detail_col
                     } else if is_header {
-                        Rgba::rgb(0xE0, 0xE6, 0xEC)
+                        unsel_hdr_col
                     } else {
-                        Rgba::rgb(0xB8, 0xC2, 0xCC)
+                        theme.panel_muted
                     };
                     let x = if is_header { 22 } else { 26 };
                     text(fb, line, x, y, color);
                 }
                 if scroll > 0 {
-                    text(
-                        fb,
-                        "▲",
-                        panel_w.saturating_sub(6),
-                        14,
-                        Rgba::rgb(0xFF, 0xE6, 0x80),
-                    );
+                    text(fb, "▲", panel_w.saturating_sub(6), 14, theme.panel_accent);
                 }
                 if scroll + max_rows < all_lines.len() {
                     text(
@@ -1890,11 +2090,11 @@ impl RunnerGame {
                         "▼",
                         panel_w.saturating_sub(6),
                         panel_h.saturating_sub(8),
-                        Rgba::rgb(0xFF, 0xE6, 0x80),
+                        theme.panel_accent,
                     );
                 }
             }
-            MenuView::Note { text, .. } => draw_textbox(fb, text),
+            MenuView::Note { text, .. } => self.draw_textbox_with_portrait(fb, text, None),
         }
         None
     }
@@ -2304,9 +2504,46 @@ impl RunnerGame {
         retain: bool,
     ) -> Option<ListCursor> {
         let l = labels(&self.lang);
+        if !self.touch_ui {
+            if let Some(cached) = self
+                .project
+                .system_ui()
+                .system_screen(SystemScreenSlot::ShopMenu)
+            {
+                let mut ctx = self.ui_context(&serde_json::Map::new());
+                let view_str = match state.view {
+                    ShopView::Root => "root",
+                    ShopView::Buy => "buy",
+                    ShopView::Sell => "sell",
+                };
+                ctx.set("view", DataValue::Str(view_str.to_string()));
+                ctx.set("mode", DataValue::Str(view_str.to_string()));
+                ctx.set("cursor", DataValue::Int(state.cursor as i64));
+                let rows = self.shop_rows(state);
+                let row_vals: Vec<DataValue> = rows.into_iter().map(DataValue::Str).collect();
+                ctx.set("items", DataValue::List(row_vals.clone()));
+                ctx.set("rows", DataValue::List(row_vals));
+                let prompt = state.note.clone().unwrap_or_else(|| match state.view {
+                    ShopView::Sell => l.sell_prompt.to_string(),
+                    _ => l.buy_prompt.to_string(),
+                });
+                ctx.set("prompt", DataValue::Str(prompt.clone()));
+                ctx.set("text", DataValue::Str(prompt));
+                ctx.set(
+                    "note",
+                    DataValue::Str(state.note.clone().unwrap_or_default()),
+                );
+                ctx.set("has_note", DataValue::Bool(state.note.is_some()));
+                ctx.set("money_label", DataValue::Str(self.money_label()));
+                ctx.set("currency", DataValue::Str(self.currency().to_string()));
+                if self.render_cached_gui(fb, cached, &ctx) {
+                    return None;
+                }
+            }
+        }
         self.draw_money(fb);
         match &state.note {
-            Some(note) => draw_textbox(fb, note),
+            Some(note) => self.draw_textbox_with_portrait(fb, note, None),
             None => match state.view {
                 ShopView::Sell => self.draw_prompt(fb, l.sell_prompt),
                 _ => self.draw_prompt(fb, l.buy_prompt),
@@ -2316,7 +2553,14 @@ impl RunnerGame {
             return None;
         }
         let rows = self.shop_rows(state);
-        draw_list(fb, &rows, state.cursor, Placement::CornerWithPrompt, retain)
+        draw_list_themed(
+            fb,
+            &rows,
+            state.cursor,
+            Placement::CornerWithPrompt,
+            retain,
+            self.project.ui_theme(),
+        )
     }
 }
 

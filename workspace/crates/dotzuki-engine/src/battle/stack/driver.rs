@@ -15,7 +15,7 @@ use crate::battle::rng::BattleRng;
 use crate::battle::{BattleAction, BattleProvider, BattleState, BattlerRef, EnumMap};
 
 use super::ctx::{BattleCtx, EffectProvider, EffectState, MoveContext};
-use super::dispatch::{collect_from_effect, run_event, CollectedHandler};
+use super::dispatch::{collect_from_effect, collect_handlers, run_event, CollectedHandler};
 use super::event::{EffectId, Event, RelayVar};
 use super::log::{TurnEvent, TurnLog};
 
@@ -353,13 +353,23 @@ impl StackDriver {
             if let Some(l) = log.as_deref_mut() {
                 l.push(TurnEvent::Missed { actor });
             }
-            // ── on:Miss seam (blueprint 15 §3, the one true core touch). Fire the
-            //    move's own `OnMiss` hook on the accuracy-miss branch — Gen-1 Jump
-            //    Kick / Hi Jump Kick crash the user here. ADDITIVE + DEFAULTED: a
-            //    move with no `OnMiss` hook collects ZERO handlers, so the fold is a
-            //    no-op (no rng drawn, no state change) and the byte stream /
-            //    `consumed()` of every existing slice + game stays byte-identical.
-            Self::fire(&mut ctx, eff, Event::OnMiss, target, actor, RelayVar::Unit);
+            // ── on:Miss seam (blueprint 15 §3 + dual-kernel passive alignment).
+            //    Fire `OnMiss` across the move AND all live ability/item/volatile/
+            //    side/field sources via `collect_handlers`. When a game leaves the
+            //    extra resolvers defaulted, `collect_handlers` reduces to identity
+            //    with `collect_from_effect` (zero RNG drawn, byte-identical stream);
+            //    when a game implements ability/item resolvers, both move self-crash
+            //    and attacker/defender miss-reactive passives participate with each
+            //    holder's true `EffectHost`.
+            Self::fire_all(
+                &mut ctx,
+                provider,
+                Some(eff),
+                Event::OnMiss,
+                target,
+                actor,
+                RelayVar::Unit,
+            );
             return; // missed
         }
 
@@ -450,6 +460,22 @@ impl StackDriver {
     ) -> RelayVar {
         let mut hs: Vec<CollectedHandler<P>> = Vec::new();
         collect_from_effect(ctx, eff, ev, target, source, &mut hs);
+        run_event(ctx, hs, relay, false)
+    }
+
+    /// Fire one event across `src_eff` and all live volatile/ability/item/side/field
+    /// sources via [`collect_handlers`], returning the folded relay.
+    fn fire_all<P: EffectProvider>(
+        ctx: &mut BattleCtx<'_, P>,
+        provider: &P,
+        src_eff: Option<&'static super::event::Effect<P>>,
+        ev: Event,
+        target: BattlerRef,
+        source: BattlerRef,
+        relay: RelayVar,
+    ) -> RelayVar {
+        let mut hs: Vec<CollectedHandler<P>> = Vec::new();
+        collect_handlers(ctx, provider, src_eff, ev, target, source, &mut hs);
         run_event(ctx, hs, relay, false)
     }
 

@@ -1440,6 +1440,7 @@ impl Battle {
 
         if !accuracy_roll(skill.accuracy, self.rng.as_mut()) {
             narrate(&mut self.log, lines, "But it missed!".to_string());
+            self.fire_on_miss_if_any(side, skill, lines);
             return;
         }
 
@@ -1510,6 +1511,73 @@ impl Battle {
             }
         }
         self.apply_table_skill(side, skill, lines);
+    }
+
+    /// Fire `Event::OnMiss` hooks (move self-crash, miss-reactive passives) when
+    /// an action whiffs the accuracy roll. Completely inert (no mirror sync, no
+    /// RNG draws) when no participating record subscribes to `Event::OnMiss`.
+    fn fire_on_miss_if_any(&mut self, side: Side, skill: &Skill, lines: &mut VecDeque<String>) {
+        let Some(hooks) = &self.hooks else { return };
+        let (attacker, defender) = match side {
+            Side::Player => (self.player(), &self.enemy),
+            Side::Enemy => (&self.enemy, self.player()),
+        };
+        let rules = Arc::clone(&hooks.rules);
+        let mut miss_effects = Vec::new();
+        if skill.ron {
+            miss_effects.extend(
+                rules
+                    .record(&skill.id)
+                    .filter(|h| h.resolver == ResolverKind::Move && h.event == Event::OnMiss),
+            );
+        }
+        for (owner, holder) in [
+            (attacker, HookHolder::Attacker),
+            (defender, HookHolder::Defender),
+        ] {
+            if let Some(id) = owner.ability.as_deref() {
+                miss_effects.extend(rules.record(id).filter(|h| {
+                    h.resolver == ResolverKind::Ability
+                        && h.holder == holder
+                        && h.event == Event::OnMiss
+                }));
+            }
+            let innate_ability = owner.ability.as_deref();
+            let mut passive_ids: Vec<&str> = Vec::new();
+            if let Some(held) = owner.held_item.as_deref() {
+                if Some(held) != innate_ability {
+                    passive_ids.push(held);
+                }
+            }
+            for p in &owner.passive_effects {
+                if Some(p.as_str()) != innate_ability && !passive_ids.contains(&p.as_str()) {
+                    passive_ids.push(p.as_str());
+                }
+            }
+            for id in passive_ids {
+                miss_effects.extend(rules.record(id).filter(|h| {
+                    matches!(h.resolver, ResolverKind::Item | ResolverKind::Ability)
+                        && h.holder == holder
+                        && h.event == Event::OnMiss
+                }));
+            }
+        }
+        if miss_effects.is_empty() {
+            return;
+        }
+        let source = HookState::battler_ref(side);
+        let target = HookState::battler_ref(match side {
+            Side::Player => Side::Enemy,
+            Side::Enemy => Side::Player,
+        });
+        self.sync_to_mirrors();
+        let h = self.hooks.as_mut().unwrap();
+        h.mv = Default::default();
+        h.mv.move_missed = true;
+        let before = snap_mirrors(self.hooks.as_ref().unwrap());
+        self.fire(Event::OnMiss, &miss_effects, target, source, RelayVar::Unit);
+        self.narrate_diffs(&before, lines, false);
+        self.sync_from_mirrors();
     }
 
     fn apply_table_skill(&mut self, side: Side, skill: &Skill, lines: &mut VecDeque<String>) {
@@ -1660,12 +1728,19 @@ impl Battle {
                 .iter()
                 .filter(|h| h.event == event)
                 .map(|h| {
+                    let host_who = match h.resolver {
+                        ResolverKind::Ability | ResolverKind::Item => match h.holder {
+                            HookHolder::Attacker => source,
+                            HookHolder::Defender => target,
+                        },
+                        _ => source,
+                    };
                     CollectedHandler::from_hook(
                         &ctx,
                         h.id,
                         h.effect_type,
                         &h.event_hook(),
-                        dotzuki_engine::battle::stack::EffectHost::Battler(source),
+                        dotzuki_engine::battle::stack::EffectHost::Battler(host_who),
                         target,
                         source,
                     )
@@ -2179,6 +2254,150 @@ impl Battle {
         touch_ui: bool,
         external_panel: bool,
     ) -> Option<ListCursor> {
+        self.draw_with_cursor_themed(fb, retain, touch_ui, external_panel, &UiTheme::classic())
+    }
+
+    /// Draw only the battlefield stage (sky/horizon/ground, combatant sprites/blobs,
+    /// and active VFX/damage popups) so a custom `BattleHud.gui` overlay can render
+    /// status panels and menus on top.
+    pub(crate) fn draw_stage_only(&self, fb: &mut FrameBuffer) {
+        let sw = fb.width();
+        let sh = fb.height();
+        let compact = sw < 240 || sh < 200;
+        let dialog_h = (crate::game::dialog_area_for(sw, sh).th * 8).min(sh);
+        let avail_h = sh.saturating_sub(dialog_h);
+        let horizon = if compact {
+            (avail_h * 3 / 5).max(24)
+        } else {
+            (sh * 130 / 240).max(64)
+        };
+        fb.fill_rect(0, 0, sw, sh, Rgba::rgb(0x18, 0x18, 0x28));
+        fb.fill_rect(0, horizon.saturating_sub(4), sw, 4, Rgba::rgb(0x26, 0x2A, 0x3C));
+        fb.fill_rect(0, horizon, sw, sh - horizon, Rgba::rgb(0x20, 0x2A, 0x20));
+
+        let (enemy_spr, player_spr) = if compact {
+            let sz = (avail_h / 2).clamp(20, 40) as i32;
+            (sz, sz)
+        } else {
+            (56i32, 64i32)
+        };
+        let enemy_x = if compact {
+            (sw as i32 - enemy_spr - 4).max(0)
+        } else {
+            sw as i32 - 92
+        };
+        let enemy_y = if compact { 4i32 } else { 28i32 };
+        let player_x = if compact { 4i32 } else { 24i32 };
+        let player_y = if compact {
+            (horizon as i32 - player_spr / 2).max(0)
+        } else {
+            horizon as i32 - 22
+        };
+        self.draw_combatant_visual(fb, Side::Enemy, &self.enemy, enemy_x, enemy_y, enemy_spr);
+        self.draw_combatant_visual(
+            fb,
+            Side::Player,
+            self.player(),
+            player_x,
+            player_y,
+            player_spr,
+        );
+        self.draw_vfx_and_popups(
+            fb,
+            (player_x, player_y, player_spr),
+            (enemy_x, enemy_y, enemy_spr),
+        );
+    }
+
+    pub(crate) fn draw_entry_wipe_overlay(&self, fb: &mut FrameBuffer) {
+        self.draw_entry_wipe(fb);
+    }
+
+    /// Populate template bindings for a custom `BattleHud.gui` layout.
+    pub(crate) fn hud_context_bindings(&self, ctx: &mut DataContext) {
+        let phase_str = match &self.phase {
+            Phase::Root => "root",
+            Phase::Skills => "skills",
+            Phase::Party => "party",
+            Phase::Items => "items",
+            Phase::ItemTarget { .. } => "item_target",
+            Phase::ForcedSwitch => "forced_switch",
+            Phase::Narrate { .. } => "narrate",
+        };
+        let in_menu = self.in_menu();
+        let prompt = self.command_prompt();
+        let message = self.current_line().unwrap_or(prompt);
+        ctx.set("phase", DataValue::Str(phase_str.to_string()));
+        ctx.set("in_menu", DataValue::Bool(in_menu));
+        ctx.set("is_narrating", DataValue::Bool(!in_menu));
+        ctx.set("prompt", DataValue::Str(prompt.to_string()));
+        ctx.set("message", DataValue::Str(message.to_string()));
+        ctx.set("text", DataValue::Str(message.to_string()));
+        ctx.set("cursor", DataValue::Int(self.cursor as i64));
+        let items: Vec<DataValue> = self
+            .menu_items()
+            .into_iter()
+            .map(DataValue::Str)
+            .collect();
+        ctx.set("items", DataValue::List(items.clone()));
+        ctx.set("menu_items", DataValue::List(items));
+
+        let p = self.player();
+        let p_shown_hp = (self.anim.player_disp_hp.round() as u32).min(p.max_hp);
+        let p_shown_mp = (self.anim.player_disp_mp.round() as u32).min(p.max_mp);
+        let p_hp_pct = if p.max_hp == 0 {
+            0
+        } else {
+            ((u64::from(p_shown_hp) * 100) / u64::from(p.max_hp)).min(100) as i64
+        };
+        let p_status = p
+            .status
+            .as_ref()
+            .map(|s| s.to_ascii_uppercase())
+            .unwrap_or_default();
+        ctx.set("player_name", DataValue::Str(p.name.clone()));
+        ctx.set("player_level", DataValue::Int(i64::from(p.level)));
+        ctx.set("player_hp", DataValue::Int(i64::from(p_shown_hp)));
+        ctx.set("player_max_hp", DataValue::Int(i64::from(p.max_hp)));
+        ctx.set("player_hp_pct", DataValue::Int(p_hp_pct));
+        ctx.set("player_mp", DataValue::Int(i64::from(p_shown_mp)));
+        ctx.set("player_max_mp", DataValue::Int(i64::from(p.max_mp)));
+        ctx.set("has_player_status", DataValue::Bool(!p_status.is_empty()));
+        ctx.set("player_status", DataValue::Str(p_status));
+
+        let e = &self.enemy;
+        let e_shown_hp = (self.anim.enemy_disp_hp.round() as u32).min(e.max_hp);
+        let e_hp_pct = if e.max_hp == 0 {
+            0
+        } else {
+            ((u64::from(e_shown_hp) * 100) / u64::from(e.max_hp)).min(100) as i64
+        };
+        let e_status = e
+            .status
+            .as_ref()
+            .map(|s| s.to_ascii_uppercase())
+            .unwrap_or_default();
+        ctx.set("enemy_name", DataValue::Str(e.name.clone()));
+        ctx.set("enemy_level", DataValue::Int(i64::from(e.level)));
+        ctx.set("enemy_hp", DataValue::Int(i64::from(e_shown_hp)));
+        ctx.set("enemy_max_hp", DataValue::Int(i64::from(e.max_hp)));
+        ctx.set("enemy_hp_pct", DataValue::Int(e_hp_pct));
+        ctx.set("has_enemy_status", DataValue::Bool(!e_status.is_empty()));
+        ctx.set("enemy_status", DataValue::Str(e_status));
+        ctx.set(
+            "enemy_element",
+            DataValue::Str(e.element.clone().unwrap_or_default()),
+        );
+    }
+
+    pub(crate) fn draw_with_cursor_themed(
+        &self,
+        fb: &mut FrameBuffer,
+        retain: bool,
+        touch_ui: bool,
+        external_panel: bool,
+        theme: &UiTheme,
+    ) -> Option<ListCursor> {
         let sw = fb.width();
         let sh = fb.height();
         let compact = sw < 240 || sh < 200;
@@ -2267,7 +2486,7 @@ impl Battle {
             let enemy_pw = (sw * 3 / 5).clamp(72, sw.saturating_sub(6)).min(sw);
             let enemy_px = 3u32.min(sw.saturating_sub(enemy_pw));
             let enemy_py = 2u32;
-            draw_panel(fb, enemy_px, enemy_py, enemy_pw, panel_h);
+            draw_panel_themed(fb, enemy_px, enemy_py, enemy_pw, panel_h, theme);
             let enemy_header = if self.levels.is_some() {
                 format!("{} L{}", self.enemy.name, self.enemy.level)
             } else {
@@ -2278,7 +2497,7 @@ impl Battle {
                 &enemy_header,
                 enemy_px + 4,
                 enemy_py + 3,
-                Rgba::rgb(0xF0, 0xF0, 0xF0),
+                theme.panel_ink,
             );
             let e_bar_w = enemy_pw.saturating_sub(10).max(16);
             let e_bar_y = (enemy_py + panel_h.saturating_sub(7)).max(enemy_py + 12);
@@ -2299,7 +2518,7 @@ impl Battle {
                 .saturating_sub(panel_h + 2)
                 .max(enemy_py + panel_h + 2)
                 .min(avail_h.saturating_sub(panel_h));
-            draw_panel(fb, player_px, player_py, player_pw, panel_h);
+            draw_panel_themed(fb, player_px, player_py, player_pw, panel_h, theme);
             let shown_hp = (self.anim.player_disp_hp.round() as u32).min(self.player().max_hp);
             let player_header = format!("{} {shown_hp}", self.player().name);
             text(
@@ -2307,7 +2526,7 @@ impl Battle {
                 &player_header,
                 player_px + 4,
                 player_py + 3,
-                Rgba::rgb(0xF0, 0xF0, 0xF0),
+                theme.panel_ink,
             );
             let p_bar_w = player_pw.saturating_sub(10).max(16);
             let p_bar_y = (player_py + panel_h.saturating_sub(7)).max(player_py + 12);
@@ -2322,14 +2541,24 @@ impl Battle {
                 self.player().max_hp,
             );
         } else {
+            let sub_col = if theme.is_custom {
+                theme.panel_muted
+            } else {
+                Rgba::rgb(0x90, 0xA8, 0xC8)
+            };
+            let hp_num_col = if theme.is_custom {
+                theme.panel_muted
+            } else {
+                Rgba::rgb(0xC8, 0xC8, 0xC8)
+            };
             // Enemy panel: name + level/status + element + animated HP bar.
-            draw_panel(fb, 8, 8, 184, 46);
+            draw_panel_themed(fb, 8, 8, 184, 46, theme);
             let enemy_header = if self.levels.is_some() {
                 format!("{} Lv{}", self.enemy.name, self.enemy.level)
             } else {
                 self.enemy.name.clone()
             };
-            text(fb, &enemy_header, 16, 14, Rgba::rgb(0xF0, 0xF0, 0xF0));
+            text(fb, &enemy_header, 16, 14, theme.panel_ink);
             if let Some(st) = &self.enemy.status {
                 text(
                     fb,
@@ -2340,7 +2569,7 @@ impl Battle {
                 );
             }
             if let Some(element) = &self.enemy.element {
-                text(fb, element, 16, 26, Rgba::rgb(0x90, 0xA8, 0xC8));
+                text(fb, element, 16, 26, sub_col);
             }
             draw_bar_animated(
                 fb,
@@ -2356,7 +2585,7 @@ impl Battle {
             // Player panel (the ACTIVE member): name + HP bar + numbers + MP + MP bar.
             let panel_x = sw.saturating_sub(228).max(8);
             let panel_y = sh.saturating_sub(104);
-            draw_panel(fb, panel_x, panel_y, 160, 46);
+            draw_panel_themed(fb, panel_x, panel_y, 160, 46, theme);
             let player_header = if self.levels.is_some() {
                 format!("{} Lv{}", self.player().name, self.player().level)
             } else {
@@ -2367,7 +2596,7 @@ impl Battle {
                 &player_header,
                 panel_x + 8,
                 panel_y + 6,
-                Rgba::rgb(0xF0, 0xF0, 0xF0),
+                theme.panel_ink,
             );
             if let Some(st) = &self.player().status {
                 text(
@@ -2394,7 +2623,7 @@ impl Battle {
                 &format!("{}/{}", shown_hp, self.player().max_hp),
                 panel_x + 102,
                 panel_y + 18,
-                Rgba::rgb(0xC8, 0xC8, 0xC8),
+                hp_num_col,
             );
             let shown_mp = (self.anim.player_disp_mp.round() as u32).min(self.player().max_mp);
             text(
@@ -2402,7 +2631,7 @@ impl Battle {
                 &format!("MP {}/{}", shown_mp, self.player().max_mp),
                 panel_x + 8,
                 panel_y + 32,
-                Rgba::rgb(0x90, 0xA8, 0xC8),
+                sub_col,
             );
             if self.player().max_mp > 0 {
                 draw_mp_bar(
@@ -2424,18 +2653,19 @@ impl Battle {
         // Bottom: the current menu (+prompt) or the current narration line.
         if let Phase::Narrate { lines, .. } = &self.phase {
             if let Some(line) = lines.front() {
-                draw_textbox(fb, line);
+                draw_textbox_themed(fb, line, theme);
             }
             self.draw_entry_wipe(fb);
             return None;
         }
-        draw_textbox(fb, prompt);
-        let cursor = draw_list(
+        draw_textbox_themed(fb, prompt, theme);
+        let cursor = draw_list_themed(
             fb,
             &self.menu_items(),
             self.cursor,
             Placement::AboveDialogue,
             retain,
+            theme,
         );
         self.draw_entry_wipe(fb);
         cursor

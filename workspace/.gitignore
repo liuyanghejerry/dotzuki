@@ -3,6 +3,9 @@
 /ci/*/target/
 dotzuki-template/target/
 tools/asset-converter/target/
+crates/dotzuki-web/pkg/
+crates/dotzuki-web/pkg-node/
+crates/dotzuki-runner-web/pkg/
 
 # IDE
 .idea/

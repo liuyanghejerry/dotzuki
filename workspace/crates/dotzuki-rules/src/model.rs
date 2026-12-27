@@ -68,6 +68,7 @@ pub enum LoadError {
 /// A whole no-code ruleset (doc 11 §1). Flat table of effect records plus the
 /// shared `types` vocabulary and the optional `type_chart` relation (doc 12 §2).
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Ruleset {
     /// The opaque stat names; the game's [`RuleBindings`](crate::RuleBindings)
     /// maps these ↔ `P::Stat`. Order is the interned stat index.
@@ -97,6 +98,7 @@ pub type TypeName = String;
 /// `[num, den]`; `[2,1]` = super-effective, `[1,2]` = resisted, `[0,1]` = immune.
 /// Omitted pairs default to `[1,1]` (neutral) at lookup time.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TypeChartEntry {
     /// Attacking type name (must be in `types:`).
     pub atk: String,
@@ -111,7 +113,7 @@ pub struct TypeChartEntry {
 /// `category`/`power`/`type`/`accuracy` are per-move data the provider's damage
 /// formula reads (the engine never sees them).
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename = "Effect")]
+#[serde(rename = "Effect", deny_unknown_fields)]
 pub struct EffectRecord {
     /// Opaque effect id string (e.g. `"move.ember"`). Maps to a synthesized
     /// [`EffectId`](dotzuki_engine::battle::stack::EffectId) per hook at compile.
@@ -147,7 +149,7 @@ pub struct EffectRecord {
 /// resource from the ruleset's `resources:` list; an unknown name is a
 /// [`LoadError::UnknownResource`] at LOAD.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename = "Cost")]
+#[serde(rename = "Cost", deny_unknown_fields)]
 pub struct ResourceCost {
     /// The resource name (must be in the ruleset's `resources:` list).
     pub resource: String,
@@ -165,7 +167,7 @@ pub enum HookHolder {
 
 /// One hook = one `(event, ordering, gate, op-list)` (doc 11 §1).
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename = "Hook")]
+#[serde(rename = "Hook", deny_unknown_fields)]
 pub struct HookRecord {
     /// During a move, run this hook when the indicated participant holds the record.
     #[serde(default)]
@@ -207,6 +209,19 @@ pub enum EffectKind {
     Item,
     /// Weather/field → `field_effects`, `EffectType::Condition`.
     Weather,
+}
+
+impl EffectKind {
+    /// Canonical RON variant name (`"Move"`, `"Status"`, `"Ability"`, `"Item"`, `"Weather"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            EffectKind::Move => "Move",
+            EffectKind::Status => "Status",
+            EffectKind::Ability => "Ability",
+            EffectKind::Item => "Item",
+            EffectKind::Weather => "Weather",
+        }
+    }
 }
 
 /// A target/host selector (doc 11 §1.1). Resolved against the hook's
@@ -260,6 +275,7 @@ pub type StatRef = String;
 /// per-battler level, supplied by
 /// [`RuleBindings::battler_level`](crate::RuleBindings::battler_level).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum DamageValue {
     /// A fixed constant (Dragon Rage = 40, Sonic Boom = 20).
     Const(u16),
@@ -285,6 +301,7 @@ pub enum DamageValue {
 /// decides what it MEANS (sleep turns vs. confusion turns vs. a counter seed).
 /// The game never touches the RNG; the engine never learns the meaning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum AmountSpec {
     /// A fixed constant (Rest = `2` sleep turns; a Toxic counter seed = `0`).
     Const(u16),
@@ -318,6 +335,7 @@ impl Default for AmountSpec {
 
 /// A closed predicate (doc 11 §1.1). Used by `unless`/`when`/`cond` guards.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Predicate {
     /// The selector has the named type (chart membership).
     HasType(String),
@@ -418,6 +436,7 @@ pub enum Predicate {
 /// maps 1:1 to an existing `ctx`/`RelayVar` op. **This closed set is the entire
 /// expressiveness budget** (doc 11 §5).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Op {
     /// Writes `ctx.mv.damage` from the provider formula. The provider isn't in
     /// `BattleCtx`, so (exactly like minimon's `move_damage_hook`) the number is
@@ -678,6 +697,7 @@ fn default_source_selector() -> Selector {
 /// the **source of N**. Every variant is game-agnostic — the rules crate names no
 /// game-specific concept, only a count optionally sampled from the byte stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum HitCount {
     /// A fixed number of hits (Double Kick / Bonemerang / Twineedle = `Fixed(2)`).
     /// Draws NO rng.
@@ -697,6 +717,7 @@ pub enum HitCount {
 /// guards (poison-type immunity, Substitute block) are authored as the SAME
 /// `VetoIf` ops a side-status move uses, evaluated game-side by the interpreter.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum FinalHitRider {
     /// No final-hit secondary.
     None,
@@ -720,65 +741,105 @@ impl Default for FinalHitRider {
     }
 }
 
-/// Parse a hook's `on:` string to the closed [`Event`] enum (doc 11 §3). An
-/// unknown name is a **load** error. `Custom(N)` is the open tail.
-pub fn parse_event(name: &str) -> Result<Event, LoadError> {
-    let ev = match name {
-        // Group A
-        "BeforeTurn" => Event::BeforeTurn,
-        "ResidualOrder" => Event::ResidualOrder,
-        "AfterTurn" => Event::AfterTurn,
-        // Group B
-        "BeforeMove" => Event::BeforeMove,
-        "ModifyMove" => Event::ModifyMove,
-        "ModifyType" => Event::ModifyType,
-        "ModifyCritRatio" => Event::ModifyCritRatio,
-        "Accuracy" => Event::Accuracy,
-        "Invulnerability" => Event::Invulnerability,
-        "ModifyDamage" => Event::ModifyDamage,
-        "Effectiveness" => Event::Effectiveness,
-        "AfterMove" => Event::AfterMove,
-        // Group C
-        "TryHit" => Event::TryHit,
-        "Damage" => Event::Damage,
-        "DamagingHit" => Event::DamagingHit,
-        "Heal" => Event::Heal,
-        "AfterFaint" => Event::AfterFaint,
-        // Group D
-        "TrySetStatus" => Event::TrySetStatus,
-        "AfterSetStatus" => Event::AfterSetStatus,
-        "TryBoost" => Event::TryBoost,
-        "AfterBoost" => Event::AfterBoost,
-        "ModifyStat" => Event::ModifyStat,
-        "WeatherModifyStat" => Event::WeatherModifyStat,
-        // Group E
-        "Start" => Event::Start,
-        "End" => Event::End,
-        "Faint" => Event::Faint,
-        "SwitchIn" => Event::SwitchIn,
-        "SwitchOut" => Event::SwitchOut,
-        // Group F
-        "SetWeather" => Event::SetWeather,
-        "FieldResidual" => Event::FieldResidual,
-        "SideResidual" => Event::SideResidual,
-        // Legacy
-        "Residual" => Event::Residual,
-        // The open tail: `Custom(N)`.
-        other => {
-            if let Some(rest) = other
-                .strip_prefix("Custom(")
-                .and_then(|s| s.strip_suffix(')'))
-            {
-                rest.trim()
-                    .parse::<u16>()
-                    .map(Event::Custom)
-                    .map_err(|_| LoadError::UnknownEvent(name.to_string()))?
-            } else {
-                return Err(LoadError::UnknownEvent(name.to_string()));
+macro_rules! define_closed_events {
+    ($( $variant:ident => $name:literal ),+ $(,)?) => {
+        /// Every closed [`Event`] variant supported in `rules.ron` (`on: "<Name>"`).
+        ///
+        /// Generated from the same single-source list as [`event_static_name`] and
+        /// [`parse_event`], so adding an [`Event`] variant in `dotzuki-engine` forces
+        /// an update to all three simultaneously.
+        pub const CLOSED_EVENTS: &[Event] = &[
+            $( Event::$variant, )+
+        ];
+
+        /// Return the canonical RON `on:` string for a closed [`Event`] variant, or
+        /// `None` for [`Event::Custom`].
+        ///
+        /// Exhaustive without a `_` arm: any new engine [`Event`] variant triggers a
+        /// compile error in `define_closed_events!` until added to the table.
+        pub const fn event_static_name(event: Event) -> Option<&'static str> {
+            match event {
+                $( Event::$variant => Some($name), )+
+                Event::Custom(_) => None,
             }
         }
+
+        /// Parse a hook's `on:` string to the closed [`Event`] enum (doc 11 §3). An
+        /// unknown name is a **load** error. `Custom(N)` is the open tail.
+        pub fn parse_event(name: &str) -> Result<Event, LoadError> {
+            let ev = match name {
+                $( $name => Event::$variant, )+
+                other => {
+                    if let Some(rest) = other
+                        .strip_prefix("Custom(")
+                        .and_then(|s| s.strip_suffix(')'))
+                    {
+                        rest.trim()
+                            .parse::<u16>()
+                            .map(Event::Custom)
+                            .map_err(|_| LoadError::UnknownEvent(name.to_string()))?
+                    } else {
+                        return Err(LoadError::UnknownEvent(name.to_string()));
+                    }
+                }
+            };
+            Ok(ev)
+        }
     };
-    Ok(ev)
+}
+
+define_closed_events!(
+    // Group A
+    BeforeTurn => "BeforeTurn",
+    ResidualOrder => "ResidualOrder",
+    AfterTurn => "AfterTurn",
+    // Group B
+    BeforeMove => "BeforeMove",
+    ModifyMove => "ModifyMove",
+    ModifyType => "ModifyType",
+    ModifyCritRatio => "ModifyCritRatio",
+    Accuracy => "Accuracy",
+    Invulnerability => "Invulnerability",
+    ModifyDamage => "ModifyDamage",
+    Effectiveness => "Effectiveness",
+    AfterMove => "AfterMove",
+    // Group C
+    TryHit => "TryHit",
+    Damage => "Damage",
+    DamagingHit => "DamagingHit",
+    Heal => "Heal",
+    AfterFaint => "AfterFaint",
+    // Group D
+    TrySetStatus => "TrySetStatus",
+    AfterSetStatus => "AfterSetStatus",
+    TryBoost => "TryBoost",
+    AfterBoost => "AfterBoost",
+    ModifyStat => "ModifyStat",
+    WeatherModifyStat => "WeatherModifyStat",
+    // Group E
+    Start => "Start",
+    End => "End",
+    Faint => "Faint",
+    SwitchIn => "SwitchIn",
+    SwitchOut => "SwitchOut",
+    // Group F
+    SetWeather => "SetWeather",
+    FieldResidual => "FieldResidual",
+    SideResidual => "SideResidual",
+    OnMiss => "OnMiss",
+    // Legacy
+    Residual => "Residual",
+);
+
+/// Format any [`Event`] (including `Custom(N)`) into its canonical RON `on:` string.
+pub fn format_event(event: Event) -> String {
+    match event_static_name(event) {
+        Some(name) => name.to_string(),
+        None => match event {
+            Event::Custom(n) => format!("Custom({n})"),
+            _ => unreachable!("all closed events return Some in event_static_name"),
+        },
+    }
 }
 
 /// Parse an [`EffectKind`] to the engine [`EffectType`] (doc 11 §1). The

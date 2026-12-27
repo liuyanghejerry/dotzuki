@@ -330,6 +330,18 @@ export interface ProjectConfig {
   dataRoot: string
   /** Root directory for graphics assets, relative to project root */
   gfxRoot?: string
+  /** Optional engine-facing game configuration (entryMap, entryScene, titleScreen, theme, etc.) */
+  game?: {
+    entryScene?: string
+    entryMap?: string
+    scenesDir?: string
+    titleScreen?: boolean
+    titleMusic?: string
+    screenWidth?: number
+    screenHeight?: number
+    theme?: string
+    [key: string]: unknown
+  }
   /** Optional zero-Rust runner battle wiring (rules.ron + party/enemies/skills/items/encounters tables) */
   battle?: Record<string, any>
   /** Activities to enable */

@@ -21,7 +21,7 @@
 use dotzuki_engine::hash::HashMap;
 
 use dotzuki_engine::battle::stack::{
-    Effect, EffectId, EffectProvider, EffectType, Event, EventHook,
+    Effect, EffectId, EffectProvider, EffectType, Event, EventHook, HookScope,
 };
 
 use crate::bindings::RuleBindings;
@@ -97,6 +97,37 @@ impl CompiledHook {
             order: self.order,
             priority: self.priority,
             sub_order: None,
+        }
+    }
+
+    /// Translate [`HookHolder`] into [`HookScope`] for SDK [`EffectProvider::hook_scope`]
+    /// implementations driving `collect_handlers` (including `Event::OnMiss`).
+    pub const fn hook_scope(&self) -> HookScope {
+        match self.resolver {
+            ResolverKind::Ability | ResolverKind::Item
+                if matches!(
+                    self.event,
+                    Event::BeforeMove
+                        | Event::ModifyMove
+                        | Event::ModifyType
+                        | Event::ModifyCritRatio
+                        | Event::Accuracy
+                        | Event::Invulnerability
+                        | Event::ModifyDamage
+                        | Event::Effectiveness
+                        | Event::TryHit
+                        | Event::Damage
+                        | Event::DamagingHit
+                        | Event::AfterMove
+                        | Event::OnMiss
+                ) =>
+            {
+                match self.holder {
+                    crate::HookHolder::Attacker => HookScope::Source,
+                    crate::HookHolder::Defender => HookScope::Target,
+                }
+            }
+            _ => HookScope::Direct,
         }
     }
 }
@@ -176,6 +207,19 @@ impl CompiledRuleset {
         B: RuleBindings<P>,
     {
         let _ = bindings; // bindings authority is exercised via status_index_of/stat list
+        Self::compile_standalone(ruleset, id_base, status_index_of)
+    }
+
+    /// Provider-independent closed-vocabulary compilation of a [`Ruleset`].
+    ///
+    /// Validates every `type_chart` edge, `Effect` field, `Cost` resource,
+    /// `Hook` event/chance, and nested `Op`/`Predicate` against the ruleset's
+    /// declared `types`/`stats`/`resources` and `status_index_of`.
+    pub fn compile_standalone(
+        ruleset: &Ruleset,
+        id_base: u32,
+        status_index_of: impl Fn(&str) -> Option<usize>,
+    ) -> Result<Self, LoadError> {
         let mut hooks = HashMap::default();
         let mut statuses: HashMap<String, usize> = HashMap::default();
         let mut move_costs: HashMap<String, Vec<(usize, u16)>> = HashMap::default();
@@ -192,10 +236,18 @@ impl CompiledRuleset {
             let d = ruleset
                 .type_index(&edge.def)
                 .ok_or_else(|| LoadError::UnknownType(edge.def.clone()))?;
+            if edge.mult.den == 0 {
+                return Err(LoadError::BadChance(edge.mult.num, edge.mult.den));
+            }
             type_chart.insert((a, d), (edge.mult.num, edge.mult.den));
         }
 
         for rec in &ruleset.effects {
+            if rec.id.trim().is_empty() {
+                return Err(LoadError::Ron(
+                    "Effect record requires a non-empty `id`".to_string(),
+                ));
+            }
             let effect_type = crate::model::parse_kind(rec.kind);
             let resolver = ResolverKind::from_kind(rec.kind);
             let move_type_index = match &rec.mtype {
@@ -237,32 +289,13 @@ impl CompiledRuleset {
                     None => None,
                 };
 
-                // Validate every name referenced by an op NOW, and intern any
-                // status names into the closed status vocabulary — both
-                // `InflictStatus` ops AND `TargetHasStatus` predicates (the
-                // interpreter resolves both through the same `statuses` map).
+                // Validate every name referenced by an op NOW, and recursively
+                // intern every status name into the closed `statuses` vocabulary
+                // — covering top-level ops, `RepeatHits` `final_hit` rider ops,
+                // and arbitrarily nested `Predicate::Not(...)` guards in one
+                // shared pass so validation and interning can never diverge.
                 for op in &hook.ops {
-                    validate_op::<P, B>(op, ruleset, &status_index_of)?;
-                    if let Op::InflictStatus { status, .. } = op {
-                        let idx = status_index_of(status)
-                            .ok_or_else(|| LoadError::UnknownStatus(status.clone()))?;
-                        statuses.insert(status.clone(), idx);
-                    }
-                    for pred in op_predicates(op) {
-                        // Both `TargetHasStatus` and `SourceHasStatus` name the game's
-                        // status vocabulary; intern each into the closed status map so
-                        // the interpreter's `status_index` lookup resolves at runtime.
-                        let status_name = match pred {
-                            crate::model::Predicate::TargetHasStatus(s)
-                            | crate::model::Predicate::SourceHasStatus(s) => Some(s),
-                            _ => None,
-                        };
-                        if let Some(s) = status_name {
-                            let idx = status_index_of(s)
-                                .ok_or_else(|| LoadError::UnknownStatus(s.clone()))?;
-                            statuses.insert(s.clone(), idx);
-                        }
-                    }
+                    validate_and_intern_op(op, ruleset, &status_index_of, &mut statuses)?;
                 }
 
                 let id = EffectId(next_id);
@@ -294,6 +327,20 @@ impl CompiledRuleset {
             move_costs,
             statuses,
             type_chart,
+        })
+    }
+
+    /// Validate a self-contained zero-Rust [`Ruleset`], resolving status names
+    /// against the ruleset's own `kind: Status` records (in declaration order).
+    pub fn validate_self_contained(ruleset: &Ruleset) -> Result<Self, LoadError> {
+        let status_names: Vec<&str> = ruleset
+            .effects
+            .iter()
+            .filter(|e| e.kind == EffectKind::Status)
+            .map(|e| e.id.as_str())
+            .collect();
+        Self::compile_standalone(ruleset, 0x10_000, |name| {
+            status_names.iter().position(|&s| s == name)
         })
     }
 
@@ -338,45 +385,51 @@ impl CompiledRuleset {
     }
 }
 
-/// Collect every [`Predicate`](crate::model::Predicate) an op carries (its
-/// `unless`/`when`/`cond` guards), so the compiler can intern any status names a
-/// `TargetHasStatus` predicate references. Pure; allocation-light.
-fn op_predicates(op: &Op) -> Vec<&crate::model::Predicate> {
-    match op {
-        Op::DamageFraction { unless, .. } | Op::HealFraction { unless, .. } => {
-            unless.iter().collect()
+/// Recursively validate every closed-vocabulary name referenced by `p` AND
+/// intern any status names (`TargetHasStatus` / `SourceHasStatus`, including
+/// inside nested `Predicate::Not`) into `statuses`.
+fn validate_and_intern_pred(
+    p: &crate::model::Predicate,
+    ruleset: &Ruleset,
+    status_index_of: &impl Fn(&str) -> Option<usize>,
+    statuses: &mut HashMap<String, usize>,
+) -> Result<(), LoadError> {
+    use crate::model::Predicate;
+    match p {
+        Predicate::HasType(t) => ruleset
+            .type_index(t)
+            .map(|_| ())
+            .ok_or_else(|| LoadError::UnknownType(t.to_string())),
+        Predicate::StatIs(s) => ruleset
+            .stat_index(s)
+            .map(|_| ())
+            .ok_or_else(|| LoadError::UnknownStat(s.to_string())),
+        Predicate::RelayIntLt(_) => Ok(()),
+        Predicate::HasVolatile(_) | Predicate::MoveTypeIsDefenderType => Ok(()),
+        Predicate::TargetHasStatus(s) | Predicate::SourceHasStatus(s) => {
+            let idx = status_index_of(s).ok_or_else(|| LoadError::UnknownStatus(s.to_string()))?;
+            statuses.insert(s.clone(), idx);
+            Ok(())
         }
-        Op::ScaleRelay { when, .. } | Op::SetHp { when, .. } => when.iter().collect(),
-        Op::VetoIf { cond, .. } => vec![cond],
-        // RepeatHits' final-hit rider carries its own ops (VetoIf guards +
-        // InflictStatus); recurse so a `TargetHasStatus`/`HasType` guard's name is
-        // interned and an `InflictStatus` status is validated (done in validate_op).
-        Op::RepeatHits {
-            final_hit: crate::model::FinalHitRider::OnFinal { ops, .. },
-            ..
-        } => ops.iter().flat_map(op_predicates).collect(),
-        _ => Vec::new(),
+        Predicate::LevelGE | Predicate::SelfHpBelow { .. } | Predicate::TargetHasAnyStatus => {
+            Ok(())
+        }
+        Predicate::Not(inner) => {
+            validate_and_intern_pred(inner, ruleset, status_index_of, statuses)
+        }
+        Predicate::CounterGE { .. } | Predicate::CounterEQ { .. } => Ok(()),
     }
 }
 
-/// Validate every name an op references against the closed vocabulary, NOW (load
-/// time). Returns the first [`LoadError`].
-fn validate_op<P, B>(
+/// Recursively validate every closed-vocabulary name referenced by `op` (and any
+/// nested `RepeatHits` `final_hit` rider ops) AND intern all referenced status
+/// names into `statuses`.
+fn validate_and_intern_op(
     op: &Op,
     ruleset: &Ruleset,
     status_index_of: &impl Fn(&str) -> Option<usize>,
-) -> Result<(), LoadError>
-where
-    P: EffectProvider,
-    B: RuleBindings<P>,
-{
-    use crate::model::Predicate;
-    let check_type = |name: &str| -> Result<(), LoadError> {
-        ruleset
-            .type_index(name)
-            .map(|_| ())
-            .ok_or_else(|| LoadError::UnknownType(name.to_string()))
-    };
+    statuses: &mut HashMap<String, usize>,
+) -> Result<(), LoadError> {
     let check_stat = |name: &str| -> Result<(), LoadError> {
         ruleset
             .stat_index(name)
@@ -389,57 +442,21 @@ where
             .map(|_| ())
             .ok_or_else(|| LoadError::UnknownResource(name.to_string()))
     };
-    let check_status = |name: &str| -> Result<(), LoadError> {
-        status_index_of(name)
-            .map(|_| ())
-            .ok_or_else(|| LoadError::UnknownStatus(name.to_string()))
-    };
-    let check_pred = |p: &Predicate| -> Result<(), LoadError> {
-        match p {
-            Predicate::HasType(t) => check_type(t),
-            Predicate::StatIs(s) => check_stat(s),
-            Predicate::RelayIntLt(_) => Ok(()),
-            // `HasVolatile`'s name is the game's volatile vocabulary (resolved by
-            // the binding's `has_volatile` against the live arena), not the closed
-            // `types`/`stats`/`resources` lists — so it is NOT load-validated here
-            // (the binding owns it). `MoveTypeIsDefenderType` references no name.
-            Predicate::HasVolatile(_) | Predicate::MoveTypeIsDefenderType => Ok(()),
-            // `TargetHasStatus`'s name IS the game's status vocabulary — validate it
-            // NOW against `status_index_of`, exactly like `InflictStatus`.
-            Predicate::TargetHasStatus(s) => check_status(s),
-            // `LevelGE` references no name (the binding supplies both levels).
-            Predicate::LevelGE => Ok(()),
-            // `SelfHpBelow` references no name (it reads engine HP fields).
-            Predicate::SelfHpBelow { .. } => Ok(()),
-            // `SourceHasStatus`'s name IS the game's status vocabulary — validate it
-            // NOW, exactly like `TargetHasStatus`.
-            Predicate::SourceHasStatus(s) => check_status(s),
-            // `Not` validates its inner's name (one level; nested Not isn't
-            // authored). Name-free / binding-resolved inners need no validation.
-            Predicate::Not(inner) => match inner.as_ref() {
-                Predicate::HasType(t) => check_type(t),
-                Predicate::StatIs(s) => check_stat(s),
-                Predicate::TargetHasStatus(s) | Predicate::SourceHasStatus(s) => check_status(s),
-                _ => Ok(()),
-            },
-            // `TargetHasAnyStatus` references no name (the binding answers it).
-            Predicate::TargetHasAnyStatus => Ok(()),
-            // Keyed counters are free-form runtime slots.
-            Predicate::CounterGE { .. } | Predicate::CounterEQ { .. } => Ok(()),
-        }
-    };
     match op {
         Op::DealMoveDamage | Op::ApplyTypeChart | Op::SetRelay(_) | Op::AddRelay(_) => Ok(()),
         Op::ClampRelay { .. } => Ok(()),
         Op::DamageFraction { unless, .. } | Op::HealFraction { unless, .. } => {
             if let Some(p) = unless {
-                check_pred(p)?;
+                validate_and_intern_pred(p, ruleset, status_index_of, statuses)?;
             }
             Ok(())
         }
-        Op::InflictStatus { status, .. } => status_index_of(status)
-            .map(|_| ())
-            .ok_or_else(|| LoadError::UnknownStatus(status.clone())),
+        Op::InflictStatus { status, .. } => {
+            let idx =
+                status_index_of(status).ok_or_else(|| LoadError::UnknownStatus(status.clone()))?;
+            statuses.insert(status.clone(), idx);
+            Ok(())
+        }
         // The volatile `kind` is the game's RUNTIME vocabulary (resolved by the
         // binding's `make_volatile`, exactly like `HasVolatile` is resolved by
         // `has_volatile`) — not an interned name, so nothing to validate at load.
@@ -447,34 +464,33 @@ where
         Op::Boost { stat, .. } | Op::QueueTryBoost { stat, .. } => check_stat(stat),
         Op::ScaleRelay { when, .. } => {
             for p in when {
-                check_pred(p)?;
+                validate_and_intern_pred(p, ruleset, status_index_of, statuses)?;
             }
             Ok(())
         }
-        Op::VetoIf { cond, .. } => check_pred(cond),
+        Op::VetoIf { cond, .. } => {
+            validate_and_intern_pred(cond, ruleset, status_index_of, statuses)
+        }
         Op::PayResource { resource, .. } => check_resource(resource),
         // SetHp's `when` guards may carry predicates (OHKO's `LevelGE`).
         Op::SetHp { when, .. } => {
             for p in when {
-                check_pred(p)?;
+                validate_and_intern_pred(p, ruleset, status_index_of, statuses)?;
             }
             Ok(())
         }
-        // SetDamage / DamageCurrentHpFraction / RemoveStatus reference no
-        // closed-vocabulary name (the level reach is the binding's `battler_level`,
-        // validated by type; RemoveStatus clears whatever status is held by name).
         Op::SetDamage { .. }
         | Op::DamageCurrentHpFraction { .. }
         | Op::RemoveStatus { .. }
         | Op::SetCounter { .. }
         | Op::AddCounter { .. } => Ok(()),
-        // RepeatHits: the count source is a plain number (no name). Validate the
-        // final-hit rider's nested ops (its InflictStatus status + guard names) NOW,
-        // recursively, so an unknown name in Twineedle's poison rider is a LOAD error.
+        // RepeatHits: recurse into `final_hit` ops for both validation AND status
+        // interning so a rider-only `InflictStatus` or `Not(TargetHasStatus)`
+        // resolves at runtime.
         Op::RepeatHits { final_hit, .. } => {
             if let crate::model::FinalHitRider::OnFinal { ops, .. } = final_hit {
-                for op in ops {
-                    validate_op::<P, B>(op, ruleset, status_index_of)?;
+                for nested in ops {
+                    validate_and_intern_op(nested, ruleset, status_index_of, statuses)?;
                 }
             }
             Ok(())

@@ -2259,4 +2259,298 @@ mod doubles_multitarget_tests {
             "slower slot (1, 0) resolved second"
         );
     }
+
+    // ── StackDriver OnMiss multi-source dispatch & holder-speed ordering ──
+
+    use crate::battle::BattleAction;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum MissStat {
+        Hp,
+        Spd,
+    }
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct MissSpecies {
+        ability: u8,
+        item: u8,
+    }
+    #[derive(Debug, Clone, PartialEq)]
+    struct MissMove;
+    #[derive(Clone)]
+    struct MissKind;
+
+    struct MissProvider;
+    impl BattleProvider for MissProvider {
+        type Monster = ();
+        type Move = MissMove;
+        type Ability = u8;
+        type Status = ();
+        type Stat = MissStat;
+        type Species = MissSpecies;
+        type Type = ();
+        type Item = u8;
+        fn calculate_damage(
+            &self,
+            _: &Self::Move,
+            _: &BattlerState<Self>,
+            _: &BattlerState<Self>,
+            _: u8,
+            _: bool,
+        ) -> DamageResult {
+            DamageResult {
+                damage: 40,
+                effectiveness: 1.0,
+                is_miss: false,
+            }
+        }
+        fn select_move(&self, b: &BattlerState<Self>, _: &BattleState<Self>) -> Self::Move {
+            b.moves.first().cloned().unwrap_or(MissMove)
+        }
+        fn apply_move_effect(
+            &self,
+            _: MoveEffect,
+            _: &mut BattlerState<Self>,
+            _: &mut BattlerState<Self>,
+        ) -> EffectResult {
+            EffectResult::NoEffect
+        }
+        fn create_monster(&self, s: Self::Species, _: u8) -> BattlerState<Self> {
+            BattlerState::new(s, 100, 100, EnumMap::new(), vec![MissMove])
+        }
+    }
+
+    fn miss_acc(
+        _ctx: &mut BattleCtx<'_, MissProvider>,
+        _relay: RelayVar,
+        _target: BattlerRef,
+        _source: BattlerRef,
+        _eff: EffectId,
+    ) -> HandlerResult {
+        HandlerResult::Set(RelayVar::Bool(false))
+    }
+
+    fn record_miss_move(
+        ctx: &mut BattleCtx<'_, MissProvider>,
+        _relay: RelayVar,
+        _target: BattlerRef,
+        source: BattlerRef,
+        _eff: EffectId,
+    ) -> HandlerResult {
+        let seq = ctx.battler_mut(BattlerRef::PLAYER).add_counter("seq", 1);
+        ctx.battler_mut(source).set_counter("move_on_miss", seq);
+        HandlerResult::Unchanged
+    }
+
+    fn record_miss_attacker_item(
+        ctx: &mut BattleCtx<'_, MissProvider>,
+        _relay: RelayVar,
+        _target: BattlerRef,
+        source: BattlerRef,
+        _eff: EffectId,
+    ) -> HandlerResult {
+        let seq = ctx.battler_mut(BattlerRef::PLAYER).add_counter("seq", 1);
+        ctx.battler_mut(source)
+            .set_counter("attacker_item_on_miss", seq);
+        HandlerResult::Unchanged
+    }
+
+    fn record_miss_defender_ability(
+        ctx: &mut BattleCtx<'_, MissProvider>,
+        _relay: RelayVar,
+        target: BattlerRef,
+        _source: BattlerRef,
+        _eff: EffectId,
+    ) -> HandlerResult {
+        let seq = ctx.battler_mut(BattlerRef::PLAYER).add_counter("seq", 1);
+        ctx.battler_mut(target)
+            .set_counter("defender_ability_on_miss", seq);
+        HandlerResult::Unchanged
+    }
+
+    fn record_miss_wrong_scope(
+        ctx: &mut BattleCtx<'_, MissProvider>,
+        _relay: RelayVar,
+        target: BattlerRef,
+        _source: BattlerRef,
+        _eff: EffectId,
+    ) -> HandlerResult {
+        ctx.battler_mut(target).add_counter("wrong_scope_fired", 1);
+        HandlerResult::Unchanged
+    }
+
+    static MISS_MOVE_EFF: Effect<MissProvider> = Effect {
+        id: EffectId(10),
+        kind: EffectType::Move,
+        hooks: &[
+            EventHook {
+                event: Event::Accuracy,
+                call: miss_acc,
+                order: 0,
+                priority: 0,
+                sub_order: None,
+            },
+            EventHook {
+                event: Event::OnMiss,
+                call: record_miss_move,
+                order: 100,
+                priority: 0,
+                sub_order: Some(0),
+            },
+        ],
+    };
+
+    static MISS_ATTACKER_ITEM_EFF: Effect<MissProvider> = Effect {
+        id: EffectId(20),
+        kind: EffectType::Condition,
+        hooks: &[EventHook {
+            event: Event::OnMiss,
+            call: record_miss_attacker_item,
+            order: 200,
+            priority: 0,
+            sub_order: Some(0),
+        }],
+    };
+
+    static MISS_DEFENDER_ABILITY_EFF: Effect<MissProvider> = Effect {
+        id: EffectId(30),
+        kind: EffectType::Condition,
+        hooks: &[EventHook {
+            event: Event::OnMiss,
+            call: record_miss_defender_ability,
+            order: 200,
+            priority: 0,
+            sub_order: Some(0),
+        }],
+    };
+
+    static MISS_ATTACKER_ONLY_ABILITY_EFF: Effect<MissProvider> = Effect {
+        id: EffectId(40),
+        kind: EffectType::Condition,
+        hooks: &[EventHook {
+            event: Event::OnMiss,
+            call: record_miss_wrong_scope,
+            order: 200,
+            priority: 0,
+            sub_order: Some(0),
+        }],
+    };
+
+    impl EffectProvider for MissProvider {
+        type EffectStateKind = MissKind;
+        fn handler_speed(state: &BattleState<Self>, who: BattlerRef) -> u32 {
+            let party = if who.side == 0 {
+                &state.player_battlers
+            } else {
+                &state.opponent_battlers
+            };
+            party
+                .get(who.slot as usize)
+                .and_then(|b| b.stats.get(MissStat::Spd).copied())
+                .unwrap_or(0) as u32
+        }
+        fn hook_scope(effect: &Effect<Self>, event: Event) -> HookScope {
+            match (effect.id.0, event) {
+                (20, Event::OnMiss) | (40, Event::OnMiss) => HookScope::Source,
+                (30, Event::OnMiss) => HookScope::Target,
+                _ => HookScope::Direct,
+            }
+        }
+        fn effect_for_move(&self, _: &Self::Move) -> Option<&'static Effect<Self>> {
+            Some(&MISS_MOVE_EFF)
+        }
+        fn effect_for_status(&self, _: &Self::Status) -> Option<&'static Effect<Self>> {
+            None
+        }
+        fn effect_for_ability(&self, b: &BattlerState<Self>) -> Option<&'static Effect<Self>> {
+            match b.species.ability {
+                1 => Some(&MISS_DEFENDER_ABILITY_EFF),
+                2 => Some(&MISS_ATTACKER_ONLY_ABILITY_EFF),
+                _ => None,
+            }
+        }
+        fn effect_for_item(&self, b: &BattlerState<Self>) -> Option<&'static Effect<Self>> {
+            match b.species.item {
+                1 => Some(&MISS_ATTACKER_ITEM_EFF),
+                _ => None,
+            }
+        }
+        fn turn_order_rank(
+            &self,
+            state: &BattleState<Self>,
+            who: BattlerRef,
+            _: &MissMove,
+        ) -> (i32, i32) {
+            (0, -(Self::handler_speed(state, who) as i32))
+        }
+    }
+
+    #[test]
+    fn stack_driver_on_miss_fires_move_and_passive_hooks_ordered_by_holder_speed() {
+        let run_case = |player_spd: u16, opp_spd: u16, opp_ability: u8| {
+            let mut p_stats = EnumMap::new();
+            p_stats.set(MissStat::Hp, 100);
+            p_stats.set(MissStat::Spd, player_spd);
+            let player = BattlerState::new(
+                MissSpecies {
+                    ability: 0,
+                    item: 1,
+                },
+                100,
+                100,
+                p_stats,
+                vec![MissMove],
+            );
+
+            let mut o_stats = EnumMap::new();
+            o_stats.set(MissStat::Hp, 100);
+            o_stats.set(MissStat::Spd, opp_spd);
+            let opp = BattlerState::new(
+                MissSpecies {
+                    ability: opp_ability,
+                    item: 0,
+                },
+                100,
+                100,
+                o_stats,
+                vec![MissMove],
+            );
+
+            let mut state = BattleState::new(vec![player], vec![opp]);
+            let mut effects = Vec::new();
+            let mut rng = EngineScriptedRng::new(vec![0; 8]);
+            StackDriver::execute_turn(
+                &MissProvider,
+                &mut state,
+                &mut effects,
+                [
+                    BattleAction::Fight { move_: MissMove },
+                    BattleAction::Nothing,
+                ],
+                &mut rng,
+            );
+            state
+        };
+
+        // 1. Defender faster (120 > 60): Move (order 100) -> Defender Target ability (spd 120) -> Attacker Source item (spd 60).
+        let s1 = run_case(60, 120, 1);
+        assert_eq!(s1.player_battlers[0].counter("move_on_miss"), 1);
+        assert_eq!(
+            s1.opponent_battlers[0].counter("defender_ability_on_miss"),
+            2
+        );
+        assert_eq!(s1.player_battlers[0].counter("attacker_item_on_miss"), 3);
+
+        // 2. Attacker faster (140 > 80): Move (order 100) -> Attacker Source item (spd 140) -> Defender Target ability (spd 80).
+        let s2 = run_case(140, 80, 1);
+        assert_eq!(s2.player_battlers[0].counter("move_on_miss"), 1);
+        assert_eq!(s2.player_battlers[0].counter("attacker_item_on_miss"), 2);
+        assert_eq!(
+            s2.opponent_battlers[0].counter("defender_ability_on_miss"),
+            3
+        );
+
+        // 3. Defender carrying an attacker-scoped (`HookScope::Source`) OnMiss ability must NOT fire when opponent is the target.
+        let s3 = run_case(100, 100, 2);
+        assert_eq!(s3.opponent_battlers[0].counter("wrong_scope_fired"), 0);
+    }
 }

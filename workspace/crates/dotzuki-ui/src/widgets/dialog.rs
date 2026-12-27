@@ -20,16 +20,49 @@ use dotzuki_renderer::embedded_font::{char_advance, measure_text};
 /// [`dotzuki_renderer::embedded_font::char_advance`]), showing at most
 /// `config.content.th / 2` lines with an optional ▼ arrow.
 pub fn draw_dialog<P: Painter>(text: &str, configs: &[MenuConfig], painter: &mut P) {
+    draw_dialog_styled(
+        text,
+        configs,
+        Rgba::INK_BLACK,
+        Rgba::INK_BLACK,
+        Rgba::INK_BLACK,
+        painter,
+    );
+}
+
+/// Draw a text dialog box with custom border, text, and advance-arrow colours.
+pub fn draw_dialog_styled<P: Painter>(
+    text: &str,
+    configs: &[MenuConfig],
+    border_color: Rgba,
+    text_color: Rgba,
+    cursor_color: Rgba,
+    painter: &mut P,
+) {
     let Some(config) = configs.first() else {
         return;
     };
     let mut ui = Ui::new(painter);
-    draw_dialog_impl(text, config, &mut ui);
+    draw_dialog_impl(
+        text,
+        config,
+        border_color,
+        text_color,
+        cursor_color,
+        &mut ui,
+    );
 }
 
 /// Draw dialog using a single `MenuConfig` (internal implementation).
-fn draw_dialog_impl<P: Painter>(text: &str, config: &MenuConfig, ui: &mut Ui<P>) {
-    ui.text_box(config.area, Rgba::INK_BLACK, true, |frame| {
+fn draw_dialog_impl<P: Painter>(
+    text: &str,
+    config: &MenuConfig,
+    border_color: Rgba,
+    text_color: Rgba,
+    cursor_color: Rgba,
+    ui: &mut Ui<P>,
+) {
+    ui.text_box(config.area, border_color, true, |frame| {
         let rel_tx = config.content.tx.saturating_sub(config.area.tx + 1);
         let rel_ty = config.content.ty.saturating_sub(config.area.ty + 1);
         // Box interior width in pixels (8px tiles). This is the wrap budget
@@ -41,17 +74,12 @@ fn draw_dialog_impl<P: Painter>(text: &str, config: &MenuConfig, ui: &mut Ui<P>)
         let lines = wrap_lines(text, max_width_px, max_lines);
 
         for (i, line) in lines.iter().enumerate() {
-            frame.label(
-                rel_tx,
-                rel_ty + (i as u32) * line_height,
-                line,
-                Rgba::INK_BLACK,
-            );
+            frame.label(rel_tx, rel_ty + (i as u32) * line_height, line, text_color);
         }
         if config.cursor.tile.is_some() && !text.is_empty() {
             let arrow_tx = rel_tx + config.content.tw.saturating_sub(1);
             let arrow_ty = rel_ty + config.content.th.saturating_sub(1);
-            frame.cursor_glyph_at(arrow_tx, arrow_ty, '\u{25BC}', Rgba::INK_BLACK);
+            frame.cursor_glyph_at(arrow_tx, arrow_ty, '\u{25BC}', cursor_color);
         }
     });
 }
