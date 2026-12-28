@@ -80,6 +80,7 @@ pub enum EffectKindInput {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename = "Cost")]
 pub struct ResourceCostInput {
     pub resource: String,
     pub amount: u32,
