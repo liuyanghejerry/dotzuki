@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-3705a154.js";
+            window.path_to_searchindex_js = "../searchindex-56ef0760.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-6845b839.js"></script>
+        <script src="../toc-291a192b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
-<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.15.0
-（源文档 commit 9ed6effe0182b58a4a53b0b4ec917a70bd56acf8）。
+<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.16.0
+（源文档 commit 9587f83586afd19020c6221355e6221fe5dfe0d8）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -191,7 +191,7 @@
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.15.0</li>
+<li><strong>Last verified</strong>: v0.16.0</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -202,6 +202,41 @@
 <li>每个版本先列出 <strong>breaking changes</strong>（附其迁移指南的链接），然后是值得注意
 的新增与修复。</li>
 <li>文档正文不提及 “since vX.Y”——本页是版本历史的唯一所在（doc-standard §10）。</li>
+</ul>
+<h2 id="v0160"><a class="header" href="#v0160">v0.16.0</a></h2>
+<h3 id="rust-api-不兼容变更"><a class="header" href="#rust-api-不兼容变更">Rust API 不兼容变更</a></h3>
+<ul>
+<li><strong><code>dotzuki-runner</code></strong>：移除 <code>battle::hooks::PoolBaseline</code> 与
+<code>battle::hooks::sync_from_mirror_delta</code>，改用无损 1:1 <code>u32</code> 的
+<code>sync_to_mirror</code> / <code>sync_from_mirror</code>。<code>dotzuki-runner</code> 无条件启用
+<code>dotzuki-engine/battle-u32</code>（包括 <code>--no-default-features</code>）。</li>
+<li><strong>Cargo 特性统一说明（<code>dotzuki-engine</code> / <code>dotzuki-rules</code>）</strong>：两个 crate 默认
+保持 <code>BattleValue = u16</code>，独立构建的 GBA、<code>pokered</code> 和 <code>wuxia</code> 结构体布局与二进
+制存档不变。若与 <code>dotzuki-runner</code> 处于同一 Cargo 构建图中，特性统一会将全图
+<code>BattleValue</code> 变为 <code>u32</code>；同时编入的自定义 <code>BattleProvider</code> / <code>RuleBindings</code>
+实现请改用 <code>BattleValue</code>，不要写死 <code>u16</code>。</li>
+</ul>
+<p>升级步骤见<a href="migration/v0.16.0.zh-CN.html">迁移指南</a>。</p>
+<h3 id="可选-32-位战斗数值与规则宏对齐"><a class="header" href="#可选-32-位战斗数值与规则宏对齐">可选 32 位战斗数值与规则宏对齐</a></h3>
+<ul>
+<li><code>dotzuki-engine</code> 新增默认关闭的 <code>battle-u32</code> 特性（<code>dotzuki-rules/battle-u32</code>
+负责转发），在 <code>BattlerState</code>、<code>ResourcePool</code>、<code>DamageResult</code>、<code>EffectResult</code>、
+<code>BattleProvider::move_cost</code>、<code>TurnEvent</code>、<code>RelayVar::Damage</code>、<code>MoveContext</code>
+及 <code>dotzuki-rules</code> 模型与绑定中统一使用 <code>dotzuki_engine::battle::BattleValue</code>。
+资源 ID、持续回合、等级及 <code>party::monster</code> 存储仍为 <code>u16</code>。</li>
+<li>移除 <code>dotzuki-runner</code> 中全部 <code>u16::MAX</code> 战斗钳制，<code>ron_moves</code> 对费用求和做饱和
+运算，<code>sync_from_mirror</code> 保留 HP/MP 的 <code>max</code> 上限钳制，<code>stage_multiplier</code> 改用
+<code>u64</code> 计算，<code>turn_order_rank</code> 将取负前的速度钳制至 <code>i32::MAX</code>。</li>
+<li>修复 <code>ModifyDamage</code> 组合：<code>Op::SetDamage</code> 同步返回
+<code>Set(RelayVar::Damage(dmg))</code>，<code>dotzuki-runner</code> 恢复无条件 <code>mv.damage = d</code> 回写，
+使 <code>SetDamage</code> 与 <code>ScaleRelay</code> 按处理器顺序组合。</li>
+<li>更新 <code>dotzuki-rules-macro</code>（<code>rules_ron!</code>）：解析 <code>u32</code> 字段并输出无后缀整数字
+面量以兼容 <code>u16</code> 和 <code>u32</code>，补齐 <code>#[serde(rename = "Cost")]</code>、
+<code>#[serde(rename = "TypeChartEntry")]</code> 与 <code>deny_unknown_fields</code>，将省略时的
+<code>SetDamage.of</code> 默认值改为 <code>Source</code>，并新增 <code>SetCounter</code>、<code>AddCounter</code>、
+<code>QueueTryBoost</code>、<code>CounterGE</code> 和 <code>CounterEQ</code>。</li>
+<li>扩展 CI，分别覆盖默认 <code>u16</code>、<code>u16 + compile-time</code>、显式 <code>battle-u32</code> 引擎/规
+则/宏，以及 workspace <code>u32</code> 模式。</li>
 </ul>
 <h2 id="v0150"><a class="header" href="#v0150">v0.15.0</a></h2>
 <h3 id="rust-api-与-wasm-契约不兼容变更"><a class="header" href="#rust-api-与-wasm-契约不兼容变更">Rust API 与 WASM 契约不兼容变更</a></h3>
@@ -290,7 +325,7 @@ DSL 文档与 <code>doc-standard</code> 引用。</li>
 <a href="https://dotzuki.com/#playground">官网的村庄编辑与试玩</a>使用这些接口，让访客在浏览器中修改村庄并进入游戏。</li>
 </ul>
 <h2 id="v0120"><a class="header" href="#v0120">v0.12.0</a></h2>
-<h3 id="rust-api-不兼容变更"><a class="header" href="#rust-api-不兼容变更">Rust API 不兼容变更</a></h3>
+<h3 id="rust-api-不兼容变更-1"><a class="header" href="#rust-api-不兼容变更-1">Rust API 不兼容变更</a></h3>
 <ul>
 <li>自定义战斗宿主改用 <code>HookState::new</code> 构造 <code>HookState</code>，通过
 <code>HookState::rules</code> 共享不可变的遭遇定义。字段替换和移动端宿主的更新步骤见
@@ -311,7 +346,7 @@ DSL 文档与 <code>doc-standard</code> 引用。</li>
 CI 将六项工作负载的指令数与各自的基线比较。参见<a href="../reference/game-shell.zh-CN.html#运行器音频与性能基线">游戏外壳参考</a>。</li>
 </ul>
 <h2 id="v0110"><a class="header" href="#v0110">v0.11.0</a></h2>
-<h3 id="rust-api-不兼容变更-1"><a class="header" href="#rust-api-不兼容变更-1">Rust API 不兼容变更</a></h3>
+<h3 id="rust-api-不兼容变更-2"><a class="header" href="#rust-api-不兼容变更-2">Rust API 不兼容变更</a></h3>
 <ul>
 <li>输入掩码改用 <code>u16</code>，<code>GbButton::ALL</code> 包含十个按键。Q 和 E 分别映射到 L 和 R。</li>
 <li><code>NpcRuntimeState</code> 保存当前步子的移动方向。<code>HookRecord</code> 和 <code>CompiledHook</code> 指定钩子持有者。

@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-3705a154.js";
+            window.path_to_searchindex_js = "searchindex-56ef0760.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-6845b839.js"></script>
+        <script src="toc-291a192b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -290,7 +290,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 </div>
 <h2 id="release-notes"><a class="header" href="#release-notes">Release notes</a></h2>
 <ul>
-<li><a href="#changelog">Changelog</a> and <a href="#migrating-to-v0150">v0.15.0 migration guide</a>.
+<li><a href="#changelog">Changelog</a> and <a href="#migrating-to-v0160">v0.16.0 migration guide</a>.
 Earlier migration guides cover <a href="#migration-guide--v05x-pre-release--v010">v0.1.0</a>,
 <a href="#migration-guide--v01x--v054">v0.5.4</a>,
 <a href="#migrating-to-v070">v0.7.0</a>,
@@ -304,8 +304,9 @@ Earlier migration guides cover <a href="#migration-guide--v05x-pre-release--v010
 <a href="#migrating-to-v0101">v0.10.1</a>,
 <a href="#migrating-to-v0110">v0.11.0</a>,
 <a href="#migrating-to-v0120">v0.12.0</a>,
-<a href="#migrating-to-v0130">v0.13.0</a>, and
-<a href="#migrating-to-v0140">v0.14.0</a>.</li>
+<a href="#migrating-to-v0130">v0.13.0</a>,
+<a href="#migrating-to-v0140">v0.14.0</a>, and
+<a href="#migrating-to-v0150">v0.15.0</a>.</li>
 </ul>
 <h2 id="archive"><a class="header" href="#archive">Archive</a></h2>
 <p>Historical documents, kept for context. Their links are not maintained; read
@@ -10343,7 +10344,7 @@ while <code>dotzuki new</code> emits the minimal skeleton.</li>
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.15.0</li>
+<li><strong>Last verified</strong>: v0.16.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -10355,6 +10356,46 @@ with a migration guide under <code>migration/</code> (created per release).</p>
 guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
+</ul>
+<h2 id="v0160"><a class="header" href="#v0160">v0.16.0</a></h2>
+<h3 id="breaking-rust-api-changes"><a class="header" href="#breaking-rust-api-changes">Breaking Rust API changes</a></h3>
+<ul>
+<li><strong><code>dotzuki-runner</code></strong>: deletes <code>battle::hooks::PoolBaseline</code> and
+<code>battle::hooks::sync_from_mirror_delta</code>; use lossless 1:1 <code>u32</code>
+<code>sync_to_mirror</code> / <code>sync_from_mirror</code> instead. <code>dotzuki-runner</code> enables
+<code>dotzuki-engine/battle-u32</code> unconditionally (including <code>--no-default-features</code>).</li>
+<li><strong>Cargo feature unification note (<code>dotzuki-engine</code> / <code>dotzuki-rules</code>)</strong>:
+both crates keep <code>BattleValue = u16</code> by default, so standalone GBA, <code>pokered</code>,
+and <code>wuxia</code> builds keep 16-bit structs and binary saves unchanged. Adding
+<code>dotzuki-runner</code> to the same Cargo build graph unifies <code>BattleValue</code> to
+<code>u32</code> across the graph; custom <code>BattleProvider</code> / <code>RuleBindings</code> impls built
+alongside <code>dotzuki-runner</code> should use <code>BattleValue</code> instead of hardcoded
+<code>u16</code>.</li>
+</ul>
+<p>See the <a href="#migrating-to-v0160">migration guide</a> for update steps.</p>
+<h3 id="opt-in-32-bit-battle-values-and-rules-macro-parity"><a class="header" href="#opt-in-32-bit-battle-values-and-rules-macro-parity">Opt-in 32-bit battle values and rules macro parity</a></h3>
+<ul>
+<li>Adds default-off <code>battle-u32</code> feature on <code>dotzuki-engine</code> (forwarded by
+<code>dotzuki-rules/battle-u32</code>) exporting <code>dotzuki_engine::battle::BattleValue</code>
+across <code>BattlerState</code>, <code>ResourcePool</code>, <code>DamageResult</code>, <code>EffectResult</code>,
+<code>BattleProvider::move_cost</code>, <code>TurnEvent</code>, <code>RelayVar::Damage</code>, <code>MoveContext</code>,
+and <code>dotzuki-rules</code> models/bindings. Resource IDs, durations, levels, and
+<code>party::monster</code> storage remain <code>u16</code>.</li>
+<li>Removes all <code>u16::MAX</code> battle clamps in <code>dotzuki-runner</code>, saturates
+<code>ron_moves</code> cost sums, clamps <code>sync_from_mirror</code> pools to <code>max_hp</code>/<code>max_mp</code>,
+widens <code>stage_multiplier</code> math to <code>u64</code>, and clamps <code>turn_order_rank</code> speed
+negation at <code>i32::MAX</code>.</li>
+<li>Fixes <code>ModifyDamage</code> composition: <code>Op::SetDamage</code> now also returns
+<code>Set(RelayVar::Damage(dmg))</code>, and <code>dotzuki-runner</code> restores unconditional
+<code>mv.damage = d</code> write-back so <code>SetDamage</code> and <code>ScaleRelay</code> compose in
+handler order.</li>
+<li>Updates <code>dotzuki-rules-macro</code> (<code>rules_ron!</code>) to parse <code>u32</code> fields, emit
+unsuffixed integer literals compatible with both <code>u16</code> and <code>u32</code>, add
+<code>#[serde(rename = "Cost")]</code> / <code>#[serde(rename = "TypeChartEntry")]</code> and
+<code>deny_unknown_fields</code>, default <code>SetDamage.of</code> to <code>Source</code>, and support
+<code>SetCounter</code>, <code>AddCounter</code>, <code>QueueTryBoost</code>, <code>CounterGE</code>, and <code>CounterEQ</code>.</li>
+<li>Expands CI to test default <code>u16</code>, <code>u16 + compile-time</code>, explicit
+<code>battle-u32</code> engine/rules/macro, and workspace <code>u32</code> modes separately.</li>
 </ul>
 <h2 id="v0150"><a class="header" href="#v0150">v0.15.0</a></h2>
 <h3 id="breaking-rust-api-and-wasm-contract-changes"><a class="header" href="#breaking-rust-api-and-wasm-contract-changes">Breaking Rust API and WASM contract changes</a></h3>
@@ -10484,7 +10525,7 @@ snapshots. Web and mobile hosts reuse stereo PCM buffers. CI compares six
 workloads against their instruction-count baselines. See the <a href="#runner-audio-and-performance-budgets">game shell reference</a>.</li>
 </ul>
 <h2 id="v0110"><a class="header" href="#v0110">v0.11.0</a></h2>
-<h3 id="breaking-rust-api-changes"><a class="header" href="#breaking-rust-api-changes">Breaking Rust API changes</a></h3>
+<h3 id="breaking-rust-api-changes-1"><a class="header" href="#breaking-rust-api-changes-1">Breaking Rust API changes</a></h3>
 <ul>
 <li>Input masks now use <code>u16</code>, and <code>GbButton::ALL</code> contains ten buttons. Q and E map to L and R.</li>
 <li><code>NpcRuntimeState</code> stores the current step’s direction. <code>HookRecord</code> and <code>CompiledHook</code>
@@ -11450,6 +11491,76 @@ silently dropping or clamping edges.</li>
 <li><strong>New exports</strong>: <code>preview_ui_theme_json</code> (default build), plus
 <code>update_type_chart_ron</code>, <code>scaffold_skeleton_json</code>, and <code>query_project_json</code>
 behind <code>project-tools</code>.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="migrating-to-v0160"><a class="header" href="#migrating-to-v0160">Migrating to v0.16.0</a></h1>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: rust developers, game authors</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.16.0</li>
+</ul>
+</blockquote>
+<p>Update custom <code>dotzuki-runner</code> integrations that referenced
+<code>PoolBaseline</code> or <code>sync_from_mirror_delta</code>, and switch custom Rust trait
+impls to <code>BattleValue</code> when sharing a Cargo build graph with
+<code>dotzuki-runner</code>. Before upgrading, review the <a href="#changelog">changelog</a>.
+For upgrades from versions earlier than v0.15.0, read the
+<a href="#migrating-to-v0150">v0.15.0 migration guide</a> first.</p>
+<h2 id="update-rust-dependencies-2"><a class="header" href="#update-rust-dependencies-2">Update Rust dependencies</a></h2>
+<p>Bump every <code>dotzuki-*</code> dependency together to <code>0.16.0</code> (or git tag <code>v0.16.0</code>)
+and refresh your lockfile. Mobile C ABI v1 exports remain unchanged.</p>
+<h2 id="dotzuki-engine-and-dotzuki-rules"><a class="header" href="#dotzuki-engine-and-dotzuki-rules"><code>dotzuki-engine</code> and <code>dotzuki-rules</code></a></h2>
+<ul>
+<li><strong>Default <code>u16</code> stays intact</strong>: <code>dotzuki-engine</code> adds the default-off
+<code>battle-u32</code> feature (forwarded by <code>dotzuki-rules/battle-u32</code>), exporting
+<code>pub type BattleValue</code>. Standalone games (<code>pokered</code>, <code>wuxia</code>, GBA bare-metal)
+continue to compile with <code>BattleValue = u16</code>, keeping struct layouts and
+binary saves unchanged.</li>
+<li><strong>Cargo feature unification</strong>: <code>dotzuki-runner</code> enables
+<code>dotzuki-engine/battle-u32</code> unconditionally (even with
+<code>--no-default-features</code>). Any build graph that includes <code>dotzuki-runner</code>
+widens <code>BattleValue</code> to <code>u32</code> for every crate in that graph. Replace
+hardcoded <code>u16</code> types in <code>BattleProvider::move_cost</code>,
+<code>RuleBindings::{redirect_hp_loss, can_pay_resource, pay_resource}</code>,
+<code>BattlerState</code>, <code>ResourcePool</code>, <code>DamageResult</code>, <code>EffectResult</code>,
+<code>RelayVar::Damage</code>, and <code>MoveContext</code> with <code>BattleValue</code>.</li>
+<li><strong>Unchanged <code>u16</code> fields</strong>: resource IDs, status/stat/type IDs,
+<code>Event::Custom(u16)</code>, <code>AmountSpec</code>, volatile turn counts, levels, and
+<code>party::monster</code> storage remain <code>u16</code>. <code>MonsterInstance::to_battler</code> widens
+losslessly with <code>BattleValue::from(...)</code>.</li>
+<li><strong><code>Op::SetDamage</code> return value</strong>: <code>Op::SetDamage</code> now writes
+<code>ctx.mv.damage = dmg</code> and returns <code>Set(RelayVar::Damage(dmg))</code> so
+relay-folding hosts compose <code>SetDamage</code> and <code>ScaleRelay</code> in handler order.
+<code>StackDriver</code>’s <code>ModifyDamage</code> ignores the returned relay and continues to
+read <code>ctx.mv.damage</code>.</li>
+<li><strong><code>RngScaledLevel</code> doc alignment</strong>: <code>DamageValue::RngScaledLevel</code> returns
+<code>0</code> when <code>(rng_byte * num / den * level) / 256</code> floors to <code>0</code> (matching
+runtime behavior).</li>
+</ul>
+<h2 id="dotzuki-rules-macro-rules_ron"><a class="header" href="#dotzuki-rules-macro-rules_ron"><code>dotzuki-rules-macro</code> (<code>rules_ron!</code>)</a></h2>
+<ul>
+<li><strong>Unsuffixed integer literals</strong>: <code>ResourceCost.amount</code>,
+<code>Op::PayResource.amount</code>, <code>Op::SetHp.value</code>, and <code>DamageValue::Const</code> now
+parse as <code>u32</code> and emit unsuffixed literals so the same macro works under
+both <code>u16</code> and <code>battle-u32</code> builds (<code>rustc</code> rejects values above <code>65_535</code>
+when <code>BattleValue = u16</code>).</li>
+<li><strong>Parity fixes</strong>: adds <code>#[serde(rename = "Cost")]</code> and
+<code>#[serde(rename = "TypeChartEntry")]</code>, adds <code>deny_unknown_fields</code>, changes
+omitted <code>SetDamage.of</code> default from <code>Target</code> to <code>Source</code>, and adds
+<code>SetCounter</code>, <code>AddCounter</code>, <code>QueueTryBoost</code>, <code>CounterGE</code>, and <code>CounterEQ</code>.</li>
+</ul>
+<h2 id="dotzuki-runner-1"><a class="header" href="#dotzuki-runner-1"><code>dotzuki-runner</code></a></h2>
+<ul>
+<li><strong>Removed delta-mirror helpers</strong>: <code>battle::hooks</code> no longer exports
+<code>PoolBaseline</code> or <code>sync_from_mirror_delta</code>. Call <code>sync_to_mirror</code> and
+<code>sync_from_mirror</code> directly for lossless 1:1 <code>u32</code> copies (with <code>min(max)</code>
+clamping preserved for HP and MP).</li>
+<li><strong>Zero-Rust projects</strong>: RON actions now run natively on 32-bit HP, MP, stat,
+and damage pools. <code>ron_moves</code> saturates overflowing multi-<code>Cost</code> sums to
+<code>u32::MAX</code>, <code>stage_multiplier</code> computes in <code>u64</code>, and <code>turn_order_rank</code>
+clamps speed negation at <code>i32::MAX</code>.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="migrating-to-v091"><a class="header" href="#migrating-to-v091">Migrating to v0.9.1</a></h1>
@@ -15175,8 +15286,8 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="dotzuki-引擎--文档索引"><a class="header" href="#dotzuki-引擎--文档索引">dotzuki 引擎 — 文档索引</a></h1>
 <blockquote>
-<p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.15.0
-（源文档 commit 9ed6effe0182b58a4a53b0b4ec917a70bd56acf8）。
+<p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.16.0
+（源文档 commit 9587f83586afd19020c6221355e6221fe5dfe0d8）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本目录是 <strong>dotzuki 开发者文档的入口</strong>。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -15288,7 +15399,7 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 </div>
 <h2 id="发布说明"><a class="header" href="#发布说明">发布说明</a></h2>
 <ul>
-<li><a href="#变更日志">变更日志</a>和 <a href="#迁移至-v0150">v0.15.0 迁移指南</a>。
+<li><a href="#变更日志">变更日志</a>和 <a href="#迁移至-v0160">v0.16.0 迁移指南</a>。
 早期迁移指南包括 <a href="#迁移指南--v05x预发布-v010">v0.1.0</a>、
 <a href="#迁移指南--v01x--v054">v0.5.4</a>、
 <a href="#迁移到-v070">v0.7.0</a>、
@@ -15302,8 +15413,9 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <a href="#迁移至-v0101">v0.10.1</a>、
 <a href="#迁移至-v0110">v0.11.0</a>、
 <a href="#迁移至-v0120">v0.12.0</a>、
-<a href="#迁移至-v0130">v0.13.0</a> 和
-<a href="#迁移至-v0140">v0.14.0</a>。</li>
+<a href="#迁移至-v0130">v0.13.0</a>、
+<a href="#迁移至-v0140">v0.14.0</a> 和
+<a href="#迁移至-v0150">v0.15.0</a>。</li>
 </ul>
 <h2 id="归档"><a class="header" href="#归档">归档</a></h2>
 <p>历史文档，保留作为背景参考。其中的链接不再维护；请改读上面的现行页面。</p>
@@ -24130,8 +24242,8 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
-<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.15.0
-（源文档 commit 9ed6effe0182b58a4a53b0b4ec917a70bd56acf8）。
+<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.16.0
+（源文档 commit 9587f83586afd19020c6221355e6221fe5dfe0d8）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -24139,7 +24251,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.15.0</li>
+<li><strong>Last verified</strong>: v0.16.0</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -24150,6 +24262,41 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li>每个版本先列出 <strong>breaking changes</strong>（附其迁移指南的链接），然后是值得注意
 的新增与修复。</li>
 <li>文档正文不提及 “since vX.Y”——本页是版本历史的唯一所在（doc-standard §10）。</li>
+</ul>
+<h2 id="v0160-1"><a class="header" href="#v0160-1">v0.16.0</a></h2>
+<h3 id="rust-api-不兼容变更"><a class="header" href="#rust-api-不兼容变更">Rust API 不兼容变更</a></h3>
+<ul>
+<li><strong><code>dotzuki-runner</code></strong>：移除 <code>battle::hooks::PoolBaseline</code> 与
+<code>battle::hooks::sync_from_mirror_delta</code>，改用无损 1:1 <code>u32</code> 的
+<code>sync_to_mirror</code> / <code>sync_from_mirror</code>。<code>dotzuki-runner</code> 无条件启用
+<code>dotzuki-engine/battle-u32</code>（包括 <code>--no-default-features</code>）。</li>
+<li><strong>Cargo 特性统一说明（<code>dotzuki-engine</code> / <code>dotzuki-rules</code>）</strong>：两个 crate 默认
+保持 <code>BattleValue = u16</code>，独立构建的 GBA、<code>pokered</code> 和 <code>wuxia</code> 结构体布局与二进
+制存档不变。若与 <code>dotzuki-runner</code> 处于同一 Cargo 构建图中，特性统一会将全图
+<code>BattleValue</code> 变为 <code>u32</code>；同时编入的自定义 <code>BattleProvider</code> / <code>RuleBindings</code>
+实现请改用 <code>BattleValue</code>，不要写死 <code>u16</code>。</li>
+</ul>
+<p>升级步骤见<a href="#迁移至-v0160">迁移指南</a>。</p>
+<h3 id="可选-32-位战斗数值与规则宏对齐"><a class="header" href="#可选-32-位战斗数值与规则宏对齐">可选 32 位战斗数值与规则宏对齐</a></h3>
+<ul>
+<li><code>dotzuki-engine</code> 新增默认关闭的 <code>battle-u32</code> 特性（<code>dotzuki-rules/battle-u32</code>
+负责转发），在 <code>BattlerState</code>、<code>ResourcePool</code>、<code>DamageResult</code>、<code>EffectResult</code>、
+<code>BattleProvider::move_cost</code>、<code>TurnEvent</code>、<code>RelayVar::Damage</code>、<code>MoveContext</code>
+及 <code>dotzuki-rules</code> 模型与绑定中统一使用 <code>dotzuki_engine::battle::BattleValue</code>。
+资源 ID、持续回合、等级及 <code>party::monster</code> 存储仍为 <code>u16</code>。</li>
+<li>移除 <code>dotzuki-runner</code> 中全部 <code>u16::MAX</code> 战斗钳制，<code>ron_moves</code> 对费用求和做饱和
+运算，<code>sync_from_mirror</code> 保留 HP/MP 的 <code>max</code> 上限钳制，<code>stage_multiplier</code> 改用
+<code>u64</code> 计算，<code>turn_order_rank</code> 将取负前的速度钳制至 <code>i32::MAX</code>。</li>
+<li>修复 <code>ModifyDamage</code> 组合：<code>Op::SetDamage</code> 同步返回
+<code>Set(RelayVar::Damage(dmg))</code>，<code>dotzuki-runner</code> 恢复无条件 <code>mv.damage = d</code> 回写，
+使 <code>SetDamage</code> 与 <code>ScaleRelay</code> 按处理器顺序组合。</li>
+<li>更新 <code>dotzuki-rules-macro</code>（<code>rules_ron!</code>）：解析 <code>u32</code> 字段并输出无后缀整数字
+面量以兼容 <code>u16</code> 和 <code>u32</code>，补齐 <code>#[serde(rename = "Cost")]</code>、
+<code>#[serde(rename = "TypeChartEntry")]</code> 与 <code>deny_unknown_fields</code>，将省略时的
+<code>SetDamage.of</code> 默认值改为 <code>Source</code>，并新增 <code>SetCounter</code>、<code>AddCounter</code>、
+<code>QueueTryBoost</code>、<code>CounterGE</code> 和 <code>CounterEQ</code>。</li>
+<li>扩展 CI，分别覆盖默认 <code>u16</code>、<code>u16 + compile-time</code>、显式 <code>battle-u32</code> 引擎/规
+则/宏，以及 workspace <code>u32</code> 模式。</li>
 </ul>
 <h2 id="v0150-1"><a class="header" href="#v0150-1">v0.15.0</a></h2>
 <h3 id="rust-api-与-wasm-契约不兼容变更"><a class="header" href="#rust-api-与-wasm-契约不兼容变更">Rust API 与 WASM 契约不兼容变更</a></h3>
@@ -24238,7 +24385,7 @@ DSL 文档与 <code>doc-standard</code> 引用。</li>
 <a href="https://dotzuki.com/#playground">官网的村庄编辑与试玩</a>使用这些接口，让访客在浏览器中修改村庄并进入游戏。</li>
 </ul>
 <h2 id="v0120-1"><a class="header" href="#v0120-1">v0.12.0</a></h2>
-<h3 id="rust-api-不兼容变更"><a class="header" href="#rust-api-不兼容变更">Rust API 不兼容变更</a></h3>
+<h3 id="rust-api-不兼容变更-1"><a class="header" href="#rust-api-不兼容变更-1">Rust API 不兼容变更</a></h3>
 <ul>
 <li>自定义战斗宿主改用 <code>HookState::new</code> 构造 <code>HookState</code>，通过
 <code>HookState::rules</code> 共享不可变的遭遇定义。字段替换和移动端宿主的更新步骤见
@@ -24259,7 +24406,7 @@ DSL 文档与 <code>doc-standard</code> 引用。</li>
 CI 将六项工作负载的指令数与各自的基线比较。参见<a href="#运行器音频与性能基线">游戏外壳参考</a>。</li>
 </ul>
 <h2 id="v0110-1"><a class="header" href="#v0110-1">v0.11.0</a></h2>
-<h3 id="rust-api-不兼容变更-1"><a class="header" href="#rust-api-不兼容变更-1">Rust API 不兼容变更</a></h3>
+<h3 id="rust-api-不兼容变更-2"><a class="header" href="#rust-api-不兼容变更-2">Rust API 不兼容变更</a></h3>
 <ul>
 <li>输入掩码改用 <code>u16</code>，<code>GbButton::ALL</code> 包含十个按键。Q 和 E 分别映射到 L 和 R。</li>
 <li><code>NpcRuntimeState</code> 保存当前步子的移动方向。<code>HookRecord</code> 和 <code>CompiledHook</code> 指定钩子持有者。
@@ -25171,7 +25318,7 @@ iOS、Android 与鸿蒙原生运行库：</p>
 <li><strong>新增零泄漏辅助函数</strong>：<code>CompiledRuleset::collect_handlers_for_record</code> 可在
 不使用 <code>Box::leak</code> 的情况下收集单条记录匹配的钩子。</li>
 </ul>
-<h2 id="dotzuki-runner-1"><a class="header" href="#dotzuki-runner-1"><code>dotzuki-runner</code></a></h2>
+<h2 id="dotzuki-runner-2"><a class="header" href="#dotzuki-runner-2"><code>dotzuki-runner</code></a></h2>
 <ul>
 <li><strong>移除 <code>battle::hooks::install_compiled</code></strong>：改用
 <code>BattleRules::compile(&amp;ruleset, resource)</code> 编译规则，通过
@@ -25199,6 +25346,70 @@ iOS、Android 与鸿蒙原生运行库：</p>
 <li><strong>新增导出</strong>：<code>preview_ui_theme_json</code>（默认构建），以及 <code>project-tools</code>
 特性下的 <code>update_type_chart_ron</code>、<code>scaffold_skeleton_json</code> 与
 <code>query_project_json</code>。</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="迁移至-v0160"><a class="header" href="#迁移至-v0160">迁移至 v0.16.0</a></h1>
+<blockquote>
+<p>本文是 <code>release-notes/migration/v0.16.0.md</code> 的中文翻译，同步至引擎版本 v0.16.0
+（源文档 commit 9587f83586afd19020c6221355e6221fe5dfe0d8）。
+内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
+</blockquote>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: rust developers, game authors</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.16.0</li>
+</ul>
+</blockquote>
+<p>更新引用了 <code>PoolBaseline</code> 或 <code>sync_from_mirror_delta</code> 的自定义 <code>dotzuki-runner</code>
+集成；若与 <code>dotzuki-runner</code> 共用 Cargo 构建图，请将自定义 Rust trait 实现中的硬编
+码 <code>u16</code> 改为 <code>BattleValue</code>。升级前请先阅读<a href="#变更日志">变更日志</a>。若从
+早于 v0.15.0 的版本升级，请先阅读 <a href="#迁移至-v0150">v0.15.0 迁移指南</a>。</p>
+<h2 id="更新-rust-依赖-2"><a class="header" href="#更新-rust-依赖-2">更新 Rust 依赖</a></h2>
+<p>将所有 <code>dotzuki-*</code> 依赖一并升级至 <code>0.16.0</code>（或 git 标签 <code>v0.16.0</code>）并刷新锁文件。
+移动 C ABI v1 导出符号保持不变。</p>
+<h2 id="dotzuki-engine-与-dotzuki-rules"><a class="header" href="#dotzuki-engine-与-dotzuki-rules"><code>dotzuki-engine</code> 与 <code>dotzuki-rules</code></a></h2>
+<ul>
+<li><strong>默认保持 <code>u16</code></strong>：<code>dotzuki-engine</code> 新增默认关闭的 <code>battle-u32</code> 特性
+（<code>dotzuki-rules/battle-u32</code> 负责转发），导出 <code>pub type BattleValue</code>。独立构建的
+游戏（<code>pokered</code>、<code>wuxia</code>、GBA 裸机）继续使用 <code>BattleValue = u16</code>，结构体布局与
+二进制存档不变。</li>
+<li><strong>Cargo 特性统一</strong>：<code>dotzuki-runner</code> 无条件启用 <code>dotzuki-engine/battle-u32</code>
+（包括 <code>--no-default-features</code>）。任何包含 <code>dotzuki-runner</code> 的构建图都会把全图
+<code>BattleValue</code> 拓宽为 <code>u32</code>。请将 <code>BattleProvider::move_cost</code>、
+<code>RuleBindings::{redirect_hp_loss, can_pay_resource, pay_resource}</code>、
+<code>BattlerState</code>、<code>ResourcePool</code>、<code>DamageResult</code>、<code>EffectResult</code>、
+<code>RelayVar::Damage</code> 与 <code>MoveContext</code> 中写死的 <code>u16</code> 替换为 <code>BattleValue</code>。</li>
+<li><strong>保持 <code>u16</code> 的字段</strong>：资源 ID、状态/属性/类型 ID、<code>Event::Custom(u16)</code>、
+<code>AmountSpec</code>、易变状态持续回合、等级及 <code>party::monster</code> 存储仍为 <code>u16</code>。
+<code>MonsterInstance::to_battler</code> 通过 <code>BattleValue::from(...)</code> 无损拓宽。</li>
+<li><strong><code>Op::SetDamage</code> 返回值</strong>：<code>Op::SetDamage</code> 现写入 <code>ctx.mv.damage = dmg</code> 并同步
+返回 <code>Set(RelayVar::Damage(dmg))</code>，让执行 relay fold 的宿主按处理器顺序组合
+<code>SetDamage</code> 与 <code>ScaleRelay</code>。<code>StackDriver</code> 的 <code>ModifyDamage</code> 忽略返回的 relay，
+继续读取 <code>ctx.mv.damage</code>。</li>
+<li><strong><code>RngScaledLevel</code> 文档对齐</strong>：<code>(rng_byte * num / den * level) / 256</code> 向下取整
+为 <code>0</code> 时返回 <code>0</code>（与运行时行为一致）。</li>
+</ul>
+<h2 id="dotzuki-rules-macrorules_ron"><a class="header" href="#dotzuki-rules-macrorules_ron"><code>dotzuki-rules-macro</code>（<code>rules_ron!</code>）</a></h2>
+<ul>
+<li><strong>无后缀整数字面量</strong>：<code>ResourceCost.amount</code>、<code>Op::PayResource.amount</code>、
+<code>Op::SetHp.value</code> 与 <code>DamageValue::Const</code> 现按 <code>u32</code> 解析并输出无后缀字面量，使
+同一个宏兼容 <code>u16</code> 与 <code>battle-u32</code> 构建（<code>BattleValue = u16</code> 时超过 <code>65_535</code>
+会由 <code>rustc</code> 报错）。</li>
+<li><strong>一致性修复</strong>：补齐 <code>#[serde(rename = "Cost")]</code>、
+<code>#[serde(rename = "TypeChartEntry")]</code> 与 <code>deny_unknown_fields</code>，将省略时的
+<code>SetDamage.of</code> 默认值从 <code>Target</code> 改为 <code>Source</code>，并新增 <code>SetCounter</code>、
+<code>AddCounter</code>、<code>QueueTryBoost</code>、<code>CounterGE</code> 和 <code>CounterEQ</code>。</li>
+</ul>
+<h2 id="dotzuki-runner-3"><a class="header" href="#dotzuki-runner-3"><code>dotzuki-runner</code></a></h2>
+<ul>
+<li><strong>移除增量镜像辅助函数</strong>：<code>battle::hooks</code> 不再导出 <code>PoolBaseline</code> 或
+<code>sync_from_mirror_delta</code>。请直接调用 <code>sync_to_mirror</code> 与 <code>sync_from_mirror</code>
+执行无损 1:1 <code>u32</code> 拷贝（保留 HP 与 MP 的 <code>min(max)</code> 上限钳制）。</li>
+<li><strong>零 Rust 项目</strong>：RON 行动现原生运行在 32 位 HP、MP、属性与伤害池上。
+<code>ron_moves</code> 将溢出的多条 <code>Cost</code> 求和饱和至 <code>u32::MAX</code>，<code>stage_multiplier</code> 改用
+<code>u64</code> 计算，<code>turn_order_rank</code> 将取负前的速度钳制至 <code>i32::MAX</code>。</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="迁移至-v091"><a class="header" href="#迁移至-v091">迁移至 v0.9.1</a></h1>

@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-3705a154.js";
+            window.path_to_searchindex_js = "../searchindex-56ef0760.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-6845b839.js"></script>
+        <script src="../toc-291a192b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.15.0</li>
+<li><strong>Last verified</strong>: v0.16.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -198,6 +198,46 @@ with a migration guide under <code>migration/</code> (created per release).</p>
 guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
+</ul>
+<h2 id="v0160"><a class="header" href="#v0160">v0.16.0</a></h2>
+<h3 id="breaking-rust-api-changes"><a class="header" href="#breaking-rust-api-changes">Breaking Rust API changes</a></h3>
+<ul>
+<li><strong><code>dotzuki-runner</code></strong>: deletes <code>battle::hooks::PoolBaseline</code> and
+<code>battle::hooks::sync_from_mirror_delta</code>; use lossless 1:1 <code>u32</code>
+<code>sync_to_mirror</code> / <code>sync_from_mirror</code> instead. <code>dotzuki-runner</code> enables
+<code>dotzuki-engine/battle-u32</code> unconditionally (including <code>--no-default-features</code>).</li>
+<li><strong>Cargo feature unification note (<code>dotzuki-engine</code> / <code>dotzuki-rules</code>)</strong>:
+both crates keep <code>BattleValue = u16</code> by default, so standalone GBA, <code>pokered</code>,
+and <code>wuxia</code> builds keep 16-bit structs and binary saves unchanged. Adding
+<code>dotzuki-runner</code> to the same Cargo build graph unifies <code>BattleValue</code> to
+<code>u32</code> across the graph; custom <code>BattleProvider</code> / <code>RuleBindings</code> impls built
+alongside <code>dotzuki-runner</code> should use <code>BattleValue</code> instead of hardcoded
+<code>u16</code>.</li>
+</ul>
+<p>See the <a href="migration/v0.16.0.html">migration guide</a> for update steps.</p>
+<h3 id="opt-in-32-bit-battle-values-and-rules-macro-parity"><a class="header" href="#opt-in-32-bit-battle-values-and-rules-macro-parity">Opt-in 32-bit battle values and rules macro parity</a></h3>
+<ul>
+<li>Adds default-off <code>battle-u32</code> feature on <code>dotzuki-engine</code> (forwarded by
+<code>dotzuki-rules/battle-u32</code>) exporting <code>dotzuki_engine::battle::BattleValue</code>
+across <code>BattlerState</code>, <code>ResourcePool</code>, <code>DamageResult</code>, <code>EffectResult</code>,
+<code>BattleProvider::move_cost</code>, <code>TurnEvent</code>, <code>RelayVar::Damage</code>, <code>MoveContext</code>,
+and <code>dotzuki-rules</code> models/bindings. Resource IDs, durations, levels, and
+<code>party::monster</code> storage remain <code>u16</code>.</li>
+<li>Removes all <code>u16::MAX</code> battle clamps in <code>dotzuki-runner</code>, saturates
+<code>ron_moves</code> cost sums, clamps <code>sync_from_mirror</code> pools to <code>max_hp</code>/<code>max_mp</code>,
+widens <code>stage_multiplier</code> math to <code>u64</code>, and clamps <code>turn_order_rank</code> speed
+negation at <code>i32::MAX</code>.</li>
+<li>Fixes <code>ModifyDamage</code> composition: <code>Op::SetDamage</code> now also returns
+<code>Set(RelayVar::Damage(dmg))</code>, and <code>dotzuki-runner</code> restores unconditional
+<code>mv.damage = d</code> write-back so <code>SetDamage</code> and <code>ScaleRelay</code> compose in
+handler order.</li>
+<li>Updates <code>dotzuki-rules-macro</code> (<code>rules_ron!</code>) to parse <code>u32</code> fields, emit
+unsuffixed integer literals compatible with both <code>u16</code> and <code>u32</code>, add
+<code>#[serde(rename = "Cost")]</code> / <code>#[serde(rename = "TypeChartEntry")]</code> and
+<code>deny_unknown_fields</code>, default <code>SetDamage.of</code> to <code>Source</code>, and support
+<code>SetCounter</code>, <code>AddCounter</code>, <code>QueueTryBoost</code>, <code>CounterGE</code>, and <code>CounterEQ</code>.</li>
+<li>Expands CI to test default <code>u16</code>, <code>u16 + compile-time</code>, explicit
+<code>battle-u32</code> engine/rules/macro, and workspace <code>u32</code> modes separately.</li>
 </ul>
 <h2 id="v0150"><a class="header" href="#v0150">v0.15.0</a></h2>
 <h3 id="breaking-rust-api-and-wasm-contract-changes"><a class="header" href="#breaking-rust-api-and-wasm-contract-changes">Breaking Rust API and WASM contract changes</a></h3>
@@ -327,7 +367,7 @@ snapshots. Web and mobile hosts reuse stereo PCM buffers. CI compares six
 workloads against their instruction-count baselines. See the <a href="../reference/game-shell.html#runner-audio-and-performance-budgets">game shell reference</a>.</li>
 </ul>
 <h2 id="v0110"><a class="header" href="#v0110">v0.11.0</a></h2>
-<h3 id="breaking-rust-api-changes"><a class="header" href="#breaking-rust-api-changes">Breaking Rust API changes</a></h3>
+<h3 id="breaking-rust-api-changes-1"><a class="header" href="#breaking-rust-api-changes-1">Breaking Rust API changes</a></h3>
 <ul>
 <li>Input masks now use <code>u16</code>, and <code>GbButton::ALL</code> contains ten buttons. Q and E map to L and R.</li>
 <li><code>NpcRuntimeState</code> stores the current step’s direction. <code>HookRecord</code> and <code>CompiledHook</code>
