@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-957f6a1e.js";
+            window.path_to_searchindex_js = "../searchindex-3705a154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6845b839.js"></script>
@@ -190,7 +190,7 @@ current design.</p>
 <li><strong>Audience</strong>: battle authors, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.11.0</li>
+<li><strong>Last verified</strong>: v0.15.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <blockquote>
@@ -234,7 +234,7 @@ events it cares about. The engine reaches them through <strong>defaulted resolve
 methods</strong> you implement on a provider trait — nothing more.</p>
 <p>The consequence: the <strong>physical/special split</strong> — usually a structural battle
 decision — needs <strong>zero engine changes</strong>. Stats are a generic
-<code>EnumMap&lt;P::Stat, u16&gt;</code> keyed by <em>your</em> opaque stat enum, and the damage formula
+<code>EnumMap&lt;P::Stat, BattleValue&gt;</code> keyed by <em>your</em> opaque stat enum, and the damage formula
 lives in <em>your</em> <code>calculate_damage</code>. A Gen-1 game keys <code>{Hp,Atk,Def,Spe,Spc}</code>; a
 split game keys <code>{Hp,Atk,Def,SpA,SpD,Spe}</code> and picks the stat pair by the move’s
 category. The engine never sees the category — it hands you whole battler states
@@ -420,14 +420,14 @@ battle is <code>ctx</code>; everything else it receives by value.</p>
 <p>Events carry no payload; it rides in <code>RelayVar</code>:</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
-</span>pub enum RelayVar { Unit, Int(i64), Damage(u16), Accuracy(u8), Bool(bool) }
+</span>pub enum RelayVar { Unit, Int(i64), Damage(BattleValue), Accuracy(u8), Bool(bool) }
 <span class="boring">}</span></code></pre>
 <p>Typed accessors are <strong>lossy</strong> (the wrong lane yields <code>0</code>/<code>false</code>), and <code>scale</code> is
 the <code>×num/den</code> modifier shape that keeps the relay in its lane (and guards <code>/0</code>
 via <code>den.max(1)</code>):</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
-</span>fn as_int(self) -&gt; i64;        fn as_damage(self) -&gt; u16;
+</span>fn as_int(self) -&gt; i64;        fn as_damage(self) -&gt; BattleValue;
 fn as_accuracy(self) -&gt; u8;    fn as_bool(self) -&gt; bool;
 fn scale(self, num: u32, den: u32) -&gt; RelayVar;   // e.g. ×1.5 == relay.scale(3, 2)
 <span class="boring">}</span></code></pre>
@@ -487,7 +487,9 @@ different <code>Vec</code>s (provably disjoint) so it returns two raw-pointer-de
 <code>&amp;mut</code>; same-side it uses a safe <code>split_at_mut</code>. It <code>debug_assert!</code>s <code>a != b</code>.
 This is the borrow-checker trick that lets a Counter-shaped handler <strong>mutate
 <code>target</code> while reading <code>source</code></strong> with no <code>RefCell</code>/<code>Rc</code>.</p>
-<p><code>BattlerState</code> exposes <code>hp: u16</code>, <code>max_hp: u16</code>, <code>stats: EnumMap&lt;P::Stat, u16&gt;</code>,
+<p><code>BattlerState</code> exposes <code>hp: BattleValue</code>, <code>max_hp: BattleValue</code>,
+<code>stats: EnumMap&lt;P::Stat, BattleValue&gt;</code> (<code>BattleValue</code> defaults to <code>u16</code>, or
+<code>u32</code> with <code>dotzuki-engine/battle-u32</code>),
 <code>stat_stages: EnumMap&lt;P::Stat, i8&gt;</code>, <code>status: Option&lt;P::Status&gt;</code>, plus
 <code>take_damage(amount)</code> and <code>heal(amount)</code>.</p>
 <h3 id="26-movecontext--per-move-scratch"><a class="header" href="#26-movecontext--per-move-scratch">2.6 <code>MoveContext</code> — per-move scratch</a></h3>
@@ -495,9 +497,9 @@ This is the borrow-checker trick that lets a Counter-shaped handler <strong>muta
 </span><span class="boring">fn main() {
 </span>pub struct MoveContext {
     pub is_critical: bool,   // whether the in-flight move is a crit
-    pub damage: u16,         // the rolled/precomputed damage the driver applies
+    pub damage: BattleValue, // the rolled/precomputed damage the driver applies
     pub move_missed: bool,   // whether it missed
-    pub last_damage: u16,    // the last damage actually dealt (the canonical Counter/Bide read)
+    pub last_damage: BattleValue, // the last damage actually dealt (Counter/Bide read)
 }
 <span class="boring">}</span></code></pre>
 <p>This is the scratch shared across one move’s event chain. The built-in driver
@@ -595,7 +597,7 @@ damage formula:</p>
 </span><span class="boring">fn main() {
 </span>fn calculate_damage(&amp;self, move_: &amp;Self::Move, attacker: &amp;BattlerState&lt;Self&gt;,
                     defender: &amp;BattlerState&lt;Self&gt;, random: u8, is_critical: bool) -&gt; DamageResult;
-// DamageResult { damage: u16, effectiveness: f32, is_miss: bool }
+// DamageResult { damage: BattleValue, effectiveness: f32, is_miss: bool }
 <span class="boring">}</span></code></pre>
 <p><strong>This is where the physical/special split lives</strong> — no engine change required.</p>
 <h3 id="210-dispatch-primitives-what-your-driver-calls"><a class="header" href="#210-dispatch-primitives-what-your-driver-calls">2.10 Dispatch primitives (what your driver calls)</a></h3>
@@ -650,8 +652,8 @@ JRPG turn surface, keyed by the engine’s existing generic associated types
     Missed     { actor: BattlerRef },                   // accuracy / immunity miss
     Blocked    { actor: BattlerRef },                   // PREVENTED before it ran (see below)
     Crit       { actor: BattlerRef },                   // landed a critical hit
-    Damaged    { target: BattlerRef, amount: u16, cause: Option&lt;HpChangeCause&lt;P&gt;&gt; },
-    Healed     { target: BattlerRef, amount: u16, cause: Option&lt;HpChangeCause&lt;P&gt;&gt; },
+    Damaged    { target: BattlerRef, amount: BattleValue, cause: Option&lt;HpChangeCause&lt;P&gt;&gt; },
+    Healed     { target: BattlerRef, amount: BattleValue, cause: Option&lt;HpChangeCause&lt;P&gt;&gt; },
     StatusInflicted { target: BattlerRef, status: P::Status },
     StatusCured     { target: BattlerRef, status: P::Status },
     StatChanged     { target: BattlerRef, stat: P::Stat, delta: i8 },

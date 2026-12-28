@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-957f6a1e.js";
+            window.path_to_searchindex_js = "../searchindex-3705a154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6845b839.js"></script>
@@ -182,7 +182,8 @@
                     <main>
                         <h1 id="效果栈战斗引擎"><a class="header" href="#效果栈战斗引擎">效果栈战斗引擎</a></h1>
 <blockquote>
-<p>本文是 <code>explanation/effect-stack.md</code> 的中文翻译，同步至引擎版本 v0.11.0（源文档 commit d2e9ad14ba71685405b0d22fb9b3207a214f4eee）。
+<p>本文是 <code>explanation/effect-stack.md</code> 的中文翻译，同步至引擎版本 v0.15.0 及后续开发构建
+（源文档 commit eb322014ebb9b1a6d2e3f2ddb7bfa2a2e95a0799）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本页解释 <code>dotzuki_engine::battle::stack</code> 的设计——这个 Showdown 风格的效果栈战斗
@@ -192,7 +193,7 @@
 <li><strong>Audience</strong>: battle authors, engine contributors</li>
 <li><strong>Type</strong>: explanation</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.11.0</li>
+<li><strong>Last verified</strong>: v0.15.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <blockquote>
@@ -230,7 +231,7 @@
 上），为它关心的事件注册处理器。引擎通过你在 provider trait 上实现的<strong>带默认实现
 的解析器方法</strong>触达它们——仅此而已。</p>
 <p>由此而来的结论：<strong>物特分家</strong>——通常是一个结构性的战斗决策——<strong>零引擎改动</strong>。属性是
-一个以<em>你</em>的不透明属性枚举为键的泛型 <code>EnumMap&lt;P::Stat, u16&gt;</code>，伤害公式住在<em>你的</em>
+一个以<em>你</em>的不透明属性枚举为键的泛型 <code>EnumMap&lt;P::Stat, BattleValue&gt;</code>，伤害公式住在<em>你的</em>
 <code>calculate_damage</code> 里。一个 Gen-1 游戏以 <code>{Hp,Atk,Def,Spe,Spc}</code> 为键；一个分家游戏
 以 <code>{Hp,Atk,Def,SpA,SpD,Spe}</code> 为键，并按招式的 category 选取属性对。引擎从来看不
 到 category——它把完整的战斗者状态交给你，拿回一个数字。</p>
@@ -411,13 +412,13 @@ pub static LEFTOVERS: Effect&lt;MinimonProvider&gt; = effect!(EffectId(0xB1), Ef
 <p>事件不携带载荷；载荷放在 <code>RelayVar</code> 里：</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
-</span>pub enum RelayVar { Unit, Int(i64), Damage(u16), Accuracy(u8), Bool(bool) }
+</span>pub enum RelayVar { Unit, Int(i64), Damage(BattleValue), Accuracy(u8), Bool(bool) }
 <span class="boring">}</span></code></pre>
 <p>类型化访问器是<strong>有损</strong>的（用错通道得到 <code>0</code>/<code>false</code>），<code>scale</code> 是 <code>×num/den</code> 的修
 正器形态，让 relay 留在自己的通道里（并通过 <code>den.max(1)</code> 防止 <code>/0</code>）：</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
-</span>fn as_int(self) -&gt; i64;        fn as_damage(self) -&gt; u16;
+</span>fn as_int(self) -&gt; i64;        fn as_damage(self) -&gt; BattleValue;
 fn as_accuracy(self) -&gt; u8;    fn as_bool(self) -&gt; bool;
 fn scale(self, num: u32, den: u32) -&gt; RelayVar;   // e.g. ×1.5 == relay.scale(3, 2)
 <span class="boring">}</span></code></pre>
@@ -472,7 +473,9 @@ fn effect_mut(&amp;mut self, id: EffectId)      -&gt; Option&lt;&amp;mut EffectS
 相交），因此它返回两个由裸指针派生的 <code>&amp;mut</code>；同侧时它使用安全的 <code>split_at_mut</code>。
 它用 <code>debug_assert!</code> 断言 <code>a != b</code>。这是借用检查器的技巧，让 Counter 形态的处理器
 <strong>在读取 <code>source</code> 的同时修改 <code>target</code></strong>，无需 <code>RefCell</code>/<code>Rc</code>。</p>
-<p><code>BattlerState</code> 暴露 <code>hp: u16</code>、<code>max_hp: u16</code>、<code>stats: EnumMap&lt;P::Stat, u16&gt;</code>、
+<p><code>BattlerState</code> 暴露 <code>hp: BattleValue</code>、<code>max_hp: BattleValue</code>、
+<code>stats: EnumMap&lt;P::Stat, BattleValue&gt;</code>（<code>BattleValue</code> 默认 <code>u16</code>，启用
+<code>dotzuki-engine/battle-u32</code> 时为 <code>u32</code>）、
 <code>stat_stages: EnumMap&lt;P::Stat, i8&gt;</code>、<code>status: Option&lt;P::Status&gt;</code>，外加
 <code>take_damage(amount)</code> 与 <code>heal(amount)</code>。</p>
 <h3 id="26-movecontext每次招式的临时区"><a class="header" href="#26-movecontext每次招式的临时区">2.6 <code>MoveContext</code>——每次招式的临时区</a></h3>
@@ -480,9 +483,9 @@ fn effect_mut(&amp;mut self, id: EffectId)      -&gt; Option&lt;&amp;mut EffectS
 </span><span class="boring">fn main() {
 </span>pub struct MoveContext {
     pub is_critical: bool,   // whether the in-flight move is a crit
-    pub damage: u16,         // the rolled/precomputed damage the driver applies
+    pub damage: BattleValue, // the rolled/precomputed damage the driver applies
     pub move_missed: bool,   // whether it missed
-    pub last_damage: u16,    // the last damage actually dealt (the canonical Counter/Bide read)
+    pub last_damage: BattleValue, // the last damage actually dealt (Counter/Bide read)
 }
 <span class="boring">}</span></code></pre>
 <p>这是同一次招式的整条事件链共享的临时区。内置驱动器把伤害预先算好写入
@@ -572,7 +575,7 @@ impl EffectState&lt;P&gt; { fn host_scope(&amp;self) -&gt; EffectHost; }
 </span><span class="boring">fn main() {
 </span>fn calculate_damage(&amp;self, move_: &amp;Self::Move, attacker: &amp;BattlerState&lt;Self&gt;,
                     defender: &amp;BattlerState&lt;Self&gt;, random: u8, is_critical: bool) -&gt; DamageResult;
-// DamageResult { damage: u16, effectiveness: f32, is_miss: bool }
+// DamageResult { damage: BattleValue, effectiveness: f32, is_miss: bool }
 <span class="boring">}</span></code></pre>
 <p><strong>物特分家就在这里</strong>——无需引擎改动。</p>
 <h3 id="210-派发原语你的驱动器调用的东西"><a class="header" href="#210-派发原语你的驱动器调用的东西">2.10 派发原语（你的驱动器调用的东西）</a></h3>
@@ -625,8 +628,8 @@ for ev in &amp;log.events { /* … render … */ }
     Missed     { actor: BattlerRef },                   // accuracy / immunity miss
     Blocked    { actor: BattlerRef },                   // PREVENTED before it ran (see below)
     Crit       { actor: BattlerRef },                   // landed a critical hit
-    Damaged    { target: BattlerRef, amount: u16, cause: Option&lt;HpChangeCause&lt;P&gt;&gt; },
-    Healed     { target: BattlerRef, amount: u16, cause: Option&lt;HpChangeCause&lt;P&gt;&gt; },
+    Damaged    { target: BattlerRef, amount: BattleValue, cause: Option&lt;HpChangeCause&lt;P&gt;&gt; },
+    Healed     { target: BattlerRef, amount: BattleValue, cause: Option&lt;HpChangeCause&lt;P&gt;&gt; },
     StatusInflicted { target: BattlerRef, status: P::Status },
     StatusCured     { target: BattlerRef, status: P::Status },
     StatChanged     { target: BattlerRef, stat: P::Stat, delta: i8 },

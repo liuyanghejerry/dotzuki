@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-957f6a1e.js";
+            window.path_to_searchindex_js = "../searchindex-3705a154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6845b839.js"></script>
@@ -182,7 +182,8 @@
                     <main>
                         <h1 id="在效果栈上编写战斗"><a class="header" href="#在效果栈上编写战斗">在效果栈上编写战斗</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/battles.md</code> 的中文翻译，同步至引擎版本 v0.15.0（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
+<p>本文是 <code>how-to/battles.md</code> 的中文翻译，同步至引擎版本 v0.15.0 及后续开发构建
+（源文档 commit eb322014ebb9b1a6d2e3f2ddb7bfa2a2e95a0799）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本页教战斗作者如何在 <code>dotzuki_engine::battle::stack</code> 上构建一套战斗系统：声明事件、效果和
@@ -192,7 +193,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.15.0</li>
+<li><strong>Last verified</strong>: v0.15.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>开始前，请先阅读 <a href="../explanation/effect-stack.html"><code>explanation/effect-stack.md</code></a>，了解
@@ -264,7 +265,7 @@ pub struct Move { pub power: u8, pub category: Category, pub id: u32 }
     };
     let atk = read_effective_stat(attacker, atk_stat).max(1);
     let def = read_effective_stat(defender, def_stat).max(1);
-    let dmg = (move_.power as u32 * atk as u32 / def as u32) as u16;
+    let dmg = (move_.power as u64 * atk as u64 / def as u64) as BattleValue;
     DamageResult { damage: dmg.max(1), effectiveness: 1.0, is_miss: false }
 }
 <span class="boring">}</span></code></pre>
@@ -473,7 +474,7 @@ ctx.mv.damage = eff_out.as_damage(); // non-Damage relay ⇒ 0 (event.rs as_dama
 </ul>
 <h3 id="22-倍率只用整数"><a class="header" href="#22-倍率只用整数">2.2 倍率只用整数</a></h3>
 <p><code>RelayVar::scale</code> 是<strong>纯整数运算</strong>——伤害路径上不接触任何浮点数。<code>Damage(v)</code> 分支计算
-<code>(v as u64) * num / den</code> 并截断（clamp）到 <code>u16::MAX</code>；<code>den</code> 用 <code>den.max(1)</code> 做了保护
+<code>(v as u64) * num / den</code> 并截断（clamp）到 <code>BattleValue::MAX</code>；<code>den</code> 用 <code>den.max(1)</code> 做了保护
 （<code>event.rs:207-224</code>）：</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
@@ -482,7 +483,7 @@ ctx.mv.damage = eff_out.as_damage(); // non-Damage relay ⇒ 0 (event.rs as_dama
     match self {
         RelayVar::Damage(v) =&gt; {
             let scaled = (v as u64) * (num as u64) / (den as u64);
-            RelayVar::Damage(scaled.min(u16::MAX as u64) as u16)
+            RelayVar::Damage(scaled.min(BattleValue::MAX as u64) as BattleValue)
         }
         // Int / Accuracy arms keep their own lanes; non-numeric relays pass through.
         other =&gt; other,
@@ -612,9 +613,9 @@ Hook(on: "Effectiveness", order: 100, do: [ ApplyTypeChart ]),
     SetRelay(i64), AddRelay(i64), ClampRelay { lo: i64, hi: i64 },
     VetoIf         { cond: Predicate, silent: bool },   // Fail when cond holds (Clear Body / Mist)
     ApplyTypeChart,                                  // fold the dual-type product into the relay
-    PayResource    { resource: String, amount: u16, target: Selector }, // MP/SP cost gate
+    PayResource    { resource: String, amount: BattleValue, target: Selector }, // MP/SP cost gate
     // ── added by the pokered Gen-1 migration (still closed, still game-agnostic) ──
-    SetHp          { target: Selector, value: u16, when: Vec&lt;Predicate&gt; }, // absolute HP set
+    SetHp          { target: Selector, value: BattleValue, when: Vec&lt;Predicate&gt; }, // absolute HP set
     SetDamage      { value: DamageValue, of: Selector }, // fixed / level / rng damage
     DamageCurrentHpFraction { num: u32, den: u32, target: Selector }, // % of CURRENT hp
     RepeatHits     { count: HitCount, target: Selector, final_hit: FinalHitRider },
@@ -629,7 +630,7 @@ Hook(on: "Effectiveness", order: 100, do: [ ApplyTypeChart ]),
 <li><code>Predicate { HasType(String), StatIs(String), RelayIntLt(i64), HasVolatile(String), MoveTypeIsDefenderType, TargetHasStatus(String), LevelGE }</code>（<code>model.rs:268</code>）——由
 <code>unless</code> / <code>when</code> / <code>cond</code> 守卫使用。（最后四个是为迁移添加的：侧边状态的
 Substitute/同属性否决、Dream Eater 的睡眠门槛、OHKO 的等级门槛。）</li>
-<li><code>DamageValue { Const(u16), UserLevel, RngScaledLevel { num, den } }</code>——<code>SetDamage</code> 的数值
+<li><code>DamageValue { Const(BattleValue), UserLevel, RngScaledLevel { num, den } }</code>——<code>SetDamage</code> 的数值
 来源（Sonic Boom 20 / Dragon Rage 40 / Seismic Toss = 等级 / Psywave；<code>model.rs:249</code>）。</li>
 <li><code>HitCount { Fixed(u8), TwoToFive }</code> + <code>FinalHitRider</code>——<code>RepeatHits</code> 的连击次数来源 +
 最后一击的附加效果（<code>model.rs:510</code>）。</li>
@@ -734,16 +735,17 @@ Effect(id: "ability.clearbody", kind: Ability,
 <p>一套通用的、<strong>与 P 无关的</strong>可消耗资源系统让招式可以消耗 MP / SP / mana / charge。它是
 完全增量式的：默认为空、默认惰性，而且<strong>不</strong>消耗任何随机性。</p>
 <h3 id="41-battlerstate-上的-resourcepool"><a class="header" href="#41-battlerstate-上的-resourcepool">4.1 <code>BattlerState</code> 上的 <code>ResourcePool</code></a></h3>
-<p><code>ResourcePool</code> 是一个以 <code>u16</code> 为键的 <code>(resource_id, current, max)</code> 三元组袋子，id <strong>不
+<p><code>ResourcePool</code> 是一个以 <code>u16</code> 为键的 <code>(resource_id, current, max)</code> 三元组袋子
+（数值类型为 <code>BattleValue</code>：默认 <code>u16</code>，启用 <code>dotzuki-engine/battle-u32</code> 时为 <code>u32</code>），id <strong>不
 透明、由游戏指定</strong>（引擎从不知道某个资源是“MP“）。它默认<strong>为空</strong>（<code>battle/mod.rs:137-222</code>）：</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
 </span>#[derive(Default)]
 pub struct ResourcePool {
-    entries: Vec&lt;(u16, u16, u16)&gt;,   // (resource_id, current, max)
+    entries: Vec&lt;(u16, BattleValue, BattleValue)&gt;,   // (resource_id, current, max)
 }
 <span class="boring">}</span></code></pre>
-<p>关键方法：<code>new()</code>、<code>set(id, current, max)</code>、<code>current(id) -&gt; Option&lt;u16&gt;</code>、<code>max(id)</code>、
+<p>关键方法：<code>new()</code>、<code>set(id, current, max)</code>、<code>current(id) -&gt; Option&lt;BattleValue&gt;</code>、<code>max(id)</code>、
 <code>can_pay(id, amount) -&gt; bool</code>（<code>0</code> 消耗永远可支付；未声明 id 上的正消耗<strong>不可</strong>支付）、
 <code>pay(id, amount) -&gt; bool</code>（饱和运算、纯算术）、<code>restore</code>、<code>len</code>、<code>is_empty</code>。</p>
 <p>它是 <code>BattlerState</code> 上的一个字段（<code>battle/mod.rs:716-737</code>），在 <code>BattlerState::new</code> 里
@@ -755,9 +757,9 @@ pub struct ResourcePool {
 <p>配套的 builder/辅助方法（<code>battle/mod.rs:773-788</code>）：</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
-</span>pub fn with_resource(mut self, id: u16, max: u16) -&gt; Self;   // sets current = max
-pub fn can_pay_resource(&amp;self, id: u16, amount: u16) -&gt; bool;
-pub fn pay_resource(&amp;mut self, id: u16, amount: u16) -&gt; bool;
+</span>pub fn with_resource(mut self, id: u16, max: BattleValue) -&gt; Self;   // sets current = max
+pub fn can_pay_resource(&amp;self, id: u16, amount: BattleValue) -&gt; bool;
+pub fn pay_resource(&amp;mut self, id: u16, amount: BattleValue) -&gt; bool;
 <span class="boring">}</span></code></pre>
 <blockquote>
 <p><strong>为什么用 <code>u16</code> 键的资源池，而不是 <code>EnumMap&lt;P::Resource&gt;</code>？</strong> <em>带默认实现的</em>关联类型在
@@ -769,7 +771,7 @@ stable Rust 上还不稳定（<code>E0658</code>），所以增量式的选择�
 的 <code>&amp;[]</code> 让门槛保持惰性，于是既有的全部 16 个 <code>impl BattleProvider</code> 块原样编译通过：</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
-</span>fn move_cost(&amp;self, _move_: &amp;Self::Move) -&gt; &amp;[(u16, u16)] {
+</span>fn move_cost(&amp;self, _move_: &amp;Self::Move) -&gt; &amp;[(u16, BattleValue)] {
     &amp;[]
 }
 <span class="boring">}</span></code></pre>
@@ -795,10 +797,10 @@ rng——在消耗为空/资源池为空时它是一个惰性的空循环，于�
 序列保持字节级一致。</p>
 <h3 id="44-在-ron-里编写消耗"><a class="header" href="#44-在-ron-里编写消耗">4.4 在 RON 里编写消耗</a></h3>
 <p>招式通过 <code>cost:</code> 字段声明消耗——<code>Vec&lt;ResourceCost&gt;</code>，其中
-<code>ResourceCost { resource: String, amount: u16 }</code>（RON 写法 <code>Cost(...)</code>，
+<code>ResourceCost { resource: String, amount: BattleValue }</code>（RON 写法 <code>Cost(...)</code>，
 <code>model.rs:131-153</code>）。编译器把每个 <code>resource:</code> 名称驻留（intern）成一个 id；未知名字在
 加载时是 <code>LoadError::UnknownResource</code>（<code>registry.rs:204</code>、<code>registry.rs:368</code>）。编译好的
-<code>move_costs</code> 映射（<code>CompiledRuleset.move_cost(source_id) -&gt; &amp;[(usize, u16)]</code>，
+<code>move_costs</code> 映射（<code>CompiledRuleset.move_cost(source_id) -&gt; &amp;[(usize, BattleValue)]</code>，
 <code>registry.rs:108</code>、<code>276-278</code>）就是游戏接进 <code>BattleProvider::move_cost</code> 的东西。还有一个
 <code>PayResource { resource, amount, target }</code> op（<code>model.rs:347-354</code>，在
 <code>interp.rs:219-233</code> 解释：若 <code>!bindings.can_pay_resource(...)</code> 则 <code>Fail</code>，否则
@@ -818,9 +820,9 @@ Effect(id: "move.blade", kind: Move, category: "Physical", power: 80, type: "Met
 impl Resource { pub const fn id(self) -&gt; u16 { match self { Resource::Mp =&gt; 0 } } }
 pub const MP: u16 = Resource::Mp.id();
 
-const BLADE_COST:   &amp;[(u16, u16)] = &amp;[(MP, 3)];
-const TORRENT_COST: &amp;[(u16, u16)] = &amp;[(MP, 5)];
-const NO_COST:      &amp;[(u16, u16)] = &amp;[];
+const BLADE_COST:   &amp;[(u16, BattleValue)] = &amp;[(MP, 3)];
+const TORRENT_COST: &amp;[(u16, BattleValue)] = &amp;[(MP, 5)];
+const NO_COST:      &amp;[(u16, BattleValue)] = &amp;[];
 <span class="boring">}</span></code></pre>
 <p><code>MinimonProvider::move_cost</code>（<code>lib.rs:403-412</code>）按招式 id 返回这些值；Tackle 和 Ember 返回
 <code>NO_COST</code>。断言的测试结果（<code>tests.rs</code>）：</p>

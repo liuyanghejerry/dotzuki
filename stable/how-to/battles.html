@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-957f6a1e.js";
+            window.path_to_searchindex_js = "../searchindex-3705a154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6845b839.js"></script>
@@ -189,7 +189,7 @@ writing <code>rules.ron</code>, and validating the result against the minimon ex
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.15.0</li>
+<li><strong>Last verified</strong>: v0.15.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>Before you start, read
@@ -269,7 +269,7 @@ read:</p>
     };
     let atk = read_effective_stat(attacker, atk_stat).max(1);
     let def = read_effective_stat(defender, def_stat).max(1);
-    let dmg = (move_.power as u32 * atk as u32 / def as u32) as u16;
+    let dmg = (move_.power as u64 * atk as u64 / def as u64) as BattleValue;
     DamageResult { damage: dmg.max(1), effectiveness: 1.0, is_miss: false }
 }
 <span class="boring">}</span></code></pre>
@@ -495,7 +495,7 @@ the relay in its lane.</li>
 <h3 id="22-the-multiplier-is-integer-only"><a class="header" href="#22-the-multiplier-is-integer-only">2.2 The multiplier is integer-only</a></h3>
 <p><code>RelayVar::scale</code> is <strong>pure integer arithmetic</strong> — no float touches the damage
 path. The <code>Damage(v)</code> arm computes <code>(v as u64) * num / den</code> and clamps to
-<code>u16::MAX</code>; <code>den</code> is guarded with <code>den.max(1)</code> (<code>event.rs:207-224</code>):</p>
+<code>BattleValue::MAX</code>; <code>den</code> is guarded with <code>den.max(1)</code> (<code>event.rs:207-224</code>):</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
 </span>pub fn scale(self, num: u32, den: u32) -&gt; RelayVar {
@@ -503,7 +503,7 @@ path. The <code>Damage(v)</code> arm computes <code>(v as u64) * num / den</code
     match self {
         RelayVar::Damage(v) =&gt; {
             let scaled = (v as u64) * (num as u64) / (den as u64);
-            RelayVar::Damage(scaled.min(u16::MAX as u64) as u16)
+            RelayVar::Damage(scaled.min(BattleValue::MAX as u64) as BattleValue)
         }
         // Int / Accuracy arms keep their own lanes; non-numeric relays pass through.
         other =&gt; other,
@@ -645,9 +645,9 @@ all still closed and game-agnostic:</p>
     SetRelay(i64), AddRelay(i64), ClampRelay { lo: i64, hi: i64 },
     VetoIf         { cond: Predicate, silent: bool },   // Fail when cond holds (Clear Body / Mist)
     ApplyTypeChart,                                  // fold the dual-type product into the relay
-    PayResource    { resource: String, amount: u16, target: Selector }, // MP/SP cost gate
+    PayResource    { resource: String, amount: BattleValue, target: Selector }, // MP/SP cost gate
     // ── added by the pokered Gen-1 migration (still closed, still game-agnostic) ──
-    SetHp          { target: Selector, value: u16, when: Vec&lt;Predicate&gt; }, // absolute HP set
+    SetHp          { target: Selector, value: BattleValue, when: Vec&lt;Predicate&gt; }, // absolute HP set
     SetDamage      { value: DamageValue, of: Selector }, // fixed / level / rng damage
     DamageCurrentHpFraction { num: u32, den: u32, target: Selector }, // % of CURRENT hp
     RepeatHits     { count: HitCount, target: Selector, final_hit: FinalHitRider },
@@ -663,7 +663,7 @@ most recent damage dealt — the drain/recoil base; <code>model.rs:214</code>).<
 used by the <code>unless</code> / <code>when</code> / <code>cond</code> guards. (The last four were added for the
 migration: side-status Substitute/same-type vetoes, Dream Eater’s sleep gate, the
 OHKO level gate.)</li>
-<li><code>DamageValue { Const(u16), UserLevel, RngScaledLevel { num, den } }</code> — the source
+<li><code>DamageValue { Const(BattleValue), UserLevel, RngScaledLevel { num, den } }</code> — the source
 for <code>SetDamage</code> (Sonic Boom 20 / Dragon Rage 40 / Seismic Toss = level / Psywave;
 <code>model.rs:249</code>).</li>
 <li><code>HitCount { Fixed(u8), TwoToFive }</code> + <code>FinalHitRider</code> — the count source + the
@@ -781,16 +781,17 @@ mana / charge. It is fully additive: empty by default, inert by default, and it
 consumes <strong>no</strong> randomness.</p>
 <h3 id="41-resourcepool-on-battlerstate"><a class="header" href="#41-resourcepool-on-battlerstate">4.1 <code>ResourcePool</code> on <code>BattlerState</code></a></h3>
 <p>A <code>ResourcePool</code> is a <code>u16</code>-keyed bag of <code>(resource_id, current, max)</code> triples
+(using <code>BattleValue</code>: <code>u16</code> by default, <code>u32</code> with <code>dotzuki-engine/battle-u32</code>)
 with <strong>opaque, game-assigned</strong> ids (the engine never learns a resource is “MP”).
 It defaults <strong>empty</strong> (<code>battle/mod.rs:137-222</code>):</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
 </span>#[derive(Default)]
 pub struct ResourcePool {
-    entries: Vec&lt;(u16, u16, u16)&gt;,   // (resource_id, current, max)
+    entries: Vec&lt;(u16, BattleValue, BattleValue)&gt;,   // (resource_id, current, max)
 }
 <span class="boring">}</span></code></pre>
-<p>Key methods: <code>new()</code>, <code>set(id, current, max)</code>, <code>current(id) -&gt; Option&lt;u16&gt;</code>,
+<p>Key methods: <code>new()</code>, <code>set(id, current, max)</code>, <code>current(id) -&gt; Option&lt;BattleValue&gt;</code>,
 <code>max(id)</code>, <code>can_pay(id, amount) -&gt; bool</code> (a <code>0</code> cost is always payable; a positive
 cost on an undeclared id is <strong>not</strong> payable), <code>pay(id, amount) -&gt; bool</code>
 (saturating, pure arithmetic), <code>restore</code>, <code>len</code>, <code>is_empty</code>.</p>
@@ -804,9 +805,9 @@ cost on an undeclared id is <strong>not</strong> payable), <code>pay(id, amount)
 <p>with builder/helpers (<code>battle/mod.rs:773-788</code>):</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
-</span>pub fn with_resource(mut self, id: u16, max: u16) -&gt; Self;   // sets current = max
-pub fn can_pay_resource(&amp;self, id: u16, amount: u16) -&gt; bool;
-pub fn pay_resource(&amp;mut self, id: u16, amount: u16) -&gt; bool;
+</span>pub fn with_resource(mut self, id: u16, max: BattleValue) -&gt; Self;   // sets current = max
+pub fn can_pay_resource(&amp;self, id: u16, amount: BattleValue) -&gt; bool;
+pub fn pay_resource(&amp;mut self, id: u16, amount: BattleValue) -&gt; bool;
 <span class="boring">}</span></code></pre>
 <blockquote>
 <p><strong>Why a <code>u16</code>-keyed pool, not <code>EnumMap&lt;P::Resource&gt;</code>?</strong> A <em>defaulted</em> associated
@@ -820,7 +821,7 @@ assigns the ids no meaning).</p>
 existing <code>impl BattleProvider</code> blocks compile unchanged:</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
-</span>fn move_cost(&amp;self, _move_: &amp;Self::Move) -&gt; &amp;[(u16, u16)] {
+</span>fn move_cost(&amp;self, _move_: &amp;Self::Move) -&gt; &amp;[(u16, BattleValue)] {
     &amp;[]
 }
 <span class="boring">}</span></code></pre>
@@ -849,11 +850,11 @@ loop, so every existing battle and the stack-parity draw sequence stay
 byte-identical.</p>
 <h3 id="44-authoring-a-cost-in-ron"><a class="header" href="#44-authoring-a-cost-in-ron">4.4 Authoring a cost in RON</a></h3>
 <p>A move declares its cost via the <code>cost:</code> field — <code>Vec&lt;ResourceCost&gt;</code>, where
-<code>ResourceCost { resource: String, amount: u16 }</code> (RON <code>Cost(...)</code>,
+<code>ResourceCost { resource: String, amount: BattleValue }</code> (RON <code>Cost(...)</code>,
 <code>model.rs:131-153</code>). The compiler interns each <code>resource:</code> name to an id; an
 unknown name is <code>LoadError::UnknownResource</code> at load (<code>registry.rs:204</code>,
 <code>registry.rs:368</code>). The compiled <code>move_costs</code> map
-(<code>CompiledRuleset.move_cost(source_id) -&gt; &amp;[(usize, u16)]</code>, <code>registry.rs:108</code>,
+(<code>CompiledRuleset.move_cost(source_id) -&gt; &amp;[(usize, BattleValue)]</code>, <code>registry.rs:108</code>,
 <code>276-278</code>) is what a game wires into <code>BattleProvider::move_cost</code>. There is also a
 <code>PayResource { resource, amount, target }</code> op (<code>model.rs:347-354</code>, interpreted at
 <code>interp.rs:219-233</code>: <code>Fail</code> if <code>!bindings.can_pay_resource(...)</code>, else
@@ -874,9 +875,9 @@ Effect(id: "move.blade", kind: Move, category: "Physical", power: 80, type: "Met
 impl Resource { pub const fn id(self) -&gt; u16 { match self { Resource::Mp =&gt; 0 } } }
 pub const MP: u16 = Resource::Mp.id();
 
-const BLADE_COST:   &amp;[(u16, u16)] = &amp;[(MP, 3)];
-const TORRENT_COST: &amp;[(u16, u16)] = &amp;[(MP, 5)];
-const NO_COST:      &amp;[(u16, u16)] = &amp;[];
+const BLADE_COST:   &amp;[(u16, BattleValue)] = &amp;[(MP, 3)];
+const TORRENT_COST: &amp;[(u16, BattleValue)] = &amp;[(MP, 5)];
+const NO_COST:      &amp;[(u16, BattleValue)] = &amp;[];
 <span class="boring">}</span></code></pre>
 <p><code>MinimonProvider::move_cost</code> (<code>lib.rs:403-412</code>) hands these back by move id;
 Tackle and Ember return <code>NO_COST</code>. The asserted outcomes (<code>tests.rs</code>):</p>

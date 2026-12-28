@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-957f6a1e.js";
+            window.path_to_searchindex_js = "../searchindex-3705a154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6845b839.js"></script>
@@ -187,7 +187,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.15.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>A project opts into the generic, data-driven battle system (parties +
@@ -506,7 +506,8 @@ order of the drawn id (encounter record → single enemy record), trainer
 battles blocking Run, EXP sums, abilities/weather — are identical to a
 scene-triggered battle.</p>
 <h2 id="remaining-limits"><a class="header" href="#remaining-limits">Remaining limits</a></h2>
-<p>RON actions use 16-bit HP and MP pools. Consumable items restore HP to a
+<p>RON actions run natively on 32-bit HP, MP, stat, and damage pools via
+<code>dotzuki-engine</code>’s <code>battle-u32</code> feature. Consumable items restore HP to a
 living member and held items persist through battle. Scenes set or clear
 weather for the next battle.</p>
 <h2 id="validation-by-dotzuki-check"><a class="header" href="#validation-by-dotzuki-check">Validation by <code>dotzuki check</code></a></h2>

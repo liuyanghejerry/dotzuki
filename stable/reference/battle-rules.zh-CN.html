@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-957f6a1e.js";
+            window.path_to_searchindex_js = "../searchindex-3705a154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6845b839.js"></script>
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="战斗"><a class="header" href="#战斗">战斗</a></h1>
 <blockquote>
-<p>本文是 <code>reference/battle-rules.md</code> 的中文翻译，同步至引擎版本 v0.12.0
-（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+<p>本文是 <code>reference/battle-rules.md</code> 的中文翻译，同步至引擎版本 v0.15.0 及后续开发构建
+（源文档 commit eb322014ebb9b1a6d2e3f2ddb7bfa2a2e95a0799）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p><code>battle</code> 项目清单区块：配置、rules.ron 钩子、回合循环与 <code>check</code> 校验。</p>
@@ -192,7 +192,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.12.0</li>
+<li><strong>Last verified</strong>: v0.15.0 and subsequent development builds</li>
 </ul>
 </blockquote>
 <p>项目通过顶层 <code>battle</code> 区块加入通用、数据驱动的战斗系统（队伍 + 战斗可用物品）
@@ -444,7 +444,8 @@ EXP/升级/trainer 金钱和队伍状态/背包的收割与场景战斗结束后
 语义——抽中 id 的解析顺序（encounter 记录 → 单个敌人记录）、trainer 战斗禁止
 逃跑、EXP 求和、特性/天气——都与场景触发的战斗相同。</p>
 <h2 id="剩余限制"><a class="header" href="#剩余限制">剩余限制</a></h2>
-<p>RON 行动的 HP 和 MP 池使用 16 位整数。消耗品可为存活成员回复 HP，携带道具
+<p>RON 行动通过 <code>dotzuki-engine</code> 的 <code>battle-u32</code> 特性原生使用 32 位 HP、MP、属性与
+伤害池。消耗品可为存活成员回复 HP，携带道具
 会在战斗后保留。场景可为下一场战斗设置或清除天气。</p>
 <h2 id="dotzuki-check-的校验"><a class="header" href="#dotzuki-check-的校验"><code>dotzuki check</code> 的校验</a></h2>
 <p>当项目清单带 <code>battle</code> 区块时，<code>check</code> 还会校验它：引用的表 id
