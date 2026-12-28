@@ -1,7 +1,7 @@
 # Scene DSL 参考（`.scene`）
 
-> 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.14.0
->（源文档 commit b5b54538f756c9ddadc370c1a3aa2809296640d0）。
+> 本文是 `reference/dsl/scene.md` 的中文翻译，同步至引擎版本 v0.15.0
+>（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `.scene` 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -10,7 +10,7 @@
 > - **Audience**: DSL authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.14.0
+> - **Last verified**: v0.15.0
 
 本页按代码实现来描述[游戏 DSL](../glossary.md) 的 `.scene` 文件；当代码与旧文档不一致时，
 以代码为准。`文件:行号` 或 `文件`（`symbol`）引用均相对于仓库中的
@@ -21,7 +21,7 @@
 
 ## 文件结构
 
-一个 `.scene` 文件包含一个 `game_scene <Name> { ... }` 文档（parser/expr_scene.rs:459-523）：
+一个 `.scene` 文件包含一个 `game_scene <Name> { ... }` 文档（parser/expr_scene.rs:734-812）：
 
 ```dsl
 game_scene StartTown {
@@ -44,7 +44,7 @@ game_scene StartTown {
 （`compiler/pipeline_compile.rs`，`strip_scene_imports`）；见下文 [`@import`](#import)。
 编译器在项目配置的 DSL 目录中按扩展名发现文件（`compiler/discover.rs`，
 `DSL_EXTENSIONS` / `discover_dsl_files`）。顶层的 `screen` 与 `component` 形式属于
-`.gui` 文件而非场景（parser/expr_scene.rs:362-390）；见 [GUI DSL 参考](./gui.zh-CN.md)。
+`.gui` 文件而非场景（parser/ui_stmt.rs:2-37）；见 [GUI DSL 参考](./gui.zh-CN.md)。
 
 ### `@import`
 
@@ -98,7 +98,7 @@ game_scene StartTown {
 - **注释**——`//` 到行尾，`/* ... */` 跨行（lexer.rs:348-374）。
 - **块与缩进**——花括号界定每个块。词法器仍会强制缩进规范：每层 2 或 4 个空格，单位
   必须贯穿整个文件保持一致，tab 会被拒绝（lexer.rs:168-178、328-346）。缩进 token
-  从不改变花括号块的含义；解析器会跳过它们（parser/types.rs:172-179）。
+  从不改变花括号块的含义；解析器会跳过它们（parser/expr_scene.rs:102-112）。
 - **字符串**——`"..."` 或 `'...'`，支持转义 `\n`、`\t`、`\r`、`\\`、`\"`、`\'`
   （lexer.rs:376-400）。
 - **数字**——十进制（可选小数部分）与 `0x` 十六进制；前导 `-` 会并入字面量
@@ -111,41 +111,41 @@ game_scene StartTown {
   `say`、`choice`、`option`、`run`、`if`、
   `else`、`each`、`command`、`trigger` 与 `t`。任何其他 `@name` 会词法化为文本为 `@name`
   的标识符 token，从而解析为以该字面量为名字的裸命令
-  （lexer.rs:487；parser/ui_stmt.rs:200-227）——见[裸命令与剧情线调用](#裸命令与剧情线调用)。
+  （lexer.rs:487；parser/ui_stmt.rs:589-627）——见[裸命令与剧情线调用](#裸命令与剧情线调用)。
 
 ## 表达式
 
 表达式出现在 `@variables` 初始化器、`@if` 条件、赋值、命令实参、`@speaker` / `@say`
 名字、`@each` 来源与 `@trigger` 值中。
 
-- **字面量**——字符串、数字、`true`、`false`（parser/expr_scene.rs:171-178）。
-- **数组**——`[a, b, c]`（parser/expr_scene.rs:193-217）。
-- **对象**——`{ key: value, ... }` 解析为对象字面量（parser/expr_scene.rs:218-245）。JS codegen
+- **字面量**——字符串、数字、`true`、`false`（parser/expr_scene.rs:377-397）。
+- **数组**——`[a, b, c]`（parser/expr_scene.rs:416-449）。
+- **对象**——`{ key: value, ... }` 解析为对象字面量（parser/expr_scene.rs:451-486）。JS codegen
   原样输出它们（js_storyline.rs:132-138）；原生解释器会报错拒绝它们，所以在解释器
   路径上不要使用（interpreter.rs:670-674）。
-- **变量与调用**——`name` 与 `name(arg, ...)`（parser/expr_scene.rs:179-187、464-488）。表达式中的
+- **变量与调用**——`name` 与 `name(arg, ...)`（parser/expr_scene.rs:398-409、500-539）。表达式中的
   调用面向同步查询编译并冠以 `game.` 前缀；DSL 没有成员访问，所以要写 `getFlag("X")`
   而不是 `game.getFlag("X")`（codegen/js_storyline.rs:99-109）。由于剧情线以异步方式
   执行，在表达式内部调用同场景或经 `@import` 引入的 `@storyline`（如
   `@if (greetVisitor())`、`@variables` 初始化器或另一调用的实参）会使编译失败
   （`compiler/pipeline_compile.rs`，`validate_scene_storyline_calls` /
   `validate_merged_scene_semantics`）。
-- **圆括号**用于分组子表达式（parser/expr_scene.rs:188-192）。
+- **圆括号**用于分组子表达式（parser/expr_scene.rs:410-415）。
 
 运算符优先级，从最高到最低：
 
 | 优先级 | 运算符 | Parser |
 |---|---|---|
-| 一元 | `!` `-` | parser/expr_scene.rs:151-169 |
-| 乘法 | `*` `/` | parser/expr_scene.rs:123-141 |
-| 加法 | `+` `-` | parser/expr_scene.rs:103-121 |
-| 比较 | `<` `>` `<=` `>=` | parser/expr_scene.rs:73-101 |
-| 相等 | `==` `!=` | parser/expr_scene.rs:53-71 |
-| 按位与 | `&` | parser/expr_scene.rs:43-51 |
-| 逻辑与 | `&&` | parser/expr_scene.rs:33-41 |
-| 按位或 | `\|` | parser/expr_scene.rs:23-31 |
-| 逻辑或 | `\|\|` | parser/expr_scene.rs:13-21 |
-| 三元 | `cond ? a : b` | parser/types.rs:203-parser/expr_scene.rs:11 |
+| 一元 | `!` `-` | parser/expr_scene.rs:349-375 |
+| 乘法 | `*` `/` | parser/expr_scene.rs:321-348 |
+| 加法 | `+` `-` | parser/expr_scene.rs:293-320 |
+| 比较 | `<` `>` `<=` `>=` | parser/expr_scene.rs:247-292 |
+| 相等 | `==` `!=` | parser/expr_scene.rs:219-246 |
+| 按位与 | `&` | parser/expr_scene.rs:205-218 |
+| 逻辑与 | `&&` | parser/expr_scene.rs:191-204 |
+| 按位或 | `\|` | parser/expr_scene.rs:177-190 |
+| 逻辑或 | `\|\|` | parser/expr_scene.rs:163-176 |
+| 三元 | `cond ? a : b` | parser/expr_scene.rs:147-162 |
 
 运行时语义与 JavaScript 对齐：
 
@@ -162,7 +162,7 @@ game_scene StartTown {
 ### `@variables`
 
 `@variables { name = expr }` 声明场景变量。初始化器可以是任意表达式——数字、字符串、
-布尔值、数组、基于其他已声明变量的算术（parser/expr_scene.rs:551-572）：
+布尔值、数组、基于其他已声明变量的算术（parser/ui_stmt.rs:39-67）：
 
 ```dsl
 game_scene StartTown {
@@ -182,18 +182,18 @@ game_scene StartTown {
 调用形式的初始化器会编译为不带 `game.` 前缀的裸调用（js_variables.rs:93-96），所以
 初始化器请限于字面量、数组与基于已声明变量的表达式。剧情线中对 `@variables` 名字的
 赋值会修改模块作用域的绑定，而不是遮蔽它（js_storyline.rs:543-548）。引用未定义变量
-的初始化器是语义错误（parser/ui_stmt.rs:723-733）。
+的初始化器是语义错误（parser/validate.rs:282-310）。
 
 ### `@storylines` —— 未命名剧情线
 
-`@storylines { ... }` 容纳语句；编译器把这条剧情线命名为 `main`（parser/expr_scene.rs:478-486），
+`@storylines { ... }` 容纳语句；编译器把这条剧情线命名为 `main`（parser/expr_scene.rs:753-761），
 并输出 `export async function storyline_main()`（`compiler/disk.rs`，`emit_scene_js`；
 js_storyline.rs:483-513）。
 
 ### `@storyline("name")` —— 具名剧情线
 
 具名剧情线先声明 `@trigger` 绑定，再写语句。名字必须是带引号的字符串
-（parser/expr_scene.rs:601-634）：
+（parser/ui_stmt.rs:99-132）：
 
 ```dsl
 game_scene ProfLab {
@@ -204,14 +204,14 @@ game_scene ProfLab {
 }
 ```
 
-`@trigger` 声明必须出现在语句之前（parser/expr_scene.rs:609-627）。一条剧情线可以携带多个
+`@trigger` 声明必须出现在语句之前（parser/ui_stmt.rs:107-115）。一条剧情线可以携带多个
 `@trigger`，让多个地图对象路由到同一个处理器（ast.rs:203-207）。每条具名剧情线编译
 为 `export async function storyline_<name>()`（js_storyline.rs:494-513）。
 
 ### `@load` —— 场景入口
 
 `@load { ... }` 在场景加载时运行。一个场景只允许一个 `@load` 块；出现第二个是解析错误
-（parser/expr_scene.rs:491-501）：
+（parser/expr_scene.rs:766-776）：
 
 ```dsl
 game_scene ProfLab {
@@ -226,24 +226,24 @@ game_scene ProfLab {
 
 ### `ui { }`、`@theme`、`@style`、`@atlas`
 
-- `ui { ... }`——内联 UI 布局（parser/expr_scene.rs:505、1306-1320），编译为 `<SceneName>_ui.json`
+- `ui { ... }`——内联 UI 布局（parser/expr_scene.rs:780；parser/ui_stmt.rs:692-709），编译为 `<SceneName>_ui.json`
   （`compiler/pipeline_resolve.rs`，`emit_compiled_scene_output`）。组件语法见 [GUI DSL 参考](./gui.md)。
-- `@theme` / `@style` / `@atlas`——颜色主题、可复用样式与纹理 atlas（parser/expr_scene.rs:502-504）。
+- `@theme` / `@style` / `@atlas`——颜色主题、可复用样式与纹理 atlas（parser/expr_scene.rs:777-779）。
   语法与输出见[主题与样式参考](./theme-style.md)。
 
 ## 剧情语句
 
 剧情线是一串按顺序执行的语句，每条异步效果都会 await。语句可嵌套在 `@choice` 选项体、
-`@if` 分支与 `@each` 体内（parser/expr_scene.rs:805-parser/ui_stmt.rs:16）。
+`@if` 分支与 `@each` 体内（parser/ui_stmt.rs:307-338）。
 
 ### `@t` —— 双语文本
 
 [`@t("en", "中文")`](../glossary.md)（双语文本语法）是本地化字符串字面量。实参按位置
-排列：第一个是 `en`，第二个是 `zh`（parser/expr_scene.rs:286-289、501-526）。在所有编写文本的
-位置使用它——`@speaker` / `@say` 行（parser/ui_stmt.rs:48-51）与 `@option` 标签
-（parser/ui_stmt.rs:78-83）——也可用于任意表达式位置，此时它解析为本地化字面量并编译为
-`game.t("en", "zh")`（parser/expr_scene.rs:175-177；js_storyline.rs:79）。多余的实参可以解析，但
-codegen 会忽略（parser/expr_scene.rs:286-289；i18n.rs:10-18）。宿主的当前语言在运行时选择变体，
+排列：第一个是 `en`，第二个是 `zh`（parser/expr_scene.rs:541-577）。在所有编写文本的
+位置使用它——`@speaker` / `@say` 行（parser/ui_stmt.rs:408-415）与 `@option` 标签
+（parser/ui_stmt.rs:445-451）——也可用于任意表达式位置，此时它解析为本地化字面量并编译为
+`game.t("en", "zh")`（parser/expr_scene.rs:387-390；js_storyline.rs:79）。多余的实参可以解析，但
+codegen 会忽略（parser/expr_scene.rs:541-577；i18n.rs:10-18）。宿主的当前语言在运行时选择变体，
 回退顺序为 `en`，然后是第一对（i18n.rs:10-18；interpreter.rs:613-625）。见
 [i18n 指南](../../how-to/i18n.md)。
 
@@ -251,7 +251,7 @@ codegen 会忽略（parser/expr_scene.rs:286-289；i18n.rs:10-18）。宿主的�
 
 `@speaker(name) { "line" ... }` 标记玩家与 NPC 交谈时发起的对话（ast.rs:221-225）。
 名字可以是任意表达式；行内容是一个或多个普通字符串或 `@t` 字面量
-（parser/ui_stmt.rs:18-59）：
+（parser/ui_stmt.rs:340-423）：
 
 ```dsl
 game_scene ProfLab {
@@ -294,7 +294,7 @@ game_scene ProfLab {
 ### `@choice` / `@option`
 
 `@choice { @option(label) { ... } ... }` 弹出一个菜单。标签是普通字符串或 `@t` 字面量；
-每个选项体容纳语句（parser/ui_stmt.rs:61-95）：
+每个选项体容纳语句（parser/ui_stmt.rs:425-466）：
 
 ```dsl
 game_scene StartTown {
@@ -314,12 +314,12 @@ game_scene StartTown {
 一个 choice 编译为 `const choice = await game.showChoice([...]);` 加一条 if/else 链；
 最后一个选项是 `else` 分支（js_storyline.rs:266-319）。结果索引越界时执行最后一个
 选项（interpreter.rs:364-370）。没有任何 `@option` 的 `@choice` 是语义错误
-（parser/ui_stmt.rs:813-831）。
+（parser/validate.rs:159-184）。
 
 ### `@if` / `@else`
 
 `@if (cond) { ... } @else { ... }` 基于表达式分支。`@else @if (cond) { ... }` 链式
-写法可用（parser/ui_stmt.rs:97-169）：
+写法可用（parser/ui_stmt.rs:468-547）：
 
 ```dsl
 game_scene StartTown {
@@ -342,7 +342,7 @@ game_scene StartTown {
 ### `@each`
 
 `@each item in expr { ... }` 对数组的每个元素执行一次循环体。`in` 关键字可选
-（parser/ui_stmt.rs:171-190）：
+（parser/ui_stmt.rs:549-575）：
 
 ```dsl
 game_scene StartTown {
@@ -361,7 +361,7 @@ game_scene StartTown {
 
 ### 赋值
 
-`name = expr` 给局部或模块变量赋值（parser/ui_stmt.rs:192-198）：
+`name = expr` 给局部或模块变量赋值（parser/ui_stmt.rs:577-587）：
 
 ```dsl
 game_scene StartTown {
@@ -384,7 +384,7 @@ game_scene StartTown {
 
 `name(args)`——或无实参的 `name`——在当前场景定义了同名 `@storyline("name")` 时调用该
 同场景或导入的剧情线，否则调用 `game` API 函数。任何不是 `name = ...` 的标识符语句都
-解析为命令语句（parser/expr_scene.rs:805-parser/ui_stmt.rs:16、1218-1245）。
+解析为命令语句（parser/ui_stmt.rs:321-327、589-627）。
 
 当 `name` 匹配当前场景中的 `@storyline("name")`（本地声明或经 [`@import`](#import)
 继承）时，该调用会以异步子程序方式执行目标剧情线（JS 侧生成 `await storyline_name(...)`，
@@ -438,7 +438,7 @@ game_scene StartTown {
 ### `@command`
 
 `@command("name", args...)` 是指令形式的逃生通道：第一个实参必须是给出命令名或剧情线名的
-字符串字面量，其余实参原样传递（parser/ui_stmt.rs:234-286）：
+字符串字面量，其余实参原样传递（parser/ui_stmt.rs:634-689）：
 
 ```dsl
 game_scene StartTown {
@@ -506,9 +506,9 @@ game_scene StartTown {
 ## `@trigger` 绑定
 
 `@trigger` 声明具名剧情线如何绑定到地图对象。它必须出现在 `@storyline` 块的语句之前
-（parser/expr_scene.rs:609-627）。语法：`@trigger(key = value, ...)`；键值对之间的逗号可选
-（parser/expr_scene.rs:755-758）。值是表达式。类型不对的键值会被忽略，未知键也会被忽略
-（parser/expr_scene.rs:676-753）。
+（parser/ui_stmt.rs:107-115）。语法：`@trigger(key = value, ...)`；键值对之间的逗号可选
+（parser/ui_stmt.rs:255-260）。值是表达式。类型不对的键值会被忽略，未知键也会被忽略
+（parser/ui_stmt.rs:173-254）。
 
 | Key | 接受的值 | 用途 |
 |---|---|---|
@@ -575,7 +575,7 @@ game_scene ProfLab {
 - `@characters`、`@keyframes`、`@audio`、`@resources`、`map_layout` 与 `i18n { }` 块。
 - Speaker 附加项 `@mood`、`@avatar`、`@pause`、`@play_sound`。
 - `@each (item, index) in ...`——只存在 `@each item in ...`。
-- 旧式双参数形式 `@speaker(name, mode)`——被拒绝（parser/ui_stmt.rs:1163-1179 的 parser 测试）。
+- 旧式双参数形式 `@speaker(name, mode)`——被拒绝（`parser_tests.rs:133-160` 的 parser 测试）。
 - 指令风格的游戏命令，如 `@add_item`、`@give_item`、`@change_scene`、`@show_menu`、
   `@goto`、`@play_bgm`。未知的 `@name` token 会解析为名字里带 `@` 的裸命令
   （lexer.rs:487），而 game API 并没有注册这些名字；请写 `giveItem(...)` 或
