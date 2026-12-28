@@ -10,4 +10,4 @@ description = "Game-independent mobile host contract and PCM queue"
 
 [dependencies]
 serde_json = { workspace = true }
-dotzuki-engine = { path = "../dotzuki-engine", version = "0.14.0", default-features = false }
+dotzuki-engine = { path = "../dotzuki-engine", version = "0.15.0", default-features = false }
