@@ -7,7 +7,7 @@ writing `rules.ron`, and validating the result against the minimon example.
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.1.0
+> - **Last verified**: v0.15.0
 
 Before you start, read
 [`explanation/effect-stack.md`](../explanation/effect-stack.md) for the effect
@@ -569,7 +569,8 @@ Effect(id: "ability.clearbody", kind: Ability,
 
 The loader mints **one distinct `EffectId` per `(effect, event)` hook** and
 registers each as its own tiny `Effect` whose `call` is `interpret::<P>`
-(`registry.rs:286-308`, `build_effects`, leaking `&'static`). `interpret` matches
+(`registry.rs:453`, `build_effects`, leaking `&'static`; or zero-leak
+`collect_handlers_for_record`). `interpret` matches
 `HandlerFn<P>` exactly (`interp.rs:30-56`):
 
 ```rust
@@ -587,7 +588,7 @@ applies the `chance` gate (the **sole** rng, `ctx.rng.chance(num, den)`, drawn
 **unconditionally** so draw order is a pure function of the op-list), then
 `run_ops`. No engine modification is required.
 
-Public API (re-exported from `lib.rs:62-70`): `Ruleset`, `RuleSource`,
+Public API (re-exported from `lib.rs:71-84`): `Ruleset`, `RuleSource`,
 `interpret`, `run_ops`, `CompiledRuleset`, `CompiledHook`, `ResolverKind`,
 `RulesHost`, `RulesProvider`, `RuleBindings`, plus the model types (`Op`,
 `Predicate`, `Selector`, `EffectKind`, `EffectRecord`, `HookRecord`,

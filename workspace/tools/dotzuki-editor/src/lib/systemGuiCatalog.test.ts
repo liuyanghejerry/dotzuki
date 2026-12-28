@@ -66,7 +66,8 @@ describe('systemGuiCatalog', () => {
     const src = [
       '// example: @theme fake { surface = "#ffffff" }',
       '/* @theme also_fake { surface = "#000000" } */',
-      '@theme bad-name { surface = "#111111" }',
+      '@theme 123bad { surface = "#111111" }',
+      '@theme dark-mode { surface = "#121212" }',
       '@theme royal {',
       '  /* ignored = "#999999" */',
       '  label = "}"',
@@ -82,8 +83,9 @@ describe('systemGuiCatalog', () => {
     ].join('\n')
 
     const blocks = parseThemeBlocks(src)
-    expect(blocks.map(b => b.name)).toEqual(['royal', 'ocean'])
-    expect(blocks[0]!.tokens.map(t => ({ key: t.key, value: t.value, isHexColor: t.isHexColor }))).toEqual([
+    expect(blocks.map(b => b.name)).toEqual(['dark-mode', 'royal', 'ocean'])
+    const royal = blocks.find(b => b.name === 'royal')!
+    expect(royal.tokens.map(t => ({ key: t.key, value: t.value, isHexColor: t.isHexColor }))).toEqual([
       { key: 'label', value: '}', isHexColor: false },
       { key: 'note', value: 'a "b"', isHexColor: false },
       { key: 'surface', value: '#1a1428', isHexColor: true },
@@ -91,13 +93,14 @@ describe('systemGuiCatalog', () => {
     ])
     expect(extractThemeNames([src, '@theme amber { surface = "#221100" }'])).toEqual([
       'amber',
+      'dark-mode',
       'ocean',
       'royal',
     ])
 
     const updatedNote = updateThemeToken(src, 'royal', 'note', '$&-x "quoted" \\ slash')
     expect(updatedNote).toContain('note = "$&-x \\"quoted\\" \\\\ slash"')
-    const reparsed = parseThemeBlocks(updatedNote)[0]!.tokens.find(t => t.key === 'note')!
+    const reparsed = parseThemeBlocks(updatedNote).find(b => b.name === 'royal')!.tokens.find(t => t.key === 'note')!
     expect(reparsed.value).toBe('$&-x "quoted" \\ slash')
 
     const updatedSurface = updateThemeToken(updatedNote, 'royal', 'surface', '#2b1218')
@@ -116,6 +119,8 @@ describe('systemGuiCatalog', () => {
     expect(mergeColorPickerHex('#00000000', '#112233')).toBe('#11223300')
     expect(mergeColorPickerHex('#1238', '#abcdef')).toBe('#abcdef88')
     const mixBlock = parseThemeBlocks('@theme m { panel_bg = "#000000"\n ink = "#ffffff" }')[0]!
-    expect(computeSwatchMuted(mixBlock)).toBe('#9f9f9f')
+    expect(computeSwatchMuted(mixBlock)).toBe('#ababab')
+    const bgOnlyBlock = parseThemeBlocks('@theme b { panel_bg = "#101020" }')[0]!
+    expect(computeSwatchMuted(bgOnlyBlock)).toBe('#9b9ba1')
   })
 })

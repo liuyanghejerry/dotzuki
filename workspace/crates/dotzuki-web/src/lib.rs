@@ -206,16 +206,7 @@ fn resolve_preview_theme(
     let mut ordered_names: Vec<String> = Vec::new();
     let mut palettes: Vec<(String, TokenMap)> = Vec::new();
     if let Some(serde_json::Value::Array(sources)) = theme_sources {
-        let mut files = Vec::new();
-        for (i, item) in sources.into_iter().enumerate() {
-            if let Some(src) = item.as_str() {
-                files.push((
-                    "theme".to_string(),
-                    format!("preview_{i}.theme"),
-                    src.to_string(),
-                ));
-            }
-        }
+        let files = collect_theme_compile_inputs(&sources);
         if !files.is_empty() {
             let report = dotzuki_engine_dsl::compiler::compile_files(&files, None);
             for (_, t_json, _) in &report.themes {
@@ -310,22 +301,52 @@ fn resolve_preview_theme(
     )
 }
 
+/// Convert a JSON array of raw `.theme`/`.scene` strings OR `{ path, source }`
+/// objects into `(ext, path, content)` tuples for `compile_files`.
+/// Uses zero-padded synthetic names (`preview_00000.<ext>`) so lexicographic
+/// sort order preserves input array precedence even past 10 sources.
+fn collect_theme_compile_inputs(sources: &[serde_json::Value]) -> Vec<(String, String, String)> {
+    let mut files = Vec::new();
+    for (i, item) in sources.iter().enumerate() {
+        let (path_hint, src) = match item {
+            serde_json::Value::String(s) => (None, s.as_str()),
+            serde_json::Value::Object(map) => {
+                let Some(s) = map.get("source").and_then(serde_json::Value::as_str) else {
+                    continue;
+                };
+                let p = map.get("path").and_then(serde_json::Value::as_str);
+                (p, s)
+            }
+            _ => continue,
+        };
+        let is_scene = match path_hint {
+            Some(p) => p.ends_with(".scene"),
+            None => src.contains("game_scene "),
+        };
+        let ext = if is_scene { "scene" } else { "theme" };
+        let virtual_path = match path_hint {
+            Some(p) if !p.trim().is_empty() => format!("preview_{i:05}_{p}"),
+            _ => format!("preview_{i:05}.{ext}"),
+        };
+        files.push((ext.to_string(), virtual_path, src.to_string()));
+    }
+    files
+}
+
 /// Resolve the exact built-in panel palette for a `.theme` / `.scene` source
 /// list using the shared `dotzuki_renderer::layout_engine::theme_tokens` SSOT
 /// (identical to `dotzuki-runner`'s `UiTheme::from_tokens`).
 ///
-/// * `theme_sources_json` — JSON array of raw `.theme` / `.scene` strings.
+/// * `theme_sources_json` — JSON array of raw `.theme`/`.scene` strings or
+///   `{ "path": "...", "source": "..." }` objects.
 /// * `active_theme`       — optional requested `@theme` name (empty = auto).
 #[wasm_bindgen]
 pub fn preview_ui_theme_json(theme_sources_json: &str, active_theme: &str) -> String {
-    let sources: Vec<String> = serde_json::from_str(theme_sources_json).unwrap_or_default();
+    let sources: Vec<serde_json::Value> =
+        serde_json::from_str(theme_sources_json).unwrap_or_default();
     let mut ordered_names: Vec<String> = Vec::new();
     let mut palettes: Vec<(String, TokenMap)> = Vec::new();
-    let files: Vec<(String, String, String)> = sources
-        .into_iter()
-        .enumerate()
-        .map(|(i, src)| ("theme".to_string(), format!("preview_{i}.theme"), src))
-        .collect();
+    let files = collect_theme_compile_inputs(&sources);
     if !files.is_empty() {
         let report = dotzuki_engine_dsl::compiler::compile_files(&files, None);
         for (_, t_json, _) in &report.themes {
@@ -1205,6 +1226,29 @@ component NamePlate {
             serde_json::from_str(&preview_ui_theme_json("[]", "")).unwrap();
         assert_eq!(classic["isCustom"], false);
         assert_eq!(classic["panelBg"], "#282838");
+
+        // Inline `.scene` @theme blocks must compile as ext="scene" instead of
+        // wrapping `game_scene` inside `game_scene _auto { ... }` (H2).
+        let scene_src = serde_json::json!([
+            { "path": "assets/scenes/town.scene", "source": "game_scene Town { @theme inline_dawn { panel_bg = \"#101020\" } }" }
+        ])
+        .to_string();
+        let inline: serde_json::Value =
+            serde_json::from_str(&preview_ui_theme_json(&scene_src, "inline_dawn")).unwrap();
+        assert_eq!(inline["isCustom"], true);
+        assert_eq!(inline["name"], "inline_dawn");
+        assert_eq!(inline["panelBg"], "#101020");
+
+        // Zero-padded ordering keeps source #10 overriding source #2 (N3).
+        let many: Vec<serde_json::Value> = (0..12)
+            .map(|i| serde_json::json!(format!("@theme dup {{ panel_bg = \"#{i:02x}0000\" }}")))
+            .collect();
+        let ordered: serde_json::Value = serde_json::from_str(&preview_ui_theme_json(
+            &serde_json::to_string(&many).unwrap(),
+            "dup",
+        ))
+        .unwrap();
+        assert_eq!(ordered["panelBg"], "#0b0000");
     }
 
     #[test]

@@ -3,20 +3,19 @@
 //! [`EffectId`] to the compiled op-list the [`interpret`](crate::interpret)
 //! bridge reads.
 //!
-//! ## Option A — zero engine change (doc 11 §2.2)
+//! ## Option A — minimal engine surface (doc 11 §2.2)
 //!
 //! The loader mints one distinct [`EffectId`] per `(effect, event)` hook and
 //! registers each as its own tiny runtime `Effect` **through the existing
 //! defaulted resolvers** (`effect_for_move` / `_status` / `_ability` / `_item` /
-//! `field_effects`). Each such `Effect` has hooks whose `call` is `interpret::<P>`
-//! and whose **owning effect id** keys the op-list. The engine never learns "data
-//! exists"; it sees an ordinary `Effect` with a `fn`-pointer hook and threads its
-//! `source_effect` to the handler (`dispatch.rs:128`) — which is exactly the key
-//! the interpreter reads. **No engine edit, no new engine-trait method.**
+//! `field_effects`) or direct `CollectedHandler::from_hook` collection. Each
+//! `Effect` has hooks whose `call` is `interpret::<P>` and whose **owning
+//! effect id** keys the op-list. Host context, trace observation, and deferred
+//! `TryBoost` queues flow through `BattleCtx` (`host` / `observer` /
+//! `pending_boosts`) and `EffectProvider::apply_queued_boost`.
 //!
 //! The game reaches the compiled registry through the **game-side**
-//! [`RulesProvider`] trait (which *extends* `EffectProvider`); the engine is
-//! untouched.
+//! [`RulesProvider`] trait (which *extends* `EffectProvider`).
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -365,44 +364,79 @@ impl CompiledRuleset {
             .unwrap_or(&[])
     }
 
-    /// Collect matching compiled hooks for `event` directly as
+    /// Collect matching compiled hooks for one explicit record `source_id` and
+    /// `event` directly as
     /// [`CollectedHandler`](dotzuki_engine::battle::stack::CollectedHandler)s
-    /// with **zero `Box::leak`**, using `host_for(hook)` to assign each hook's
-    /// [`EffectHost`](dotzuki_engine::battle::stack::EffectHost).
+    /// with **zero `Box::leak`**, honoring `HookScope` matching and skipping
+    /// KO'd battler hosts (`hp == 0`).
     ///
-    /// Prefer this over [`build_effects`](Self::build_effects) whenever driving
-    /// `run_event` directly (as `dotzuki-runner` does).
+    /// For `HookScope::Direct` hooks hosted on a battler, `target` is set to
+    /// that holder battler (matching `dispatch::push_matching`).
     #[allow(clippy::too_many_arguments)]
-    pub fn collect_handlers_for_event<P>(
+    pub fn collect_handlers_for_record<P>(
         &self,
         ctx: &dotzuki_engine::battle::stack::BattleCtx<'_, P>,
-        source_id: Option<&str>,
+        source_id: &str,
         event: Event,
-        target: dotzuki_engine::battle::BattlerRef,
-        source: dotzuki_engine::battle::BattlerRef,
-        mut host_for: impl FnMut(&CompiledHook) -> dotzuki_engine::battle::stack::EffectHost,
+        host: dotzuki_engine::battle::stack::EffectHost,
+        event_target: dotzuki_engine::battle::BattlerRef,
+        event_source: dotzuki_engine::battle::BattlerRef,
         out: &mut Vec<dotzuki_engine::battle::stack::CollectedHandler<P>>,
     ) where
         P: RulesProvider,
     {
+        use dotzuki_engine::battle::stack::EffectHost;
+        if let EffectHost::Battler(who) = host {
+            if ctx.battler(who).hp == 0 {
+                return;
+            }
+        }
+        let direct_target = match host {
+            EffectHost::Battler(who) => who,
+            _ => event_target,
+        };
         for h in self.hooks.values() {
-            if h.event != event {
+            if h.event != event || h.source_id != source_id {
                 continue;
             }
-            if let Some(id) = source_id {
-                if h.source_id != id {
-                    continue;
+            let scope = h.hook_scope();
+            let matches = match (scope, host) {
+                (HookScope::Any, _) => true,
+                (HookScope::Direct, EffectHost::Battler(who)) => {
+                    who == event_target || who == event_source
                 }
+                (HookScope::Direct, EffectHost::Side(side)) => {
+                    side == event_target.side || side == event_source.side
+                }
+                (HookScope::Direct, EffectHost::Field) => true,
+                (HookScope::Source, EffectHost::Battler(who)) => who == event_source,
+                (HookScope::Source, _) => false,
+                (HookScope::Target, EffectHost::Battler(who)) => who == event_target,
+                (HookScope::Target, _) => false,
+                (HookScope::Foe, EffectHost::Battler(who)) => who.side != event_target.side,
+                (HookScope::Foe, EffectHost::Side(side)) => side != event_target.side,
+                (HookScope::Foe, EffectHost::Field) => false,
+                (HookScope::Ally, EffectHost::Battler(who)) => who.side == event_target.side,
+                (HookScope::Ally, EffectHost::Side(side)) => side == event_target.side,
+                (HookScope::Ally, EffectHost::Field) => false,
+            };
+            if !matches {
+                continue;
             }
+            let target = if scope == HookScope::Direct {
+                direct_target
+            } else {
+                event_target
+            };
             let hook = h.event_hook::<P>();
             out.push(dotzuki_engine::battle::stack::CollectedHandler::from_hook(
                 ctx,
                 h.id,
                 h.effect_type,
                 &hook,
-                host_for(h),
+                host,
                 target,
-                source,
+                event_source,
             ));
         }
     }
@@ -414,7 +448,7 @@ impl CompiledRuleset {
     /// a reload swaps the map, not in-flight state). Each `Effect` has ONE hook
     /// whose `call` is `interpret::<P>` and whose id keys the op-list.
     ///
-    /// Prefer [`collect_handlers_for_event`](Self::collect_handlers_for_event)
+    /// Prefer [`collect_handlers_for_record`](Self::collect_handlers_for_record)
     /// when calling `run_event` directly without `&'static Effect` trait stubs.
     pub fn build_effects<P>(&self) -> Vec<&'static Effect<P>>
     where

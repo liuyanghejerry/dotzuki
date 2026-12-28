@@ -77,6 +77,7 @@
 - [Migrating to v0.12.0](release-notes/migration/v0.12.0.md)
 - [Migrating to v0.13.0](release-notes/migration/v0.13.0.md)
 - [Migrating to v0.14.0](release-notes/migration/v0.14.0.md)
+- [Migrating to v0.15.0](release-notes/migration/v0.15.0.md)
 - [Migrating to v0.9.1](release-notes/migration/v0.9.1.md)
 - [Migrating to v0.9.0](release-notes/migration/v0.9.0.md)
 
@@ -157,5 +158,6 @@ archive pages stay English-only (doc-standard §5).
 - [迁移至 v0.12.0](release-notes/migration/v0.12.0.zh-CN.md)
 - [迁移至 v0.13.0](release-notes/migration/v0.13.0.zh-CN.md)
 - [迁移至 v0.14.0](release-notes/migration/v0.14.0.zh-CN.md)
+- [迁移至 v0.15.0](release-notes/migration/v0.15.0.zh-CN.md)
 - [迁移至 v0.9.1](release-notes/migration/v0.9.1.zh-CN.md)
 - [迁移至 v0.9.0](release-notes/migration/v0.9.0.zh-CN.md)

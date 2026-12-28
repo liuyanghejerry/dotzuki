@@ -1,13 +1,13 @@
 # 变更日志
 
-> 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.14.0
->（源文档 commit 9f21b608fc92eac52d1888c42b9aa696fe683646）。
+> 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.15.0
+>（源文档 commit 9ed6effe0182b58a4a53b0b4ec917a70bd56acf8）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.14.0
+> - **Last verified**: v0.15.0
 
 引擎版本历史。版本号跟随 workspace 版本（`workspace/Cargo.toml`，所有
 `dotzuki-*` crate 共享）；每个 release 都附带一份 `migration/` 目录下的迁移指
@@ -18,6 +18,54 @@
 - 每个版本先列出 **breaking changes**（附其迁移指南的链接），然后是值得注意
   的新增与修复。
 - 文档正文不提及 "since vX.Y"——本页是版本历史的唯一所在（doc-standard §10）。
+
+## v0.15.0
+
+### Rust API 与 WASM 契约不兼容变更
+
+- **`dotzuki-engine`**：`BattleCtx<'a, P>` 新增公开字段 `host`、`observer` 和
+  `pending_boosts`；改用 `BattleCtx::new(...)` 搭配 `with_host` / `with_observer` /
+  `with_pending_boosts` 构造。`EffectProvider` 新增带默认实现的
+  `apply_queued_boost` 方法，受 `Self: Sized` 约束。
+- **`dotzuki-rules`**：移除全局函数 `enable_trace`、`take_trace`、
+  `queue_pending_boost` 与 `drain_pending_boosts`；
+  `RulesProvider::{compiled, bindings}` 改为返回 `Option<...>` 并附带默认实现
+  （`where Self: Sized`）；`PendingBoost` 改为
+  `dotzuki_engine::battle::stack::QueuedBoost` 的类型别名；并无条件启用
+  `#![forbid(unsafe_code)]`。
+- **`dotzuki-runner`**：移除 `battle::hooks::install_compiled`（改用
+  `BattleRules::compile` + `HookState::new` + `Battle::with_hooks`）；
+  `SpeciesData` 与 `HookState` 新增字段；`GenericBindings` 字段改为私有
+  （改用 `GenericBindings::from_compiled`）。
+- **`dotzuki-web`**：顶层结构体可恢复时，`parse_rules_ron` 在模式错误下返回非空
+  部分对象，并携带 `unparsed_type_entries` / `unparsed_type_chart_entries` 计数
+  （请以 `ok === true` 判定成功，而非 `parsed !== null`）。`update_type_chart_ron`
+  会拒绝 `den == 0` 和超过 `u32::MAX` 的倍率。
+
+升级步骤见[迁移指南](migration/v0.15.0.zh-CN.md)。
+
+### 架构清理、单一事实源与编辑器工具
+
+- 移除六个核心 crate（`dotzuki-engine`、`dotzuki-rules`、`dotzuki-engine-dsl`、
+  `dotzuki-engine-script`、`dotzuki-renderer`、`dotzuki-ui`）中的
+  `#![feature(prelude_import)]`，并将裸机 `thumbv4t-none-eabi` CI 检查扩展至五个
+  `no_std` crate（因 `ron 0.8.1` 引入 `serde/std`，`dotzuki-rules` 暂不纳入）。
+- 通过 `BattleCtx` 传递规则宿主、追踪接收器与延迟 `TryBoost` 级联，从
+  `dotzuki-runner` 移除 `scoped-tls`；新增 `HookScope::Direct` 的 `TryBoost` 级联
+  排空，并在运行器中改为基于增量的 `u32` HP/MP 回写。
+- 新增 `CompiledRuleset::collect_handlers_for_record`，与 `build_effects` 并列
+  提供零 `Box::leak` 的规则钩子收集。
+- 将 RON 克制表补丁（`dotzuki-rules::patch`）、项目脚手架
+  （`dotzuki-runner::scaffold`）、VFS 查询（`dotzuki-runner::project_query`）和
+  UI 面板调色板解析（`dotzuki-renderer::layout_engine::theme_tokens` 与
+  `dotzuki-web::preview_ui_theme_json`）收拢为共享的 Rust/WASM 单一事实源。
+- 新增内置系统 `.gui` 槽位模板、带注释/字符串/转义安全词法分析的 `.theme` 调色板
+  编辑器、内联 `.scene` `@theme` 发现与预览、`GET /api/gui/themes`、加固后的
+  `POST /api/project/game-theme`，以及缺失 `dotzuki-web/pkg-node` 时的 Vite
+  启动告警。
+- 将单体模块（`compiler`、`parser`、`game/runtime`、`game/menu`、`battle`、
+  `battle/runtime`、`sim`、`check`、`mcp`）拆分为职责清晰的片段清单，并同步更新
+  DSL 文档与 `doc-standard` 引用。
 
 ## v0.14.0
 

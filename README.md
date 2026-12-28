@@ -96,19 +96,19 @@ All `dotzuki-*` crates are on crates.io:
 
 ```toml
 [dependencies]
-dotzuki-engine = "0.14"
-dotzuki-engine-dsl = "0.14"
+dotzuki-engine = "0.15"
+dotzuki-engine-dsl = "0.15"
 ```
 
 Or pin a git tag — every crate is resolvable from this one repository:
 
 ```toml
 [dependencies]
-dotzuki-engine = { git = "https://github.com/liuyanghejerry/dotzuki", tag = "v0.14.0" }
+dotzuki-engine = { git = "https://github.com/liuyanghejerry/dotzuki", tag = "v0.15.0" }
 ```
 
 When updating an existing game, follow the
-[migration guide](workspace/docs/release-notes/migration/v0.14.0.md).
+[migration guide](workspace/docs/release-notes/migration/v0.15.0.md).
 
 The engine is trait-driven and game-agnostic: game data arrives through the
 `GameData` trait, so no game content lives in the engine. See

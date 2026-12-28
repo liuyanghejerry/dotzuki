@@ -289,7 +289,7 @@ async function renderPreview() {
   // The theme's transparent bg_color (#00000000) makes render_gui clear the
   // framebuffer to alpha=0, so putImageData leaves non-text pixels transparent
   // and the background layer beneath the canvas shows through.
-  const themeSources = await store.fetchThemeSources()
+  const themeSources = await store.fetchThemeEntries()
   const mergedTheme: Record<string, unknown> = {
     ...(cfg.theme ?? {}),
     ...(project.config?.game?.theme ? { active_theme: project.config.game.theme } : {}),

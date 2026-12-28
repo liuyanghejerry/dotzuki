@@ -133,13 +133,20 @@ async function refreshDeclaredScreens(files: string[]) {
     }
   }))
   if (gen === screenScanGen) {
+    // Preserve the latest synchronous edit for the active file if edited mid-fetch.
+    if (store.activeFile && /\.gui$/i.test(store.activeFile)) {
+      next[store.activeFile] = extractDeclaredScreenName(store.content)
+    }
     declaredScreens.value = next
   }
 }
 
-const activeSlotId = computed(() =>
-  findSystemGuiSlotByFile(store.activeFile, declaredScreens.value[store.activeFile])?.slot ?? null,
-)
+const activeSlotId = computed(() => {
+  const liveScreen = /\.gui$/i.test(store.activeFile)
+    ? extractDeclaredScreenName(store.content)
+    : undefined
+  return findSystemGuiSlotByFile(store.activeFile, liveScreen)?.slot ?? null
+})
 
 function existingFileFor(slot: SystemGuiSlotDef): string | undefined {
   // Match declared `screen <Name>` first, then filename stem fallback (mirrors SystemUiCache).
@@ -246,6 +253,7 @@ watch(() => store.files, (files) => {
 }, { immediate: true })
 
 watch(() => [store.activeFile, store.content] as const, ([name, body]) => {
+  screenScanGen++
   if (name && /\.gui$/i.test(name)) {
     declaredScreens.value = {
       ...declaredScreens.value,

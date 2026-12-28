@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.14.0
+> - **Last verified**: v0.15.0
 
 Engine version history. Version numbers follow the workspace version
 (`workspace/Cargo.toml`, shared by every `dotzuki-*` crate); each release ships
@@ -15,6 +15,56 @@ with a migration guide under `migration/` (created per release).
   guide), then notable additions and fixes.
 - Doc bodies do not mention "since vX.Y" — this page is the single place for
   version history (doc-standard §10).
+
+## v0.15.0
+
+### Breaking Rust API and WASM contract changes
+
+- **`dotzuki-engine`**: `BattleCtx<'a, P>` adds public fields `host`, `observer`,
+  and `pending_boosts`; construct it with `BattleCtx::new(...)` and the
+  `with_host` / `with_observer` / `with_pending_boosts` builders. `EffectProvider`
+  adds a defaulted `apply_queued_boost` method bounded by `Self: Sized`.
+- **`dotzuki-rules`**: removes global `enable_trace`, `take_trace`,
+  `queue_pending_boost`, and `drain_pending_boosts`; changes
+  `RulesProvider::{compiled, bindings}` to return `Option<...>` with default
+  implementations (`where Self: Sized`); aliases `PendingBoost` to
+  `dotzuki_engine::battle::stack::QueuedBoost`; and enables unconditional
+  `#![forbid(unsafe_code)]`.
+- **`dotzuki-runner`**: removes `battle::hooks::install_compiled` (use
+  `BattleRules::compile` + `HookState::new` + `Battle::with_hooks`); adds fields
+  to `SpeciesData` and `HookState`; makes `GenericBindings` fields private
+  (use `GenericBindings::from_compiled`).
+- **`dotzuki-web`**: `parse_rules_ron` now returns a partial non-null `parsed`
+  object with `unparsed_type_entries` / `unparsed_type_chart_entries` counts on
+  schema errors when the top-level struct recovers (check `ok === true`, not
+  `parsed !== null`). `update_type_chart_ron` rejects `den == 0` and values
+  above `u32::MAX`.
+
+See the [migration guide](migration/v0.15.0.md) for update steps.
+
+### Architecture cleanup, SSOT, and editor tooling
+
+- Removes `#![feature(prelude_import)]` from six core crates (`dotzuki-engine`,
+  `dotzuki-rules`, `dotzuki-engine-dsl`, `dotzuki-engine-script`,
+  `dotzuki-renderer`, `dotzuki-ui`) and expands bare-metal `thumbv4t-none-eabi`
+  CI checks across five `no_std` crates (`dotzuki-rules` stays excluded while
+  `ron 0.8.1` pulls `serde/std`).
+- Drops `scoped-tls` from `dotzuki-runner` by routing rule hosts, trace sinks,
+  and deferred `TryBoost` cascades through `BattleCtx`, and adds `HookScope::Direct`
+  `TryBoost` cascade draining plus delta-based `u32` HP/MP write-back in the runner.
+- Adds `CompiledRuleset::collect_handlers_for_record` for zero-`Box::leak` rule
+  hook collection alongside `build_effects`.
+- Consolidates RON chart patching (`dotzuki-rules::patch`), project scaffolding
+  (`dotzuki-runner::scaffold`), VFS queries (`dotzuki-runner::project_query`),
+  and UI panel palette resolution (`dotzuki-renderer::layout_engine::theme_tokens`
+  + `dotzuki-web::preview_ui_theme_json`) into shared Rust/WASM sources of truth.
+- Adds visual system `.gui` slot templates, a `.theme` palette editor with
+  comment/string/escape-safe lexing, inline `.scene` `@theme` discovery and
+  preview, `GET /api/gui/themes`, hardened `POST /api/project/game-theme`, and
+  a Vite startup warning when `dotzuki-web/pkg-node` is missing.
+- Splits monolithic modules (`compiler`, `parser`, `game/runtime`, `game/menu`,
+  `battle`, `battle/runtime`, `sim`, `check`, `mcp`) into focused fragment
+  manifests with updated DSL docs and `doc-standard` references.
 
 ## v0.14.0
 

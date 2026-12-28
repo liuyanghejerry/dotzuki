@@ -262,7 +262,7 @@ checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
 name = "dotzuki-engine"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "hashbrown",
  "libm",
@@ -281,7 +281,7 @@ dependencies = [
 
 [[package]]
 name = "dotzuki-renderer"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "ab_glyph",
  "dotzuki-engine",

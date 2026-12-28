@@ -1,6 +1,6 @@
 # 在效果栈上编写战斗
 
-> 本文是 `how-to/battles.md` 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+> 本文是 `how-to/battles.md` 的中文翻译，同步至引擎版本 v0.15.0（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 本页教战斗作者如何在 `dotzuki_engine::battle::stack` 上构建一套战斗系统：声明事件、效果和
@@ -9,7 +9,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.1.0
+> - **Last verified**: v0.15.0
 
 开始前，请先阅读 [`explanation/effect-stack.md`](../explanation/effect-stack.md)，了解
 效果栈的执行模型以及事件/效果/处理器架构。
@@ -530,8 +530,9 @@ Effect(id: "ability.clearbody", kind: Ability,
 ### 3.3 方案 A——以 `EffectId` 为键的 `interpret()`
 
 加载器为**每个 `(effect, event)` 钩子铸造一个独立的 `EffectId`**，并把每个钩子注册为它
-自己的迷你 `Effect`，其 `call` 是 `interpret::<P>`（`registry.rs:286-308`，
-`build_effects`，泄漏为 `&'static`）。`interpret` 与 `HandlerFn<P>` 完全匹配
+自己的迷你 `Effect`，其 `call` 是 `interpret::<P>`（`registry.rs:453`，
+`build_effects`，泄漏为 `&'static`；也可使用零泄漏的
+`collect_handlers_for_record`）。`interpret` 与 `HandlerFn<P>` 完全匹配
 （`interp.rs:30-56`）：
 
 ```rust
@@ -548,7 +549,7 @@ pub fn interpret<P: RulesProvider>(
 （**唯一**的 rng，`ctx.rng.chance(num, den)`，**无条件**抽取，于是抽取顺序是 op 列表的纯
 函数），然后 `run_ops`。不需要任何引擎改动。
 
-公开 API（从 `lib.rs:62-70` 再导出）：`Ruleset`、`RuleSource`、`interpret`、`run_ops`、
+公开 API（从 `lib.rs:71-84` 再导出）：`Ruleset`、`RuleSource`、`interpret`、`run_ops`、
 `CompiledRuleset`、`CompiledHook`、`ResolverKind`、`RulesHost`、`RulesProvider`、
 `RuleBindings`，加上模型类型（`Op`、`Predicate`、`Selector`、`EffectKind`、
 `EffectRecord`、`HookRecord`、`ResourceCost`、`TypeChartEntry`、`Rational`、

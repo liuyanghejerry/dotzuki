@@ -39,6 +39,8 @@ export type CompileResult =
   | { ok: true; kind: 'components'; names: string[] }
   | { ok: false; error: string; line: number; col: number }
 
+export type ThemeSourceInput = string | { path: string; source: string }
+
 export interface WasmPreview {
   ready: Ref<boolean>
   error: Ref<string | null>
@@ -54,7 +56,7 @@ export interface WasmPreview {
   /** Compile `.gui` source to schema-v2 JSON (for error reporting). */
   compileScreen: (source: string) => Promise<CompileResult>
   /** Resolve exact built-in panel colours from `.theme` / `.scene` sources via Rust SSOT. */
-  previewUiTheme: (sources: string[], activeTheme?: string) => Promise<UiThemePreview | null>
+  previewUiTheme: (sources: ThemeSourceInput[], activeTheme?: string) => Promise<UiThemePreview | null>
 }
 
 export function useWasmPreview(): WasmPreview {
@@ -117,7 +119,7 @@ export function useWasmPreview(): WasmPreview {
     }
   }
 
-  async function previewUiTheme(sources: string[], activeTheme = ''): Promise<UiThemePreview | null> {
+  async function previewUiTheme(sources: ThemeSourceInput[], activeTheme = ''): Promise<UiThemePreview | null> {
     try {
       await ensureInit()
       if (typeof wasmModule!.preview_ui_theme_json !== 'function') return null

@@ -44,6 +44,7 @@ export function collectDslDirs(projectRoot: string, cfg: ProjectConfig): string[
     }
   }
   const dataRoot = path.resolve(projectRoot, cfg.dataRoot || 'data')
+  const gameScenes = (cfg.game as { scenesDir?: string } | undefined)?.scenesDir
   const dirs: string[] = []
   const seen = new Set<string>()
   const push = (abs: string) => {
@@ -53,24 +54,29 @@ export function collectDslDirs(projectRoot: string, cfg: ProjectConfig): string[
       dirs.push(norm)
     }
   }
-  push(path.resolve(projectRoot, collectGuiRoot(cfg)))
+  // Mirror `Manifest::dsl_dirs_rel` strictly: scenesDir first, script only when
+  // `scriptsDir` is non-empty, story defaults to `maps`, no `enabled` filter,
+  // and `assets/ui` fallback only when no ui/title-screen activity exists.
+  push(path.resolve(projectRoot, gameScenes && gameScenes.trim() ? gameScenes : 'assets/scenes'))
+  let sawGuiActivity = false
   for (const act of cfg.activities ?? []) {
-    if (act.enabled === false) continue
     const ac = (act.config ?? {}) as Record<string, unknown>
     if (act.type === 'script') {
-      const sub = typeof ac.scriptsDir === 'string' && ac.scriptsDir.trim() ? ac.scriptsDir : 'scripts'
-      push(path.resolve(dataRoot, sub))
+      if (typeof ac.scriptsDir === 'string' && ac.scriptsDir.length > 0) {
+        push(path.resolve(dataRoot, ac.scriptsDir))
+      }
     } else if (act.type === 'story') {
-      const sub = typeof ac.scenesDir === 'string' && ac.scenesDir.trim() ? ac.scenesDir : 'maps'
+      const sub = typeof ac.scenesDir === 'string' && ac.scenesDir.length > 0 ? ac.scenesDir : 'maps'
       push(path.resolve(dataRoot, sub))
     } else if (act.type === 'ui' || (act.type as string) === 'title-screen') {
-      if (typeof ac.guiRoot === 'string' && ac.guiRoot.trim()) {
-        push(path.resolve(projectRoot, ac.guiRoot))
-      }
+      const sub = typeof ac.guiRoot === 'string' && ac.guiRoot.length > 0 ? ac.guiRoot : 'assets/ui'
+      push(path.resolve(projectRoot, sub))
+      sawGuiActivity = true
     }
   }
-  const gameScenes = (cfg.game as { scenesDir?: string } | undefined)?.scenesDir
-  push(path.resolve(projectRoot, gameScenes && gameScenes.trim() ? gameScenes : 'assets/scenes'))
+  if (!sawGuiActivity) {
+    push(path.resolve(projectRoot, 'assets/ui'))
+  }
   return dirs
 }
 
@@ -112,7 +118,7 @@ export function collectProjectThemes(
         continue
       }
       if (!entry.isFile() && !entry.isSymbolicLink()) continue
-      if (!/\.(theme|scene)$/i.test(entry.name)) continue
+      if (!entry.name.endsWith('.theme') && !entry.name.endsWith('.scene')) continue
       try {
         const real = fs.realpathSync(full)
         if (!inside(realRoot, real)) continue
@@ -121,7 +127,7 @@ export function collectProjectThemes(
         seenFiles.add(rel)
         const text = fs.readFileSync(real, 'utf-8')
         // Keep all `.theme` files and only `.scene` files that declare `@theme`.
-        if (/\.theme$/i.test(entry.name) || text.includes('@theme')) {
+        if (entry.name.endsWith('.theme') || text.includes('@theme')) {
           byFile[rel] = text
         }
       } catch {

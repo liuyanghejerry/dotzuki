@@ -64,36 +64,46 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   let themeSeq = 0
+  let themeChain: Promise<void> = Promise.resolve()
 
-  async function setGameTheme(theme: string | null): Promise<boolean> {
+  function setGameTheme(theme: string | null): Promise<boolean> {
     const seq = ++themeSeq
+    const normalized = theme && theme.trim() ? theme.trim() : null
     error.value = null
-    try {
-      const resp = await fetch('api/project/game-theme', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ theme: theme && theme.trim() ? theme.trim() : null }),
-      })
-      const body = await resp.json().catch(() => ({}))
-      if (!resp.ok || !body.ok) {
-        throw new Error(body.error ?? 'Failed to update game theme')
+    let resolveResult!: (ok: boolean) => void
+    const resultPromise = new Promise<boolean>((resolve) => {
+      resolveResult = resolve
+    })
+    themeChain = themeChain.then(async () => {
+      try {
+        const resp = await fetch('api/project/game-theme', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ theme: normalized }),
+        })
+        const body = await resp.json().catch(() => ({}))
+        if (!resp.ok || !body.ok) {
+          throw new Error(body.error ?? 'Failed to update game theme')
+        }
+        // Serialized execution guarantees server write order equals click order,
+        // so every settled success reflects the authoritative on-disk config.
+        if (body.config) {
+          config.value = body.config
+        } else if (config.value) {
+          const nextGame = { ...(config.value.game ?? {}) }
+          if (body.theme) nextGame.theme = body.theme
+          else delete nextGame.theme
+          config.value = { ...config.value, game: nextGame }
+        }
+        resolveResult(true)
+      } catch (e) {
+        if (seq === themeSeq) {
+          error.value = e instanceof Error ? e.message : 'Failed to update game theme'
+        }
+        resolveResult(false)
       }
-      if (seq !== themeSeq) return true
-      if (body.config) {
-        config.value = body.config
-      } else if (config.value) {
-        const nextGame = { ...(config.value.game ?? {}) }
-        if (body.theme) nextGame.theme = body.theme
-        else delete nextGame.theme
-        config.value = { ...config.value, game: nextGame }
-      }
-      return true
-    } catch (e) {
-      if (seq === themeSeq) {
-        error.value = e instanceof Error ? e.message : 'Failed to update game theme'
-      }
-      return false
-    }
+    })
+    return resultPromise
   }
 
   function getActivity(id: string): ActivityDef | undefined {
