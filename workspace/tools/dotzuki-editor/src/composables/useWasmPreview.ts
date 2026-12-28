@@ -14,6 +14,21 @@ interface WasmModule {
     lang: number,
   ): Uint8Array
   compile_screen_source(source: string): string
+  preview_ui_theme_json?(theme_sources_json: string, active_theme: string): string
+}
+
+export interface UiThemePreview {
+  name: string | null
+  isCustom: boolean
+  boxBg: string
+  boxBorder: string
+  boxInk: string
+  boxCursor: string
+  panelBg: string
+  panelBorder: string
+  panelInk: string
+  panelMuted: string
+  panelAccent: string
 }
 
 let wasmModule: WasmModule | null = null
@@ -38,6 +53,8 @@ export interface WasmPreview {
   ) => Promise<Uint8Array>
   /** Compile `.gui` source to schema-v2 JSON (for error reporting). */
   compileScreen: (source: string) => Promise<CompileResult>
+  /** Resolve exact built-in panel colours from `.theme` / `.scene` sources via Rust SSOT. */
+  previewUiTheme: (sources: string[], activeTheme?: string) => Promise<UiThemePreview | null>
 }
 
 export function useWasmPreview(): WasmPreview {
@@ -100,5 +117,16 @@ export function useWasmPreview(): WasmPreview {
     }
   }
 
-  return { ready, error, renderGui, compileScreen }
+  async function previewUiTheme(sources: string[], activeTheme = ''): Promise<UiThemePreview | null> {
+    try {
+      await ensureInit()
+      if (typeof wasmModule!.preview_ui_theme_json !== 'function') return null
+      const raw = wasmModule!.preview_ui_theme_json(JSON.stringify(sources), activeTheme)
+      return JSON.parse(raw) as UiThemePreview
+    } catch {
+      return null
+    }
+  }
+
+  return { ready, error, renderGui, compileScreen, previewUiTheme }
 }

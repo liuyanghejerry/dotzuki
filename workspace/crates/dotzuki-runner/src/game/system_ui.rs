@@ -28,14 +28,11 @@ use std::sync::OnceLock;
 use dotzuki_engine::render::{FrameBuffer, Rgba};
 use dotzuki_engine_dsl::compiler::CompileReport;
 use dotzuki_renderer::layout_engine::deserialize::parse_layout;
-use dotzuki_renderer::layout_engine::elements::text::parse_color;
 use dotzuki_renderer::layout_engine::registry::ElementRegistry;
-use dotzuki_renderer::layout_engine::renderer::{
-    parse_bg_color, render_layout_no_clear as render_screen_no_clear,
-};
+use dotzuki_renderer::layout_engine::renderer::render_layout_no_clear as render_screen_no_clear;
 use dotzuki_renderer::layout_engine::theme_tokens::{
     expand_theme_tokens, merge_theme_defaults, parse_compiled_theme_json, pick_token,
-    synthesize_layout_theme, TokenMap,
+    resolve_ui_panel_palette, synthesize_layout_theme, ResolvedUiPalette, TokenMap,
 };
 use dotzuki_renderer::layout_engine::types::{
     DataContext, ElementParams, FontRegistry, LayoutElement, RenderContext, ScreenLayout,
@@ -140,91 +137,45 @@ impl Default for UiTheme {
 impl UiTheme {
     /// Classic unthemed palette matching all legacy runner widget constants.
     pub fn classic() -> Self {
+        let p = ResolvedUiPalette::classic();
         Self {
             is_custom: false,
             name: None,
             tokens: TokenMap::default(),
-            box_bg: Rgba::INK_WHITE,
-            box_border: Rgba::INK_BLACK,
-            box_ink: Rgba::INK_BLACK,
-            box_cursor: Rgba::INK_BLACK,
-            panel_bg: Rgba::rgb(0x28, 0x28, 0x38),
-            panel_border: Rgba::rgb(0xC8, 0xC8, 0xD0),
-            panel_ink: Rgba::rgb(0xF0, 0xF0, 0xF0),
-            panel_muted: Rgba::rgb(0xB8, 0xC2, 0xCC),
-            panel_accent: Rgba::rgb(0xFF, 0xE6, 0x80),
+            box_bg: p.box_bg,
+            box_border: p.box_border,
+            box_ink: p.box_ink,
+            box_cursor: p.box_cursor,
+            panel_bg: p.panel_bg,
+            panel_border: p.panel_border,
+            panel_ink: p.panel_ink,
+            panel_muted: p.panel_muted,
+            panel_accent: p.panel_accent,
             layout_theme: None,
         }
     }
 
     /// Build a custom [`UiTheme`] from a compiled `@theme <name> { ... }` token map.
     pub fn from_tokens(name: String, tokens: TokenMap) -> Self {
-        let bg_str = pick_token(&tokens, &["panel_bg", "surface", "background", "bg_color"]);
-        let border_str = pick_token(
-            &tokens,
-            &["panel_border", "border", "primary", "ink", "text"],
-        );
-        let ink_str = pick_token(&tokens, &["ink", "text"]);
-        let muted_str = pick_token(&tokens, &["text_muted", "muted"]);
-        let accent_str = pick_token(&tokens, &["cursor_color", "cursor", "accent", "primary"]);
-
-        let box_bg = bg_str.map(parse_bg_color).unwrap_or(Rgba::INK_WHITE);
-        let box_border = border_str.map(parse_color).unwrap_or(Rgba::INK_BLACK);
-        let box_ink = ink_str.map(parse_color).unwrap_or(Rgba::INK_BLACK);
-        let box_cursor = accent_str
-            .or(ink_str)
-            .map(parse_color)
-            .unwrap_or(Rgba::INK_BLACK);
-
-        let panel_bg = bg_str
-            .map(parse_bg_color)
-            .unwrap_or(Rgba::rgb(0x28, 0x28, 0x38));
-        let panel_border = border_str
-            .map(parse_color)
-            .unwrap_or(Rgba::rgb(0xC8, 0xC8, 0xD0));
-        let panel_ink = ink_str
-            .map(parse_color)
-            .unwrap_or(Rgba::rgb(0xF0, 0xF0, 0xF0));
-        let panel_muted = muted_str.map(parse_color).unwrap_or_else(|| {
-            if ink_str.is_some() || bg_str.is_some() {
-                mix_rgba(panel_ink, panel_bg, 96)
-            } else {
-                Rgba::rgb(0xB8, 0xC2, 0xCC)
-            }
-        });
-        let panel_accent = accent_str
-            .map(parse_color)
-            .unwrap_or(Rgba::rgb(0xFF, 0xE6, 0x80));
-
+        let p = resolve_ui_panel_palette(&tokens);
         let lt = synthesize_layout_theme(&tokens);
 
         Self {
             is_custom: true,
             name: Some(name),
             tokens,
-            box_bg,
-            box_border,
-            box_ink,
-            box_cursor,
-            panel_bg,
-            panel_border,
-            panel_ink,
-            panel_muted,
-            panel_accent,
+            box_bg: p.box_bg,
+            box_border: p.box_border,
+            box_ink: p.box_ink,
+            box_cursor: p.box_cursor,
+            panel_bg: p.panel_bg,
+            panel_border: p.panel_border,
+            panel_ink: p.panel_ink,
+            panel_muted: p.panel_muted,
+            panel_accent: p.panel_accent,
             layout_theme: Some(lt),
         }
     }
-}
-
-fn mix_rgba(a: Rgba, b: Rgba, weight_b: u16) -> Rgba {
-    let wb = weight_b.min(255);
-    let wa = 255 - wb;
-    Rgba::new(
-        ((u16::from(a.r) * wa + u16::from(b.r) * wb) / 255) as u8,
-        ((u16::from(a.g) * wa + u16::from(b.g) * wb) / 255) as u8,
-        ((u16::from(a.b) * wa + u16::from(b.b) * wb) / 255) as u8,
-        a.a,
-    )
 }
 
 /// Pre-parsed, theme-resolved `.gui` layout stored in [`SystemUiCache`].

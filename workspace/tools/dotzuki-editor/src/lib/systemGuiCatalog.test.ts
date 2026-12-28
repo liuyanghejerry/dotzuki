@@ -116,6 +116,6 @@ describe('systemGuiCatalog', () => {
     expect(mergeColorPickerHex('#00000000', '#112233')).toBe('#11223300')
     expect(mergeColorPickerHex('#1238', '#abcdef')).toBe('#abcdef88')
     const mixBlock = parseThemeBlocks('@theme m { panel_bg = "#000000"\n ink = "#ffffff" }')[0]!
-    expect(computeSwatchMuted(mixBlock)).toBe('#606060')
+    expect(computeSwatchMuted(mixBlock)).toBe('#9f9f9f')
   })
 })

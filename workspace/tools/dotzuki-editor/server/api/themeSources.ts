@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { extractThemeNames } from '../../src/lib/systemGuiCatalog'
+import { queryProjectViaWasm } from '../rulesEngine'
 import type { ProjectConfig } from './projectConfig'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', 'out'])
@@ -20,8 +21,28 @@ function collectGuiRoot(cfg: ProjectConfig): string {
 }
 
 /** Collect all project DSL directories matching `manifest.dsl_dirs`:
- *  ui/title `guiRoot`, script `scriptsDir`, story `scenesDir`, and `game.scenesDir`. */
+ *  delegates to Rust `dotzuki_runner::project_query::discover_dsl_dirs` via
+ *  WASM when available, with a local JS fallback for clean checkouts without `pkg-node`. */
 export function collectDslDirs(projectRoot: string, cfg: ProjectConfig): string[] {
+  if (fs.existsSync(path.join(projectRoot, '.dotzuki-editor.json'))) {
+    try {
+      const res = queryProjectViaWasm(projectRoot, 'discover_dsl_dirs')
+      if (res?.ok && Array.isArray(res.dirs)) {
+        const seen = new Set<string>()
+        const resolved: string[] = []
+        for (const rel of res.dirs as string[]) {
+          const abs = path.resolve(projectRoot, rel)
+          if (!seen.has(abs)) {
+            seen.add(abs)
+            resolved.push(abs)
+          }
+        }
+        if (resolved.length > 0) return resolved
+      }
+    } catch {
+      // Fall back to local manifest resolution when pkg-node is not built.
+    }
+  }
   const dataRoot = path.resolve(projectRoot, cfg.dataRoot || 'data')
   const dirs: string[] = []
   const seen = new Set<string>()

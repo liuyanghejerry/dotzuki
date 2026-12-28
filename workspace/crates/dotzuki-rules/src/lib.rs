@@ -52,9 +52,9 @@
 // Zero `unsafe` across all targets (hosted and bare-metal): host context,
 // trace observation, and deferred `TryBoost` queues flow through `BattleCtx`.
 #![forbid(unsafe_code)]
-// no_std port (GBA / thumbv4t): the default build (baked rules, no
-// hot-reload) runs bare-metal — the disk source and `notify` watcher are
-// hosted-only, and RON parsing uses the vendored no_std ron.
+// Note: `ron = "0.8.1"` currently depends on `serde` with default (`std`)
+// features and exposes no `no_std` feature, so bare-metal `thumbv4t-none-eabi`
+// CI excludes `dotzuki-rules` until a `no_std` RON parser is adopted.
 #![cfg_attr(target_os = "none", no_std)]
 
 extern crate alloc;

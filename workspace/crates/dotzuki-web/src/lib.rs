@@ -5,7 +5,8 @@ use dotzuki_renderer::layout_engine::registry::ElementRegistry;
 use dotzuki_renderer::layout_engine::renderer::render_layout as render_screen;
 use dotzuki_renderer::layout_engine::theme_tokens::{
     expand_theme_tokens, merge_theme_defaults, parse_compiled_theme_json, pick_token,
-    synthesize_layout_theme, TokenMap,
+    resolve_ui_panel_palette, rgba_to_css_hex, synthesize_layout_theme, ResolvedUiPalette,
+    TokenMap,
 };
 use dotzuki_renderer::layout_engine::types::{
     DataContext, DataValue, FontRegistry, RenderContext, Theme, TilesetRegistry,
@@ -307,6 +308,73 @@ fn resolve_preview_theme(
         Some((synth, has_explicit_text_mode)),
         explicit_override,
     )
+}
+
+/// Resolve the exact built-in panel palette for a `.theme` / `.scene` source
+/// list using the shared `dotzuki_renderer::layout_engine::theme_tokens` SSOT
+/// (identical to `dotzuki-runner`'s `UiTheme::from_tokens`).
+///
+/// * `theme_sources_json` — JSON array of raw `.theme` / `.scene` strings.
+/// * `active_theme`       — optional requested `@theme` name (empty = auto).
+#[wasm_bindgen]
+pub fn preview_ui_theme_json(theme_sources_json: &str, active_theme: &str) -> String {
+    let sources: Vec<String> = serde_json::from_str(theme_sources_json).unwrap_or_default();
+    let mut ordered_names: Vec<String> = Vec::new();
+    let mut palettes: Vec<(String, TokenMap)> = Vec::new();
+    let files: Vec<(String, String, String)> = sources
+        .into_iter()
+        .enumerate()
+        .map(|(i, src)| ("theme".to_string(), format!("preview_{i}.theme"), src))
+        .collect();
+    if !files.is_empty() {
+        let report = dotzuki_engine_dsl::compiler::compile_files(&files, None);
+        for (_, t_json, _) in &report.themes {
+            for (t_name, t_tokens) in parse_compiled_theme_json(t_json) {
+                if !ordered_names.iter().any(|n| n == &t_name) {
+                    ordered_names.push(t_name.clone());
+                }
+                if let Some(existing) = palettes.iter_mut().find(|(n, _)| n == &t_name) {
+                    existing.1 = t_tokens;
+                } else {
+                    palettes.push((t_name, t_tokens));
+                }
+            }
+        }
+    }
+    let find_palette = |target: &str| {
+        palettes.iter().find(|(n, _)| n == target).or_else(|| {
+            palettes
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(target))
+        })
+    };
+    let chosen = {
+        let req = active_theme.trim();
+        (!req.is_empty())
+            .then(|| find_palette(req))
+            .flatten()
+            .or_else(|| find_palette("default"))
+            .or_else(|| find_palette("main"))
+            .or_else(|| palettes.first())
+    };
+    let (name, is_custom, palette) = match chosen {
+        Some((n, tokens)) => (Some(n.clone()), true, resolve_ui_panel_palette(tokens)),
+        None => (None, false, ResolvedUiPalette::classic()),
+    };
+    serde_json::json!({
+        "name": name,
+        "isCustom": is_custom,
+        "boxBg": rgba_to_css_hex(palette.box_bg),
+        "boxBorder": rgba_to_css_hex(palette.box_border),
+        "boxInk": rgba_to_css_hex(palette.box_ink),
+        "boxCursor": rgba_to_css_hex(palette.box_cursor),
+        "panelBg": rgba_to_css_hex(palette.panel_bg),
+        "panelBorder": rgba_to_css_hex(palette.panel_border),
+        "panelInk": rgba_to_css_hex(palette.panel_ink),
+        "panelMuted": rgba_to_css_hex(palette.panel_muted),
+        "panelAccent": rgba_to_css_hex(palette.panel_accent),
+    })
+    .to_string()
 }
 
 /// Recursively convert an editor JSON binding value to a [`DataValue`].
@@ -1107,6 +1175,36 @@ component NamePlate {
         assert_eq!(parsed["ok"], true, "screen must compile: {raw}");
         assert_eq!(parsed["kind"], "screen");
         assert!(parsed["js"].as_str().unwrap().contains("\"screen\""));
+    }
+
+    #[test]
+    fn preview_ui_theme_json_matches_shared_panel_palette_math() {
+        let src = serde_json::json!([
+            "@theme dark { panel_bg = \"#000000\" ink = \"#ffffff\" accent = \"#38bdf8\" }"
+        ])
+        .to_string();
+        let out: serde_json::Value =
+            serde_json::from_str(&preview_ui_theme_json(&src, "dark")).unwrap();
+        assert_eq!(out["isCustom"], true);
+        assert_eq!(out["name"], "dark");
+        // parse_bg_color maps "#000000" to Game Boy INK_BLACK (#202020), and
+        // mix_rgba(white=#ffffff, INK_BLACK=#202020, 96) = (255*159 + 32*96)/255 = 171 (0xab).
+        assert_eq!(out["panelBg"], "#202020");
+        assert_eq!(out["panelInk"], "#ffffff");
+        assert_eq!(out["panelMuted"], "#ababab");
+        assert_eq!(out["panelAccent"], "#38bdf8");
+
+        let custom_src =
+            serde_json::json!(["@theme slate { panel_bg = \"#101020\" ink = \"#ffffff\" }"])
+                .to_string();
+        let slate: serde_json::Value =
+            serde_json::from_str(&preview_ui_theme_json(&custom_src, "slate")).unwrap();
+        assert_eq!(slate["panelBg"], "#101020");
+
+        let classic: serde_json::Value =
+            serde_json::from_str(&preview_ui_theme_json("[]", "")).unwrap();
+        assert_eq!(classic["isCustom"], false);
+        assert_eq!(classic["panelBg"], "#282838");
     }
 
     #[test]
