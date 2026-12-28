@@ -346,11 +346,11 @@ pub struct MoveContext {
     /// Whether the in-flight move is a critical hit.
     pub is_critical: bool,
     /// The damage computed for the in-flight move.
-    pub damage: u16,
+    pub damage: crate::battle::BattleValue,
     /// Whether the in-flight move missed.
     pub move_missed: bool,
     /// The last damage actually dealt this turn (Counter/Bide read this).
-    pub last_damage: u16,
+    pub last_damage: crate::battle::BattleValue,
 }
 
 /// Split-borrow context handed to every handler (design §3.2). A handler's only

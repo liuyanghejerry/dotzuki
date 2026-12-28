@@ -13,7 +13,7 @@
 //! interpreter's only entropy is `ctx.rng`.
 
 use dotzuki_engine::battle::stack::{BattleCtx, EffectProvider};
-use dotzuki_engine::battle::{BattlerRef, BattlerState};
+use dotzuki_engine::battle::{BattleValue, BattlerRef, BattlerState};
 
 /// Resolves interned data-layer indices to concrete `P::Stat`/`P::Status` and
 /// supplies the type-chart fold + defender-type membership, all pure.
@@ -114,7 +114,7 @@ pub trait RuleBindings<P: EffectProvider + ?Sized>: 'static {
         _ctx: &mut BattleCtx<'_, P>,
         _who: BattlerRef,
         _source: BattlerRef,
-        _amount: u16,
+        _amount: BattleValue,
     ) -> bool {
         false
     }
@@ -180,14 +180,19 @@ pub trait RuleBindings<P: EffectProvider + ?Sized>: 'static {
     /// to the engine's [`ResourcePool`](dotzuki_engine::battle::ResourcePool) via
     /// [`resource_id`](Self::resource_id) — a game that stores its pool on
     /// `BattlerState.resources` (the engine default) gets correct behavior for free.
-    fn can_pay_resource(&self, b: &BattlerState<P>, resource_index: usize, amount: u16) -> bool {
+    fn can_pay_resource(
+        &self,
+        b: &BattlerState<P>,
+        resource_index: usize,
+        amount: BattleValue,
+    ) -> bool {
         b.can_pay_resource(self.resource_id(resource_index), amount)
     }
 
     /// Deduct `amount` of the resource at interned `resource_index` from `b` (the
     /// `PayResource` op's deduction). **Pure arithmetic — no rng.** Default
     /// delegates to the engine `ResourcePool`.
-    fn pay_resource(&self, b: &mut BattlerState<P>, resource_index: usize, amount: u16) {
+    fn pay_resource(&self, b: &mut BattlerState<P>, resource_index: usize, amount: BattleValue) {
         b.pay_resource(self.resource_id(resource_index), amount);
     }
 }

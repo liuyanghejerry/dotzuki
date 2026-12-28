@@ -111,7 +111,7 @@ fn eff_stat_id(b: &BattlerState<GenericProvider>, stat: Option<StatId>) -> u32 {
     let Some(id) = stat else {
         return 1;
     };
-    let raw = u32::from(b.stats.get(id).copied().unwrap_or(1));
+    let raw = b.stats.get(id).copied().unwrap_or(1);
     let stage = b.stat_stages.get(id).copied().unwrap_or(0);
     stage_multiplier(raw, stage)
 }
@@ -149,7 +149,10 @@ impl BattleProvider for GenericProvider {
         let varied = base * (85 + u64::from(random % 16)) / 100;
         let after_crit = if is_critical { varied * 3 / 2 } else { varied };
         DamageResult {
-            damage: after_crit.max(1).min(u64::from(u16::MAX)) as u16,
+            damage: after_crit
+                .max(1)
+                .min(u64::from(dotzuki_engine::battle::BattleValue::MAX))
+                as dotzuki_engine::battle::BattleValue,
             effectiveness: 1.0,
             is_miss: false,
         }
@@ -212,7 +215,7 @@ impl EffectProvider for GenericProvider {
         } else {
             &state.opponent_battlers[who.slot as usize]
         };
-        (0, -(eff_stat_id(b, b.species.speed_stat) as i32))
+        (0, -(eff_stat_id(b, b.species.speed_stat).min(i32::MAX as u32) as i32))
     }
 
     fn apply_queued_boost(&self, state: &mut BattleState<Self>, boost: QueuedBoost) -> bool {
@@ -419,8 +422,7 @@ pub fn ron_moves(ruleset: &Ruleset, resource: Option<&str>) -> HashMap<String, R
                     rec.cost
                         .iter()
                         .filter(|c| c.resource == res)
-                        .map(|c| u32::from(c.amount))
-                        .sum()
+                        .fold(0u32, |acc, c| acc.saturating_add(c.amount))
                 })
             };
             (
@@ -584,14 +586,14 @@ impl EngineRng for RngAdapter<'_> {
 
 // ── Combatant ↔ BattlerState mirroring ──────────────────────────────────────
 //
-// The v1 `Combatant` stays the loop/UI authority for HP/MP/stages; the mirror
-// is the interpreter's mutation target. The runner syncs Combatant → mirror
-// before an action's event sequence and mirror → Combatant after, so v1 paths
-// (a non-RON skill mid-battle) and hook paths never diverge. The non-volatile
-// status rides the same sync as the record-id string on the Combatant (v2-b:
-// statuses persist on the party member across switches and battles); an id
-// outside the RON `kind: Status` vocabulary reads as no status. HP/MP clamp
-// into the engine's u16.
+// The v1 `Combatant` stays the loop/UI authority for HP/MP/stages (and
+// benched party members); the active engine state uses `dotzuki-engine`'s
+// `battle-u32` feature so HP/MP/stats/damage match `u32` with zero truncation.
+// The runner syncs Combatant ↔ engine state 1:1 around each hook sequence, so
+// v1 paths and hook paths never diverge. The non-volatile status rides the same
+// sync as the record-id string on the Combatant (v2-b: statuses persist on the
+// party member across switches and battles); an id outside the RON
+// `kind: Status` vocabulary reads as no status.
 
 /// A combatant's raw stat by RON stat name (canonical key mapping).
 fn raw_stat(c: &Combatant, name: &str) -> u32 {
@@ -629,8 +631,8 @@ pub fn mirror_of(
             defense_stat: find_stat_id(stat_names, "defense"),
             speed_stat: find_stat_id(stat_names, "speed"),
         },
-        c.hp.min(u32::from(u16::MAX)) as u16,
-        c.max_hp.min(u32::from(u16::MAX)) as u16,
+        c.hp,
+        c.max_hp,
         EnumMap::default(),
         c.skills.clone(),
     )
@@ -641,7 +643,7 @@ pub fn mirror_of(
 }
 
 /// Copy the mutable pools (HP/MP/levels/stats/stages/status) Combatant →
-/// mirror.
+/// engine battler losslessly (native `u32` via `dotzuki-engine/battle-u32`).
 pub fn sync_to_mirror(
     c: &Combatant,
     b: &mut BattlerState<GenericProvider>,
@@ -649,100 +651,23 @@ pub fn sync_to_mirror(
     status_names: &[String],
     has_resource: bool,
 ) {
-    b.hp = c.hp.min(u32::from(u16::MAX)) as u16;
-    b.max_hp = c.max_hp.min(u32::from(u16::MAX)) as u16;
+    b.hp = c.hp;
+    b.max_hp = c.max_hp;
     b.level = c.level;
     b.status = status_id_of(&c.status, status_names);
     for (i, name) in stat_names.iter().enumerate() {
         let id = StatId(i as u16);
-        b.stats
-            .set(id, raw_stat(c, name).min(u32::from(u16::MAX)) as u16);
+        b.stats.set(id, raw_stat(c, name));
         b.stat_stages.set(id, c.stages.get(name));
     }
     if has_resource {
-        b.resources.set(
-            0,
-            c.mp.min(u32::from(u16::MAX)) as u16,
-            c.max_mp.min(u32::from(u16::MAX)) as u16,
-        );
+        b.resources.set(0, c.mp, c.max_mp);
     }
 }
 
-/// Snapshot of one mirror's clamped `u16` pools captured right before an event
-/// fold so [`sync_from_mirror_delta`] preserves full `u32` `Combatant` pools.
-#[derive(Debug, Clone, Copy)]
-pub struct PoolBaseline {
-    pub hp: u16,
-    pub max_hp: u16,
-    pub mp: u16,
-    pub max_mp: u16,
-}
-
-impl PoolBaseline {
-    /// Capture the current `u16` pool values from a mirror battler.
-    pub fn from_mirror(b: &BattlerState<GenericProvider>) -> Self {
-        Self {
-            hp: b.hp,
-            max_hp: b.max_hp,
-            mp: b.resources.current(0).unwrap_or(0),
-            max_mp: b.resources.max(0).unwrap_or(0),
-        }
-    }
-}
-
-/// Apply mirror mutations back onto the authoritative `u32` `Combatant` using
-/// signed deltas relative to `pre` so pools above `u16::MAX` are never truncated.
-pub fn sync_from_mirror_delta(
-    b: &BattlerState<GenericProvider>,
-    c: &mut Combatant,
-    pre: PoolBaseline,
-    stat_names: &[String],
-    status_names: &[String],
-    has_resource: bool,
-) {
-    let max_hp_delta = i64::from(b.max_hp) - i64::from(pre.max_hp);
-    if max_hp_delta > 0 {
-        c.max_hp = c.max_hp.saturating_add(max_hp_delta as u32);
-    } else if max_hp_delta < 0 {
-        c.max_hp = c.max_hp.saturating_sub((-max_hp_delta) as u32);
-    }
-    let hp_delta = i64::from(b.hp) - i64::from(pre.hp);
-    if hp_delta > 0 {
-        c.hp = c.hp.saturating_add(hp_delta as u32).min(c.max_hp);
-    } else if hp_delta < 0 {
-        c.hp = c.hp.saturating_sub((-hp_delta) as u32);
-    }
-    c.hp = c.hp.min(c.max_hp);
-    c.status = b
-        .status
-        .as_ref()
-        .and_then(|id| status_names.get(id.0 as usize).cloned());
-    for (i, name) in stat_names.iter().enumerate() {
-        let id = StatId(i as u16);
-        if let Some(stage) = b.stat_stages.get(id) {
-            c.stages.set(name, *stage);
-        }
-    }
-    if has_resource {
-        let cur_mp = b.resources.current(0).unwrap_or(0);
-        let cur_max_mp = b.resources.max(0).unwrap_or(0);
-        let max_mp_delta = i64::from(cur_max_mp) - i64::from(pre.max_mp);
-        if max_mp_delta > 0 {
-            c.max_mp = c.max_mp.saturating_add(max_mp_delta as u32);
-        } else if max_mp_delta < 0 {
-            c.max_mp = c.max_mp.saturating_sub((-max_mp_delta) as u32);
-        }
-        let mp_delta = i64::from(cur_mp) - i64::from(pre.mp);
-        if mp_delta > 0 {
-            c.mp = c.mp.saturating_add(mp_delta as u32).min(c.max_mp);
-        } else if mp_delta < 0 {
-            c.mp = c.mp.saturating_sub((-mp_delta) as u32);
-        }
-        c.mp = c.mp.min(c.max_mp);
-    }
-}
-
-/// Copy the pools back mirror → Combatant (after each event fire).
+/// Copy the pools back engine battler → Combatant losslessly (native `u32`
+/// via `dotzuki-engine/battle-u32`), preserving exact `SetHp`, heals, and
+/// damage above `65_535`.
 pub fn sync_from_mirror(
     b: &BattlerState<GenericProvider>,
     c: &mut Combatant,
@@ -750,8 +675,8 @@ pub fn sync_from_mirror(
     status_names: &[String],
     has_resource: bool,
 ) {
-    c.hp = u32::from(b.hp);
-    c.max_hp = u32::from(b.max_hp);
+    c.max_hp = b.max_hp;
+    c.hp = b.hp.min(c.max_hp);
     c.status = b
         .status
         .as_ref()
@@ -763,7 +688,7 @@ pub fn sync_from_mirror(
         }
     }
     if has_resource {
-        c.mp = u32::from(b.resources.current(0).unwrap_or(0));
-        c.max_mp = u32::from(b.resources.max(0).unwrap_or(0));
+        c.max_mp = b.resources.max(0).unwrap_or(0);
+        c.mp = b.resources.current(0).unwrap_or(0).min(c.max_mp);
     }
 }

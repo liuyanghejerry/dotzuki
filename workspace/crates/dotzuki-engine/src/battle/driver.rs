@@ -67,7 +67,7 @@ pub enum TurnEvent<P: BattleProvider + ?Sized> {
         /// The battler that took the damage.
         target: BattlerRef,
         /// Amount of HP lost.
-        amount: u16,
+        amount: crate::battle::BattleValue,
         /// Whether this was a critical hit.
         critical: bool,
         /// Type-effectiveness multiplier from the damage calculation.

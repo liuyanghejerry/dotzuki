@@ -320,9 +320,9 @@ pub const MP: u16 = Resource::Mp.id();
 /// The MP cost of each move (doc 13 §4). The two special (元素/elemental) moves
 /// cost MP; the two physical (Normal) moves cost nothing. Keyed by move id so the
 /// provider's `move_cost` hook can hand the engine the right `(id, amount)` slice.
-const BLADE_COST: &[(u16, u16)] = &[(MP, 3)];
-const TORRENT_COST: &[(u16, u16)] = &[(MP, 5)];
-const NO_COST: &[(u16, u16)] = &[];
+const BLADE_COST: &[(u16, dotzuki_engine::battle::BattleValue)] = &[(MP, 3)];
+const TORRENT_COST: &[(u16, dotzuki_engine::battle::BattleValue)] = &[(MP, 5)];
+const NO_COST: &[(u16, dotzuki_engine::battle::BattleValue)] = &[];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 2. The typed per-effect-state enum (design §3.1). minimon uses no per-effect
@@ -398,7 +398,8 @@ impl BattleProvider for MinimonProvider {
         };
         let atk = read_effective_stat(attacker, atk_stat).max(1);
         let def = read_effective_stat(defender, def_stat).max(1);
-        let dmg = (move_.power as u32 * atk as u32 / def as u32) as u16;
+        let dmg =
+            (move_.power as u64 * atk as u64 / def as u64) as dotzuki_engine::battle::BattleValue;
         DamageResult {
             damage: dmg.max(1),
             effectiveness: 1.0,
@@ -427,7 +428,7 @@ impl BattleProvider for MinimonProvider {
     /// never learns the resource is "MP" (the id is opaque). In `data_mode` the
     /// cost comes from the compiled `rules.ron` registry instead (so the native
     /// resolvers stay silent, mirroring the effect resolvers).
-    fn move_cost(&self, move_: &Self::Move) -> &[(u16, u16)] {
+    fn move_cost(&self, move_: &Self::Move) -> &[(u16, dotzuki_engine::battle::BattleValue)] {
         if self.data_mode {
             return NO_COST; // the DATA driver supplies the cost from rules.ron.
         }
@@ -530,21 +531,24 @@ impl EffectProvider for MinimonProvider {
 pub(crate) fn read_effective_stat<P: EffectProvider<Stat = Stat>>(
     b: &BattlerState<P>,
     stat: Stat,
-) -> u16 {
+) -> dotzuki_engine::battle::BattleValue {
     let base = b.stats.get(stat).copied().unwrap_or(0);
     let stage = b.stat_stages.get(stat).copied().unwrap_or(0);
     apply_stage(base, stage)
 }
 
 /// The simplified Gen stat-stage multiplier.
-fn apply_stage(base: u16, stage: i8) -> u16 {
-    let base = base as u32;
+fn apply_stage(
+    base: dotzuki_engine::battle::BattleValue,
+    stage: i8,
+) -> dotzuki_engine::battle::BattleValue {
+    let base = base as u64;
     let v = if stage >= 0 {
-        base * (2 + stage as u32) / 2
+        base * (2 + stage as u64) / 2
     } else {
-        base * 2 / (2 + (-stage) as u32)
+        base * 2 / (2 + (-stage) as u64)
     };
-    v.min(u16::MAX as u32) as u16
+    v.min(dotzuki_engine::battle::BattleValue::MAX as u64) as dotzuki_engine::battle::BattleValue
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -706,7 +710,7 @@ fn intimidate_switch_in<P: EffectProvider + ?Sized>(
 }
 
 /// Sentinel stashed in `MoveContext.damage` to signal a pending Intimidate drop.
-const INTIMIDATE_PENDING: u16 = 0xABCD;
+const INTIMIDATE_PENDING: dotzuki_engine::battle::BattleValue = 0xABCD;
 
 /// Intimidate, hosted on the battler, resolved by `effect_for_ability`; listens
 /// on `SwitchIn` (design §4.2b).
@@ -1073,7 +1077,8 @@ impl Battle {
     /// the move is free), `false` if the actor declares the resource but cannot
     /// afford it (the move is PREVENTED). Pure arithmetic — no rng.
     fn pay_move_cost(&mut self, attacker: BattlerRef, move_: &Move) -> bool {
-        let costs: Vec<(u16, u16)> = self.provider.move_cost(move_).to_vec();
+        let costs: Vec<(u16, dotzuki_engine::battle::BattleValue)> =
+            self.provider.move_cost(move_).to_vec();
         let b = self.battler_mut_ref(attacker);
         for (id, amt) in &costs {
             // A battler that does NOT declare this resource treats the move as
@@ -1154,7 +1159,10 @@ impl Battle {
     /// layering (design §6.1 #5): start from the base+stage SpD (the `ModifyStat`
     /// lane), then fold `WeatherModifyStat` (Sandstorm ×1.5 for Rock). Returns
     /// the final SpD the damage formula would read.
-    pub fn effective_spd_with_weather(&mut self, who: BattlerRef) -> u16 {
+    pub fn effective_spd_with_weather(
+        &mut self,
+        who: BattlerRef,
+    ) -> dotzuki_engine::battle::BattleValue {
         // ModifyStat lane: the base+stage SpD value.
         let base_spd = read_effective_stat(self.battler_ref(who), Stat::SpD);
         let provider = &self.provider;
@@ -1175,7 +1183,7 @@ impl Battle {
             &mut hs,
         );
         let out = run_event(&mut ctx, hs, RelayVar::Int(base_spd as i64), false);
-        out.as_int().max(0) as u16
+        out.as_int().max(0) as dotzuki_engine::battle::BattleValue
     }
 
     /// Read access to a battler.
@@ -1215,12 +1223,12 @@ fn opposing(who: BattlerRef) -> BattlerRef {
 /// Build a battler with explicit Atk/Def/SpA/SpD/Spe and a species identity.
 pub fn battler(
     species: Species,
-    hp: u16,
-    atk: u16,
-    def: u16,
-    spa: u16,
-    spd: u16,
-    spe: u16,
+    hp: dotzuki_engine::battle::BattleValue,
+    atk: dotzuki_engine::battle::BattleValue,
+    def: dotzuki_engine::battle::BattleValue,
+    spa: dotzuki_engine::battle::BattleValue,
+    spd: dotzuki_engine::battle::BattleValue,
+    spe: dotzuki_engine::battle::BattleValue,
     moves: Vec<Move>,
 ) -> BattlerState<MinimonProvider> {
     let mut stats = EnumMap::new();

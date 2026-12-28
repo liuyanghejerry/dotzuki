@@ -1,7 +1,7 @@
 # 战斗
 
-> 本文是 `reference/battle-rules.md` 的中文翻译，同步至引擎版本 v0.12.0
->（源文档 commit 3030dd484e28cfd7c128e8451e72b73d36913006）。
+> 本文是 `reference/battle-rules.md` 的中文翻译，同步至引擎版本 v0.15.0 及后续开发构建
+>（源文档 commit eb322014ebb9b1a6d2e3f2ddb7bfa2a2e95a0799）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 `battle` 项目清单区块：配置、rules.ron 钩子、回合循环与 `check` 校验。
@@ -9,7 +9,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.15.0 and subsequent development builds
 
 项目通过顶层 `battle` 区块加入通用、数据驱动的战斗系统（队伍 + 战斗可用物品）
 （所有键均可选；默认值如下）：
@@ -297,7 +297,8 @@ EXP/升级/trainer 金钱和队伍状态/背包的收割与场景战斗结束后
 
 ## 剩余限制
 
-RON 行动的 HP 和 MP 池使用 16 位整数。消耗品可为存活成员回复 HP，携带道具
+RON 行动通过 `dotzuki-engine` 的 `battle-u32` 特性原生使用 32 位 HP、MP、属性与
+伤害池。消耗品可为存活成员回复 HP，携带道具
 会在战斗后保留。场景可为下一场战斗设置或清除天气。
 
 ## `dotzuki check` 的校验

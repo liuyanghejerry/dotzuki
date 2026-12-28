@@ -982,7 +982,7 @@ impl StackDriver {
 /// A before-action snapshot of one battler's loggable state (P6a). Taken only on
 /// the logged path; diffed against the post-action state to derive [`TurnEvent`]s.
 struct Snap<P: BattleProvider + ?Sized> {
-    hp: u16,
+    hp: crate::battle::BattleValue,
     status: Option<P::Status>,
     stages: EnumMap<P::Stat, i8>,
 }

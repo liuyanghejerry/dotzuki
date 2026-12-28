@@ -5,8 +5,8 @@
 //! Zero pokered-* imports. Zero imports from `examples/` crates.
 
 use dotzuki_engine::battle::{
-    BattleAI, BattleProvider, BattleState, BattlerState, DamageResult, EffectHandler, EffectResult,
-    EnumMap, MoveEffect, TypeChart,
+    BattleAI, BattleProvider, BattleState, BattleValue, BattlerState, DamageResult, EffectHandler,
+    EffectResult, EnumMap, MoveEffect, TypeChart,
 };
 use dotzuki_engine::items::{ItemProvider, ItemResult, ShopProvider};
 use dotzuki_engine::map::MapTrait;
@@ -208,7 +208,7 @@ impl BattleProvider for HelloConfig {
         let atk = attacker.stats.get(StatId::ATK).copied().unwrap_or(10);
         let def = defender.stats.get(StatId::DEF).copied().unwrap_or(5).max(1);
         let eff = HelloConfig::effectiveness(&move_.element(), &[defender.species.element()]);
-        let raw = (move_.power() as f32 * eff * atk as f32 / def as f32) as u16;
+        let raw = (move_.power() as f32 * eff * atk as f32 / def as f32) as BattleValue;
         DamageResult {
             damage: raw.max(1),
             effectiveness: eff,
@@ -248,14 +248,26 @@ impl BattleProvider for HelloConfig {
 
     fn create_monster(&self, species: Species, level: u8) -> BattlerState<Self> {
         let (hp, atk, def, spd, moves) = match species {
-            Species::Warrior => (100u16, 15u16, 10u16, 8u16, vec![MoveKind::Slash]),
-            Species::Mage => (80u16, 20u16, 5u16, 12u16, vec![MoveKind::Fireball]),
+            Species::Warrior => (
+                100 as BattleValue,
+                15 as BattleValue,
+                10 as BattleValue,
+                8 as BattleValue,
+                vec![MoveKind::Slash],
+            ),
+            Species::Mage => (
+                80 as BattleValue,
+                20 as BattleValue,
+                5 as BattleValue,
+                12 as BattleValue,
+                vec![MoveKind::Fireball],
+            ),
         };
         let mut stats = EnumMap::new();
         stats.set(StatId::HP, hp);
         stats.set(StatId::ATK, atk);
         stats.set(StatId::DEF, def);
-        stats.set(StatId::SPD, spd + level as u16);
+        stats.set(StatId::SPD, spd + BattleValue::from(level));
         BattlerState::new(species, hp, hp, stats, moves)
     }
 }

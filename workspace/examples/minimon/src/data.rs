@@ -547,14 +547,17 @@ impl DataBattle {
     /// (Sandstorm ×1.5 for Rock), data path. Stashes the in-flight stat index in
     /// the scratch so the `StatIs("SpD")` predicate matches, fires
     /// `WeatherModifyStat`, returns the folded SpD.
-    pub fn effective_spd_with_weather(&mut self, who: BattlerRef) -> u16 {
+    pub fn effective_spd_with_weather(
+        &mut self,
+        who: BattlerRef,
+    ) -> dotzuki_engine::battle::BattleValue {
         let base_spd = crate::read_effective_stat(self.battler_ref(who), Stat::SpD);
         if !self.provider.weather_on {
             return base_spd;
         }
         // Stash SpD's interned stat index (+1 sentinel) so `current_stat_index`
         // (the binding) reports it to the `StatIs("SpD")` predicate.
-        self.mv.last_damage = (SPD_STAT_INDEX as u16) + 1;
+        self.mv.last_damage = (SPD_STAT_INDEX as dotzuki_engine::battle::BattleValue) + 1;
         let effs = self.sandstorm_effects();
         let provider = &self.provider;
         let host = MinimonProvider::rules_host().expect("rules host installed");
@@ -579,7 +582,7 @@ impl DataBattle {
         }
         let out = run_event(&mut ctx, hs, RelayVar::Int(base_spd as i64), false);
         self.mv.last_damage = 0; // clear the scratch
-        out.as_int().max(0) as u16
+        out.as_int().max(0) as dotzuki_engine::battle::BattleValue
     }
 
     /// **Switch-in (Intimidate → TryBoost → Clear-Body veto, data path).** Mirrors
@@ -713,7 +716,7 @@ impl DataBattle {
     fn pay_move_cost(&mut self, attacker: BattlerRef, move_record_id: &str) -> bool {
         let host = MinimonProvider::rules_host().expect("rules host installed");
         // Map each interned (resource_index, amount) to the engine resource id.
-        let costs: Vec<(u16, u16)> = host
+        let costs: Vec<(u16, dotzuki_engine::battle::BattleValue)> = host
             .compiled
             .move_cost(move_record_id)
             .iter()
@@ -790,7 +793,10 @@ mod data_tests {
     fn chart_attacker(moves: Vec<Move>) -> BattlerState<MinimonProvider> {
         battler(Species::plain(), 100, 100, 100, 100, 100, 100, moves)
     }
-    fn chart_defender(t: MType, hp: u16) -> BattlerState<MinimonProvider> {
+    fn chart_defender(
+        t: MType,
+        hp: dotzuki_engine::battle::BattleValue,
+    ) -> BattlerState<MinimonProvider> {
         battler(
             Species::plain().with_type(t),
             hp,
@@ -805,7 +811,15 @@ mod data_tests {
 
     /// Run one typed hit through BOTH paths; assert identical damage dealt AND
     /// identical RNG draw counts. Returns the (native, data) damage for callers.
-    fn both_paths_one_hit(move_: &Move, move_id: &str, def_type: MType, def_hp: u16) -> (u16, u16) {
+    fn both_paths_one_hit(
+        move_: &Move,
+        move_id: &str,
+        def_type: MType,
+        def_hp: dotzuki_engine::battle::BattleValue,
+    ) -> (
+        dotzuki_engine::battle::BattleValue,
+        dotzuki_engine::battle::BattleValue,
+    ) {
         install_canonical();
         // native
         let mut nb = Battle::new(
@@ -936,7 +950,18 @@ mod data_tests {
         let split_def = || battler(Species::plain(), 100, 50, 50, 50, 100, 50, vec![]);
         let split_atk = |m: Vec<Move>| battler(Species::plain(), 100, 100, 50, 100, 50, 50, m);
         // Physical (tackle) reads Def(50) → 80; Special (ember) reads SpD(100) → 40.
-        for (m, id, expect) in [(TACKLE, "move.tackle", 80u16), (EMBER, "move.ember", 40u16)] {
+        for (m, id, expect) in [
+            (
+                TACKLE,
+                "move.tackle",
+                80 as dotzuki_engine::battle::BattleValue,
+            ),
+            (
+                EMBER,
+                "move.ember",
+                40 as dotzuki_engine::battle::BattleValue,
+            ),
+        ] {
             let mut nb = Battle::new(
                 MinimonProvider::default(),
                 split_atk(vec![m.clone()]),
@@ -1460,7 +1485,10 @@ mod data_tests {
     // ═════════════════════════════════════════════════════════════════════════
 
     /// An MP-carrying caster (mirrors tests.rs `mp_caster`).
-    fn mp_caster(mp: u16, moves: Vec<Move>) -> BattlerState<MinimonProvider> {
+    fn mp_caster(
+        mp: dotzuki_engine::battle::BattleValue,
+        moves: Vec<Move>,
+    ) -> BattlerState<MinimonProvider> {
         battler(Species::plain(), 100, 100, 100, 100, 100, 100, moves).with_resource(MP, mp)
     }
 
@@ -1592,12 +1620,12 @@ mod data_tests {
         let host = MinimonProvider::rules_host().expect("rules host installed");
         assert_eq!(
             host.compiled.move_cost("move.blade"),
-            &[(0usize, 3u16)],
+            &[(0usize, 3 as dotzuki_engine::battle::BattleValue)],
             "blade costs 3 MP (resource index 0)"
         );
         assert_eq!(
             host.compiled.move_cost("move.torrent"),
-            &[(0usize, 5u16)],
+            &[(0usize, 5 as dotzuki_engine::battle::BattleValue)],
             "torrent costs 5 MP"
         );
         assert_eq!(

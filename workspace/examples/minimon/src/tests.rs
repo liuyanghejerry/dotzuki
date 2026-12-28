@@ -396,7 +396,7 @@ fn chart_defender(t: MType) -> BattlerState<MinimonProvider> {
 }
 /// Fire one typed move from the player at a defender of `def_type`, return the
 /// damage the defender took (100 - hp).
-fn run_one_hit(move_: &Move, def_type: MType) -> u16 {
+fn run_one_hit(move_: &Move, def_type: MType) -> dotzuki_engine::battle::BattleValue {
     let mut b = Battle::new(
         MinimonProvider::default(),
         chart_attacker(vec![move_.clone()]),
@@ -531,7 +531,10 @@ fn normal_move_is_inert_through_the_chart_fold() {
 
 /// A caster of the given element with `mp` MP and 100 of every stat (so atk == def
 /// against a 100-stat defender ⇒ base damage == power, isolating the cost gate).
-fn mp_caster(mp: u16, moves: Vec<Move>) -> BattlerState<MinimonProvider> {
+fn mp_caster(
+    mp: dotzuki_engine::battle::BattleValue,
+    moves: Vec<Move>,
+) -> BattlerState<MinimonProvider> {
     battler(Species::plain(), 100, 100, 100, 100, 100, 100, moves).with_resource(MP, mp)
 }
 

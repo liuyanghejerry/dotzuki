@@ -31,6 +31,10 @@ notify = { workspace = true, optional = true }
 default = []
 hot-reload = ["dep:notify"]
 compile-time = ["dep:dotzuki-rules-macro"]
+# Forward `dotzuki-engine/battle-u32` (32-bit HP/stats/damage/resource pools).
+# Note: Cargo feature unification applies graph-wide — adding `dotzuki-runner`
+# to the same build graph enables `battle-u32` across all `BattleValue` sites.
+battle-u32 = ["dotzuki-engine/battle-u32"]
 
 # The `rules_ron!` macro this example demonstrates lives behind `compile-time`,
 # so the example only builds with that feature on. Without this gate a default

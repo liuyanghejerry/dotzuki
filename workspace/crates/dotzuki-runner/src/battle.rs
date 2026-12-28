@@ -141,7 +141,8 @@
 //!
 //! # Remaining limits (documented in the spec)
 //!
-//! RON actions clamp HP and MP to the engine's `u16` pools. Inventory items
+//! RON actions run natively on 32-bit HP, MP, stat, and damage pools via
+//! `dotzuki-engine`'s `battle-u32` feature. Inventory items
 //! heal living members. Scenes arm battle-local weather. A lost battle returns
 //! `"lose"` to the scene and triggers the whiteout after its dialogue finishes.
 

@@ -9,6 +9,7 @@ use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use dotzuki_engine::battle::stack::Event;
+use dotzuki_engine::battle::BattleValue;
 use serde::{Deserialize, Deserializer};
 
 /// An integer rational `[num, den]` deserialized from the doc's bracket-pair RON
@@ -159,7 +160,7 @@ pub struct ResourceCost {
     /// The resource name (must be in the ruleset's `resources:` list).
     pub resource: String,
     /// The amount of the resource to pay.
-    pub amount: u16,
+    pub amount: BattleValue,
 }
 
 /// Which participant owns an ability or held-item hook during a move.
@@ -283,11 +284,12 @@ pub type StatRef = String;
 #[serde(deny_unknown_fields)]
 pub enum DamageValue {
     /// A fixed constant (Dragon Rage = 40, Sonic Boom = 20).
-    Const(u16),
+    Const(BattleValue),
     /// The `source` selector's level (Seismic Toss / Night Shade).
     UserLevel,
-    /// `(rng_byte * num / den * level)` then floored at 1 — the Psywave shape
-    /// (`rng · 1.5 · level / 256`, authored as `num=…, den=…`). Draws exactly ONE
+    /// `(rng_byte * num / den * level) / 256` (returns `0` when the roll floors
+    /// to `0`) — the Psywave shape (`rng · 1.5 · level / 256`, authored as
+    /// `num=…, den=…`). Draws exactly ONE
     /// `ctx.rng` byte (the SOLE entropy in this op), at the op's ordinal, so the
     /// stream stays a pure function of the op-list.
     RngScaledLevel {
@@ -569,7 +571,7 @@ pub enum Op {
         /// The resource name (must be in the ruleset's `resources:` list).
         resource: String,
         /// The amount to pay.
-        amount: u16,
+        amount: BattleValue,
         /// Who pays (typically `Source` — the acting battler).
         target: Selector,
     },
@@ -584,7 +586,7 @@ pub enum Op {
         /// The selector whose HP to set.
         target: Selector,
         /// The HP value to set (typically `0`).
-        value: u16,
+        value: BattleValue,
         /// Apply only when ALL these predicates hold (empty ⇒ always).
         #[serde(default)]
         when: Vec<Predicate>,
@@ -597,6 +599,11 @@ pub enum Op {
     /// to the target after the `ModifyDamage`/`Effectiveness` fold). Authored on
     /// `ModifyDamage` at a HIGH order so it overwrites the formula number. Pure
     /// except [`DamageValue::RngScaledLevel`], which draws ONE `ctx.rng` byte.
+    ///
+    /// Also returns `Set(RelayVar::Damage(dmg))` so relay-folding hosts (such
+    /// as `dotzuki-runner`) compose `SetDamage` and `ScaleRelay` in handler
+    /// order; `StackDriver`'s `ModifyDamage` ignores the returned relay and
+    /// reads `ctx.mv.damage`.
     SetDamage {
         /// The damage value source.
         value: DamageValue,

@@ -8,7 +8,7 @@ current design.
 > - **Audience**: battle authors, engine contributors
 > - **Type**: explanation
 > - **Status**: active
-> - **Last verified**: v0.11.0
+> - **Last verified**: v0.15.0 and subsequent development builds
 
 > **Scope.** This page covers the design of **`dotzuki_engine::battle::stack`** —
 > the Showdown-style **effect-stack** battle engine — and why it is shaped the
@@ -56,7 +56,7 @@ methods** you implement on a provider trait — nothing more.
 
 The consequence: the **physical/special split** — usually a structural battle
 decision — needs **zero engine changes**. Stats are a generic
-`EnumMap<P::Stat, u16>` keyed by *your* opaque stat enum, and the damage formula
+`EnumMap<P::Stat, BattleValue>` keyed by *your* opaque stat enum, and the damage formula
 lives in *your* `calculate_damage`. A Gen-1 game keys `{Hp,Atk,Def,Spe,Spc}`; a
 split game keys `{Hp,Atk,Def,SpA,SpD,Spe}` and picks the stat pair by the move's
 category. The engine never sees the category — it hands you whole battler states
@@ -258,7 +258,7 @@ null`:
 Events carry no payload; it rides in `RelayVar`:
 
 ```rust
-pub enum RelayVar { Unit, Int(i64), Damage(u16), Accuracy(u8), Bool(bool) }
+pub enum RelayVar { Unit, Int(i64), Damage(BattleValue), Accuracy(u8), Bool(bool) }
 ```
 
 Typed accessors are **lossy** (the wrong lane yields `0`/`false`), and `scale` is
@@ -266,7 +266,7 @@ the `×num/den` modifier shape that keeps the relay in its lane (and guards `/0`
 via `den.max(1)`):
 
 ```rust
-fn as_int(self) -> i64;        fn as_damage(self) -> u16;
+fn as_int(self) -> i64;        fn as_damage(self) -> BattleValue;
 fn as_accuracy(self) -> u8;    fn as_bool(self) -> bool;
 fn scale(self, num: u32, den: u32) -> RelayVar;   // e.g. ×1.5 == relay.scale(3, 2)
 ```
@@ -336,7 +336,9 @@ different `Vec`s (provably disjoint) so it returns two raw-pointer-derived
 This is the borrow-checker trick that lets a Counter-shaped handler **mutate
 `target` while reading `source`** with no `RefCell`/`Rc`.
 
-`BattlerState` exposes `hp: u16`, `max_hp: u16`, `stats: EnumMap<P::Stat, u16>`,
+`BattlerState` exposes `hp: BattleValue`, `max_hp: BattleValue`,
+`stats: EnumMap<P::Stat, BattleValue>` (`BattleValue` defaults to `u16`, or
+`u32` with `dotzuki-engine/battle-u32`),
 `stat_stages: EnumMap<P::Stat, i8>`, `status: Option<P::Status>`, plus
 `take_damage(amount)` and `heal(amount)`.
 
@@ -345,9 +347,9 @@ This is the borrow-checker trick that lets a Counter-shaped handler **mutate
 ```rust
 pub struct MoveContext {
     pub is_critical: bool,   // whether the in-flight move is a crit
-    pub damage: u16,         // the rolled/precomputed damage the driver applies
+    pub damage: BattleValue, // the rolled/precomputed damage the driver applies
     pub move_missed: bool,   // whether it missed
-    pub last_damage: u16,    // the last damage actually dealt (the canonical Counter/Bide read)
+    pub last_damage: BattleValue, // the last damage actually dealt (Counter/Bide read)
 }
 ```
 
@@ -458,7 +460,7 @@ damage formula:
 ```rust
 fn calculate_damage(&self, move_: &Self::Move, attacker: &BattlerState<Self>,
                     defender: &BattlerState<Self>, random: u8, is_critical: bool) -> DamageResult;
-// DamageResult { damage: u16, effectiveness: f32, is_miss: bool }
+// DamageResult { damage: BattleValue, effectiveness: f32, is_miss: bool }
 ```
 
 **This is where the physical/special split lives** — no engine change required.
@@ -518,8 +520,8 @@ pub enum TurnEvent<P: EffectProvider + ?Sized> {
     Missed     { actor: BattlerRef },                   // accuracy / immunity miss
     Blocked    { actor: BattlerRef },                   // PREVENTED before it ran (see below)
     Crit       { actor: BattlerRef },                   // landed a critical hit
-    Damaged    { target: BattlerRef, amount: u16, cause: Option<HpChangeCause<P>> },
-    Healed     { target: BattlerRef, amount: u16, cause: Option<HpChangeCause<P>> },
+    Damaged    { target: BattlerRef, amount: BattleValue, cause: Option<HpChangeCause<P>> },
+    Healed     { target: BattlerRef, amount: BattleValue, cause: Option<HpChangeCause<P>> },
     StatusInflicted { target: BattlerRef, status: P::Status },
     StatusCured     { target: BattlerRef, status: P::Status },
     StatChanged     { target: BattlerRef, stat: P::Stat, delta: i8 },

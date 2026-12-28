@@ -387,8 +387,8 @@ impl crate::battle::BattleProvider for MockBattle {
     ) -> crate::battle::BattlerState<Self> {
         crate::battle::BattlerState::new(
             species,
-            level as u16,
-            level as u16,
+            crate::battle::BattleValue::from(level),
+            crate::battle::BattleValue::from(level),
             crate::battle::EnumMap::new(),
             Vec::new(),
         )
@@ -410,10 +410,13 @@ fn to_battler_maps_via_closures() {
         m.to_battler(&MockGame, |s| s, |mv| mv, |st| st);
     assert_eq!(bs.species, MockSpecies(1));
     assert_eq!(bs.hp, 12);
-    assert_eq!(bs.max_hp, m.max_hp(&MockGame));
+    assert_eq!(
+        bs.max_hp,
+        crate::battle::BattleValue::from(m.max_hp(&MockGame))
+    );
     assert_eq!(bs.moves, vec![MockMove(42)]);
     // Stats carried over through the EnumMap.
-    let hp = m.max_hp(&MockGame);
+    let hp = crate::battle::BattleValue::from(m.max_hp(&MockGame));
     assert_eq!(bs.stats.get(MockStat::Hp), Some(&hp));
     // Stat stages start neutral (empty map) and status defaults to None.
     assert_eq!(bs.stat_stages.len(), 0);

@@ -129,7 +129,7 @@ fn generate_option_u32(opt: &Option<u32>) -> TokenStream {
 fn generate_resource_costs(costs: &[ResourceCostInput]) -> TokenStream {
     let costs = costs.iter().map(|cost| {
         let resource = &cost.resource;
-        let amount = cost.amount;
+        let amount = proc_macro2::Literal::u32_unsuffixed(cost.amount);
         quote! {
             ResourceCost {
                 resource: #resource.to_string(),
@@ -310,6 +310,7 @@ fn generate_op(op: &OpInput) -> TokenStream {
             target,
         } => {
             let target = generate_selector(target);
+            let amount = proc_macro2::Literal::u32_unsuffixed(*amount);
             quote! {
                 Op::PayResource {
                     resource: #resource.to_string(),
@@ -324,6 +325,7 @@ fn generate_op(op: &OpInput) -> TokenStream {
             when,
         } => {
             let target = generate_selector(target);
+            let value = proc_macro2::Literal::u32_unsuffixed(*value);
             let when = generate_predicates(when);
             quote! {
                 Op::SetHp {
@@ -377,6 +379,40 @@ fn generate_op(op: &OpInput) -> TokenStream {
                 }
             }
         }
+        OpInput::SetCounter { target, key, value } => {
+            let target = generate_selector(target);
+            quote! {
+                Op::SetCounter {
+                    target: #target,
+                    key: #key.to_string(),
+                    value: #value,
+                }
+            }
+        }
+        OpInput::AddCounter { target, key, delta } => {
+            let target = generate_selector(target);
+            quote! {
+                Op::AddCounter {
+                    target: #target,
+                    key: #key.to_string(),
+                    delta: #delta,
+                }
+            }
+        }
+        OpInput::QueueTryBoost {
+            target,
+            stat,
+            stages,
+        } => {
+            let target = generate_selector(target);
+            quote! {
+                Op::QueueTryBoost {
+                    target: #target,
+                    stat: #stat.to_string(),
+                    stages: #stages,
+                }
+            }
+        }
     }
 }
 
@@ -416,6 +452,18 @@ fn generate_predicate(pred: &PredicateInput) -> TokenStream {
             }
         },
         PredicateInput::SourceHasStatus(s) => quote! { Predicate::SourceHasStatus(#s.to_string()) },
+        PredicateInput::CounterGE { key, value } => quote! {
+            Predicate::CounterGE {
+                key: #key.to_string(),
+                value: #value,
+            }
+        },
+        PredicateInput::CounterEQ { key, value } => quote! {
+            Predicate::CounterEQ {
+                key: #key.to_string(),
+                value: #value,
+            }
+        },
     }
 }
 
@@ -439,7 +487,10 @@ fn generate_predicates(preds: &[PredicateInput]) -> TokenStream {
 /// Generate code for a DamageValue.
 fn generate_damage_value(value: &DamageValueInput) -> TokenStream {
     match value {
-        DamageValueInput::Const(v) => quote! { DamageValue::Const(#v) },
+        DamageValueInput::Const(v) => {
+            let v = proc_macro2::Literal::u32_unsuffixed(*v);
+            quote! { DamageValue::Const(#v) }
+        }
         DamageValueInput::UserLevel => quote! { DamageValue::UserLevel },
         DamageValueInput::RngScaledLevel { num, den } => quote! {
             DamageValue::RngScaledLevel {

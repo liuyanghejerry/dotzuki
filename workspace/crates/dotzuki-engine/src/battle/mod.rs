@@ -34,6 +34,27 @@ pub use ai::{BattleAi, BattleAiProvider};
 pub use driver::{BattleDriver, BattleEnd, TurnEvent, TurnOutcome};
 pub use rng::BattleRng;
 
+/// Integer type used for battle HP, max HP, stats, damage, and consumable
+/// resource amounts. Defaults to `u16` to keep structs compact on GBA and
+/// existing games; enable `dotzuki-engine`'s `battle-u32` feature to widen it
+/// to `u32` (used by `dotzuki-runner`).
+///
+/// Note on Cargo feature unification: because this alias changes public field
+/// and trait signatures across the dependency graph, any crate built alongside
+/// `dotzuki-runner` sees `u32`. Prefer writing `BattleValue` instead of `u16`
+/// in generic `BattleProvider` / `RuleBindings` implementations.
+#[cfg(not(feature = "battle-u32"))]
+pub type BattleValue = u16;
+/// Integer type used for battle HP, max HP, stats, damage, and consumable
+/// resource amounts when `dotzuki-engine`'s `battle-u32` feature is enabled.
+///
+/// Note on Cargo feature unification: because this alias changes public field
+/// and trait signatures across the dependency graph, any crate built alongside
+/// `dotzuki-runner` sees `u32`. Prefer writing `BattleValue` instead of `u16`
+/// in generic `BattleProvider` / `RuleBindings` implementations.
+#[cfg(feature = "battle-u32")]
+pub type BattleValue = u32;
+
 // ─── EnumMap ───────────────────────────────────────────────────────────
 
 /// A map from enum-like keys to values, backed by a `Vec` of `(K, V)` pairs.
@@ -144,7 +165,7 @@ impl<K: fmt::Debug + PartialEq, V: fmt::Debug> fmt::Debug for EnumMap<K, V> {
 #[derive(Default)]
 pub struct ResourcePool {
     /// `(resource_id, current, max)` triples. Game-assigned ids; opaque to the engine.
-    entries: Vec<(u16, u16, u16)>,
+    entries: Vec<(u16, BattleValue, BattleValue)>,
 }
 
 impl ResourcePool {
@@ -157,7 +178,7 @@ impl ResourcePool {
 
     /// Set `id`'s current value and max (inserting the entry if absent). The
     /// current value is clamped to `max`.
-    pub fn set(&mut self, id: u16, current: u16, max: u16) {
+    pub fn set(&mut self, id: u16, current: BattleValue, max: BattleValue) {
         let current = current.min(max);
         if let Some(e) = self.entries.iter_mut().find(|(k, _, _)| *k == id) {
             e.1 = current;
@@ -169,7 +190,7 @@ impl ResourcePool {
 
     /// The current value of resource `id`, or `None` if the battler has no such
     /// resource. A `None` resource is treated as "cannot pay any positive cost".
-    pub fn current(&self, id: u16) -> Option<u16> {
+    pub fn current(&self, id: u16) -> Option<BattleValue> {
         self.entries
             .iter()
             .find(|(k, _, _)| *k == id)
@@ -177,7 +198,7 @@ impl ResourcePool {
     }
 
     /// The max value of resource `id`, or `None` if absent.
-    pub fn max(&self, id: u16) -> Option<u16> {
+    pub fn max(&self, id: u16) -> Option<BattleValue> {
         self.entries
             .iter()
             .find(|(k, _, _)| *k == id)
@@ -187,7 +208,7 @@ impl ResourcePool {
     /// Whether the battler can pay `amount` of resource `id`. A `0` cost is always
     /// payable (even with no such resource — it is inert). A positive cost on a
     /// resource the battler does not have is **not** payable.
-    pub fn can_pay(&self, id: u16, amount: u16) -> bool {
+    pub fn can_pay(&self, id: u16, amount: BattleValue) -> bool {
         if amount == 0 {
             return true;
         }
@@ -197,7 +218,7 @@ impl ResourcePool {
     /// Deduct `amount` of resource `id` (saturating at 0). No-op for a `0` amount
     /// or an absent resource. Returns `true` if a deduction was applied. **Pure
     /// arithmetic — consumes no randomness.**
-    pub fn pay(&mut self, id: u16, amount: u16) -> bool {
+    pub fn pay(&mut self, id: u16, amount: BattleValue) -> bool {
         if amount == 0 {
             return false;
         }
@@ -211,7 +232,7 @@ impl ResourcePool {
 
     /// Restore `amount` of resource `id` (clamped to its max). No-op for an absent
     /// resource.
-    pub fn restore(&mut self, id: u16, amount: u16) {
+    pub fn restore(&mut self, id: u16, amount: BattleValue) {
         if let Some(e) = self.entries.iter_mut().find(|(k, _, _)| *k == id) {
             e.1 = e.1.saturating_add(amount).min(e.2);
         }
@@ -250,7 +271,7 @@ impl fmt::Debug for ResourcePool {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DamageResult {
     /// Final damage after all modifiers.
-    pub damage: u16,
+    pub damage: BattleValue,
     /// Type effectiveness multiplier (1.0 = neutral, 2.0 = super effective).
     pub effectiveness: f32,
     /// Whether the move missed (effectiveness = 0 or accuracy failed).
@@ -302,9 +323,9 @@ pub enum EffectResult {
     /// No effect triggered.
     NoEffect,
     /// Damage was dealt.
-    DamageDealt { amount: u16 },
+    DamageDealt { amount: BattleValue },
     /// HP was healed.
-    Healed { amount: u16 },
+    Healed { amount: BattleValue },
     /// A status condition was inflicted.
     StatusInflicted,
     /// Status infliction failed (immune, already afflicted, etc.).
@@ -314,9 +335,9 @@ pub enum EffectResult {
     /// Stat modification was blocked (e.g. by a protective effect).
     StatBlocked,
     /// HP was drained from the target and healed to the user.
-    HpDrained { drained: u16 },
+    HpDrained { drained: BattleValue },
     /// The user took recoil damage.
-    RecoilDamage { recoil: u16 },
+    RecoilDamage { recoil: BattleValue },
     /// The target fainted.
     Fainted,
     /// The move missed.
@@ -598,7 +619,7 @@ pub trait BattleProvider {
     ///
     /// The default is `&[]` ⇒ no cost ⇒ the gate is inert, so a battler with no
     /// resources behaves exactly as today.
-    fn move_cost(&self, _move_: &Self::Move) -> &[(u16, u16)] {
+    fn move_cost(&self, _move_: &Self::Move) -> &[(u16, BattleValue)] {
         &[]
     }
 
@@ -718,9 +739,9 @@ pub struct BattlerState<P: BattleProvider + ?Sized> {
     /// Species of this monster.
     pub species: P::Species,
     /// Current hit points.
-    pub hp: u16,
+    pub hp: BattleValue,
     /// Maximum hit points.
-    pub max_hp: u16,
+    pub max_hp: BattleValue,
     /// The battler's level. **Defaults to `50`** in [`new`](Self::new) (set it via
     /// [`with_level`](Self::with_level) or the field directly). The engine never
     /// interprets it; a provider's damage/effect logic reads it as needed (e.g. the
@@ -728,7 +749,7 @@ pub struct BattlerState<P: BattleProvider + ?Sized> {
     /// keep the prior fixed-50 behaviour.
     pub level: u8,
     /// Base stat values, keyed by stat ID.
-    pub stats: EnumMap<P::Stat, u16>,
+    pub stats: EnumMap<P::Stat, BattleValue>,
     /// Stat-stage modifiers (-6 to +6), keyed by stat ID.
     pub stat_stages: EnumMap<P::Stat, i8>,
     /// Current status condition, if any.
@@ -750,9 +771,9 @@ impl<P: BattleProvider + ?Sized> BattlerState<P> {
     /// Create a new battler state.
     pub fn new(
         species: P::Species,
-        hp: u16,
-        max_hp: u16,
-        stats: EnumMap<P::Stat, u16>,
+        hp: BattleValue,
+        max_hp: BattleValue,
+        stats: EnumMap<P::Stat, BattleValue>,
         moves: Vec<P::Move>,
     ) -> Self {
         Self {
@@ -798,19 +819,19 @@ impl<P: BattleProvider + ?Sized> BattlerState<P> {
     }
 
     /// Apply damage, clamping HP to zero (never negative).
-    pub fn take_damage(&mut self, amount: u16) {
+    pub fn take_damage(&mut self, amount: BattleValue) {
         self.hp = self.hp.saturating_sub(amount);
     }
 
     /// Heal HP, clamping to max_hp.
-    pub fn heal(&mut self, amount: u16) {
+    pub fn heal(&mut self, amount: BattleValue) {
         self.hp = self.hp.saturating_add(amount).min(self.max_hp);
     }
 
     /// Builder: declare a generic resource (id, current = max) on this battler.
     /// Returns `self` so it chains after [`new`](Self::new) without changing the
     /// constructor's signature (the additivity invariant).
-    pub fn with_resource(mut self, id: u16, max: u16) -> Self {
+    pub fn with_resource(mut self, id: u16, max: BattleValue) -> Self {
         self.resources.set(id, max, max);
         self
     }
@@ -818,12 +839,12 @@ impl<P: BattleProvider + ?Sized> BattlerState<P> {
     /// Whether this battler can pay `amount` of resource `id` (delegates to
     /// [`ResourcePool::can_pay`]). A `0` cost is always payable; a positive cost
     /// on an undeclared resource is not. **Pure — consumes no randomness.**
-    pub fn can_pay_resource(&self, id: u16, amount: u16) -> bool {
+    pub fn can_pay_resource(&self, id: u16, amount: BattleValue) -> bool {
         self.resources.can_pay(id, amount)
     }
 
     /// Deduct `amount` of resource `id` (saturating). **Pure arithmetic — no rng.**
-    pub fn pay_resource(&mut self, id: u16, amount: u16) -> bool {
+    pub fn pay_resource(&mut self, id: u16, amount: BattleValue) -> bool {
         self.resources.pay(id, amount)
     }
 }
@@ -1142,8 +1163,8 @@ mod tests {
             }
 
             // Simple formula: (power * attack / defense) * effectiveness
-            let base = (move_.power as u32 * atk as u32 / def as u32) as u16;
-            let damage = ((base as f32) * effectiveness) as u16;
+            let base = (move_.power as u64 * atk as u64 / def as u64) as BattleValue;
+            let damage = ((base as f32) * effectiveness) as BattleValue;
 
             DamageResult {
                 damage: damage.max(1),
@@ -1172,9 +1193,9 @@ mod tests {
             if power == 0 {
                 return EffectResult::NoEffect;
             }
-            target.take_damage(power as u16);
+            target.take_damage(power as BattleValue);
             EffectResult::DamageDealt {
-                amount: power as u16,
+                amount: power as BattleValue,
             }
         }
 
@@ -1250,9 +1271,9 @@ mod tests {
     /// Create a mock battler with given type and stats.
     fn make_battler(
         species: MockSpecies,
-        hp: u16,
-        atk: u16,
-        def: u16,
+        hp: BattleValue,
+        atk: BattleValue,
+        def: BattleValue,
     ) -> BattlerState<MockProvider> {
         let mut stats = EnumMap::new();
         stats.set(MockStat::Hp, hp);
@@ -1727,7 +1748,7 @@ mod driver_tests {
     /// * `calculate_damage` returns the move's `power` as flat damage.
     /// * `end_of_turn` applies `residual` damage to every living battler.
     struct DProvider {
-        residual: u16,
+        residual: BattleValue,
     }
 
     impl BattleProvider for DProvider {
@@ -1749,7 +1770,7 @@ mod driver_tests {
             _is_critical: bool,
         ) -> DamageResult {
             DamageResult {
-                damage: move_.power as u16,
+                damage: move_.power as BattleValue,
                 effectiveness: 1.0,
                 is_miss: false,
             }
@@ -1877,7 +1898,7 @@ mod driver_tests {
             _random: u8,
             is_critical: bool,
         ) -> DamageResult {
-            let base = move_.power as u16;
+            let base = move_.power as BattleValue;
             DamageResult {
                 damage: if is_critical { base * 2 } else { base },
                 effectiveness: 1.0,
@@ -1919,7 +1940,7 @@ mod driver_tests {
         }
     }
 
-    fn crit_mon(hp: u16, speed: u16, power: u8) -> BattlerState<CritProvider> {
+    fn crit_mon(hp: BattleValue, speed: BattleValue, power: u8) -> BattlerState<CritProvider> {
         let mut stats = EnumMap::new();
         stats.set(DStat::Speed, speed);
         BattlerState::new(
@@ -1934,7 +1955,12 @@ mod driver_tests {
         )
     }
 
-    fn mon(hp: u16, speed: u16, accuracy: u8, power: u8) -> BattlerState<DProvider> {
+    fn mon(
+        hp: BattleValue,
+        speed: BattleValue,
+        accuracy: u8,
+        power: u8,
+    ) -> BattlerState<DProvider> {
         let mut stats = EnumMap::new();
         stats.set(DStat::Speed, speed);
         BattlerState::new(
@@ -2238,5 +2264,13 @@ mod driver_tests {
             e,
             TurnEvent::Damage { who, critical: false, .. } if *who == BattlerRef::PLAYER
         )));
+    }
+
+    #[test]
+    fn battle_value_width_matches_feature_gate() {
+        #[cfg(not(feature = "battle-u32"))]
+        assert_eq!(core::mem::size_of::<BattleValue>(), 2);
+        #[cfg(feature = "battle-u32")]
+        assert_eq!(core::mem::size_of::<BattleValue>(), 4);
     }
 }
