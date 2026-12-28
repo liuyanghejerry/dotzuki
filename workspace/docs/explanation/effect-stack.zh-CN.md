@@ -1,6 +1,7 @@
 # 效果栈战斗引擎
 
-> 本文是 `explanation/effect-stack.md` 的中文翻译，同步至引擎版本 v0.11.0（源文档 commit d2e9ad14ba71685405b0d22fb9b3207a214f4eee）。
+> 本文是 `explanation/effect-stack.md` 的中文翻译，同步至引擎版本 v0.15.0 及后续开发构建
+>（源文档 commit eb322014ebb9b1a6d2e3f2ddb7bfa2a2e95a0799）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 本页解释 `dotzuki_engine::battle::stack` 的设计——这个 Showdown 风格的效果栈战斗
@@ -9,7 +10,7 @@
 > - **Audience**: battle authors, engine contributors
 > - **Type**: explanation
 > - **Status**: active
-> - **Last verified**: v0.11.0
+> - **Last verified**: v0.15.0 and subsequent development builds
 
 > **范围。** 本页介绍 **`dotzuki_engine::battle::stack`** 的设计——这个 Showdown 风格
 > 的**效果栈**战斗引擎——以及它为什么是这个形态。编写的那一半——声明事件、效果与
@@ -51,7 +52,7 @@
 的解析器方法**触达它们——仅此而已。
 
 由此而来的结论：**物特分家**——通常是一个结构性的战斗决策——**零引擎改动**。属性是
-一个以*你*的不透明属性枚举为键的泛型 `EnumMap<P::Stat, u16>`，伤害公式住在*你的*
+一个以*你*的不透明属性枚举为键的泛型 `EnumMap<P::Stat, BattleValue>`，伤害公式住在*你的*
 `calculate_damage` 里。一个 Gen-1 游戏以 `{Hp,Atk,Def,Spe,Spc}` 为键；一个分家游戏
 以 `{Hp,Atk,Def,SpA,SpD,Spe}` 为键，并按招式的 category 选取属性对。引擎从来看不
 到 category——它把完整的战斗者状态交给你，拿回一个数字。
@@ -247,14 +248,14 @@ pub type HandlerFn<P> = fn(
 事件不携带载荷；载荷放在 `RelayVar` 里：
 
 ```rust
-pub enum RelayVar { Unit, Int(i64), Damage(u16), Accuracy(u8), Bool(bool) }
+pub enum RelayVar { Unit, Int(i64), Damage(BattleValue), Accuracy(u8), Bool(bool) }
 ```
 
 类型化访问器是**有损**的（用错通道得到 `0`/`false`），`scale` 是 `×num/den` 的修
 正器形态，让 relay 留在自己的通道里（并通过 `den.max(1)` 防止 `/0`）：
 
 ```rust
-fn as_int(self) -> i64;        fn as_damage(self) -> u16;
+fn as_int(self) -> i64;        fn as_damage(self) -> BattleValue;
 fn as_accuracy(self) -> u8;    fn as_bool(self) -> bool;
 fn scale(self, num: u32, den: u32) -> RelayVar;   // e.g. ×1.5 == relay.scale(3, 2)
 ```
@@ -319,7 +320,9 @@ fn effect_mut(&mut self, id: EffectId)      -> Option<&mut EffectState<P>>;
 它用 `debug_assert!` 断言 `a != b`。这是借用检查器的技巧，让 Counter 形态的处理器
 **在读取 `source` 的同时修改 `target`**，无需 `RefCell`/`Rc`。
 
-`BattlerState` 暴露 `hp: u16`、`max_hp: u16`、`stats: EnumMap<P::Stat, u16>`、
+`BattlerState` 暴露 `hp: BattleValue`、`max_hp: BattleValue`、
+`stats: EnumMap<P::Stat, BattleValue>`（`BattleValue` 默认 `u16`，启用
+`dotzuki-engine/battle-u32` 时为 `u32`）、
 `stat_stages: EnumMap<P::Stat, i8>`、`status: Option<P::Status>`，外加
 `take_damage(amount)` 与 `heal(amount)`。
 
@@ -328,9 +331,9 @@ fn effect_mut(&mut self, id: EffectId)      -> Option<&mut EffectState<P>>;
 ```rust
 pub struct MoveContext {
     pub is_critical: bool,   // whether the in-flight move is a crit
-    pub damage: u16,         // the rolled/precomputed damage the driver applies
+    pub damage: BattleValue, // the rolled/precomputed damage the driver applies
     pub move_missed: bool,   // whether it missed
-    pub last_damage: u16,    // the last damage actually dealt (the canonical Counter/Bide read)
+    pub last_damage: BattleValue, // the last damage actually dealt (Counter/Bide read)
 }
 ```
 
@@ -433,7 +436,7 @@ pub trait EffectProvider: BattleProvider + 'static {
 ```rust
 fn calculate_damage(&self, move_: &Self::Move, attacker: &BattlerState<Self>,
                     defender: &BattlerState<Self>, random: u8, is_critical: bool) -> DamageResult;
-// DamageResult { damage: u16, effectiveness: f32, is_miss: bool }
+// DamageResult { damage: BattleValue, effectiveness: f32, is_miss: bool }
 ```
 
 **物特分家就在这里**——无需引擎改动。
@@ -490,8 +493,8 @@ pub enum TurnEvent<P: EffectProvider + ?Sized> {
     Missed     { actor: BattlerRef },                   // accuracy / immunity miss
     Blocked    { actor: BattlerRef },                   // PREVENTED before it ran (see below)
     Crit       { actor: BattlerRef },                   // landed a critical hit
-    Damaged    { target: BattlerRef, amount: u16, cause: Option<HpChangeCause<P>> },
-    Healed     { target: BattlerRef, amount: u16, cause: Option<HpChangeCause<P>> },
+    Damaged    { target: BattlerRef, amount: BattleValue, cause: Option<HpChangeCause<P>> },
+    Healed     { target: BattlerRef, amount: BattleValue, cause: Option<HpChangeCause<P>> },
     StatusInflicted { target: BattlerRef, status: P::Status },
     StatusCured     { target: BattlerRef, status: P::Status },
     StatChanged     { target: BattlerRef, stat: P::Stat, delta: i8 },

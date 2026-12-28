@@ -1,6 +1,7 @@
 # 在效果栈上编写战斗
 
-> 本文是 `how-to/battles.md` 的中文翻译，同步至引擎版本 v0.15.0（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
+> 本文是 `how-to/battles.md` 的中文翻译，同步至引擎版本 v0.15.0 及后续开发构建
+>（源文档 commit eb322014ebb9b1a6d2e3f2ddb7bfa2a2e95a0799）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 本页教战斗作者如何在 `dotzuki_engine::battle::stack` 上构建一套战斗系统：声明事件、效果和
@@ -9,7 +10,7 @@
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.15.0
+> - **Last verified**: v0.15.0 and subsequent development builds
 
 开始前，请先阅读 [`explanation/effect-stack.md`](../explanation/effect-stack.md)，了解
 效果栈的执行模型以及事件/效果/处理器架构。
@@ -91,7 +92,7 @@ fn calculate_damage(&self, move_: &Self::Move, attacker: &BattlerState<Self>,
     };
     let atk = read_effective_stat(attacker, atk_stat).max(1);
     let def = read_effective_stat(defender, def_stat).max(1);
-    let dmg = (move_.power as u32 * atk as u32 / def as u32) as u16;
+    let dmg = (move_.power as u64 * atk as u64 / def as u64) as BattleValue;
     DamageResult { damage: dmg.max(1), effectiveness: 1.0, is_miss: false }
 }
 ```
@@ -320,7 +321,7 @@ ctx.battler_mut(target).take_damage(dmg);
 ### 2.2 倍率只用整数
 
 `RelayVar::scale` 是**纯整数运算**——伤害路径上不接触任何浮点数。`Damage(v)` 分支计算
-`(v as u64) * num / den` 并截断（clamp）到 `u16::MAX`；`den` 用 `den.max(1)` 做了保护
+`(v as u64) * num / den` 并截断（clamp）到 `BattleValue::MAX`；`den` 用 `den.max(1)` 做了保护
 （`event.rs:207-224`）：
 
 ```rust
@@ -329,7 +330,7 @@ pub fn scale(self, num: u32, den: u32) -> RelayVar {
     match self {
         RelayVar::Damage(v) => {
             let scaled = (v as u64) * (num as u64) / (den as u64);
-            RelayVar::Damage(scaled.min(u16::MAX as u64) as u16)
+            RelayVar::Damage(scaled.min(BattleValue::MAX as u64) as BattleValue)
         }
         // Int / Accuracy arms keep their own lanes; non-numeric relays pass through.
         other => other,
@@ -475,9 +476,9 @@ pub enum Op {                                        // dotzuki-rules/src/model.
     SetRelay(i64), AddRelay(i64), ClampRelay { lo: i64, hi: i64 },
     VetoIf         { cond: Predicate, silent: bool },   // Fail when cond holds (Clear Body / Mist)
     ApplyTypeChart,                                  // fold the dual-type product into the relay
-    PayResource    { resource: String, amount: u16, target: Selector }, // MP/SP cost gate
+    PayResource    { resource: String, amount: BattleValue, target: Selector }, // MP/SP cost gate
     // ── added by the pokered Gen-1 migration (still closed, still game-agnostic) ──
-    SetHp          { target: Selector, value: u16, when: Vec<Predicate> }, // absolute HP set
+    SetHp          { target: Selector, value: BattleValue, when: Vec<Predicate> }, // absolute HP set
     SetDamage      { value: DamageValue, of: Selector }, // fixed / level / rng damage
     DamageCurrentHpFraction { num: u32, den: u32, target: Selector }, // % of CURRENT hp
     RepeatHits     { count: HitCount, target: Selector, final_hit: FinalHitRider },
@@ -494,7 +495,7 @@ pub enum Op {                                        // dotzuki-rules/src/model.
   MoveTypeIsDefenderType, TargetHasStatus(String), LevelGE }`（`model.rs:268`）——由
   `unless` / `when` / `cond` 守卫使用。（最后四个是为迁移添加的：侧边状态的
   Substitute/同属性否决、Dream Eater 的睡眠门槛、OHKO 的等级门槛。）
-- `DamageValue { Const(u16), UserLevel, RngScaledLevel { num, den } }`——`SetDamage` 的数值
+- `DamageValue { Const(BattleValue), UserLevel, RngScaledLevel { num, den } }`——`SetDamage` 的数值
   来源（Sonic Boom 20 / Dragon Rage 40 / Seismic Toss = 等级 / Psywave；`model.rs:249`）。
 - `HitCount { Fixed(u8), TwoToFive }` + `FinalHitRider`——`RepeatHits` 的连击次数来源 +
   最后一击的附加效果（`model.rs:510`）。
@@ -616,17 +617,18 @@ pub enum RuleSource {
 
 ### 4.1 `BattlerState` 上的 `ResourcePool`
 
-`ResourcePool` 是一个以 `u16` 为键的 `(resource_id, current, max)` 三元组袋子，id **不
+`ResourcePool` 是一个以 `u16` 为键的 `(resource_id, current, max)` 三元组袋子
+（数值类型为 `BattleValue`：默认 `u16`，启用 `dotzuki-engine/battle-u32` 时为 `u32`），id **不
 透明、由游戏指定**（引擎从不知道某个资源是"MP"）。它默认**为空**（`battle/mod.rs:137-222`）：
 
 ```rust
 #[derive(Default)]
 pub struct ResourcePool {
-    entries: Vec<(u16, u16, u16)>,   // (resource_id, current, max)
+    entries: Vec<(u16, BattleValue, BattleValue)>,   // (resource_id, current, max)
 }
 ```
 
-关键方法：`new()`、`set(id, current, max)`、`current(id) -> Option<u16>`、`max(id)`、
+关键方法：`new()`、`set(id, current, max)`、`current(id) -> Option<BattleValue>`、`max(id)`、
 `can_pay(id, amount) -> bool`（`0` 消耗永远可支付；未声明 id 上的正消耗**不可**支付）、
 `pay(id, amount) -> bool`（饱和运算、纯算术）、`restore`、`len`、`is_empty`。
 
@@ -640,9 +642,9 @@ pub resources: ResourcePool,
 配套的 builder/辅助方法（`battle/mod.rs:773-788`）：
 
 ```rust
-pub fn with_resource(mut self, id: u16, max: u16) -> Self;   // sets current = max
-pub fn can_pay_resource(&self, id: u16, amount: u16) -> bool;
-pub fn pay_resource(&mut self, id: u16, amount: u16) -> bool;
+pub fn with_resource(mut self, id: u16, max: BattleValue) -> Self;   // sets current = max
+pub fn can_pay_resource(&self, id: u16, amount: BattleValue) -> bool;
+pub fn pay_resource(&mut self, id: u16, amount: BattleValue) -> bool;
 ```
 
 > **为什么用 `u16` 键的资源池，而不是 `EnumMap<P::Resource>`？** *带默认实现的*关联类型在
@@ -655,7 +657,7 @@ pub fn pay_resource(&mut self, id: u16, amount: u16) -> bool;
 的 `&[]` 让门槛保持惰性，于是既有的全部 16 个 `impl BattleProvider` 块原样编译通过：
 
 ```rust
-fn move_cost(&self, _move_: &Self::Move) -> &[(u16, u16)] {
+fn move_cost(&self, _move_: &Self::Move) -> &[(u16, BattleValue)] {
     &[]
 }
 ```
@@ -686,10 +688,10 @@ rng——在消耗为空/资源池为空时它是一个惰性的空循环，于�
 ### 4.4 在 RON 里编写消耗
 
 招式通过 `cost:` 字段声明消耗——`Vec<ResourceCost>`，其中
-`ResourceCost { resource: String, amount: u16 }`（RON 写法 `Cost(...)`，
+`ResourceCost { resource: String, amount: BattleValue }`（RON 写法 `Cost(...)`，
 `model.rs:131-153`）。编译器把每个 `resource:` 名称驻留（intern）成一个 id；未知名字在
 加载时是 `LoadError::UnknownResource`（`registry.rs:204`、`registry.rs:368`）。编译好的
-`move_costs` 映射（`CompiledRuleset.move_cost(source_id) -> &[(usize, u16)]`，
+`move_costs` 映射（`CompiledRuleset.move_cost(source_id) -> &[(usize, BattleValue)]`，
 `registry.rs:108`、`276-278`）就是游戏接进 `BattleProvider::move_cost` 的东西。还有一个
 `PayResource { resource, amount, target }` op（`model.rs:347-354`，在
 `interp.rs:219-233` 解释：若 `!bindings.can_pay_resource(...)` 则 `Fail`，否则
@@ -716,9 +718,9 @@ pub enum Resource { Mp }
 impl Resource { pub const fn id(self) -> u16 { match self { Resource::Mp => 0 } } }
 pub const MP: u16 = Resource::Mp.id();
 
-const BLADE_COST:   &[(u16, u16)] = &[(MP, 3)];
-const TORRENT_COST: &[(u16, u16)] = &[(MP, 5)];
-const NO_COST:      &[(u16, u16)] = &[];
+const BLADE_COST:   &[(u16, BattleValue)] = &[(MP, 3)];
+const TORRENT_COST: &[(u16, BattleValue)] = &[(MP, 5)];
+const NO_COST:      &[(u16, BattleValue)] = &[];
 ```
 
 `MinimonProvider::move_cost`（`lib.rs:403-412`）按招式 id 返回这些值；Tackle 和 Ember 返回
