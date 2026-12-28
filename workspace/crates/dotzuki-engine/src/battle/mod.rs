@@ -38,6 +38,11 @@ pub use rng::BattleRng;
 /// resource amounts. Defaults to `u16` to keep structs compact on GBA and
 /// existing games; enable `dotzuki-engine`'s `battle-u32` feature to widen it
 /// to `u32` (used by `dotzuki-runner`).
+///
+/// Note on Cargo feature unification: because this alias changes public field
+/// and trait signatures across the dependency graph, any crate built alongside
+/// `dotzuki-runner` sees `u32`. Prefer writing `BattleValue` instead of `u16`
+/// in generic `BattleProvider` / `RuleBindings` implementations.
 #[cfg(not(feature = "battle-u32"))]
 pub type BattleValue = u16;
 /// Integer type used for battle HP, max HP, stats, damage, and consumable

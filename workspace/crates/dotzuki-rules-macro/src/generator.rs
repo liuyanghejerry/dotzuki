@@ -129,7 +129,7 @@ fn generate_option_u32(opt: &Option<u32>) -> TokenStream {
 fn generate_resource_costs(costs: &[ResourceCostInput]) -> TokenStream {
     let costs = costs.iter().map(|cost| {
         let resource = &cost.resource;
-        let amount = cost.amount;
+        let amount = proc_macro2::Literal::u32_unsuffixed(cost.amount);
         quote! {
             ResourceCost {
                 resource: #resource.to_string(),
@@ -310,6 +310,7 @@ fn generate_op(op: &OpInput) -> TokenStream {
             target,
         } => {
             let target = generate_selector(target);
+            let amount = proc_macro2::Literal::u32_unsuffixed(*amount);
             quote! {
                 Op::PayResource {
                     resource: #resource.to_string(),
@@ -324,6 +325,7 @@ fn generate_op(op: &OpInput) -> TokenStream {
             when,
         } => {
             let target = generate_selector(target);
+            let value = proc_macro2::Literal::u32_unsuffixed(*value);
             let when = generate_predicates(when);
             quote! {
                 Op::SetHp {
@@ -439,7 +441,10 @@ fn generate_predicates(preds: &[PredicateInput]) -> TokenStream {
 /// Generate code for a DamageValue.
 fn generate_damage_value(value: &DamageValueInput) -> TokenStream {
     match value {
-        DamageValueInput::Const(v) => quote! { DamageValue::Const(#v) },
+        DamageValueInput::Const(v) => {
+            let v = proc_macro2::Literal::u32_unsuffixed(*v);
+            quote! { DamageValue::Const(#v) }
+        }
         DamageValueInput::UserLevel => quote! { DamageValue::UserLevel },
         DamageValueInput::RngScaledLevel { num, den } => quote! {
             DamageValue::RngScaledLevel {

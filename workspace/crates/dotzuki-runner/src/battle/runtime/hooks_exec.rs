@@ -430,10 +430,7 @@ impl Battle {
                 false,
             );
             match out {
-                RelayVar::Damage(d) if d != in_damage => {
-                    self.hooks.as_mut().unwrap().mv.damage = d;
-                }
-                RelayVar::Damage(_) => {}
+                RelayVar::Damage(d) => self.hooks.as_mut().unwrap().mv.damage = d,
                 RelayVar::Bool(false) => {
                     narrate(&mut self.log, lines, "But it failed!".to_string());
                     return;

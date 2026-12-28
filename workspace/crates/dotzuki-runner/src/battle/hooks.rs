@@ -149,7 +149,10 @@ impl BattleProvider for GenericProvider {
         let varied = base * (85 + u64::from(random % 16)) / 100;
         let after_crit = if is_critical { varied * 3 / 2 } else { varied };
         DamageResult {
-            damage: after_crit.max(1).min(u64::from(u32::MAX)) as u32,
+            damage: after_crit
+                .max(1)
+                .min(u64::from(dotzuki_engine::battle::BattleValue::MAX))
+                as dotzuki_engine::battle::BattleValue,
             effectiveness: 1.0,
             is_miss: false,
         }
@@ -212,7 +215,7 @@ impl EffectProvider for GenericProvider {
         } else {
             &state.opponent_battlers[who.slot as usize]
         };
-        (0, -(eff_stat_id(b, b.species.speed_stat) as i32))
+        (0, -(eff_stat_id(b, b.species.speed_stat).min(i32::MAX as u32) as i32))
     }
 
     fn apply_queued_boost(&self, state: &mut BattleState<Self>, boost: QueuedBoost) -> bool {
@@ -419,8 +422,7 @@ pub fn ron_moves(ruleset: &Ruleset, resource: Option<&str>) -> HashMap<String, R
                     rec.cost
                         .iter()
                         .filter(|c| c.resource == res)
-                        .map(|c| u32::from(c.amount))
-                        .sum()
+                        .fold(0u32, |acc, c| acc.saturating_add(c.amount))
                 })
             };
             (
@@ -673,8 +675,8 @@ pub fn sync_from_mirror(
     status_names: &[String],
     has_resource: bool,
 ) {
-    c.hp = b.hp;
     c.max_hp = b.max_hp;
+    c.hp = b.hp.min(c.max_hp);
     c.status = b
         .status
         .as_ref()
@@ -686,7 +688,7 @@ pub fn sync_from_mirror(
         }
     }
     if has_resource {
-        c.mp = b.resources.current(0).unwrap_or(0);
         c.max_mp = b.resources.max(0).unwrap_or(0);
+        c.mp = b.resources.current(0).unwrap_or(0).min(c.max_mp);
     }
 }

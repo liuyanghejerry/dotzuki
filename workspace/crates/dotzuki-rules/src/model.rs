@@ -287,8 +287,9 @@ pub enum DamageValue {
     Const(BattleValue),
     /// The `source` selector's level (Seismic Toss / Night Shade).
     UserLevel,
-    /// `(rng_byte * num / den * level)` then floored at 1 — the Psywave shape
-    /// (`rng · 1.5 · level / 256`, authored as `num=…, den=…`). Draws exactly ONE
+    /// `(rng_byte * num / den * level) / 256` (returns `0` when the roll floors
+    /// to `0`) — the Psywave shape (`rng · 1.5 · level / 256`, authored as
+    /// `num=…, den=…`). Draws exactly ONE
     /// `ctx.rng` byte (the SOLE entropy in this op), at the op's ordinal, so the
     /// stream stays a pure function of the op-list.
     RngScaledLevel {

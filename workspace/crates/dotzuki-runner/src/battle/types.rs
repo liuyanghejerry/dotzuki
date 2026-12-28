@@ -521,10 +521,12 @@ impl Stages {
 /// The stage multiplier: ×(4+stage)/4 above 0, ×4/(4−stage) below (+1 =
 /// ×1.25, −1 = ×0.8). Stages clamp to ±4.
 pub fn stage_multiplier(raw: u32, stage: i8) -> u32 {
-    match stage.clamp(-MAX_STAGE, MAX_STAGE) {
-        s if s >= 0 => raw * (4 + s as u32) / 4,
-        s => raw * 4 / (4 - s) as u32,
-    }
+    let raw = u64::from(raw);
+    let scaled = match stage.clamp(-MAX_STAGE, MAX_STAGE) {
+        s if s >= 0 => raw * (4 + s as u64) / 4,
+        s => raw * 4 / (4 - s) as u64,
+    };
+    scaled.min(u64::from(u32::MAX)) as u32
 }
 
 /// A combatant's raw record stats, before the level-growth multiplier

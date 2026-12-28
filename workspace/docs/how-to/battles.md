@@ -7,7 +7,7 @@ writing `rules.ron`, and validating the result against the minimon example.
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.15.0
+> - **Last verified**: v0.15.0 and subsequent development builds
 
 Before you start, read
 [`explanation/effect-stack.md`](../explanation/effect-stack.md) for the effect
@@ -97,7 +97,7 @@ fn calculate_damage(&self, move_: &Self::Move, attacker: &BattlerState<Self>,
     };
     let atk = read_effective_stat(attacker, atk_stat).max(1);
     let def = read_effective_stat(defender, def_stat).max(1);
-    let dmg = (move_.power as u32 * atk as u32 / def as u32) as u16;
+    let dmg = (move_.power as u64 * atk as u64 / def as u64) as BattleValue;
     DamageResult { damage: dmg.max(1), effectiveness: 1.0, is_miss: false }
 }
 ```
@@ -344,7 +344,7 @@ Two consequences to respect:
 
 `RelayVar::scale` is **pure integer arithmetic** — no float touches the damage
 path. The `Damage(v)` arm computes `(v as u64) * num / den` and clamps to
-`u16::MAX`; `den` is guarded with `den.max(1)` (`event.rs:207-224`):
+`BattleValue::MAX`; `den` is guarded with `den.max(1)` (`event.rs:207-224`):
 
 ```rust
 pub fn scale(self, num: u32, den: u32) -> RelayVar {
@@ -352,7 +352,7 @@ pub fn scale(self, num: u32, den: u32) -> RelayVar {
     match self {
         RelayVar::Damage(v) => {
             let scaled = (v as u64) * (num as u64) / (den as u64);
-            RelayVar::Damage(scaled.min(u16::MAX as u64) as u16)
+            RelayVar::Damage(scaled.min(BattleValue::MAX as u64) as BattleValue)
         }
         // Int / Accuracy arms keep their own lanes; non-numeric relays pass through.
         other => other,
@@ -510,9 +510,9 @@ pub enum Op {                                        // dotzuki-rules/src/model.
     SetRelay(i64), AddRelay(i64), ClampRelay { lo: i64, hi: i64 },
     VetoIf         { cond: Predicate, silent: bool },   // Fail when cond holds (Clear Body / Mist)
     ApplyTypeChart,                                  // fold the dual-type product into the relay
-    PayResource    { resource: String, amount: u16, target: Selector }, // MP/SP cost gate
+    PayResource    { resource: String, amount: BattleValue, target: Selector }, // MP/SP cost gate
     // ── added by the pokered Gen-1 migration (still closed, still game-agnostic) ──
-    SetHp          { target: Selector, value: u16, when: Vec<Predicate> }, // absolute HP set
+    SetHp          { target: Selector, value: BattleValue, when: Vec<Predicate> }, // absolute HP set
     SetDamage      { value: DamageValue, of: Selector }, // fixed / level / rng damage
     DamageCurrentHpFraction { num: u32, den: u32, target: Selector }, // % of CURRENT hp
     RepeatHits     { count: HitCount, target: Selector, final_hit: FinalHitRider },
@@ -529,7 +529,7 @@ Supporting closed enums:
   used by the `unless` / `when` / `cond` guards. (The last four were added for the
   migration: side-status Substitute/same-type vetoes, Dream Eater's sleep gate, the
   OHKO level gate.)
-- `DamageValue { Const(u16), UserLevel, RngScaledLevel { num, den } }` — the source
+- `DamageValue { Const(BattleValue), UserLevel, RngScaledLevel { num, den } }` — the source
   for `SetDamage` (Sonic Boom 20 / Dragon Rage 40 / Seismic Toss = level / Psywave;
   `model.rs:249`).
 - `HitCount { Fixed(u8), TwoToFive }` + `FinalHitRider` — the count source + the
@@ -664,17 +664,18 @@ consumes **no** randomness.
 ### 4.1 `ResourcePool` on `BattlerState`
 
 A `ResourcePool` is a `u16`-keyed bag of `(resource_id, current, max)` triples
+(using `BattleValue`: `u16` by default, `u32` with `dotzuki-engine/battle-u32`)
 with **opaque, game-assigned** ids (the engine never learns a resource is "MP").
 It defaults **empty** (`battle/mod.rs:137-222`):
 
 ```rust
 #[derive(Default)]
 pub struct ResourcePool {
-    entries: Vec<(u16, u16, u16)>,   // (resource_id, current, max)
+    entries: Vec<(u16, BattleValue, BattleValue)>,   // (resource_id, current, max)
 }
 ```
 
-Key methods: `new()`, `set(id, current, max)`, `current(id) -> Option<u16>`,
+Key methods: `new()`, `set(id, current, max)`, `current(id) -> Option<BattleValue>`,
 `max(id)`, `can_pay(id, amount) -> bool` (a `0` cost is always payable; a positive
 cost on an undeclared id is **not** payable), `pay(id, amount) -> bool`
 (saturating, pure arithmetic), `restore`, `len`, `is_empty`.
@@ -690,9 +691,9 @@ pub resources: ResourcePool,
 with builder/helpers (`battle/mod.rs:773-788`):
 
 ```rust
-pub fn with_resource(mut self, id: u16, max: u16) -> Self;   // sets current = max
-pub fn can_pay_resource(&self, id: u16, amount: u16) -> bool;
-pub fn pay_resource(&mut self, id: u16, amount: u16) -> bool;
+pub fn with_resource(mut self, id: u16, max: BattleValue) -> Self;   // sets current = max
+pub fn can_pay_resource(&self, id: u16, amount: BattleValue) -> bool;
+pub fn pay_resource(&mut self, id: u16, amount: BattleValue) -> bool;
 ```
 
 > **Why a `u16`-keyed pool, not `EnumMap<P::Resource>`?** A *defaulted* associated
@@ -707,7 +708,7 @@ Costs reach the engine through one defaulted `BattleProvider` method
 existing `impl BattleProvider` blocks compile unchanged:
 
 ```rust
-fn move_cost(&self, _move_: &Self::Move) -> &[(u16, u16)] {
+fn move_cost(&self, _move_: &Self::Move) -> &[(u16, BattleValue)] {
     &[]
 }
 ```
@@ -741,11 +742,11 @@ byte-identical.
 ### 4.4 Authoring a cost in RON
 
 A move declares its cost via the `cost:` field — `Vec<ResourceCost>`, where
-`ResourceCost { resource: String, amount: u16 }` (RON `Cost(...)`,
+`ResourceCost { resource: String, amount: BattleValue }` (RON `Cost(...)`,
 `model.rs:131-153`). The compiler interns each `resource:` name to an id; an
 unknown name is `LoadError::UnknownResource` at load (`registry.rs:204`,
 `registry.rs:368`). The compiled `move_costs` map
-(`CompiledRuleset.move_cost(source_id) -> &[(usize, u16)]`, `registry.rs:108`,
+(`CompiledRuleset.move_cost(source_id) -> &[(usize, BattleValue)]`, `registry.rs:108`,
 `276-278`) is what a game wires into `BattleProvider::move_cost`. There is also a
 `PayResource { resource, amount, target }` op (`model.rs:347-354`, interpreted at
 `interp.rs:219-233`: `Fail` if `!bindings.can_pay_resource(...)`, else
@@ -773,9 +774,9 @@ pub enum Resource { Mp }
 impl Resource { pub const fn id(self) -> u16 { match self { Resource::Mp => 0 } } }
 pub const MP: u16 = Resource::Mp.id();
 
-const BLADE_COST:   &[(u16, u16)] = &[(MP, 3)];
-const TORRENT_COST: &[(u16, u16)] = &[(MP, 5)];
-const NO_COST:      &[(u16, u16)] = &[];
+const BLADE_COST:   &[(u16, BattleValue)] = &[(MP, 3)];
+const TORRENT_COST: &[(u16, BattleValue)] = &[(MP, 5)];
+const NO_COST:      &[(u16, BattleValue)] = &[];
 ```
 
 `MinimonProvider::move_cost` (`lib.rs:403-412`) hands these back by move id;

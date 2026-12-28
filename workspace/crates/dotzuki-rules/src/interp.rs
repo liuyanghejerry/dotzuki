@@ -433,7 +433,7 @@ fn apply_op<P: RulesProvider>(
                 }
             };
             ctx.mv.damage = dmg;
-            OpOutcome::Unchanged
+            OpOutcome::Set(RelayVar::Damage(dmg))
         }
 
         // Super Fang: damage the selector by a fraction of its CURRENT HP, floored

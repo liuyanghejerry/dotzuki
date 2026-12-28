@@ -82,7 +82,7 @@ pub enum EffectKindInput {
 #[derive(Debug, Deserialize)]
 pub struct ResourceCostInput {
     pub resource: String,
-    pub amount: u16,
+    pub amount: u32,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -197,12 +197,12 @@ pub enum OpInput {
     ApplyTypeChart,
     PayResource {
         resource: String,
-        amount: u16,
+        amount: u32,
         target: SelectorInput,
     },
     SetHp {
         target: SelectorInput,
-        value: u16,
+        value: u32,
         #[serde(default)]
         when: Vec<PredicateInput>,
     },
@@ -242,7 +242,7 @@ pub enum PredicateInput {
 
 #[derive(Debug, Deserialize)]
 pub enum DamageValueInput {
-    Const(u16),
+    Const(u32),
     UserLevel,
     RngScaledLevel { num: u32, den: u32 },
 }

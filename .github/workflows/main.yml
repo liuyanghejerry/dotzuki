@@ -76,7 +76,15 @@ jobs:
 
       - name: Test engine, rules, and minimon in default u16 mode
         working-directory: workspace
-        run: cargo test -p dotzuki-engine -p dotzuki-rules -p minimon
+        run: |
+          cargo test -p dotzuki-engine -p dotzuki-rules -p minimon
+          cargo test -p dotzuki-rules --features compile-time
+
+      - name: Test engine and rules with explicit battle-u32
+        working-directory: workspace
+        run: |
+          cargo test -p dotzuki-engine --features battle-u32
+          cargo test -p dotzuki-rules --features battle-u32,compile-time
 
       - name: Test the native-interpreter-only runner
         working-directory: workspace

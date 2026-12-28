@@ -5,7 +5,7 @@ The `battle` manifest section: config, rules.ron hooks, turn loop, and `check` v
 > - **Audience**: game authors, rust developers
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.12.0
+> - **Last verified**: v0.15.0 and subsequent development builds
 
 A project opts into the generic, data-driven battle system (parties +
 battle-usable items) with a top-level `battle` section (all keys optional;
@@ -367,7 +367,8 @@ scene-triggered battle.
 
 ## Remaining limits
 
-RON actions use 16-bit HP and MP pools. Consumable items restore HP to a
+RON actions run natively on 32-bit HP, MP, stat, and damage pools via
+`dotzuki-engine`'s `battle-u32` feature. Consumable items restore HP to a
 living member and held items persist through battle. Scenes set or clear
 weather for the next battle.
 

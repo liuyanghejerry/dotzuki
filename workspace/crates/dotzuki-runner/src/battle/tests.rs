@@ -2531,3 +2531,325 @@ fn ron_u32_boss_supports_exact_set_hp_and_non_lethal_65535_damage() {
     fight(&mut b, 2);
     assert_eq!(b.enemy().hp, 0);
 }
+
+#[test]
+fn ron_set_damage_and_scale_relay_compose_in_hook_order() {
+    let rules_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(
+                id: "set-then-double",
+                kind: Move,
+                power: 10,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "ModifyDamage", order: 1, do: [SetDamage(value: Const(40), of: Source)]),
+                    Hook(on: "ModifyDamage", order: 2, do: [ScaleRelay(num: 2, den: 1)]),
+                ],
+            ),
+            Effect(
+                id: "double-then-set",
+                kind: Move,
+                power: 10,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "ModifyDamage", order: 1, do: [ScaleRelay(num: 2, den: 1)]),
+                    Hook(on: "ModifyDamage", order: 2, do: [SetDamage(value: Const(40), of: Source)]),
+                ],
+            ),
+            Effect(
+                id: "set-then-zero",
+                kind: Move,
+                power: 10,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "ModifyDamage", order: 1, do: [SetDamage(value: Const(100), of: Source)]),
+                    Hook(on: "ModifyDamage", order: 2, do: [ScaleRelay(num: 0, den: 1)]),
+                ],
+            ),
+            Effect(
+                id: "zero-then-set",
+                kind: Move,
+                power: 10,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "ModifyDamage", order: 1, do: [ScaleRelay(num: 0, den: 1)]),
+                    Hook(on: "ModifyDamage", order: 2, do: [SetDamage(value: Const(100), of: Source)]),
+                ],
+            ),
+            Effect(
+                id: "set-then-one",
+                kind: Move,
+                power: 10,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "ModifyDamage", order: 1, do: [SetDamage(value: Const(100), of: Source)]),
+                    Hook(on: "ModifyDamage", order: 2, do: [ScaleRelay(num: 1, den: 1)]),
+                ],
+            ),
+            Effect(
+                id: "same-hook-set-then-double",
+                kind: Move,
+                power: 10,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "ModifyDamage", order: 1, do: [
+                        SetDamage(value: Const(100000), of: Source),
+                        ScaleRelay(num: 2, den: 1),
+                    ]),
+                ],
+            ),
+        ],
+    )"#;
+
+    let make_sk = |id: &str| {
+        let mut s = skill(id, 10, 100, SkillCategory::Damage, 0);
+        s.ron = true;
+        s
+    };
+    let cases = [
+        ("set-then-double", 80u32),
+        ("double-then-set", 40u32),
+        ("set-then-zero", 0u32),
+        ("zero-then-set", 100u32),
+        ("set-then-one", 100u32),
+        ("same-hook-set-then-double", 200_000u32),
+    ];
+    for (id, expected_dmg) in cases {
+        let hero = combatant("Hero", 100, 20, 10, 20, 0, vec![make_sk(id)]);
+        let boss = combatant(
+            "Colossus",
+            300_000,
+            10,
+            10,
+            5,
+            0,
+            vec![skill("Wait", 0, 100, SkillCategory::Buff, 0)],
+        );
+        let mut b = ron_battle(hero, boss, rules_ron, &[0]);
+        fight(&mut b, 0);
+        assert_eq!(
+            300_000 - b.enemy().hp,
+            expected_dmg,
+            "unexpected damage for {id}"
+        );
+    }
+}
+
+#[test]
+fn ron_u32_covers_wide_set_hp_cost_override_pay_resource_ops_and_overflow_guards() {
+    let rules_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(
+                id: "set-over-u16",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "DamagingHit", do: [SetHp(target: Target, value: 70000)]),
+                ],
+            ),
+            Effect(
+                id: "set-over-max",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "DamagingHit", do: [SetHp(target: Source, value: 250000)]),
+                ],
+            ),
+            Effect(
+                id: "self-ko",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "DamagingHit", do: [SetHp(target: Source, value: 0)]),
+                ],
+            ),
+            Effect(
+                id: "pay-70k",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                cost: [Cost(resource: "mp", amount: 70000)],
+                hooks: [
+                    Hook(on: "BeforeMove", do: [PayResource(resource: "mp", amount: 70000, target: Source)]),
+                    Hook(on: "DamagingHit", do: [SetHp(target: Target, value: 70000)]),
+                ],
+            ),
+            Effect(
+                id: "overflow-cost",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                cost: [
+                    Cost(resource: "mp", amount: 4294967295),
+                    Cost(resource: "mp", amount: 1),
+                ],
+                hooks: [],
+            ),
+            Effect(
+                id: "half-hp",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "DamagingHit", do: [DamageCurrentHpFraction(num: 1, den: 2, target: Target)]),
+                ],
+            ),
+            Effect(
+                id: "repeat-and-drain",
+                kind: Move,
+                power: 10,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "ModifyDamage", do: [SetDamage(value: Const(70000), of: Source)]),
+                    Hook(on: "DamagingHit", order: 1, do: [RepeatHits(count: Fixed(2), target: Target)]),
+                    Hook(on: "DamagingHit", order: 2, do: [HealFraction(num: 1, den: 1, of: LastDamage, target: Source)]),
+                ],
+            ),
+            Effect(
+                id: "frac-chip",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "DamagingHit", do: [DamageFraction(num: 2, den: 5, of: MaxHp, target: Target)]),
+                ],
+            ),
+        ],
+    )"#;
+
+    // 1. M1: ron_moves saturates overflowing u32 costs instead of wrapping to 0.
+    let rs = dotzuki_rules::Ruleset::from_ron(rules_ron).expect("parse rules");
+    let move_overrides = hooks::ron_moves(&rs, Some("mp"));
+    assert_eq!(move_overrides["overflow-cost"].cost, Some(u32::MAX));
+    assert_eq!(move_overrides["pay-70k"].cost, Some(70_000));
+
+    // 2. L2: stage_multiplier and turn_order_rank handle u32::MAX without overflow/panic.
+    assert_eq!(stage_multiplier(u32::MAX, 4), u32::MAX);
+    let mut ultra_fast = combatant("Swift", 100, 10, 10, u32::MAX, 0, vec![basic_attack()]);
+    ultra_fast.stages.set("speed", 4);
+    let mut slow = combatant("Slow", 100, 10, 10, 10, 0, vec![basic_attack()]);
+    slow.stages.set("speed", 0);
+    let b_fast = ron_battle(ultra_fast, slow, rules_ron, &[0]);
+    let rank = dotzuki_engine::battle::stack::EffectProvider::turn_order_rank(
+        &hooks::GenericProvider,
+        &b_fast.hooks().unwrap().state,
+        BattlerRef::PLAYER,
+        &basic_attack(),
+    );
+    assert_eq!(rank, (0, -(i32::MAX)));
+
+    let make_sk = |id: &str| {
+        let mut s = skill(id, 0, 100, SkillCategory::Damage, 0);
+        s.ron = true;
+        s
+    };
+    let mut repeat_sk = skill("repeat-and-drain", 10, 100, SkillCategory::Damage, 0);
+    repeat_sk.ron = true;
+    // Simulate table cost = 0 overridden by RON cost = 70_000 (skipping battle.perform cost gate).
+    let mut pay_sk = make_sk("pay-70k");
+    pay_sk.cost = 0;
+
+    let hero = combatant(
+        "Hero",
+        100_000,
+        20,
+        10,
+        20,
+        140_000,
+        vec![
+            make_sk("set-over-u16"),
+            make_sk("set-over-max"),
+            make_sk("self-ko"),
+            pay_sk,
+            make_sk("half-hp"),
+            repeat_sk,
+            make_sk("frac-chip"),
+        ],
+    );
+    let boss = combatant(
+        "Titan",
+        200_000,
+        10,
+        10,
+        5,
+        0,
+        vec![skill("Wait", 0, 100, SkillCategory::Buff, 0)],
+    );
+    let mut b = ron_battle(hero, boss, rules_ron, &[0]);
+
+    // 3. SetHp(>65_535) sets exact 70_000.
+    fight(&mut b, 0);
+    assert_eq!(b.enemy().hp, 70_000);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 4. L1: SetHp(>max_hp) clamps to max_hp (100_000).
+    b.party[0].hp = 10_000;
+    fight(&mut b, 1);
+    assert_eq!(b.player().hp, 100_000);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 5. PayResource(70_000) succeeds when affordable (140_000 -> 70_000) and vetoes at 69_999.
+    b.enemy.hp = 150_000;
+    fight(&mut b, 3);
+    assert_eq!(b.player().mp, 70_000);
+    assert_eq!(b.enemy().hp, 70_000);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+    b.party[0].mp = 69_999;
+    b.enemy.hp = 150_000;
+    fight(&mut b, 3);
+    assert_eq!(b.player().mp, 69_999);
+    assert_eq!(b.enemy().hp, 150_000);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 6. DamageCurrentHpFraction(>65_535): 150_000 / 2 = 75_000 left.
+    fight(&mut b, 4);
+    assert_eq!(b.enemy().hp, 75_000);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 7. DamageFraction(2/5 of 200_000 max_hp = 80_000) drops 180_000 -> 100_000.
+    b.enemy.hp = 180_000;
+    fight(&mut b, 6);
+    assert_eq!(b.enemy().hp, 100_000);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 8. RepeatHits (2 × 70_000 = 140_000) + HealFraction(LastDamage = 70_000).
+    b.party[0].hp = 10_000;
+    b.enemy.hp = 200_000;
+    fight(&mut b, 5);
+    assert_eq!(b.enemy().hp, 60_000);
+    assert_eq!(b.player().hp, 80_000);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 9. Player SetHp(Source, 0) self-KO ends the battle in Lose.
+    fight(&mut b, 2);
+    assert_eq!(b.player().hp, 0);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+    assert_eq!(b.outcome(), Some(BattleOutcome::Lose));
+}
