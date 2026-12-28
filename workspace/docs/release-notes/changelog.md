@@ -3,7 +3,7 @@
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.15.0
+> - **Last verified**: v0.16.0
 
 Engine version history. Version numbers follow the workspace version
 (`workspace/Cargo.toml`, shared by every `dotzuki-*` crate); each release ships
@@ -15,6 +15,48 @@ with a migration guide under `migration/` (created per release).
   guide), then notable additions and fixes.
 - Doc bodies do not mention "since vX.Y" — this page is the single place for
   version history (doc-standard §10).
+
+## v0.16.0
+
+### Breaking Rust API changes
+
+- **`dotzuki-runner`**: deletes `battle::hooks::PoolBaseline` and
+  `battle::hooks::sync_from_mirror_delta`; use lossless 1:1 `u32`
+  `sync_to_mirror` / `sync_from_mirror` instead. `dotzuki-runner` enables
+  `dotzuki-engine/battle-u32` unconditionally (including `--no-default-features`).
+- **Cargo feature unification note (`dotzuki-engine` / `dotzuki-rules`)**:
+  both crates keep `BattleValue = u16` by default, so standalone GBA, `pokered`,
+  and `wuxia` builds keep 16-bit structs and binary saves unchanged. Adding
+  `dotzuki-runner` to the same Cargo build graph unifies `BattleValue` to
+  `u32` across the graph; custom `BattleProvider` / `RuleBindings` impls built
+  alongside `dotzuki-runner` should use `BattleValue` instead of hardcoded
+  `u16`.
+
+See the [migration guide](migration/v0.16.0.md) for update steps.
+
+### Opt-in 32-bit battle values and rules macro parity
+
+- Adds default-off `battle-u32` feature on `dotzuki-engine` (forwarded by
+  `dotzuki-rules/battle-u32`) exporting `dotzuki_engine::battle::BattleValue`
+  across `BattlerState`, `ResourcePool`, `DamageResult`, `EffectResult`,
+  `BattleProvider::move_cost`, `TurnEvent`, `RelayVar::Damage`, `MoveContext`,
+  and `dotzuki-rules` models/bindings. Resource IDs, durations, levels, and
+  `party::monster` storage remain `u16`.
+- Removes all `u16::MAX` battle clamps in `dotzuki-runner`, saturates
+  `ron_moves` cost sums, clamps `sync_from_mirror` pools to `max_hp`/`max_mp`,
+  widens `stage_multiplier` math to `u64`, and clamps `turn_order_rank` speed
+  negation at `i32::MAX`.
+- Fixes `ModifyDamage` composition: `Op::SetDamage` now also returns
+  `Set(RelayVar::Damage(dmg))`, and `dotzuki-runner` restores unconditional
+  `mv.damage = d` write-back so `SetDamage` and `ScaleRelay` compose in
+  handler order.
+- Updates `dotzuki-rules-macro` (`rules_ron!`) to parse `u32` fields, emit
+  unsuffixed integer literals compatible with both `u16` and `u32`, add
+  `#[serde(rename = "Cost")]` / `#[serde(rename = "TypeChartEntry")]` and
+  `deny_unknown_fields`, default `SetDamage.of` to `Source`, and support
+  `SetCounter`, `AddCounter`, `QueueTryBoost`, `CounterGE`, and `CounterEQ`.
+- Expands CI to test default `u16`, `u16 + compile-time`, explicit
+  `battle-u32` engine/rules/macro, and workspace `u32` modes separately.
 
 ## v0.15.0
 
