@@ -8,7 +8,7 @@ source in `crates/dotzuki-engine-dsl/src/`.
 > - **Audience**: DSL authors, compiler maintainers
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.14.0
+> - **Last verified**: v0.15.0
 
 ## How to read this page
 
@@ -44,7 +44,7 @@ confirmed by compiling the examples directly.
   (`compiler/disk.rs`, `parse_scene_document` / `emit_scene_js`).
 - Semantic validation rejects: undefined variables in conditions,
   assignments, and speaker names; empty `@choice`; missing or circular
-  `@style` parents; duplicate `@theme`/`@style` names (parser/ui_stmt.rs:710-887).
+  `@style` parents; duplicate `@theme`/`@style` names (parser/validate.rs:159-249).
 
 Artifacts written by the build-time compiler
 (`compiler/pipeline_resolve.rs`, `emit_compiled_scene_output`):
@@ -106,14 +106,14 @@ The crate emits JS, and it also ships a native AST interpreter that executes
    `@storyline("name")` block, in declaration order (`compiler/disk.rs`, `emit_scene_js`).
    The legacy unnamed `@storylines { ... }` block becomes
    `storyline_main()` and carries no trigger bindings
-   (parser/expr_scene.rs:478-486, js_storyline.rs:494-502).
+   (parser/expr_scene.rs:753-761, js_storyline.rs:494-502).
 3. `export async function <SceneName>OnLoad() { ... }` when a `@load` block
    exists (js_storyline.rs:504-511).
 
 ## Storyline statements
 
 Statement forms valid in `@storyline`/`@storylines`/`@load` bodies and inside
-`@if`, `@choice`, and `@each` branches (parser/expr_scene.rs:805-parser/ui_stmt.rs:16).
+`@if`, `@choice`, and `@each` branches (parser/ui_stmt.rs:307-338).
 
 ### `@speaker` / `@say`
 
@@ -200,11 +200,11 @@ if ((gold > 100)) {
   `test_condition_calls_are_game_namespaced`, tests/codegen_tests.rs:954-978).
 - Undefined variable names are NOT resolved through `game.getFlag()`. They
   fail semantic validation at compile time with `UndefinedVariable`
-  (parser/ui_stmt.rs:773-780). The legacy claim that "undefined names that match
+  (parser/validate.rs:76-158). The legacy claim that "undefined names that match
   known flags compile to `game.getFlag()`" does not exist in the code.
 - Else-if chains are written `@else @if (...) { ... }`. The parser
   desugars them to a nested `If` inside the else branch
-  (parser/ui_stmt.rs:116-155), so the JS is nested, not a flat `else if` chain:
+  (parser/ui_stmt.rs:468-547), so the JS is nested, not a flat `else if` chain:
 
 ```dsl
 @if (gold > 100) {
@@ -244,7 +244,7 @@ if ((gold > 100)) {
 
 compiles to `for (const item of inventory) { ... }`
 (js_storyline.rs:366-396). The `in` keyword is optional
-(parser/ui_stmt.rs:171-179).
+(parser/ui_stmt.rs:549-575).
 
 ### Assignment statements
 
@@ -276,11 +276,11 @@ await game["fadeScreen"]("out");
 
 - `@command("heal")` and `@command("giveItem", "Potion", 1)` compile
   identically; the first argument must be a string literal
-  (parser/ui_stmt.rs:234-286).
+  (parser/ui_stmt.rs:634-689).
 - A bare identifier without parentheses is also a command: `heal` →
-  `await game["heal"]();` (parser/ui_stmt.rs:200-227).
+  `await game["heal"]();` (parser/ui_stmt.rs:589-627).
 - A bare identifier followed by `=` is an assignment; otherwise it is a
-  command (parser/ui_stmt.rs:2-5).
+  command (parser/ui_stmt.rs:321-327).
 
 ### `@run { ... }` — raw JavaScript (settled)
 
@@ -290,17 +290,17 @@ blocks were removed from the pokered corpus as an anti-pattern. The
 compiler code says:
 
 - `@run { ... }` lexes the block as raw text with brace-nesting awareness
-  (lexer.rs:491-543) into `StoryStmt::Run` (parser/expr_scene.rs:782-803).
+  (lexer.rs:491-543) into `StoryStmt::Run` (parser/ui_stmt.rs:284-305).
 - Codegen emits each non-empty line verbatim, prefixed with the compiler's
   indentation pad; the author's inner indentation is preserved; blank lines
   are kept; no sourcemap entries are produced (js_storyline.rs:55-74).
 - `@run` is valid anywhere `parse_story_stmt` runs: storyline bodies,
   `@load`, `@if`/`@else` branches, and `@choice` option bodies
-  (parser/expr_scene.rs:805-parser/ui_stmt.rs:16). It is NOT valid at `game_scene` top level
-  (parser/expr_scene.rs:473-514).
+  (parser/ui_stmt.rs:307-338). It is NOT valid at `game_scene` top level
+  (parser/expr_scene.rs:747-790).
 - The semantic validator skips `@run` content entirely: no
   undefined-variable errors for JS identifiers inside it
-  (parser/ui_stmt.rs:756, 1826, 1845).
+  (parser/validate.rs:70, 154, 180).
 - The native AST interpreter REJECTS `@run` with an error
   ("unsupported statement: @run raw-JS blocks cannot run in the native
   interpreter", interpreter.rs:524-528).
@@ -328,7 +328,7 @@ let inventory = ["sword", "shield"];
 ```
 
 - Object literals use `key: value` (colon). `{ name = "RED" }` is a parse
-  error: `expected one of [Colon], found Equals` (parser/expr_scene.rs:218-245).
+  error: `expected one of [Colon], found Equals` (parser/expr_scene.rs:451-482).
 - There is no `const` form; every declaration is `let`.
 - Call initializers are NOT namespaced to `game.`:
   `flag = getFlag("EVENT_X")` compiles to
@@ -373,7 +373,7 @@ let inventory = ["sword", "shield"];
 - `.gui` `screen <Name> { ... }` compiles to
   `{"schema_version": 2, "screen": "<Name>", "elements": [...]}`
   (json_ui.rs:40-49).
-- `screen <Name> : <theme>` parses the theme name (parser/expr_scene.rs:529-532) but
+- `screen <Name> : <theme>` parses the theme name (parser/ui_stmt.rs:6-10) but
   the emitted JSON does not include it (json_ui.rs:40-49).
 - A `.scene` `ui { ... }` block compiles to
   `{"type": "group", "children": [...]}` (json_ui.rs:28-35).
@@ -397,14 +397,14 @@ let inventory = ["sword", "shield"];
 - Every component requires a `{ ... }` block, even when empty
   (`text("Hi") {}`). `text("Hi")` without the block is a parse error.
 - A named child `title = text("Shop") {}` carries `"id": "title"`
-  (parser/ui_stmt.rs:306-335, json_ui.rs:246-249).
+  (parser/ui_stmt.rs:713-720, json_ui.rs:246-249).
 - Prop name mapping: `on_click` → `onClick`, `flex_grow` → `flexGrow`
   (json_ui.rs:246-267).
 - A single numeric `padding = 24` expands to `[24, 24, 24, 24]`; a single
-  non-numeric value is kept as a scalar (parser/ui_stmt.rs:446-452,
+  non-numeric value is kept as a scalar (parser/ui_stmt.rs:960-965,
   json_ui.rs:351-359).
 - Non-string positional arguments to `text()`/`button()` produce an empty
-  string (parser/ui_stmt.rs:910-916).
+  string (parser/validate.rs:274-280).
 - Legacy `DSL_MAPPING.md` entries 7/8 show `{"type": "panel"}` and
   `{"type": "button", "label": ...}` — the emitted types are `border` and
   `text` (with `interactive`), as above.
@@ -424,7 +424,7 @@ Full reference in [theme-style.md](theme-style.md). Code facts
 compiles to
 `{"name": "dark", "tokens": {"primary": "#c9a03d", "background": "#1a1a2e"}}`.
 
-- Tokens are strings only (parser/ui_stmt.rs:561-564).
+- Tokens are strings only (parser/theme_style.rs:10-16).
 - Each `@theme` writes its own `<ThemeName>.json` file; a `.theme` file
   with several blocks produces several files, not one map (contradicts
   legacy `DSL_MAPPING.md` entry 9).
@@ -441,8 +441,8 @@ Full reference in [theme-style.md](theme-style.md). Code facts
 - Property values: literals become JSON primitives; a variable becomes
   `{"$var": "<name>"}` (json_theme.rs:132-141).
 - Circular inheritance is a compile-time error
-  (`CircularStyleInheritance`, parser/ui_stmt.rs:844-850); a missing parent is
-  `MissingStyleParent` (parser/ui_stmt.rs:835-843).
+  (`CircularStyleInheritance`, parser/validate.rs:201-205); a missing parent is
+  `MissingStyleParent` (parser/validate.rs:191-195).
 - The legacy `__extends` field does not exist; the field is `extends`
   (contradicts legacy `DSL_MAPPING.md` entry 10).
 
@@ -476,7 +476,7 @@ compiles to (json_atlas.rs:35-65):
 - Region keys are `w`/`h`, not `width`/`height` (contradicts legacy
   `DSL_MAPPING.md` entry 11).
 - `slice=8` expands to four equal edges; `slice=[top, right, bottom, left]`
-  maps each edge (parser/ui_stmt.rs:684-700). Regions without `slice` omit
+  maps each edge (parser/theme_style.rs:162-182). Regions without `slice` omit
   `nineSlice` (json_atlas.rs:56-63).
 
 ## Trigger bindings → `script_config.json`
@@ -490,7 +490,7 @@ documented in [project-manifest.md](../project-manifest.md).
   `defaultHidden` when `toggle`/`script`/`hidden` are given;
   `no_talk = true` omits `talk` (config_gen.rs:28-43). A non-numeric string
   fills the legacy advisory `npc` name field, used for route and conflict
-  grouping only (parser/expr_scene.rs:687-694).
+  grouping only (parser/ui_stmt.rs:192-198).
 - `sign = N` → a `signs[]` entry `{ "id": N, "talk": "<storyline>" }`
   (config_gen.rs:45-47).
 - `coord = [x, y]` / `coords = [[x, y], ...]` → `coordEvents[]` entries
@@ -503,7 +503,7 @@ documented in [project-manifest.md](../project-manifest.md).
 - Any `@load` block sets `onLoad` to `<SceneName>OnLoad`
   (config_gen.rs:81-83).
 - One `@trigger` line per binding; a storyline may carry several
-  `@trigger` lines (parser/expr_scene.rs:601-634).
+  `@trigger` lines (parser/ui_stmt.rs:107-115).
 - `after` links storylines for conflict detection: two storylines on the
   same `(map, npc)` without an `after` chain produce a `CONFLICT` warning
   in the compile diagnostics (conflict.rs:16-96). `onEnter`-only routes do
@@ -515,7 +515,7 @@ documented in [project-manifest.md](../project-manifest.md).
 ## `@t("en", "中文")` i18n
 
 - Locale codes are positional: the first argument is `en`, the second is
-  `zh`; extra arguments get `und` (parser/expr_scene.rs:286-320).
+  `zh`; extra arguments get `und` (parser/expr_scene.rs:541-577).
 - Scene JS: `@t(...)` compiles to `game.t("en", "zh")` (i18n.rs:10-30,
   js_storyline.rs:79).
 - GUI JSON: `@t(...)` compiles to `{"en": "...", "zh": "..."}`, resolved
@@ -545,7 +545,7 @@ protocol 1:1 (interpreter.rs:1-24):
 - `@variables` initializer calls are emitted without the `game.` namespace
   (`let flag = getFlag("EVENT_X");`, js_variables.rs:93-96), unlike story
   expressions (`game.getFlag(...)`, js_storyline.rs:99-108). The semantic
-  validator permits call initializers (parser/ui_stmt.rs:723-733). Whether
+  validator permits call initializers (parser/validate.rs:282-310). Whether
   `@variables` initializers may contain calls at all is unsettled.
 - Corpus-state claims: the archived design's verification numbers (248
   maps, zero `@run` blocks, 10 maps with un-inlined constants in

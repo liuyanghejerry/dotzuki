@@ -7,7 +7,7 @@ writing `rules.ron`, and validating the result against the minimon example.
 > - **Audience**: game authors, rust developers
 > - **Type**: how-to
 > - **Status**: active
-> - **Last verified**: v0.1.0
+> - **Last verified**: v0.15.0
 
 Before you start, read
 [`explanation/effect-stack.md`](../explanation/effect-stack.md) for the effect
