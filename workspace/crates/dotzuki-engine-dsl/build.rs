@@ -22,7 +22,7 @@ mod lexer {
     include!("src/lexer.rs");
 }
 mod parser {
-    include!("src/parser.rs");
+    include!("src/parser/mod.rs");
 }
 mod sourcemap {
     include!("src/sourcemap.rs");
