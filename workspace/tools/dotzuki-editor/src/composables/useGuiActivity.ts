@@ -32,7 +32,7 @@ export const useGuiActivity = defineStore('guiActivity', () => {
 
   const dirty = computed(() => content.value !== originalContent.value)
 
-  async function fetchThemeSources(): Promise<string[]> {
+  async function fetchThemeEntries(): Promise<Array<{ path: string; source: string }>> {
     try {
       const resp = await fetch('api/gui/themes')
       if (resp.ok) {
@@ -48,9 +48,11 @@ export const useGuiActivity = defineStore('guiActivity', () => {
           }
           return Object.keys(nextByFile)
             .sort((a, b) => a.localeCompare(b))
-            .map(k => nextByFile[k]!)
+            .map(k => ({ path: k, source: nextByFile[k]! }))
         }
-        if (Array.isArray(data.sources)) return data.sources
+        if (Array.isArray(data.sources)) {
+          return data.sources.map((source, i) => ({ path: `theme_${i}.theme`, source }))
+        }
       }
     } catch {
       // fall back to direct /api/gui listing below
@@ -64,16 +66,16 @@ export const useGuiActivity = defineStore('guiActivity', () => {
         return []
       }
     }
-    const themeFiles = list.filter(f => /\.theme$/i.test(f))
-    const out: string[] = []
+    const themeFiles = list.filter(f => f.endsWith('.theme'))
+    const out: Array<{ path: string; source: string }> = []
     for (const name of themeFiles) {
       if (activeFile.value === name) {
-        out.push(content.value)
+        out.push({ path: name, source: content.value })
         continue
       }
       const cached = themeSourceCache.get(name)
       if (cached !== undefined) {
-        out.push(cached)
+        out.push({ path: name, source: cached })
         continue
       }
       try {
@@ -81,13 +83,17 @@ export const useGuiActivity = defineStore('guiActivity', () => {
         if (resp.ok) {
           const txt = await resp.text()
           themeSourceCache.set(name, txt)
-          out.push(txt)
+          out.push({ path: name, source: txt })
         }
       } catch {
         // ignore unreadable theme file in preview
       }
     }
     return out
+  }
+
+  async function fetchThemeSources(): Promise<string[]> {
+    return (await fetchThemeEntries()).map(e => e.source)
   }
 
   async function fetchFiles(): Promise<void> {
@@ -249,6 +255,6 @@ export const useGuiActivity = defineStore('guiActivity', () => {
 
   return {
     files, activeFile, content, originalContent, dirty, loading, saving, error,
-    fetchFiles, fetchThemeSources, fetchAvailableThemes, loadFile, saveFile, createFile, renameFile, deleteFile,
+    fetchFiles, fetchThemeEntries, fetchThemeSources, fetchAvailableThemes, loadFile, saveFile, createFile, renameFile, deleteFile,
   }
 })

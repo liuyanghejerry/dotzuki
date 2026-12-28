@@ -189,8 +189,12 @@ fn normalize_rel_dir(raw: &str, field: &str) -> Result<String, String> {
     {
         return Err(format!("{field} must be a relative POSIX path: {raw:?}"));
     }
-    if trimmed.split('/').any(|seg| seg == "..") {
-        return Err(format!("{field} must not contain '..': {raw:?}"));
+    if trimmed.split('/').any(|seg| {
+        seg == ".." || (seg != "." && !seg.is_empty() && (seg.ends_with(' ') || seg.ends_with('.')))
+    }) {
+        return Err(format!(
+            "{field} must not contain '..' or trailing spaces/dots: {raw:?}"
+        ));
     }
     Ok(join_path("", trimmed))
 }

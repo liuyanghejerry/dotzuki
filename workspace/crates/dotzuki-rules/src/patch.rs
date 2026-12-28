@@ -864,9 +864,17 @@ fn insert_field_at_struct_top(src: &str, formatted_field: &str) -> Result<String
         Some(pos) => after[..pos].contains('\n'),
         None => after.contains('\n'),
     };
-    let trailing_sep = if has_leading_newline { "" } else { "\n    " };
+    let trimmed_after = if has_leading_newline {
+        after
+            .strip_prefix("\r\n")
+            .or_else(|| after.strip_prefix('\n'))
+            .unwrap_or(after)
+    } else {
+        after
+    };
+    let trailing_sep = if has_leading_newline { "\n" } else { "\n    " };
     Ok(format!(
-        "{}\n    {formatted_field},{trailing_sep}{after}",
+        "{}\n    {formatted_field},{trailing_sep}{trimmed_after}",
         &src[..=spans.open_paren],
     ))
 }

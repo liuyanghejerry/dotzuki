@@ -18,11 +18,20 @@ function isValidRelativeRoot(raw: unknown): raw is string {
 
 function writeFileAtomic(filePath: string, content: string): void {
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  fs.writeFileSync(tmp, content, 'utf-8')
-  fs.renameSync(tmp, filePath)
+  try {
+    fs.writeFileSync(tmp, content, 'utf-8')
+    fs.renameSync(tmp, filePath)
+  } finally {
+    if (fs.existsSync(tmp)) {
+      try { fs.unlinkSync(tmp) } catch { /* best-effort cleanup */ }
+    }
+  }
 }
 
-const THEME_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+const RESERVED_DSL_KEYWORDS = new Set(['true', 'false', 'screen', 'game_scene', 'ui'])
+// Match Rust `dotzuki-engine-dsl` lexer identifier rules: start with Unicode
+// letter/`_`, continue with Unicode alphanumeric/`_`/`.`/`-`.
+const THEME_IDENT_RE = /^[\p{L}_][\p{L}\p{N}_.-]*$/u
 
 // The heavy lifting (template catalog + on-disk layout) lives in
 // server/scaffold.ts; this module is only request parsing + validation.
@@ -157,7 +166,7 @@ export function registerProject(server: any) {
           return sendError(res, '"theme" must be a string or null', 400)
         }
         const trimmed = typeof rawTheme === 'string' ? rawTheme.trim() : ''
-        if (trimmed && !THEME_IDENT_RE.test(trimmed)) {
+        if (trimmed && (!THEME_IDENT_RE.test(trimmed) || RESERVED_DSL_KEYWORDS.has(trimmed))) {
           return sendError(res, `Invalid theme identifier: ${trimmed}`, 400)
         }
         const root = getProjectRoot()
@@ -171,7 +180,7 @@ export function registerProject(server: any) {
         }
         if (trimmed) {
           const available = collectProjectThemes(root, parsed).names
-          if (!available.includes(trimmed)) {
+          if (!available.some(n => n.toLowerCase() === trimmed.toLowerCase())) {
             return sendError(res, `Unknown theme "${trimmed}" (not declared in project .theme/.scene files)`, 400)
           }
         }

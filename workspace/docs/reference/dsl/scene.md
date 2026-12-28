@@ -21,7 +21,7 @@ walkthrough, see [the quickstart](../../tutorials/quickstart.md).
 ## File structure
 
 A `.scene` file holds one `game_scene <Name> { ... }` document
-(parser.rs:665-729):
+(parser/expr_scene.rs:459-523):
 
 ```dsl
 game_scene StartTown {
@@ -46,7 +46,7 @@ level outside `game_scene` (`compiler/pipeline_compile.rs`,
 files by extension across the project's configured DSL directories
 (`compiler/discover.rs`, `DSL_EXTENSIONS` / `discover_dsl_files`). The
 top-level `screen` and `component` forms belong to `.gui` files, not scenes
-(parser.rs:568-596); see [the GUI DSL reference](./gui.md).
+(parser/expr_scene.rs:362-390); see [the GUI DSL reference](./gui.md).
 
 ### `@import`
 
@@ -109,7 +109,7 @@ Resolution and merge rules:
   enforces indentation hygiene: 2 or 4 spaces per level, the unit must stay
   consistent across the file, and tabs are rejected (lexer.rs:168-178,
   328-346). Indent tokens never change what a brace block means; the parser
-  skips them (parser.rs:172-179).
+  skips them (parser/types.rs:172-179).
 - **Strings** — `"..."` or `'...'` with escapes `\n`, `\t`, `\r`, `\\`,
   `\"`, `\'` (lexer.rs:376-400).
 - **Numbers** — decimal with optional fraction, plus `0x` hex; a leading `-`
@@ -124,7 +124,7 @@ Resolution and merge rules:
   `storyline`, `load`, `speaker`, `say`, `choice`, `option`, `run`, `if`,
   `else`, `each`, `command`, `trigger`, and `t`. Any other `@name` lexes as an
   identifier token whose text is `@name`, so it parses as a bare command with
-  that literal name (lexer.rs:487; parser.rs:1218-1245) — see
+  that literal name (lexer.rs:487; parser/ui_stmt.rs:200-227) — see
   [Bare commands and storyline calls](#bare-commands-and-storyline-calls).
 
 ## Expressions
@@ -133,13 +133,13 @@ Expressions appear as `@variables` initializers, `@if` conditions,
 assignment values, command arguments, `@speaker` / `@say` names, `@each`
 sources, and `@trigger` values.
 
-- **Literals** — strings, numbers, `true`, `false` (parser.rs:377-384).
-- **Arrays** — `[a, b, c]` (parser.rs:399-423).
+- **Literals** — strings, numbers, `true`, `false` (parser/expr_scene.rs:171-178).
+- **Arrays** — `[a, b, c]` (parser/expr_scene.rs:193-217).
 - **Objects** — `{ key: value, ... }` parses as an object literal
-  (parser.rs:424-451). The JS codegen emits them verbatim
+  (parser/expr_scene.rs:218-245). The JS codegen emits them verbatim
   (js_storyline.rs:132-138); the native interpreter rejects them with an
   error, so avoid them on the interpreter path (interpreter.rs:670-674).
-- **Variables and calls** — `name` and `name(arg, ...)` (parser.rs:385-393,
+- **Variables and calls** — `name` and `name(arg, ...)` (parser/expr_scene.rs:179-187,
   464-488). Expression calls compile with a `game.` prefix for synchronous
   queries; the DSL has no member access, so write `getFlag("X")`, not
   `game.getFlag("X")` (codegen/js_storyline.rs:99-109). Calling a sibling or
@@ -147,22 +147,22 @@ sources, and `@trigger` values.
   a `@variables` initializer, or another call's argument) fails compilation
   because storylines run asynchronously (`compiler/pipeline_compile.rs`,
   `validate_scene_storyline_calls` / `validate_merged_scene_semantics`).
-- **Parentheses** group subexpressions (parser.rs:394-398).
+- **Parentheses** group subexpressions (parser/expr_scene.rs:188-192).
 
 Operator precedence, tightest first:
 
 | Precedence | Operators | Parser |
 |---|---|---|
-| unary | `!` `-` | parser.rs:357-375 |
-| multiplication | `*` `/` | parser.rs:329-347 |
-| addition | `+` `-` | parser.rs:309-327 |
-| comparison | `<` `>` `<=` `>=` | parser.rs:279-307 |
-| equality | `==` `!=` | parser.rs:259-277 |
-| bitwise and | `&` | parser.rs:249-257 |
-| logical and | `&&` | parser.rs:239-247 |
-| bitwise or | `\|` | parser.rs:229-237 |
-| logical or | `\|\|` | parser.rs:219-227 |
-| ternary | `cond ? a : b` | parser.rs:203-217 |
+| unary | `!` `-` | parser/expr_scene.rs:151-169 |
+| multiplication | `*` `/` | parser/expr_scene.rs:123-141 |
+| addition | `+` `-` | parser/expr_scene.rs:103-121 |
+| comparison | `<` `>` `<=` `>=` | parser/expr_scene.rs:73-101 |
+| equality | `==` `!=` | parser/expr_scene.rs:53-71 |
+| bitwise and | `&` | parser/expr_scene.rs:43-51 |
+| logical and | `&&` | parser/expr_scene.rs:33-41 |
+| bitwise or | `\|` | parser/expr_scene.rs:23-31 |
+| logical or | `\|\|` | parser/expr_scene.rs:13-21 |
+| ternary | `cond ? a : b` | parser/types.rs:203-parser/expr_scene.rs:11 |
 
 Runtime semantics mirror JavaScript:
 
@@ -183,7 +183,7 @@ Runtime semantics mirror JavaScript:
 
 `@variables { name = expr }` declares scene variables. Initializers may be
 any expression — numbers, strings, booleans, arrays, arithmetic over other
-declared variables (parser.rs:757-778):
+declared variables (parser/expr_scene.rs:551-572):
 
 ```dsl
 game_scene StartTown {
@@ -206,18 +206,18 @@ initializers to literals, arrays, and expressions over declared variables.
 Storyline assignments to a `@variables` name mutate the module-scoped
 binding instead of shadowing it (js_storyline.rs:543-548). An initializer
 that references an undefined variable is a semantic error
-(parser.rs:1741-1751).
+(parser/ui_stmt.rs:723-733).
 
 ### `@storylines` — the unnamed storyline
 
 `@storylines { ... }` holds statements; the compiler names this storyline
-`main` (parser.rs:684-692) and emits `export async function
+`main` (parser/expr_scene.rs:478-486) and emits `export async function
 storyline_main()` (`compiler/disk.rs`, `emit_scene_js`; js_storyline.rs:483-513).
 
 ### `@storyline("name")` — named storylines
 
 A named storyline declares `@trigger` bindings, then statements. The name
-must be a quoted string (parser.rs:807-840):
+must be a quoted string (parser/expr_scene.rs:601-634):
 
 ```dsl
 game_scene ProfLab {
@@ -228,7 +228,7 @@ game_scene ProfLab {
 }
 ```
 
-`@trigger` declarations must come before statements (parser.rs:815-833). A
+`@trigger` declarations must come before statements (parser/expr_scene.rs:609-627). A
 storyline may carry more than one `@trigger` so several map objects route to
 one handler (ast.rs:203-207). Each named storyline compiles to
 `export async function storyline_<name>()` (js_storyline.rs:494-513).
@@ -236,7 +236,7 @@ one handler (ast.rs:203-207). Each named storyline compiles to
 ### `@load` — scene entry
 
 `@load { ... }` runs when the scene loads. A scene allows one `@load` block;
-a second is a parse error (parser.rs:697-707):
+a second is a parse error (parser/expr_scene.rs:491-501):
 
 ```dsl
 game_scene ProfLab {
@@ -252,29 +252,29 @@ It compiles to `export async function <SceneName>OnLoad()`
 
 ### `ui { }`, `@theme`, `@style`, `@atlas`
 
-- `ui { ... }` — an inline UI layout (parser.rs:711, 1306-1320), compiled to
+- `ui { ... }` — an inline UI layout (parser/expr_scene.rs:505, 1306-1320), compiled to
   `<SceneName>_ui.json` (`compiler/pipeline_resolve.rs`,
   `emit_compiled_scene_output`). Component syntax lives in
   [the GUI DSL reference](./gui.md).
 - `@theme` / `@style` / `@atlas` — color themes, reusable styles, and
-  texture atlases (parser.rs:708-710). Syntax and output in
+  texture atlases (parser/expr_scene.rs:502-504). Syntax and output in
   [the theme & style reference](./theme-style.md).
 
 ## Story statements
 
 A storyline is a sequence of statements, run in order, awaiting each async
 effect. Statements nest inside `@choice` option bodies, `@if` branches, and
-`@each` bodies (parser.rs:1011-1034).
+`@each` bodies (parser/expr_scene.rs:805-parser/ui_stmt.rs:16).
 
 ### `@t` — bilingual text
 
 [`@t("en", "中文")`](../glossary.md) is a localized string literal. Arguments
-are positional: first is `en`, second is `zh` (parser.rs:492-495, 501-526).
+are positional: first is `en`, second is `zh` (parser/expr_scene.rs:286-289, 501-526).
 Use it where text is authored — `@speaker` / `@say` lines
-(parser.rs:1066-1069) and `@option` labels (parser.rs:1096-1101) — and in
+(parser/ui_stmt.rs:48-51) and `@option` labels (parser/ui_stmt.rs:78-83) — and in
 any expression position, where it parses as a localized literal and compiles
-to `game.t("en", "zh")` (parser.rs:381-383; js_storyline.rs:79). Extra
-arguments parse but codegen ignores them (parser.rs:492-495; i18n.rs:10-18).
+to `game.t("en", "zh")` (parser/expr_scene.rs:175-177; js_storyline.rs:79). Extra
+arguments parse but codegen ignores them (parser/expr_scene.rs:286-289; i18n.rs:10-18).
 The host's current language selects the variant at runtime, falling back to
 `en`, then the first pair (i18n.rs:10-18; interpreter.rs:613-625). See
 [the i18n guide](../../how-to/i18n.md).
@@ -283,7 +283,7 @@ The host's current language selects the variant at runtime, falling back to
 
 `@speaker(name) { "line" ... }` marks dialogue the player initiates by
 talking to an NPC (ast.rs:221-225). The name is any expression; the lines
-are one or more plain strings or `@t` literals (parser.rs:1036-1077):
+are one or more plain strings or `@t` literals (parser/ui_stmt.rs:18-59):
 
 ```dsl
 game_scene ProfLab {
@@ -330,7 +330,7 @@ Use `@speaker` for player-initiated talk and `@say` for cutscene lines.
 
 `@choice { @option(label) { ... } ... }` presents a menu. The label is a
 plain string or `@t` literal; each option body holds statements
-(parser.rs:1079-1113):
+(parser/ui_stmt.rs:61-95):
 
 ```dsl
 game_scene StartTown {
@@ -350,12 +350,12 @@ game_scene StartTown {
 A choice compiles to `const choice = await game.showChoice([...]);` plus an
 if/else chain; the last option is the `else` branch (js_storyline.rs:266-319).
 An out-of-range result index runs the last option (interpreter.rs:364-370).
-A `@choice` with no `@option` is a semantic error (parser.rs:1831-1849).
+A `@choice` with no `@option` is a semantic error (parser/ui_stmt.rs:813-831).
 
 ### `@if` / `@else`
 
 `@if (cond) { ... } @else { ... }` branches on an expression. `@else @if
-(cond) { ... }` chains work (parser.rs:1115-1187):
+(cond) { ... }` chains work (parser/ui_stmt.rs:97-169):
 
 ```dsl
 game_scene StartTown {
@@ -379,7 +379,7 @@ the condition is a runtime error in the native interpreter
 ### `@each`
 
 `@each item in expr { ... }` runs the body once per array element. The `in`
-keyword is optional (parser.rs:1189-1208):
+keyword is optional (parser/ui_stmt.rs:171-190):
 
 ```dsl
 game_scene StartTown {
@@ -399,7 +399,7 @@ index)` does not exist.
 
 ### Assignment
 
-`name = expr` assigns a local or module variable (parser.rs:1210-1216):
+`name = expr` assigns a local or module variable (parser/ui_stmt.rs:192-198):
 
 ```dsl
 game_scene StartTown {
@@ -426,7 +426,7 @@ module-scoped variable (js_storyline.rs:543-548).
 `name(args)` — or `name` with no arguments — invokes a sibling or imported
 `@storyline("name")` when the scene defines one, or calls a `game` API function
 otherwise. Any identifier statement that is not `name = ...` parses as a
-command statement (parser.rs:1011-1034, 1218-1245).
+command statement (parser/expr_scene.rs:805-parser/ui_stmt.rs:16, 1218-1245).
 
 When `name` matches a `@storyline("name")` in the current scene (declared
 locally or inherited via [`@import`](#import)), the call runs that storyline as
@@ -490,7 +490,7 @@ API does not register.
 
 `@command("name", args...)` is the directive escape hatch: the first
 argument must be a string literal giving the command or storyline name, and
-the remaining arguments pass through (parser.rs:1252-1304):
+the remaining arguments pass through (parser/ui_stmt.rs:234-286):
 
 ```dsl
 game_scene StartTown {
@@ -566,10 +566,10 @@ previous scenes available.
 ## `@trigger` bindings
 
 `@trigger` declares how a named storyline binds to map objects. It must
-appear before statements in a `@storyline` block (parser.rs:815-833).
+appear before statements in a `@storyline` block (parser/expr_scene.rs:609-627).
 Syntax: `@trigger(key = value, ...)`; commas between pairs are optional
-(parser.rs:961-964). Values are expressions. A key given a value of the
-wrong kind is ignored, and unknown keys are ignored (parser.rs:882-959).
+(parser/expr_scene.rs:755-758). Values are expressions. A key given a value of the
+wrong kind is ignored, and unknown keys are ignored (parser/expr_scene.rs:676-753).
 
 | Key | Accepted value | Consumed as |
 |---|---|---|
@@ -642,7 +642,7 @@ code parses. Not part of `.scene`:
 - Speaker extras `@mood`, `@avatar`, `@pause`, `@play_sound`.
 - `@each (item, index) in ...` — only `@each item in ...` exists.
 - The legacy two-argument form `@speaker(name, mode)` — rejected
-  (parser tests at parser.rs:2181-2197).
+  (parser tests at parser/ui_stmt.rs:1163-1179).
 - Directive-style game commands such as `@add_item`, `@give_item`,
   `@change_scene`, `@show_menu`, `@goto`, `@play_bgm`. Unknown `@name`
   tokens parse as bare commands with the `@` in the name (lexer.rs:487),

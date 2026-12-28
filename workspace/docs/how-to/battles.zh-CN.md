@@ -530,7 +530,7 @@ Effect(id: "ability.clearbody", kind: Ability,
 ### 3.3 方案 A——以 `EffectId` 为键的 `interpret()`
 
 加载器为**每个 `(effect, event)` 钩子铸造一个独立的 `EffectId`**，并把每个钩子注册为它
-自己的迷你 `Effect`，其 `call` 是 `interpret::<P>`（`registry.rs:286-308`，
+自己的迷你 `Effect`，其 `call` 是 `interpret::<P>`（`registry.rs:453`，
 `build_effects`，泄漏为 `&'static`）。`interpret` 与 `HandlerFn<P>` 完全匹配
 （`interp.rs:30-56`）：
 
@@ -548,7 +548,7 @@ pub fn interpret<P: RulesProvider>(
 （**唯一**的 rng，`ctx.rng.chance(num, den)`，**无条件**抽取，于是抽取顺序是 op 列表的纯
 函数），然后 `run_ops`。不需要任何引擎改动。
 
-公开 API（从 `lib.rs:62-70` 再导出）：`Ruleset`、`RuleSource`、`interpret`、`run_ops`、
+公开 API（从 `lib.rs:71-84` 再导出）：`Ruleset`、`RuleSource`、`interpret`、`run_ops`、
 `CompiledRuleset`、`CompiledHook`、`ResolverKind`、`RulesHost`、`RulesProvider`、
 `RuleBindings`，加上模型类型（`Op`、`Predicate`、`Selector`、`EffectKind`、
 `EffectRecord`、`HookRecord`、`ResourceCost`、`TypeChartEntry`、`Rational`、

@@ -343,18 +343,19 @@ export function scaffoldProject(targetDir: string, opts: ScaffoldOptions): Scaff
     if (!diff || diff === '..' || diff.startsWith('..' + path.sep) || path.isAbsolute(diff)) {
       throw new Error(`Scaffold path escapes target directory: ${rel}`)
     }
-    // Check deepest existing ancestor against symlink escapes.
-    let probe = abs
-    while (!fs.existsSync(probe)) {
-      const parent = path.dirname(probe)
-      if (parent === probe) break
-      probe = parent
-    }
-    if (fs.existsSync(probe)) {
-      const realProbe = fs.realpathSync(probe)
-      const realDiff = path.relative(realRoot, realProbe)
-      if (realDiff === '..' || realDiff.startsWith('..' + path.sep) || path.isAbsolute(realDiff)) {
-        throw new Error(`Scaffold path resolves outside target directory: ${rel}`)
+    // Check every existing path component via lstat so dangling symlinks are rejected too.
+    const parts = diff.split(path.sep).filter(Boolean)
+    let cur = rootAbs
+    for (const part of parts) {
+      cur = path.join(cur, part)
+      let st: fs.Stats
+      try {
+        st = fs.lstatSync(cur)
+      } catch {
+        break
+      }
+      if (st.isSymbolicLink()) {
+        throw new Error(`Scaffold path must not traverse symbolic link: ${rel}`)
       }
     }
     return abs
@@ -363,7 +364,20 @@ export function scaffoldProject(targetDir: string, opts: ScaffoldOptions): Scaff
   const files: string[] = []
   const write = (rel: string, content: string | Buffer) => {
     const abs = assertContained(rel)
-    fs.mkdirSync(path.dirname(abs), { recursive: true })
+    const parent = path.dirname(abs)
+    fs.mkdirSync(parent, { recursive: true })
+    const realParent = fs.realpathSync(parent)
+    const parentDiff = path.relative(realRoot, realParent)
+    if (parentDiff === '..' || parentDiff.startsWith('..' + path.sep) || path.isAbsolute(parentDiff)) {
+      throw new Error(`Scaffold parent resolves outside target directory: ${rel}`)
+    }
+    try {
+      if (fs.lstatSync(abs).isSymbolicLink()) {
+        throw new Error(`Scaffold target is a symbolic link: ${rel}`)
+      }
+    } catch (e: any) {
+      if (e?.code !== 'ENOENT') throw e
+    }
     fs.writeFileSync(abs, content)
     files.push(rel)
   }

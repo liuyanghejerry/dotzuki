@@ -267,16 +267,17 @@ const activeGameTheme = computed(() => project.config?.game?.theme ?? '')
 const wasmSwatches = ref<Record<string, UiThemePreview>>({})
 let swatchGen = 0
 async function refreshWasmSwatches() {
+  const gen = ++swatchGen
   if (!isThemeFile.value) {
     wasmSwatches.value = {}
     return
   }
-  const gen = ++swatchGen
   const blocks = themeBlocks.value
   const src = content.value
+  const filePath = store.activeFile || 'preview.theme'
   const next: Record<string, UiThemePreview> = {}
   await Promise.all(blocks.map(async (b) => {
-    const resolved = await wasm.previewUiTheme([src], b.name)
+    const resolved = await wasm.previewUiTheme([{ path: filePath, source: src }], b.name)
     if (resolved) next[b.name] = resolved
   }))
   if (gen === swatchGen) wasmSwatches.value = next
@@ -413,7 +414,7 @@ async function renderPreview() {
       if (depth < 0) break
     }
     compileError.value = depth === 0 ? null : 'Unbalanced { } braces in stylesheet'
-    if (isThemeFile.value && depth === 0) void refreshWasmSwatches()
+    if (isThemeFile.value) void refreshWasmSwatches()
     return
   }
 
@@ -444,7 +445,7 @@ async function renderPreview() {
     try { data = JSON.parse(dataText.value) } catch (e) { dataError.value = (e as Error).message }
   }
 
-  const themeSources = await store.fetchThemeSources()
+  const themeSources = await store.fetchThemeEntries()
   const mergedTheme: Record<string, unknown> = {
     ...(cfg.theme ?? {}),
     ...(project.config?.game?.theme ? { active_theme: project.config.game.theme } : {}),
@@ -500,6 +501,8 @@ async function generateLayout(previousError?: string) {
 
 // Re-create the editor + seed matching preset or skeleton whenever a different file loads.
 watch(activeFile, async (name) => {
+  swatchGen++
+  wasmSwatches.value = {}
   if (!name) return
   await nextTick()
   if (store.activeFile !== name) return

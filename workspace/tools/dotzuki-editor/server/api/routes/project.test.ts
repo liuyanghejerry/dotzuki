@@ -494,7 +494,7 @@ describe('POST /api/project/create path validation and POST /api/project/game-th
     fs.writeFileSync(path.join(proj, 'assets', 'ui', 'palette.theme'), '@theme royal { surface = "#111122" }\n')
     fs.writeFileSync(
       path.join(proj, 'assets', 'scenes', 'intro.scene'),
-      '// @theme fake_comment { surface = "#000000" }\n@theme inline_dawn { surface = "#221111" }\n',
+      '// @theme fake_comment { surface = "#000000" }\ngame_scene Intro {\n  @theme inline_dawn { surface = "#221111" }\n  @theme dark-mode { surface = "#101020" }\n}\n',
     )
     setProjectRootDir(proj)
 
@@ -511,9 +511,12 @@ describe('POST /api/project/create path validation and POST /api/project/game-th
     badJsonReq.push(null)
     expect((await call(server.routes, '/api/project/game-theme', badJsonReq)).status).toBe(400)
 
-    // Unknown or commented fake theme -> 400.
+    // Unknown, commented fake theme, or invalid leading-digit identifier -> 400.
     expect((await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'fake_comment' }))).status).toBe(400)
-    expect((await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'bad-name' }))).status).toBe(400)
+    expect((await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: '123bad' }))).status).toBe(400)
+    // Hyphenated theme names (valid in Rust DSL lexer) and case-insensitive match -> 200.
+    expect((await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'dark-mode' }))).status).toBe(200)
+    expect((await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'ROYAL' }))).status).toBe(200)
 
     // Real .theme name -> 200, sibling preserved, cache invalidated.
     const setRoyal = await call(server.routes, '/api/project/game-theme', mockReq('POST', { theme: 'royal' }))

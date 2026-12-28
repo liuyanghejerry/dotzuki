@@ -700,19 +700,19 @@ pub fn sync_from_mirror_delta(
     status_names: &[String],
     has_resource: bool,
 ) {
-    if b.max_hp != pre.max_hp {
-        c.max_hp = u32::from(b.max_hp);
+    let max_hp_delta = i64::from(b.max_hp) - i64::from(pre.max_hp);
+    if max_hp_delta > 0 {
+        c.max_hp = c.max_hp.saturating_add(max_hp_delta as u32);
+    } else if max_hp_delta < 0 {
+        c.max_hp = c.max_hp.saturating_sub((-max_hp_delta) as u32);
     }
-    if b.hp == 0 && pre.hp > 0 {
-        c.hp = 0;
-    } else {
-        let hp_delta = i64::from(b.hp) - i64::from(pre.hp);
-        if hp_delta > 0 {
-            c.hp = c.hp.saturating_add(hp_delta as u32).min(c.max_hp);
-        } else if hp_delta < 0 {
-            c.hp = c.hp.saturating_sub((-hp_delta) as u32);
-        }
+    let hp_delta = i64::from(b.hp) - i64::from(pre.hp);
+    if hp_delta > 0 {
+        c.hp = c.hp.saturating_add(hp_delta as u32).min(c.max_hp);
+    } else if hp_delta < 0 {
+        c.hp = c.hp.saturating_sub((-hp_delta) as u32);
     }
+    c.hp = c.hp.min(c.max_hp);
     c.status = b
         .status
         .as_ref()
@@ -726,19 +726,19 @@ pub fn sync_from_mirror_delta(
     if has_resource {
         let cur_mp = b.resources.current(0).unwrap_or(0);
         let cur_max_mp = b.resources.max(0).unwrap_or(0);
-        if cur_max_mp != pre.max_mp {
-            c.max_mp = u32::from(cur_max_mp);
+        let max_mp_delta = i64::from(cur_max_mp) - i64::from(pre.max_mp);
+        if max_mp_delta > 0 {
+            c.max_mp = c.max_mp.saturating_add(max_mp_delta as u32);
+        } else if max_mp_delta < 0 {
+            c.max_mp = c.max_mp.saturating_sub((-max_mp_delta) as u32);
         }
-        if cur_mp == 0 && pre.mp > 0 {
-            c.mp = 0;
-        } else {
-            let mp_delta = i64::from(cur_mp) - i64::from(pre.mp);
-            if mp_delta > 0 {
-                c.mp = c.mp.saturating_add(mp_delta as u32).min(c.max_mp);
-            } else if mp_delta < 0 {
-                c.mp = c.mp.saturating_sub((-mp_delta) as u32);
-            }
+        let mp_delta = i64::from(cur_mp) - i64::from(pre.mp);
+        if mp_delta > 0 {
+            c.mp = c.mp.saturating_add(mp_delta as u32).min(c.max_mp);
+        } else if mp_delta < 0 {
+            c.mp = c.mp.saturating_sub((-mp_delta) as u32);
         }
+        c.mp = c.mp.min(c.max_mp);
     }
 }
 

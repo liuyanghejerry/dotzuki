@@ -2303,6 +2303,62 @@ fn ron_queue_try_boost_drains_through_clear_body_veto_in_runner() {
         0,
         "Clear Body TryBoost hook must veto negative queued boost in runner"
     );
+
+    // Cross-side regression (H1): Player Intimidate (target: Foe) must be
+    // vetoed by Enemy Clear Body with the DEFAULT HookHolder (Attacker).
+    let cross_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(
+                id: "intimidate",
+                kind: Ability,
+                hooks: [
+                    Hook(on: "SwitchIn", do: [
+                        QueueTryBoost(target: Foe, stat: "attack", stages: -1),
+                    ]),
+                ],
+            ),
+            Effect(
+                id: "clear-body",
+                kind: Ability,
+                hooks: [
+                    Hook(on: "TryBoost", do: [
+                        VetoIf(cond: RelayIntLt(0)),
+                    ]),
+                ],
+            ),
+        ],
+    )"#;
+    let mut p = combatant(
+        "Aria",
+        100,
+        20,
+        10,
+        20,
+        0,
+        vec![skill("Slash", 40, 100, SkillCategory::Damage, 0)],
+    );
+    p.ability = Some("intimidate".to_string());
+    let mut e = combatant(
+        "Golem",
+        100,
+        10,
+        10,
+        5,
+        0,
+        vec![skill("Wait", 0, 100, SkillCategory::Buff, 0)],
+    );
+    e.ability = Some("clear-body".to_string());
+    let mut b_cross = ron_battle(p, e, cross_ron, &[0]);
+    b_cross.begin();
+    assert_eq!(
+        b_cross.enemy().stages.attack,
+        0,
+        "Enemy Clear Body (default holder) must veto Player Intimidate via HookScope::Direct"
+    );
 }
 
 #[test]

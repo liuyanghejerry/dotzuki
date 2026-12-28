@@ -445,8 +445,8 @@ export function extractDeclaredScreenName(source: string): string | undefined {
       if (!isIdentContinue(prev) && /\s/.test(after)) {
         let j = i + 6
         while (j < source.length && /\s/.test(source[j]!)) j++
-        const m = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(source.slice(j))
-        if (m) return m[1]
+        const m = /^([\p{L}_][\p{L}\p{N}_.-]*)/u.exec(source.slice(j))
+        if (m && !RESERVED_DSL_KEYWORDS.has(m[1]!)) return m[1]
       }
     }
     i++
@@ -541,12 +541,14 @@ export function mergeColorPickerHex(original: string, pickedRgb: string): string
   return rgb
 }
 
+const RESERVED_DSL_KEYWORDS = new Set(['true', 'false', 'screen', 'game_scene', 'ui'])
+
 function isIdentStart(ch: string): boolean {
-  return ch.length === 1 && /[A-Za-z_]/.test(ch)
+  return ch.length === 1 && /^[\p{L}_]$/u.test(ch)
 }
 
 function isIdentContinue(ch: string): boolean {
-  return ch.length === 1 && /[A-Za-z0-9_]/.test(ch)
+  return ch.length === 1 && /^[\p{L}\p{N}_.-]$/u.test(ch)
 }
 
 function skipLineComment(src: string, pos: number): number {
@@ -678,6 +680,10 @@ export function parseThemeBlocks(source: string): ParsedThemeBlock[] {
       j++
       while (j < source.length && isIdentContinue(source[j]!)) j++
       const name = source.slice(nameStart, j)
+      if (RESERVED_DSL_KEYWORDS.has(name)) {
+        i = j
+        continue
+      }
       j = skipWsAndComments(source, j)
       if (source[j] !== '{') {
         i = j
@@ -837,21 +843,49 @@ export function pickThemePreviewColor(
   return fallback
 }
 
-/** Compute the muted text preview color matching `dotzuki-runner`'s
- *  `UiTheme::from_tokens` (explicit `text_muted`/`muted`, else `mix(ink, bg, 96/255)`). */
+/** Mirror `dotzuki_renderer::layout_engine::renderer::parse_bg_color`'s GB ink-ramp mapping. */
+function parseBgColorToRgba(value: string): [number, number, number, number] | null {
+  switch (value.trim().toLowerCase()) {
+    case '#000000':
+    case 'black':
+      return [0x20, 0x20, 0x20, 255]
+    case '#606060':
+    case '#808080':
+    case 'darkgray':
+    case 'dark_gray':
+      return [0x50, 0x50, 0x50, 255]
+    case '#a0a0a0':
+    case '#c0c0c0':
+    case 'lightgray':
+    case 'light_gray':
+      return [0x90, 0x90, 0x90, 255]
+    case '#ffffff':
+    case '#e0e0e0':
+    case 'white':
+      return [0xf0, 0xf0, 0xf0, 255]
+    default:
+      return parseHexToRgba(value)
+  }
+}
+
+/** Compute the muted text preview color matching `dotzuki-renderer`'s
+ *  `resolve_ui_panel_palette` (explicit `text_muted`/`muted`, else
+ *  `mix_rgba(panel_ink, panel_bg, 96)` whenever either ink or bg is set). */
 export function computeSwatchMuted(block: ParsedThemeBlock): string {
   const explicit = pickThemePreviewColor(block, ['text_muted', 'muted'], '')
   if (explicit) return explicit
-  const ink = parseHexToRgba(pickThemePreviewColor(block, ['ink', 'text'], ''))
-  const bg = parseHexToRgba(pickThemePreviewColor(block, ['panel_bg', 'surface', 'background', 'bg_color'], ''))
-  if (ink && bg) {
-    // Matches `dotzuki_renderer::layout_engine::theme_tokens::mix_rgba(ink, bg, 96)`:
-    // weight_b = 96 applies to `bg`, weight_a = 159 applies to `ink`.
+  const inkStr = pickThemePreviewColor(block, ['ink', 'text'], '')
+  const bgStr = pickThemePreviewColor(block, ['panel_bg', 'surface', 'background', 'bg_color'], '')
+  if (inkStr || bgStr) {
+    const ink = parseHexToRgba(inkStr) ?? [0xf0, 0xf0, 0xf0, 255]
+    const bg = parseBgColorToRgba(bgStr) ?? [0x28, 0x28, 0x38, 255]
     const r = Math.floor((ink[0] * 159 + bg[0] * 96) / 255)
     const g = Math.floor((ink[1] * 159 + bg[1] * 96) / 255)
     const b = Math.floor((ink[2] * 159 + bg[2] * 96) / 255)
     const toHex = (n: number) => n.toString(16).padStart(2, '0')
-    return `#${toHex(r)}${toHex(g)}${toHex(b)}`
+    return ink[3] === 255
+      ? `#${toHex(r)}${toHex(g)}${toHex(b)}`
+      : `#${toHex(r)}${toHex(g)}${toHex(b)}${toHex(ink[3])}`
   }
   return '#b8c2cc'
 }
