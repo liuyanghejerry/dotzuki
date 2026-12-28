@@ -2,7 +2,9 @@ Ruleset(
     stats: ["hp", "atk", "def", "spd"],
     types: ["Normal"],
     resources: ["mp"],
-    type_chart: [],
+    type_chart: [
+        TypeChartEntry(atk: "Normal", def: "Normal", mult: [1, 1]),
+    ],
     effects: [
         Effect(
             id: "move.wide_check",
@@ -16,9 +18,17 @@ Ruleset(
                 ]),
                 Hook(on: "ModifyDamage", order: 5, do: [
                     SetDamage(value: Const(1234), of: Source),
+                    SetDamage(value: UserLevel),
                 ]),
                 Hook(on: "DamagingHit", order: 10, do: [
                     SetHp(target: Target, value: 0),
+                    SetCounter(target: Target, key: "hits", value: 1),
+                    AddCounter(target: Target, key: "hits", delta: 2),
+                    QueueTryBoost(target: Target, stat: "atk", stages: -1),
+                ]),
+                Hook(on: "AfterMove", order: 12, do: [
+                    VetoIf(cond: CounterGE(key: "hits", value: 3)),
+                    VetoIf(cond: CounterEQ(key: "hits", value: 3)),
                 ]),
             ],
         ),

@@ -599,6 +599,11 @@ pub enum Op {
     /// to the target after the `ModifyDamage`/`Effectiveness` fold). Authored on
     /// `ModifyDamage` at a HIGH order so it overwrites the formula number. Pure
     /// except [`DamageValue::RngScaledLevel`], which draws ONE `ctx.rng` byte.
+    ///
+    /// Also returns `Set(RelayVar::Damage(dmg))` so relay-folding hosts (such
+    /// as `dotzuki-runner`) compose `SetDamage` and `ScaleRelay` in handler
+    /// order; `StackDriver`'s `ModifyDamage` ignores the returned relay and
+    /// reads `ctx.mv.damage`.
     SetDamage {
         /// The damage value source.
         value: DamageValue,

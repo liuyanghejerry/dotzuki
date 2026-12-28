@@ -8,7 +8,7 @@ use serde::Deserialize;
 /// A simplified version of the Ruleset struct for parsing.
 /// We use this to avoid depending on dotzuki-engine in the proc-macro crate.
 #[derive(Debug, Deserialize)]
-#[serde(rename = "Ruleset")]
+#[serde(rename = "Ruleset", deny_unknown_fields)]
 pub struct RulesetInput {
     #[serde(default)]
     pub stats: Vec<String>,
@@ -23,6 +23,7 @@ pub struct RulesetInput {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename = "TypeChartEntry", deny_unknown_fields)]
 pub struct TypeChartEntryInput {
     pub atk: String,
     pub def: String,
@@ -80,7 +81,7 @@ pub enum EffectKindInput {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename = "Cost")]
+#[serde(rename = "Cost", deny_unknown_fields)]
 pub struct ResourceCostInput {
     pub resource: String,
     pub amount: u32,
@@ -209,7 +210,7 @@ pub enum OpInput {
     },
     SetDamage {
         value: DamageValueInput,
-        #[serde(default)]
+        #[serde(default = "default_source_selector")]
         of: SelectorInput,
     },
     DamageCurrentHpFraction {
@@ -226,9 +227,29 @@ pub enum OpInput {
     RemoveStatus {
         target: SelectorInput,
     },
+    SetCounter {
+        target: SelectorInput,
+        key: String,
+        value: i32,
+    },
+    AddCounter {
+        target: SelectorInput,
+        key: String,
+        delta: i32,
+    },
+    QueueTryBoost {
+        target: SelectorInput,
+        stat: String,
+        stages: i8,
+    },
+}
+
+fn default_source_selector() -> SelectorInput {
+    SelectorInput::Source
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum PredicateInput {
     HasType(String),
     StatIs(String),
@@ -239,6 +260,8 @@ pub enum PredicateInput {
     LevelGE,
     SelfHpBelow { num: u32, den: u32 },
     SourceHasStatus(String),
+    CounterGE { key: String, value: i32 },
+    CounterEQ { key: String, value: i32 },
 }
 
 #[derive(Debug, Deserialize)]

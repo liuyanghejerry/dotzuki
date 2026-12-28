@@ -1301,6 +1301,36 @@ fn set_hp_zeroes_target() {
     assert_eq!(h.opp_hp(), 0, "SetHp(0) zeroes the target");
 }
 
+#[test]
+fn set_hp_partial_reduces_target_without_zeroing() {
+    let ron = r#"Ruleset(
+        effects: [ Effect(id:"half", kind:Move, hooks:[
+            Hook(on:"DamagingHit", do:[ SetHp(target:Target, value:37) ]) ]) ],
+    )"#;
+    compile_and_install(ron).unwrap();
+    let mut h = Harness::new(MType::Normal, MType::Normal);
+    let mut rng = ScriptedRng::new(vec![]);
+    h.fire(Event::DamagingHit, RelayVar::Unit, &mut rng);
+    assert_eq!(h.opp_hp(), 37);
+}
+
+#[test]
+fn fraction_amount_saturates_at_battle_value_max() {
+    let ron = r#"Ruleset(
+        effects: [ Effect(id:"mega-chip", kind:Move, hooks:[
+            Hook(on:"DamagingHit", do:[
+                DamageFraction(num: 1000, den: 1, of: MaxHp, target: Target)
+            ]) ]) ],
+    )"#;
+    compile_and_install(ron).unwrap();
+    let mut h = Harness::new(MType::Normal, MType::Normal);
+    h.state.opponent_battlers[0].max_hp = BattleValue::MAX;
+    h.state.opponent_battlers[0].hp = BattleValue::MAX;
+    let mut rng = ScriptedRng::new(vec![]);
+    h.fire(Event::DamagingHit, RelayVar::Unit, &mut rng);
+    assert_eq!(h.opp_hp(), 0, "saturated MaxHp*1000/1 clamps to MAX");
+}
+
 /// OHKO gate (bug #19): `SetHp(Foe, 0, when:[LevelGE])` KOs only when the SOURCE
 /// (user) level ≥ the TARGET (foe) level. Source=player, target=opponent. Equal
 /// level connects (the `>=`); a strictly-higher foe is IMMUNE (no HP change).

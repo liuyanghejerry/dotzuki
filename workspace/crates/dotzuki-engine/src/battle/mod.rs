@@ -47,6 +47,11 @@ pub use rng::BattleRng;
 pub type BattleValue = u16;
 /// Integer type used for battle HP, max HP, stats, damage, and consumable
 /// resource amounts when `dotzuki-engine`'s `battle-u32` feature is enabled.
+///
+/// Note on Cargo feature unification: because this alias changes public field
+/// and trait signatures across the dependency graph, any crate built alongside
+/// `dotzuki-runner` sees `u32`. Prefer writing `BattleValue` instead of `u16`
+/// in generic `BattleProvider` / `RuleBindings` implementations.
 #[cfg(feature = "battle-u32")]
 pub type BattleValue = u32;
 

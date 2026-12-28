@@ -379,6 +379,40 @@ fn generate_op(op: &OpInput) -> TokenStream {
                 }
             }
         }
+        OpInput::SetCounter { target, key, value } => {
+            let target = generate_selector(target);
+            quote! {
+                Op::SetCounter {
+                    target: #target,
+                    key: #key.to_string(),
+                    value: #value,
+                }
+            }
+        }
+        OpInput::AddCounter { target, key, delta } => {
+            let target = generate_selector(target);
+            quote! {
+                Op::AddCounter {
+                    target: #target,
+                    key: #key.to_string(),
+                    delta: #delta,
+                }
+            }
+        }
+        OpInput::QueueTryBoost {
+            target,
+            stat,
+            stages,
+        } => {
+            let target = generate_selector(target);
+            quote! {
+                Op::QueueTryBoost {
+                    target: #target,
+                    stat: #stat.to_string(),
+                    stages: #stages,
+                }
+            }
+        }
     }
 }
 
@@ -418,6 +452,18 @@ fn generate_predicate(pred: &PredicateInput) -> TokenStream {
             }
         },
         PredicateInput::SourceHasStatus(s) => quote! { Predicate::SourceHasStatus(#s.to_string()) },
+        PredicateInput::CounterGE { key, value } => quote! {
+            Predicate::CounterGE {
+                key: #key.to_string(),
+                value: #value,
+            }
+        },
+        PredicateInput::CounterEQ { key, value } => quote! {
+            Predicate::CounterEQ {
+                key: #key.to_string(),
+                value: #value,
+            }
+        },
     }
 }
 

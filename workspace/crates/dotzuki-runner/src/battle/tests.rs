@@ -2713,7 +2713,10 @@ fn ron_u32_covers_wide_set_hp_cost_override_pay_resource_ops_and_overflow_guards
                 hooks: [
                     Hook(on: "ModifyDamage", do: [SetDamage(value: Const(70000), of: Source)]),
                     Hook(on: "DamagingHit", order: 1, do: [RepeatHits(count: Fixed(2), target: Target)]),
-                    Hook(on: "DamagingHit", order: 2, do: [HealFraction(num: 1, den: 1, of: LastDamage, target: Source)]),
+                    Hook(on: "DamagingHit", order: 2, do: [
+                        HealFraction(num: 1, den: 1, of: LastDamage, target: Source),
+                        DamageFraction(num: 1, den: 2, of: LastDamage, target: Source),
+                    ]),
                 ],
             ),
             Effect(
@@ -2835,12 +2838,12 @@ fn ron_u32_covers_wide_set_hp_cost_override_pay_resource_ops_and_overflow_guards
         confirm(&mut b);
     }
 
-    // 8. RepeatHits (2 × 70_000 = 140_000) + HealFraction(LastDamage = 70_000).
+    // 8. RepeatHits (2 × 70_000 = 140_000), Drain (+70_000), and Recoil (-35_000).
     b.party[0].hp = 10_000;
     b.enemy.hp = 200_000;
     fight(&mut b, 5);
     assert_eq!(b.enemy().hp, 60_000);
-    assert_eq!(b.player().hp, 80_000);
+    assert_eq!(b.player().hp, 45_000);
     while !b.in_menu() && b.outcome().is_none() {
         confirm(&mut b);
     }
