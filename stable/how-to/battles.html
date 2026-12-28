@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a3c24599.js";
+            window.path_to_searchindex_js = "../searchindex-957f6a1e.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-584903ad.js"></script>
+        <script src="../toc-6845b839.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -189,7 +189,7 @@ writing <code>rules.ron</code>, and validating the result against the minimon ex
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>Before you start, read
@@ -695,7 +695,8 @@ Effect(id: "ability.clearbody", kind: Ability,
 <h3 id="33-option-a--interpret-keyed-by-effectid"><a class="header" href="#33-option-a--interpret-keyed-by-effectid">3.3 Option A — <code>interpret()</code>, keyed by <code>EffectId</code></a></h3>
 <p>The loader mints <strong>one distinct <code>EffectId</code> per <code>(effect, event)</code> hook</strong> and
 registers each as its own tiny <code>Effect</code> whose <code>call</code> is <code>interpret::&lt;P&gt;</code>
-(<code>registry.rs:286-308</code>, <code>build_effects</code>, leaking <code>&amp;'static</code>). <code>interpret</code> matches
+(<code>registry.rs:453</code>, <code>build_effects</code>, leaking <code>&amp;'static</code>; or zero-leak
+<code>collect_handlers_for_record</code>). <code>interpret</code> matches
 <code>HandlerFn&lt;P&gt;</code> exactly (<code>interp.rs:30-56</code>):</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
@@ -711,7 +712,7 @@ registers each as its own tiny <code>Effect</code> whose <code>call</code> is <c
 applies the <code>chance</code> gate (the <strong>sole</strong> rng, <code>ctx.rng.chance(num, den)</code>, drawn
 <strong>unconditionally</strong> so draw order is a pure function of the op-list), then
 <code>run_ops</code>. No engine modification is required.</p>
-<p>Public API (re-exported from <code>lib.rs:62-70</code>): <code>Ruleset</code>, <code>RuleSource</code>,
+<p>Public API (re-exported from <code>lib.rs:71-84</code>): <code>Ruleset</code>, <code>RuleSource</code>,
 <code>interpret</code>, <code>run_ops</code>, <code>CompiledRuleset</code>, <code>CompiledHook</code>, <code>ResolverKind</code>,
 <code>RulesHost</code>, <code>RulesProvider</code>, <code>RuleBindings</code>, plus the model types (<code>Op</code>,
 <code>Predicate</code>, <code>Selector</code>, <code>EffectKind</code>, <code>EffectRecord</code>, <code>HookRecord</code>,

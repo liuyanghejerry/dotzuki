@@ -35,10 +35,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-a3c24599.js";
+            window.path_to_searchindex_js = "../../searchindex-957f6a1e.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-584903ad.js"></script>
+        <script src="../../toc-6845b839.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -189,7 +189,7 @@ and compiled by <code>dotzuki-engine-dsl</code>.</p>
 <li><strong>Audience</strong>: DSL authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>This page describes the <a href="../glossary.html">Game DSL</a> <code>.scene</code> file as the code
@@ -202,7 +202,7 @@ File:line or file (symbol) citations are relative to
 walkthrough, see <a href="../../tutorials/quickstart.html">the quickstart</a>.</p>
 <h2 id="file-structure"><a class="header" href="#file-structure">File structure</a></h2>
 <p>A <code>.scene</code> file holds one <code>game_scene &lt;Name&gt; { ... }</code> document
-(parser.rs:665-729):</p>
+(parser/expr_scene.rs:734-812):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @speaker("Guide") { "Welcome to StartTown!" }
@@ -224,7 +224,7 @@ level outside <code>game_scene</code> (<code>compiler/pipeline_compile.rs</code>
 files by extension across the project’s configured DSL directories
 (<code>compiler/discover.rs</code>, <code>DSL_EXTENSIONS</code> / <code>discover_dsl_files</code>). The
 top-level <code>screen</code> and <code>component</code> forms belong to <code>.gui</code> files, not scenes
-(parser.rs:568-596); see <a href="./gui.html">the GUI DSL reference</a>.</p>
+(parser/ui_stmt.rs:2-37); see <a href="./gui.html">the GUI DSL reference</a>.</p>
 <h3 id="import"><a class="header" href="#import"><code>@import</code></a></h3>
 <p><code>@import "&lt;relative-path&gt;.scene"</code> brings another scene’s <code>@variables</code> and
 callable <code>@storyline</code> definitions into the importing scene
@@ -280,7 +280,7 @@ copies so routes do not duplicate, and records
 enforces indentation hygiene: 2 or 4 spaces per level, the unit must stay
 consistent across the file, and tabs are rejected (lexer.rs:168-178,
 328-346). Indent tokens never change what a brace block means; the parser
-skips them (parser.rs:172-179).</li>
+skips them (parser/expr_scene.rs:102-112).</li>
 <li><strong>Strings</strong> — <code>"..."</code> or <code>'...'</code> with escapes <code>\n</code>, <code>\t</code>, <code>\r</code>, <code>\\</code>,
 <code>\"</code>, <code>\'</code> (lexer.rs:376-400).</li>
 <li><strong>Numbers</strong> — decimal with optional fraction, plus <code>0x</code> hex; a leading <code>-</code>
@@ -295,7 +295,7 @@ directives resolve before tokenization (<code>compiler/pipeline_compile.rs</code
 <code>storyline</code>, <code>load</code>, <code>speaker</code>, <code>say</code>, <code>choice</code>, <code>option</code>, <code>run</code>, <code>if</code>,
 <code>else</code>, <code>each</code>, <code>command</code>, <code>trigger</code>, and <code>t</code>. Any other <code>@name</code> lexes as an
 identifier token whose text is <code>@name</code>, so it parses as a bare command with
-that literal name (lexer.rs:487; parser.rs:1218-1245) — see
+that literal name (lexer.rs:487; parser/ui_stmt.rs:589-627) — see
 <a href="#bare-commands-and-storyline-calls">Bare commands and storyline calls</a>.</li>
 </ul>
 <h2 id="expressions"><a class="header" href="#expressions">Expressions</a></h2>
@@ -303,21 +303,21 @@ that literal name (lexer.rs:487; parser.rs:1218-1245) — see
 assignment values, command arguments, <code>@speaker</code> / <code>@say</code> names, <code>@each</code>
 sources, and <code>@trigger</code> values.</p>
 <ul>
-<li><strong>Literals</strong> — strings, numbers, <code>true</code>, <code>false</code> (parser.rs:377-384).</li>
-<li><strong>Arrays</strong> — <code>[a, b, c]</code> (parser.rs:399-423).</li>
+<li><strong>Literals</strong> — strings, numbers, <code>true</code>, <code>false</code> (parser/expr_scene.rs:377-397).</li>
+<li><strong>Arrays</strong> — <code>[a, b, c]</code> (parser/expr_scene.rs:416-449).</li>
 <li><strong>Objects</strong> — <code>{ key: value, ... }</code> parses as an object literal
-(parser.rs:424-451). The JS codegen emits them verbatim
+(parser/expr_scene.rs:451-486). The JS codegen emits them verbatim
 (js_storyline.rs:132-138); the native interpreter rejects them with an
 error, so avoid them on the interpreter path (interpreter.rs:670-674).</li>
-<li><strong>Variables and calls</strong> — <code>name</code> and <code>name(arg, ...)</code> (parser.rs:385-393,
-464-488). Expression calls compile with a <code>game.</code> prefix for synchronous
+<li><strong>Variables and calls</strong> — <code>name</code> and <code>name(arg, ...)</code> (parser/expr_scene.rs:398-409,
+500-539). Expression calls compile with a <code>game.</code> prefix for synchronous
 queries; the DSL has no member access, so write <code>getFlag("X")</code>, not
 <code>game.getFlag("X")</code> (codegen/js_storyline.rs:99-109). Calling a sibling or
 imported <code>@storyline</code> inside an expression (such as <code>@if (greetVisitor())</code>,
 a <code>@variables</code> initializer, or another call’s argument) fails compilation
 because storylines run asynchronously (<code>compiler/pipeline_compile.rs</code>,
 <code>validate_scene_storyline_calls</code> / <code>validate_merged_scene_semantics</code>).</li>
-<li><strong>Parentheses</strong> group subexpressions (parser.rs:394-398).</li>
+<li><strong>Parentheses</strong> group subexpressions (parser/expr_scene.rs:410-415).</li>
 </ul>
 <p>Operator precedence, tightest first:</p>
 <div class="table-wrapper">
@@ -326,16 +326,16 @@ because storylines run asynchronously (<code>compiler/pipeline_compile.rs</code>
 <tr><th>Precedence</th><th>Operators</th><th>Parser</th></tr>
 </thead>
 <tbody>
-<tr><td>unary</td><td><code>!</code> <code>-</code></td><td>parser.rs:357-375</td></tr>
-<tr><td>multiplication</td><td><code>*</code> <code>/</code></td><td>parser.rs:329-347</td></tr>
-<tr><td>addition</td><td><code>+</code> <code>-</code></td><td>parser.rs:309-327</td></tr>
-<tr><td>comparison</td><td><code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>parser.rs:279-307</td></tr>
-<tr><td>equality</td><td><code>==</code> <code>!=</code></td><td>parser.rs:259-277</td></tr>
-<tr><td>bitwise and</td><td><code>&amp;</code></td><td>parser.rs:249-257</td></tr>
-<tr><td>logical and</td><td><code>&amp;&amp;</code></td><td>parser.rs:239-247</td></tr>
-<tr><td>bitwise or</td><td><code>|</code></td><td>parser.rs:229-237</td></tr>
-<tr><td>logical or</td><td><code>||</code></td><td>parser.rs:219-227</td></tr>
-<tr><td>ternary</td><td><code>cond ? a : b</code></td><td>parser.rs:203-217</td></tr>
+<tr><td>unary</td><td><code>!</code> <code>-</code></td><td>parser/expr_scene.rs:349-375</td></tr>
+<tr><td>multiplication</td><td><code>*</code> <code>/</code></td><td>parser/expr_scene.rs:321-348</td></tr>
+<tr><td>addition</td><td><code>+</code> <code>-</code></td><td>parser/expr_scene.rs:293-320</td></tr>
+<tr><td>comparison</td><td><code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>parser/expr_scene.rs:247-292</td></tr>
+<tr><td>equality</td><td><code>==</code> <code>!=</code></td><td>parser/expr_scene.rs:219-246</td></tr>
+<tr><td>bitwise and</td><td><code>&amp;</code></td><td>parser/expr_scene.rs:205-218</td></tr>
+<tr><td>logical and</td><td><code>&amp;&amp;</code></td><td>parser/expr_scene.rs:191-204</td></tr>
+<tr><td>bitwise or</td><td><code>|</code></td><td>parser/expr_scene.rs:177-190</td></tr>
+<tr><td>logical or</td><td><code>||</code></td><td>parser/expr_scene.rs:163-176</td></tr>
+<tr><td>ternary</td><td><code>cond ? a : b</code></td><td>parser/expr_scene.rs:147-162</td></tr>
 </tbody>
 </table>
 </div>
@@ -356,7 +356,7 @@ are falsy (interpreter.rs:96-106).</li>
 <h3 id="variables"><a class="header" href="#variables"><code>@variables</code></a></h3>
 <p><code>@variables { name = expr }</code> declares scene variables. Initializers may be
 any expression — numbers, strings, booleans, arrays, arithmetic over other
-declared variables (parser.rs:757-778):</p>
+declared variables (parser/ui_stmt.rs:39-67):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables {
         gold = 500
@@ -376,13 +376,13 @@ initializers to literals, arrays, and expressions over declared variables.
 Storyline assignments to a <code>@variables</code> name mutate the module-scoped
 binding instead of shadowing it (js_storyline.rs:543-548). An initializer
 that references an undefined variable is a semantic error
-(parser.rs:1741-1751).</p>
+(parser/validate.rs:282-310).</p>
 <h3 id="storylines--the-unnamed-storyline"><a class="header" href="#storylines--the-unnamed-storyline"><code>@storylines</code> — the unnamed storyline</a></h3>
 <p><code>@storylines { ... }</code> holds statements; the compiler names this storyline
-<code>main</code> (parser.rs:684-692) and emits <code>export async function storyline_main()</code> (<code>compiler/disk.rs</code>, <code>emit_scene_js</code>; js_storyline.rs:483-513).</p>
+<code>main</code> (parser/expr_scene.rs:753-761) and emits <code>export async function storyline_main()</code> (<code>compiler/disk.rs</code>, <code>emit_scene_js</code>; js_storyline.rs:483-513).</p>
 <h3 id="storylinename--named-storylines"><a class="header" href="#storylinename--named-storylines"><code>@storyline("name")</code> — named storylines</a></h3>
 <p>A named storyline declares <code>@trigger</code> bindings, then statements. The name
-must be a quoted string (parser.rs:807-840):</p>
+must be a quoted string (parser/ui_stmt.rs:99-132):</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @storyline("talkProf") {
         @trigger(map = "ProfLab", npc = 1)
@@ -390,13 +390,13 @@ must be a quoted string (parser.rs:807-840):</p>
     }
 }
 </code></pre>
-<p><code>@trigger</code> declarations must come before statements (parser.rs:815-833). A
+<p><code>@trigger</code> declarations must come before statements (parser/ui_stmt.rs:107-115). A
 storyline may carry more than one <code>@trigger</code> so several map objects route to
 one handler (ast.rs:203-207). Each named storyline compiles to
 <code>export async function storyline_&lt;name&gt;()</code> (js_storyline.rs:494-513).</p>
 <h3 id="load--scene-entry"><a class="header" href="#load--scene-entry"><code>@load</code> — scene entry</a></h3>
 <p><code>@load { ... }</code> runs when the scene loads. A scene allows one <code>@load</code> block;
-a second is a parse error (parser.rs:697-707):</p>
+a second is a parse error (parser/expr_scene.rs:766-776):</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @load {
         setFlag("LAB_ENTERED")
@@ -408,33 +408,33 @@ a second is a parse error (parser.rs:697-707):</p>
 <code>onLoad</code> field (config_gen.rs:81-83).</p>
 <h3 id="ui---theme-style-atlas"><a class="header" href="#ui---theme-style-atlas"><code>ui { }</code>, <code>@theme</code>, <code>@style</code>, <code>@atlas</code></a></h3>
 <ul>
-<li><code>ui { ... }</code> — an inline UI layout (parser.rs:711, 1306-1320), compiled to
+<li><code>ui { ... }</code> — an inline UI layout (parser/expr_scene.rs:780; parser/ui_stmt.rs:692-709), compiled to
 <code>&lt;SceneName&gt;_ui.json</code> (<code>compiler/pipeline_resolve.rs</code>,
 <code>emit_compiled_scene_output</code>). Component syntax lives in
 <a href="./gui.html">the GUI DSL reference</a>.</li>
 <li><code>@theme</code> / <code>@style</code> / <code>@atlas</code> — color themes, reusable styles, and
-texture atlases (parser.rs:708-710). Syntax and output in
+texture atlases (parser/expr_scene.rs:777-779). Syntax and output in
 <a href="./theme-style.html">the theme &amp; style reference</a>.</li>
 </ul>
 <h2 id="story-statements"><a class="header" href="#story-statements">Story statements</a></h2>
 <p>A storyline is a sequence of statements, run in order, awaiting each async
 effect. Statements nest inside <code>@choice</code> option bodies, <code>@if</code> branches, and
-<code>@each</code> bodies (parser.rs:1011-1034).</p>
+<code>@each</code> bodies (parser/ui_stmt.rs:307-338).</p>
 <h3 id="t--bilingual-text"><a class="header" href="#t--bilingual-text"><code>@t</code> — bilingual text</a></h3>
 <p><a href="../glossary.html"><code>@t("en", "中文")</code></a> is a localized string literal. Arguments
-are positional: first is <code>en</code>, second is <code>zh</code> (parser.rs:492-495, 501-526).
+are positional: first is <code>en</code>, second is <code>zh</code> (parser/expr_scene.rs:541-577).
 Use it where text is authored — <code>@speaker</code> / <code>@say</code> lines
-(parser.rs:1066-1069) and <code>@option</code> labels (parser.rs:1096-1101) — and in
+(parser/ui_stmt.rs:408-415) and <code>@option</code> labels (parser/ui_stmt.rs:445-451) — and in
 any expression position, where it parses as a localized literal and compiles
-to <code>game.t("en", "zh")</code> (parser.rs:381-383; js_storyline.rs:79). Extra
-arguments parse but codegen ignores them (parser.rs:492-495; i18n.rs:10-18).
+to <code>game.t("en", "zh")</code> (parser/expr_scene.rs:387-390; js_storyline.rs:79). Extra
+arguments parse but codegen ignores them (parser/expr_scene.rs:541-577; i18n.rs:10-18).
 The host’s current language selects the variant at runtime, falling back to
 <code>en</code>, then the first pair (i18n.rs:10-18; interpreter.rs:613-625). See
 <a href="../../how-to/i18n.html">the i18n guide</a>.</p>
 <h3 id="speaker--player-initiated-dialogue"><a class="header" href="#speaker--player-initiated-dialogue"><code>@speaker</code> — player-initiated dialogue</a></h3>
 <p><code>@speaker(name) { "line" ... }</code> marks dialogue the player initiates by
 talking to an NPC (ast.rs:221-225). The name is any expression; the lines
-are one or more plain strings or <code>@t</code> literals (parser.rs:1036-1077):</p>
+are one or more plain strings or <code>@t</code> literals (parser/ui_stmt.rs:340-423):</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @storylines {
         @speaker("Prof") {
@@ -471,7 +471,7 @@ ast.rs:226-230):</p>
 <h3 id="choice--option"><a class="header" href="#choice--option"><code>@choice</code> / <code>@option</code></a></h3>
 <p><code>@choice { @option(label) { ... } ... }</code> presents a menu. The label is a
 plain string or <code>@t</code> literal; each option body holds statements
-(parser.rs:1079-1113):</p>
+(parser/ui_stmt.rs:425-466):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @choice {
@@ -488,9 +488,9 @@ plain string or <code>@t</code> literal; each option body holds statements
 <p>A choice compiles to <code>const choice = await game.showChoice([...]);</code> plus an
 if/else chain; the last option is the <code>else</code> branch (js_storyline.rs:266-319).
 An out-of-range result index runs the last option (interpreter.rs:364-370).
-A <code>@choice</code> with no <code>@option</code> is a semantic error (parser.rs:1831-1849).</p>
+A <code>@choice</code> with no <code>@option</code> is a semantic error (parser/validate.rs:159-184).</p>
 <h3 id="if--else"><a class="header" href="#if--else"><code>@if</code> / <code>@else</code></a></h3>
-<p><code>@if (cond) { ... } @else { ... }</code> branches on an expression. <code>@else @if (cond) { ... }</code> chains work (parser.rs:1115-1187):</p>
+<p><code>@if (cond) { ... } @else { ... }</code> branches on an expression. <code>@else @if (cond) { ... }</code> chains work (parser/ui_stmt.rs:468-547):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { gold = 500 }
     @storylines {
@@ -509,7 +509,7 @@ the condition is a runtime error in the native interpreter
 (interpreter.rs:464-483).</p>
 <h3 id="each"><a class="header" href="#each"><code>@each</code></a></h3>
 <p><code>@each item in expr { ... }</code> runs the body once per array element. The <code>in</code>
-keyword is optional (parser.rs:1189-1208):</p>
+keyword is optional (parser/ui_stmt.rs:549-575):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { items = ["POTION", "ETHER"] }
     @storylines {
@@ -523,7 +523,7 @@ keyword is optional (parser.rs:1189-1208):</p>
 (interpreter.rs:484-523). The JS codegen emits <code>for (const item of ...)</code>
 (js_storyline.rs:366-396). The legacy two-variable form <code>@each (item, index)</code> does not exist.</p>
 <h3 id="assignment"><a class="header" href="#assignment">Assignment</a></h3>
-<p><code>name = expr</code> assigns a local or module variable (parser.rs:1210-1216):</p>
+<p><code>name = expr</code> assigns a local or module variable (parser/ui_stmt.rs:577-587):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { gold = 500 }
     @storylines {
@@ -545,7 +545,7 @@ module-scoped variable (js_storyline.rs:543-548).</p>
 <p><code>name(args)</code> — or <code>name</code> with no arguments — invokes a sibling or imported
 <code>@storyline("name")</code> when the scene defines one, or calls a <code>game</code> API function
 otherwise. Any identifier statement that is not <code>name = ...</code> parses as a
-command statement (parser.rs:1011-1034, 1218-1245).</p>
+command statement (parser/ui_stmt.rs:321-327, 589-627).</p>
 <p>When <code>name</code> matches a <code>@storyline("name")</code> in the current scene (declared
 locally or inherited via <a href="#import"><code>@import</code></a>), the call runs that storyline as
 an awaited subroutine (<code>await storyline_name(...)</code> in JS at
@@ -599,7 +599,7 @@ API does not register.</p>
 <h3 id="command"><a class="header" href="#command"><code>@command</code></a></h3>
 <p><code>@command("name", args...)</code> is the directive escape hatch: the first
 argument must be a string literal giving the command or storyline name, and
-the remaining arguments pass through (parser.rs:1252-1304):</p>
+the remaining arguments pass through (parser/ui_stmt.rs:634-689):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @command("giveItem", "POTION", 3)
@@ -657,10 +657,10 @@ or battle resumes with the program that started it. A compile error leaves the
 previous scenes available.</p>
 <h2 id="trigger-bindings"><a class="header" href="#trigger-bindings"><code>@trigger</code> bindings</a></h2>
 <p><code>@trigger</code> declares how a named storyline binds to map objects. It must
-appear before statements in a <code>@storyline</code> block (parser.rs:815-833).
+appear before statements in a <code>@storyline</code> block (parser/ui_stmt.rs:107-115).
 Syntax: <code>@trigger(key = value, ...)</code>; commas between pairs are optional
-(parser.rs:961-964). Values are expressions. A key given a value of the
-wrong kind is ignored, and unknown keys are ignored (parser.rs:882-959).</p>
+(parser/ui_stmt.rs:255-260). Values are expressions. A key given a value of the
+wrong kind is ignored, and unknown keys are ignored (parser/ui_stmt.rs:173-254).</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -732,7 +732,7 @@ code parses. Not part of <code>.scene</code>:</p>
 <li>Speaker extras <code>@mood</code>, <code>@avatar</code>, <code>@pause</code>, <code>@play_sound</code>.</li>
 <li><code>@each (item, index) in ...</code> — only <code>@each item in ...</code> exists.</li>
 <li>The legacy two-argument form <code>@speaker(name, mode)</code> — rejected
-(parser tests at parser.rs:2181-2197).</li>
+(parser test at <code>parser_tests.rs:133-160</code>).</li>
 <li>Directive-style game commands such as <code>@add_item</code>, <code>@give_item</code>,
 <code>@change_scene</code>, <code>@show_menu</code>, <code>@goto</code>, <code>@play_bgm</code>. Unknown <code>@name</code>
 tokens parse as bare commands with the <code>@</code> in the name (lexer.rs:487),

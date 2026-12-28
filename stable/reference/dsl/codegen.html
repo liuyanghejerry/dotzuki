@@ -35,10 +35,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-a3c24599.js";
+            window.path_to_searchindex_js = "../../searchindex-957f6a1e.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-584903ad.js"></script>
+        <script src="../../toc-6845b839.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -190,7 +190,7 @@ source in <code>crates/dotzuki-engine-dsl/src/</code>.</p>
 <li><strong>Audience</strong>: DSL authors, compiler maintainers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <h2 id="how-to-read-this-page"><a class="header" href="#how-to-read-this-page">How to read this page</a></h2>
@@ -226,7 +226,7 @@ directives (<code>compiler/discover.rs</code>, <code>compile_dsl_file_opt_with_c
 (<code>compiler/disk.rs</code>, <code>parse_scene_document</code> / <code>emit_scene_js</code>).</li>
 <li>Semantic validation rejects: undefined variables in conditions,
 assignments, and speaker names; empty <code>@choice</code>; missing or circular
-<code>@style</code> parents; duplicate <code>@theme</code>/<code>@style</code> names (parser.rs:1728-1905).</li>
+<code>@style</code> parents; duplicate <code>@theme</code>/<code>@style</code> names (parser/validate.rs:159-249).</li>
 </ul>
 <p>Artifacts written by the build-time compiler
 (<code>compiler/pipeline_resolve.rs</code>, <code>emit_compiled_scene_output</code>):</p>
@@ -288,13 +288,13 @@ declaration (js_variables.rs:21-46).</li>
 <code>@storyline("name")</code> block, in declaration order (<code>compiler/disk.rs</code>, <code>emit_scene_js</code>).
 The legacy unnamed <code>@storylines { ... }</code> block becomes
 <code>storyline_main()</code> and carries no trigger bindings
-(parser.rs:684-692, js_storyline.rs:494-502).</li>
+(parser/expr_scene.rs:753-761, js_storyline.rs:494-502).</li>
 <li><code>export async function &lt;SceneName&gt;OnLoad() { ... }</code> when a <code>@load</code> block
 exists (js_storyline.rs:504-511).</li>
 </ol>
 <h2 id="storyline-statements"><a class="header" href="#storyline-statements">Storyline statements</a></h2>
 <p>Statement forms valid in <code>@storyline</code>/<code>@storylines</code>/<code>@load</code> bodies and inside
-<code>@if</code>, <code>@choice</code>, and <code>@each</code> branches (parser.rs:1011-1034).</p>
+<code>@if</code>, <code>@choice</code>, and <code>@each</code> branches (parser/ui_stmt.rs:307-338).</p>
 <h3 id="speaker--say"><a class="header" href="#speaker--say"><code>@speaker</code> / <code>@say</code></a></h3>
 <pre><code class="language-dsl">@speaker("Prof") {
     "Hello! Welcome to the world of monsters!"
@@ -368,11 +368,11 @@ also uses strict equality (interpreter.rs:111-119).</li>
 <code>test_condition_calls_are_game_namespaced</code>, tests/codegen_tests.rs:954-978).</li>
 <li>Undefined variable names are NOT resolved through <code>game.getFlag()</code>. They
 fail semantic validation at compile time with <code>UndefinedVariable</code>
-(parser.rs:1791-1798). The legacy claim that “undefined names that match
+(parser/validate.rs:76-158). The legacy claim that “undefined names that match
 known flags compile to <code>game.getFlag()</code>” does not exist in the code.</li>
 <li>Else-if chains are written <code>@else @if (...) { ... }</code>. The parser
 desugars them to a nested <code>If</code> inside the else branch
-(parser.rs:1134-1173), so the JS is nested, not a flat <code>else if</code> chain:</li>
+(parser/ui_stmt.rs:468-547), so the JS is nested, not a flat <code>else if</code> chain:</li>
 </ul>
 <pre><code class="language-dsl">@if (gold &gt; 100) {
     @speaker("") { "rich" }
@@ -406,7 +406,7 @@ queries only; an async command in a condition is an error
 </code></pre>
 <p>compiles to <code>for (const item of inventory) { ... }</code>
 (js_storyline.rs:366-396). The <code>in</code> keyword is optional
-(parser.rs:1189-1197).</p>
+(parser/ui_stmt.rs:549-575).</p>
 <h3 id="assignment-statements"><a class="header" href="#assignment-statements">Assignment statements</a></h3>
 <ul>
 <li><code>gold = 500</code> compiles to a bare <code>gold = 500;</code>. The <code>let gold = 500;</code>
@@ -432,11 +432,11 @@ await game["fadeScreen"]("out");
 <ul>
 <li><code>@command("heal")</code> and <code>@command("giveItem", "Potion", 1)</code> compile
 identically; the first argument must be a string literal
-(parser.rs:1252-1304).</li>
+(parser/ui_stmt.rs:634-689).</li>
 <li>A bare identifier without parentheses is also a command: <code>heal</code> →
-<code>await game["heal"]();</code> (parser.rs:1218-1245).</li>
+<code>await game["heal"]();</code> (parser/ui_stmt.rs:589-627).</li>
 <li>A bare identifier followed by <code>=</code> is an assignment; otherwise it is a
-command (parser.rs:1020-1023).</li>
+command (parser/ui_stmt.rs:321-327).</li>
 </ul>
 <h3 id="run-----raw-javascript-settled"><a class="header" href="#run-----raw-javascript-settled"><code>@run { ... }</code> — raw JavaScript (settled)</a></h3>
 <p>The two legacy docs disagree: <code>DSL_MAPPING.md</code> entry 14 calls <code>@run</code> a
@@ -445,17 +445,17 @@ blocks were removed from the pokered corpus as an anti-pattern. The
 compiler code says:</p>
 <ul>
 <li><code>@run { ... }</code> lexes the block as raw text with brace-nesting awareness
-(lexer.rs:491-543) into <code>StoryStmt::Run</code> (parser.rs:988-1009).</li>
+(lexer.rs:491-543) into <code>StoryStmt::Run</code> (parser/ui_stmt.rs:284-305).</li>
 <li>Codegen emits each non-empty line verbatim, prefixed with the compiler’s
 indentation pad; the author’s inner indentation is preserved; blank lines
 are kept; no sourcemap entries are produced (js_storyline.rs:55-74).</li>
 <li><code>@run</code> is valid anywhere <code>parse_story_stmt</code> runs: storyline bodies,
 <code>@load</code>, <code>@if</code>/<code>@else</code> branches, and <code>@choice</code> option bodies
-(parser.rs:1011-1034). It is NOT valid at <code>game_scene</code> top level
-(parser.rs:679-720).</li>
+(parser/ui_stmt.rs:307-338). It is NOT valid at <code>game_scene</code> top level
+(parser/expr_scene.rs:747-790).</li>
 <li>The semantic validator skips <code>@run</code> content entirely: no
 undefined-variable errors for JS identifiers inside it
-(parser.rs:1774, 1826, 1845).</li>
+(parser/validate.rs:70, 154, 180).</li>
 <li>The native AST interpreter REJECTS <code>@run</code> with an error
 (“unsupported statement: @run raw-JS blocks cannot run in the native
 interpreter”, interpreter.rs:524-528).</li>
@@ -477,7 +477,7 @@ let inventory = ["sword", "shield"];
 </code></pre>
 <ul>
 <li>Object literals use <code>key: value</code> (colon). <code>{ name = "RED" }</code> is a parse
-error: <code>expected one of [Colon], found Equals</code> (parser.rs:424-451).</li>
+error: <code>expected one of [Colon], found Equals</code> (parser/expr_scene.rs:451-482).</li>
 <li>There is no <code>const</code> form; every declaration is <code>let</code>.</li>
 <li>Call initializers are NOT namespaced to <code>game.</code>:
 <code>flag = getFlag("EVENT_X")</code> compiles to
@@ -527,7 +527,7 @@ interpreter use strict equality.</li>
 <li><code>.gui</code> <code>screen &lt;Name&gt; { ... }</code> compiles to
 <code>{"schema_version": 2, "screen": "&lt;Name&gt;", "elements": [...]}</code>
 (json_ui.rs:40-49).</li>
-<li><code>screen &lt;Name&gt; : &lt;theme&gt;</code> parses the theme name (parser.rs:735-738) but
+<li><code>screen &lt;Name&gt; : &lt;theme&gt;</code> parses the theme name (parser/ui_stmt.rs:6-10) but
 the emitted JSON does not include it (json_ui.rs:40-49).</li>
 <li>A <code>.scene</code> <code>ui { ... }</code> block compiles to
 <code>{"type": "group", "children": [...]}</code> (json_ui.rs:28-35).</li>
@@ -558,14 +558,14 @@ the emitted JSON does not include it (json_ui.rs:40-49).</li>
 <li>Every component requires a <code>{ ... }</code> block, even when empty
 (<code>text("Hi") {}</code>). <code>text("Hi")</code> without the block is a parse error.</li>
 <li>A named child <code>title = text("Shop") {}</code> carries <code>"id": "title"</code>
-(parser.rs:1324-1353, json_ui.rs:246-249).</li>
+(parser/ui_stmt.rs:713-720, json_ui.rs:246-249).</li>
 <li>Prop name mapping: <code>on_click</code> → <code>onClick</code>, <code>flex_grow</code> → <code>flexGrow</code>
 (json_ui.rs:246-267).</li>
 <li>A single numeric <code>padding = 24</code> expands to <code>[24, 24, 24, 24]</code>; a single
-non-numeric value is kept as a scalar (parser.rs:1464-1470,
+non-numeric value is kept as a scalar (parser/ui_stmt.rs:960-965,
 json_ui.rs:351-359).</li>
 <li>Non-string positional arguments to <code>text()</code>/<code>button()</code> produce an empty
-string (parser.rs:1928-1934).</li>
+string (parser/validate.rs:274-280).</li>
 <li>Legacy <code>DSL_MAPPING.md</code> entries 7/8 show <code>{"type": "panel"}</code> and
 <code>{"type": "button", "label": ...}</code> — the emitted types are <code>border</code> and
 <code>text</code> (with <code>interactive</code>), as above.</li>
@@ -581,7 +581,7 @@ string (parser.rs:1928-1934).</li>
 <p>compiles to
 <code>{"name": "dark", "tokens": {"primary": "#c9a03d", "background": "#1a1a2e"}}</code>.</p>
 <ul>
-<li>Tokens are strings only (parser.rs:1579-1582).</li>
+<li>Tokens are strings only (parser/theme_style.rs:10-16).</li>
 <li>Each <code>@theme</code> writes its own <code>&lt;ThemeName&gt;.json</code> file; a <code>.theme</code> file
 with several blocks produces several files, not one map (contradicts
 legacy <code>DSL_MAPPING.md</code> entry 9).</li>
@@ -597,8 +597,8 @@ than one member.</li>
 <li>Property values: literals become JSON primitives; a variable becomes
 <code>{"$var": "&lt;name&gt;"}</code> (json_theme.rs:132-141).</li>
 <li>Circular inheritance is a compile-time error
-(<code>CircularStyleInheritance</code>, parser.rs:1862-1868); a missing parent is
-<code>MissingStyleParent</code> (parser.rs:1853-1861).</li>
+(<code>CircularStyleInheritance</code>, parser/validate.rs:201-205); a missing parent is
+<code>MissingStyleParent</code> (parser/validate.rs:191-195).</li>
 <li>The legacy <code>__extends</code> field does not exist; the field is <code>extends</code>
 (contradicts legacy <code>DSL_MAPPING.md</code> entry 10).</li>
 </ul>
@@ -627,7 +627,7 @@ than one member.</li>
 <li>Region keys are <code>w</code>/<code>h</code>, not <code>width</code>/<code>height</code> (contradicts legacy
 <code>DSL_MAPPING.md</code> entry 11).</li>
 <li><code>slice=8</code> expands to four equal edges; <code>slice=[top, right, bottom, left]</code>
-maps each edge (parser.rs:1702-1718). Regions without <code>slice</code> omit
+maps each edge (parser/theme_style.rs:162-182). Regions without <code>slice</code> omit
 <code>nineSlice</code> (json_atlas.rs:56-63).</li>
 </ul>
 <h2 id="trigger-bindings--script_configjson"><a class="header" href="#trigger-bindings--script_configjson">Trigger bindings → <code>script_config.json</code></a></h2>
@@ -640,7 +640,7 @@ documented in <a href="../project-manifest.html">project-manifest.md</a>.</p>
 <code>defaultHidden</code> when <code>toggle</code>/<code>script</code>/<code>hidden</code> are given;
 <code>no_talk = true</code> omits <code>talk</code> (config_gen.rs:28-43). A non-numeric string
 fills the legacy advisory <code>npc</code> name field, used for route and conflict
-grouping only (parser.rs:893-900).</li>
+grouping only (parser/ui_stmt.rs:192-198).</li>
 <li><code>sign = N</code> → a <code>signs[]</code> entry <code>{ "id": N, "talk": "&lt;storyline&gt;" }</code>
 (config_gen.rs:45-47).</li>
 <li><code>coord = [x, y]</code> / <code>coords = [[x, y], ...]</code> → <code>coordEvents[]</code> entries
@@ -653,7 +653,7 @@ several coords the trailing digit is stripped and renumbered
 <li>Any <code>@load</code> block sets <code>onLoad</code> to <code>&lt;SceneName&gt;OnLoad</code>
 (config_gen.rs:81-83).</li>
 <li>One <code>@trigger</code> line per binding; a storyline may carry several
-<code>@trigger</code> lines (parser.rs:807-840).</li>
+<code>@trigger</code> lines (parser/ui_stmt.rs:107-115).</li>
 <li><code>after</code> links storylines for conflict detection: two storylines on the
 same <code>(map, npc)</code> without an <code>after</code> chain produce a <code>CONFLICT</code> warning
 in the compile diagnostics (conflict.rs:16-96). <code>onEnter</code>-only routes do
@@ -665,7 +665,7 @@ not participate (conflict.rs:38-44).</li>
 <h2 id="ten-中文-i18n"><a class="header" href="#ten-中文-i18n"><code>@t("en", "中文")</code> i18n</a></h2>
 <ul>
 <li>Locale codes are positional: the first argument is <code>en</code>, the second is
-<code>zh</code>; extra arguments get <code>und</code> (parser.rs:492-526).</li>
+<code>zh</code>; extra arguments get <code>und</code> (parser/expr_scene.rs:541-577).</li>
 <li>Scene JS: <code>@t(...)</code> compiles to <code>game.t("en", "zh")</code> (i18n.rs:10-30,
 js_storyline.rs:79).</li>
 <li>GUI JSON: <code>@t(...)</code> compiles to <code>{"en": "...", "zh": "..."}</code>, resolved
@@ -694,7 +694,7 @@ design decision the code does not state.</li>
 <li><code>@variables</code> initializer calls are emitted without the <code>game.</code> namespace
 (<code>let flag = getFlag("EVENT_X");</code>, js_variables.rs:93-96), unlike story
 expressions (<code>game.getFlag(...)</code>, js_storyline.rs:99-108). The semantic
-validator permits call initializers (parser.rs:1741-1751). Whether
+validator permits call initializers (parser/validate.rs:282-310). Whether
 <code>@variables</code> initializers may contain calls at all is unsettled.</li>
 <li>Corpus-state claims: the archived design’s verification numbers (248
 maps, zero <code>@run</code> blocks, 10 maps with un-inlined constants in
@@ -706,8 +706,8 @@ checked from this repo.</li>
 conflict detector operates on
 in-memory routes without reading it (conflict.rs:16-96).
 <code>DSL_MAPPING.md</code> entry 13 says the JSON powers a build-time conflict
-detector; no caller of <code>generate_routing_table</code> exists in this crate, so
-the consumer is unsettled.</li>
+detector; <code>build.rs:92</code> calls <code>generate_routing_table</code>, while the in-crate
+conflict detector reads in-memory routes instead of the JSON file.</li>
 </ul>
 
                     </main>

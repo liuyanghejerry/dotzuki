@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-a3c24599.js";
+            window.path_to_searchindex_js = "searchindex-957f6a1e.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-584903ad.js"></script>
+        <script src="toc-6845b839.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -290,7 +290,7 @@ the 「中文（zh-CN）」 group; the English source is authoritative (doc-stan
 </div>
 <h2 id="release-notes"><a class="header" href="#release-notes">Release notes</a></h2>
 <ul>
-<li><a href="#changelog">Changelog</a> and <a href="#migrating-to-v0140">v0.14.0 migration guide</a>.
+<li><a href="#changelog">Changelog</a> and <a href="#migrating-to-v0150">v0.15.0 migration guide</a>.
 Earlier migration guides cover <a href="#migration-guide--v05x-pre-release--v010">v0.1.0</a>,
 <a href="#migration-guide--v01x--v054">v0.5.4</a>,
 <a href="#migrating-to-v070">v0.7.0</a>,
@@ -303,8 +303,9 @@ Earlier migration guides cover <a href="#migration-guide--v05x-pre-release--v010
 <a href="#migrating-to-v0100">v0.10.0</a>,
 <a href="#migrating-to-v0101">v0.10.1</a>,
 <a href="#migrating-to-v0110">v0.11.0</a>,
-<a href="#migrating-to-v0120">v0.12.0</a>, and
-<a href="#migrating-to-v0130">v0.13.0</a>.</li>
+<a href="#migrating-to-v0120">v0.12.0</a>,
+<a href="#migrating-to-v0130">v0.13.0</a>, and
+<a href="#migrating-to-v0140">v0.14.0</a>.</li>
 </ul>
 <h2 id="archive"><a class="header" href="#archive">Archive</a></h2>
 <p>Historical documents, kept for context. Their links are not maintained; read
@@ -1884,7 +1885,7 @@ writing <code>rules.ron</code>, and validating the result against the minimon ex
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>Before you start, read
@@ -2390,7 +2391,8 @@ Effect(id: "ability.clearbody", kind: Ability,
 <h3 id="33-option-a--interpret-keyed-by-effectid"><a class="header" href="#33-option-a--interpret-keyed-by-effectid">3.3 Option A — <code>interpret()</code>, keyed by <code>EffectId</code></a></h3>
 <p>The loader mints <strong>one distinct <code>EffectId</code> per <code>(effect, event)</code> hook</strong> and
 registers each as its own tiny <code>Effect</code> whose <code>call</code> is <code>interpret::&lt;P&gt;</code>
-(<code>registry.rs:286-308</code>, <code>build_effects</code>, leaking <code>&amp;'static</code>). <code>interpret</code> matches
+(<code>registry.rs:453</code>, <code>build_effects</code>, leaking <code>&amp;'static</code>; or zero-leak
+<code>collect_handlers_for_record</code>). <code>interpret</code> matches
 <code>HandlerFn&lt;P&gt;</code> exactly (<code>interp.rs:30-56</code>):</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
@@ -2406,7 +2408,7 @@ registers each as its own tiny <code>Effect</code> whose <code>call</code> is <c
 applies the <code>chance</code> gate (the <strong>sole</strong> rng, <code>ctx.rng.chance(num, den)</code>, drawn
 <strong>unconditionally</strong> so draw order is a pure function of the op-list), then
 <code>run_ops</code>. No engine modification is required.</p>
-<p>Public API (re-exported from <code>lib.rs:62-70</code>): <code>Ruleset</code>, <code>RuleSource</code>,
+<p>Public API (re-exported from <code>lib.rs:71-84</code>): <code>Ruleset</code>, <code>RuleSource</code>,
 <code>interpret</code>, <code>run_ops</code>, <code>CompiledRuleset</code>, <code>CompiledHook</code>, <code>ResolverKind</code>,
 <code>RulesHost</code>, <code>RulesProvider</code>, <code>RuleBindings</code>, plus the model types (<code>Op</code>,
 <code>Predicate</code>, <code>Selector</code>, <code>EffectKind</code>, <code>EffectRecord</code>, <code>HookRecord</code>,
@@ -4688,7 +4690,7 @@ and compiled by <code>dotzuki-engine-dsl</code>.</p>
 <li><strong>Audience</strong>: DSL authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>This page describes the <a href="#glossary">Game DSL</a> <code>.scene</code> file as the code
@@ -4701,7 +4703,7 @@ File:line or file (symbol) citations are relative to
 walkthrough, see <a href="#quickstart--your-first-zero-rust-game-in-5-minutes">the quickstart</a>.</p>
 <h2 id="file-structure"><a class="header" href="#file-structure">File structure</a></h2>
 <p>A <code>.scene</code> file holds one <code>game_scene &lt;Name&gt; { ... }</code> document
-(parser.rs:665-729):</p>
+(parser/expr_scene.rs:734-812):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @speaker("Guide") { "Welcome to StartTown!" }
@@ -4723,7 +4725,7 @@ level outside <code>game_scene</code> (<code>compiler/pipeline_compile.rs</code>
 files by extension across the project’s configured DSL directories
 (<code>compiler/discover.rs</code>, <code>DSL_EXTENSIONS</code> / <code>discover_dsl_files</code>). The
 top-level <code>screen</code> and <code>component</code> forms belong to <code>.gui</code> files, not scenes
-(parser.rs:568-596); see <a href="#gui-dsl-reference">the GUI DSL reference</a>.</p>
+(parser/ui_stmt.rs:2-37); see <a href="#gui-dsl-reference">the GUI DSL reference</a>.</p>
 <h3 id="import"><a class="header" href="#import"><code>@import</code></a></h3>
 <p><code>@import "&lt;relative-path&gt;.scene"</code> brings another scene’s <code>@variables</code> and
 callable <code>@storyline</code> definitions into the importing scene
@@ -4779,7 +4781,7 @@ copies so routes do not duplicate, and records
 enforces indentation hygiene: 2 or 4 spaces per level, the unit must stay
 consistent across the file, and tabs are rejected (lexer.rs:168-178,
 328-346). Indent tokens never change what a brace block means; the parser
-skips them (parser.rs:172-179).</li>
+skips them (parser/expr_scene.rs:102-112).</li>
 <li><strong>Strings</strong> — <code>"..."</code> or <code>'...'</code> with escapes <code>\n</code>, <code>\t</code>, <code>\r</code>, <code>\\</code>,
 <code>\"</code>, <code>\'</code> (lexer.rs:376-400).</li>
 <li><strong>Numbers</strong> — decimal with optional fraction, plus <code>0x</code> hex; a leading <code>-</code>
@@ -4794,7 +4796,7 @@ directives resolve before tokenization (<code>compiler/pipeline_compile.rs</code
 <code>storyline</code>, <code>load</code>, <code>speaker</code>, <code>say</code>, <code>choice</code>, <code>option</code>, <code>run</code>, <code>if</code>,
 <code>else</code>, <code>each</code>, <code>command</code>, <code>trigger</code>, and <code>t</code>. Any other <code>@name</code> lexes as an
 identifier token whose text is <code>@name</code>, so it parses as a bare command with
-that literal name (lexer.rs:487; parser.rs:1218-1245) — see
+that literal name (lexer.rs:487; parser/ui_stmt.rs:589-627) — see
 <a href="#bare-commands-and-storyline-calls">Bare commands and storyline calls</a>.</li>
 </ul>
 <h2 id="expressions"><a class="header" href="#expressions">Expressions</a></h2>
@@ -4802,21 +4804,21 @@ that literal name (lexer.rs:487; parser.rs:1218-1245) — see
 assignment values, command arguments, <code>@speaker</code> / <code>@say</code> names, <code>@each</code>
 sources, and <code>@trigger</code> values.</p>
 <ul>
-<li><strong>Literals</strong> — strings, numbers, <code>true</code>, <code>false</code> (parser.rs:377-384).</li>
-<li><strong>Arrays</strong> — <code>[a, b, c]</code> (parser.rs:399-423).</li>
+<li><strong>Literals</strong> — strings, numbers, <code>true</code>, <code>false</code> (parser/expr_scene.rs:377-397).</li>
+<li><strong>Arrays</strong> — <code>[a, b, c]</code> (parser/expr_scene.rs:416-449).</li>
 <li><strong>Objects</strong> — <code>{ key: value, ... }</code> parses as an object literal
-(parser.rs:424-451). The JS codegen emits them verbatim
+(parser/expr_scene.rs:451-486). The JS codegen emits them verbatim
 (js_storyline.rs:132-138); the native interpreter rejects them with an
 error, so avoid them on the interpreter path (interpreter.rs:670-674).</li>
-<li><strong>Variables and calls</strong> — <code>name</code> and <code>name(arg, ...)</code> (parser.rs:385-393,
-464-488). Expression calls compile with a <code>game.</code> prefix for synchronous
+<li><strong>Variables and calls</strong> — <code>name</code> and <code>name(arg, ...)</code> (parser/expr_scene.rs:398-409,
+500-539). Expression calls compile with a <code>game.</code> prefix for synchronous
 queries; the DSL has no member access, so write <code>getFlag("X")</code>, not
 <code>game.getFlag("X")</code> (codegen/js_storyline.rs:99-109). Calling a sibling or
 imported <code>@storyline</code> inside an expression (such as <code>@if (greetVisitor())</code>,
 a <code>@variables</code> initializer, or another call’s argument) fails compilation
 because storylines run asynchronously (<code>compiler/pipeline_compile.rs</code>,
 <code>validate_scene_storyline_calls</code> / <code>validate_merged_scene_semantics</code>).</li>
-<li><strong>Parentheses</strong> group subexpressions (parser.rs:394-398).</li>
+<li><strong>Parentheses</strong> group subexpressions (parser/expr_scene.rs:410-415).</li>
 </ul>
 <p>Operator precedence, tightest first:</p>
 <div class="table-wrapper">
@@ -4825,16 +4827,16 @@ because storylines run asynchronously (<code>compiler/pipeline_compile.rs</code>
 <tr><th>Precedence</th><th>Operators</th><th>Parser</th></tr>
 </thead>
 <tbody>
-<tr><td>unary</td><td><code>!</code> <code>-</code></td><td>parser.rs:357-375</td></tr>
-<tr><td>multiplication</td><td><code>*</code> <code>/</code></td><td>parser.rs:329-347</td></tr>
-<tr><td>addition</td><td><code>+</code> <code>-</code></td><td>parser.rs:309-327</td></tr>
-<tr><td>comparison</td><td><code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>parser.rs:279-307</td></tr>
-<tr><td>equality</td><td><code>==</code> <code>!=</code></td><td>parser.rs:259-277</td></tr>
-<tr><td>bitwise and</td><td><code>&amp;</code></td><td>parser.rs:249-257</td></tr>
-<tr><td>logical and</td><td><code>&amp;&amp;</code></td><td>parser.rs:239-247</td></tr>
-<tr><td>bitwise or</td><td><code>|</code></td><td>parser.rs:229-237</td></tr>
-<tr><td>logical or</td><td><code>||</code></td><td>parser.rs:219-227</td></tr>
-<tr><td>ternary</td><td><code>cond ? a : b</code></td><td>parser.rs:203-217</td></tr>
+<tr><td>unary</td><td><code>!</code> <code>-</code></td><td>parser/expr_scene.rs:349-375</td></tr>
+<tr><td>multiplication</td><td><code>*</code> <code>/</code></td><td>parser/expr_scene.rs:321-348</td></tr>
+<tr><td>addition</td><td><code>+</code> <code>-</code></td><td>parser/expr_scene.rs:293-320</td></tr>
+<tr><td>comparison</td><td><code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>parser/expr_scene.rs:247-292</td></tr>
+<tr><td>equality</td><td><code>==</code> <code>!=</code></td><td>parser/expr_scene.rs:219-246</td></tr>
+<tr><td>bitwise and</td><td><code>&amp;</code></td><td>parser/expr_scene.rs:205-218</td></tr>
+<tr><td>logical and</td><td><code>&amp;&amp;</code></td><td>parser/expr_scene.rs:191-204</td></tr>
+<tr><td>bitwise or</td><td><code>|</code></td><td>parser/expr_scene.rs:177-190</td></tr>
+<tr><td>logical or</td><td><code>||</code></td><td>parser/expr_scene.rs:163-176</td></tr>
+<tr><td>ternary</td><td><code>cond ? a : b</code></td><td>parser/expr_scene.rs:147-162</td></tr>
 </tbody>
 </table>
 </div>
@@ -4855,7 +4857,7 @@ are falsy (interpreter.rs:96-106).</li>
 <h3 id="variables"><a class="header" href="#variables"><code>@variables</code></a></h3>
 <p><code>@variables { name = expr }</code> declares scene variables. Initializers may be
 any expression — numbers, strings, booleans, arrays, arithmetic over other
-declared variables (parser.rs:757-778):</p>
+declared variables (parser/ui_stmt.rs:39-67):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables {
         gold = 500
@@ -4875,13 +4877,13 @@ initializers to literals, arrays, and expressions over declared variables.
 Storyline assignments to a <code>@variables</code> name mutate the module-scoped
 binding instead of shadowing it (js_storyline.rs:543-548). An initializer
 that references an undefined variable is a semantic error
-(parser.rs:1741-1751).</p>
+(parser/validate.rs:282-310).</p>
 <h3 id="storylines--the-unnamed-storyline"><a class="header" href="#storylines--the-unnamed-storyline"><code>@storylines</code> — the unnamed storyline</a></h3>
 <p><code>@storylines { ... }</code> holds statements; the compiler names this storyline
-<code>main</code> (parser.rs:684-692) and emits <code>export async function storyline_main()</code> (<code>compiler/disk.rs</code>, <code>emit_scene_js</code>; js_storyline.rs:483-513).</p>
+<code>main</code> (parser/expr_scene.rs:753-761) and emits <code>export async function storyline_main()</code> (<code>compiler/disk.rs</code>, <code>emit_scene_js</code>; js_storyline.rs:483-513).</p>
 <h3 id="storylinename--named-storylines"><a class="header" href="#storylinename--named-storylines"><code>@storyline("name")</code> — named storylines</a></h3>
 <p>A named storyline declares <code>@trigger</code> bindings, then statements. The name
-must be a quoted string (parser.rs:807-840):</p>
+must be a quoted string (parser/ui_stmt.rs:99-132):</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @storyline("talkProf") {
         @trigger(map = "ProfLab", npc = 1)
@@ -4889,13 +4891,13 @@ must be a quoted string (parser.rs:807-840):</p>
     }
 }
 </code></pre>
-<p><code>@trigger</code> declarations must come before statements (parser.rs:815-833). A
+<p><code>@trigger</code> declarations must come before statements (parser/ui_stmt.rs:107-115). A
 storyline may carry more than one <code>@trigger</code> so several map objects route to
 one handler (ast.rs:203-207). Each named storyline compiles to
 <code>export async function storyline_&lt;name&gt;()</code> (js_storyline.rs:494-513).</p>
 <h3 id="load--scene-entry"><a class="header" href="#load--scene-entry"><code>@load</code> — scene entry</a></h3>
 <p><code>@load { ... }</code> runs when the scene loads. A scene allows one <code>@load</code> block;
-a second is a parse error (parser.rs:697-707):</p>
+a second is a parse error (parser/expr_scene.rs:766-776):</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @load {
         setFlag("LAB_ENTERED")
@@ -4907,33 +4909,33 @@ a second is a parse error (parser.rs:697-707):</p>
 <code>onLoad</code> field (config_gen.rs:81-83).</p>
 <h3 id="ui---theme-style-atlas"><a class="header" href="#ui---theme-style-atlas"><code>ui { }</code>, <code>@theme</code>, <code>@style</code>, <code>@atlas</code></a></h3>
 <ul>
-<li><code>ui { ... }</code> — an inline UI layout (parser.rs:711, 1306-1320), compiled to
+<li><code>ui { ... }</code> — an inline UI layout (parser/expr_scene.rs:780; parser/ui_stmt.rs:692-709), compiled to
 <code>&lt;SceneName&gt;_ui.json</code> (<code>compiler/pipeline_resolve.rs</code>,
 <code>emit_compiled_scene_output</code>). Component syntax lives in
 <a href="#gui-dsl-reference">the GUI DSL reference</a>.</li>
 <li><code>@theme</code> / <code>@style</code> / <code>@atlas</code> — color themes, reusable styles, and
-texture atlases (parser.rs:708-710). Syntax and output in
+texture atlases (parser/expr_scene.rs:777-779). Syntax and output in
 <a href="#theme--style-dsl-reference-theme--style">the theme &amp; style reference</a>.</li>
 </ul>
 <h2 id="story-statements"><a class="header" href="#story-statements">Story statements</a></h2>
 <p>A storyline is a sequence of statements, run in order, awaiting each async
 effect. Statements nest inside <code>@choice</code> option bodies, <code>@if</code> branches, and
-<code>@each</code> bodies (parser.rs:1011-1034).</p>
+<code>@each</code> bodies (parser/ui_stmt.rs:307-338).</p>
 <h3 id="t--bilingual-text"><a class="header" href="#t--bilingual-text"><code>@t</code> — bilingual text</a></h3>
 <p><a href="#glossary"><code>@t("en", "中文")</code></a> is a localized string literal. Arguments
-are positional: first is <code>en</code>, second is <code>zh</code> (parser.rs:492-495, 501-526).
+are positional: first is <code>en</code>, second is <code>zh</code> (parser/expr_scene.rs:541-577).
 Use it where text is authored — <code>@speaker</code> / <code>@say</code> lines
-(parser.rs:1066-1069) and <code>@option</code> labels (parser.rs:1096-1101) — and in
+(parser/ui_stmt.rs:408-415) and <code>@option</code> labels (parser/ui_stmt.rs:445-451) — and in
 any expression position, where it parses as a localized literal and compiles
-to <code>game.t("en", "zh")</code> (parser.rs:381-383; js_storyline.rs:79). Extra
-arguments parse but codegen ignores them (parser.rs:492-495; i18n.rs:10-18).
+to <code>game.t("en", "zh")</code> (parser/expr_scene.rs:387-390; js_storyline.rs:79). Extra
+arguments parse but codegen ignores them (parser/expr_scene.rs:541-577; i18n.rs:10-18).
 The host’s current language selects the variant at runtime, falling back to
 <code>en</code>, then the first pair (i18n.rs:10-18; interpreter.rs:613-625). See
 <a href="#i18n-guide">the i18n guide</a>.</p>
 <h3 id="speaker--player-initiated-dialogue"><a class="header" href="#speaker--player-initiated-dialogue"><code>@speaker</code> — player-initiated dialogue</a></h3>
 <p><code>@speaker(name) { "line" ... }</code> marks dialogue the player initiates by
 talking to an NPC (ast.rs:221-225). The name is any expression; the lines
-are one or more plain strings or <code>@t</code> literals (parser.rs:1036-1077):</p>
+are one or more plain strings or <code>@t</code> literals (parser/ui_stmt.rs:340-423):</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @storylines {
         @speaker("Prof") {
@@ -4970,7 +4972,7 @@ ast.rs:226-230):</p>
 <h3 id="choice--option"><a class="header" href="#choice--option"><code>@choice</code> / <code>@option</code></a></h3>
 <p><code>@choice { @option(label) { ... } ... }</code> presents a menu. The label is a
 plain string or <code>@t</code> literal; each option body holds statements
-(parser.rs:1079-1113):</p>
+(parser/ui_stmt.rs:425-466):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @choice {
@@ -4987,9 +4989,9 @@ plain string or <code>@t</code> literal; each option body holds statements
 <p>A choice compiles to <code>const choice = await game.showChoice([...]);</code> plus an
 if/else chain; the last option is the <code>else</code> branch (js_storyline.rs:266-319).
 An out-of-range result index runs the last option (interpreter.rs:364-370).
-A <code>@choice</code> with no <code>@option</code> is a semantic error (parser.rs:1831-1849).</p>
+A <code>@choice</code> with no <code>@option</code> is a semantic error (parser/validate.rs:159-184).</p>
 <h3 id="if--else"><a class="header" href="#if--else"><code>@if</code> / <code>@else</code></a></h3>
-<p><code>@if (cond) { ... } @else { ... }</code> branches on an expression. <code>@else @if (cond) { ... }</code> chains work (parser.rs:1115-1187):</p>
+<p><code>@if (cond) { ... } @else { ... }</code> branches on an expression. <code>@else @if (cond) { ... }</code> chains work (parser/ui_stmt.rs:468-547):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { gold = 500 }
     @storylines {
@@ -5008,7 +5010,7 @@ the condition is a runtime error in the native interpreter
 (interpreter.rs:464-483).</p>
 <h3 id="each"><a class="header" href="#each"><code>@each</code></a></h3>
 <p><code>@each item in expr { ... }</code> runs the body once per array element. The <code>in</code>
-keyword is optional (parser.rs:1189-1208):</p>
+keyword is optional (parser/ui_stmt.rs:549-575):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { items = ["POTION", "ETHER"] }
     @storylines {
@@ -5022,7 +5024,7 @@ keyword is optional (parser.rs:1189-1208):</p>
 (interpreter.rs:484-523). The JS codegen emits <code>for (const item of ...)</code>
 (js_storyline.rs:366-396). The legacy two-variable form <code>@each (item, index)</code> does not exist.</p>
 <h3 id="assignment"><a class="header" href="#assignment">Assignment</a></h3>
-<p><code>name = expr</code> assigns a local or module variable (parser.rs:1210-1216):</p>
+<p><code>name = expr</code> assigns a local or module variable (parser/ui_stmt.rs:577-587):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { gold = 500 }
     @storylines {
@@ -5044,7 +5046,7 @@ module-scoped variable (js_storyline.rs:543-548).</p>
 <p><code>name(args)</code> — or <code>name</code> with no arguments — invokes a sibling or imported
 <code>@storyline("name")</code> when the scene defines one, or calls a <code>game</code> API function
 otherwise. Any identifier statement that is not <code>name = ...</code> parses as a
-command statement (parser.rs:1011-1034, 1218-1245).</p>
+command statement (parser/ui_stmt.rs:321-327, 589-627).</p>
 <p>When <code>name</code> matches a <code>@storyline("name")</code> in the current scene (declared
 locally or inherited via <a href="#import"><code>@import</code></a>), the call runs that storyline as
 an awaited subroutine (<code>await storyline_name(...)</code> in JS at
@@ -5098,7 +5100,7 @@ API does not register.</p>
 <h3 id="command"><a class="header" href="#command"><code>@command</code></a></h3>
 <p><code>@command("name", args...)</code> is the directive escape hatch: the first
 argument must be a string literal giving the command or storyline name, and
-the remaining arguments pass through (parser.rs:1252-1304):</p>
+the remaining arguments pass through (parser/ui_stmt.rs:634-689):</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @command("giveItem", "POTION", 3)
@@ -5156,10 +5158,10 @@ or battle resumes with the program that started it. A compile error leaves the
 previous scenes available.</p>
 <h2 id="trigger-bindings"><a class="header" href="#trigger-bindings"><code>@trigger</code> bindings</a></h2>
 <p><code>@trigger</code> declares how a named storyline binds to map objects. It must
-appear before statements in a <code>@storyline</code> block (parser.rs:815-833).
+appear before statements in a <code>@storyline</code> block (parser/ui_stmt.rs:107-115).
 Syntax: <code>@trigger(key = value, ...)</code>; commas between pairs are optional
-(parser.rs:961-964). Values are expressions. A key given a value of the
-wrong kind is ignored, and unknown keys are ignored (parser.rs:882-959).</p>
+(parser/ui_stmt.rs:255-260). Values are expressions. A key given a value of the
+wrong kind is ignored, and unknown keys are ignored (parser/ui_stmt.rs:173-254).</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -5231,7 +5233,7 @@ code parses. Not part of <code>.scene</code>:</p>
 <li>Speaker extras <code>@mood</code>, <code>@avatar</code>, <code>@pause</code>, <code>@play_sound</code>.</li>
 <li><code>@each (item, index) in ...</code> — only <code>@each item in ...</code> exists.</li>
 <li>The legacy two-argument form <code>@speaker(name, mode)</code> — rejected
-(parser tests at parser.rs:2181-2197).</li>
+(parser test at <code>parser_tests.rs:133-160</code>).</li>
 <li>Directive-style game commands such as <code>@add_item</code>, <code>@give_item</code>,
 <code>@change_scene</code>, <code>@show_menu</code>, <code>@goto</code>, <code>@play_bgm</code>. Unknown <code>@name</code>
 tokens parse as bare commands with the <code>@</code> in the name (lexer.rs:487),
@@ -5947,7 +5949,7 @@ source in <code>crates/dotzuki-engine-dsl/src/</code>.</p>
 <li><strong>Audience</strong>: DSL authors, compiler maintainers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <h2 id="how-to-read-this-page"><a class="header" href="#how-to-read-this-page">How to read this page</a></h2>
@@ -5983,7 +5985,7 @@ directives (<code>compiler/discover.rs</code>, <code>compile_dsl_file_opt_with_c
 (<code>compiler/disk.rs</code>, <code>parse_scene_document</code> / <code>emit_scene_js</code>).</li>
 <li>Semantic validation rejects: undefined variables in conditions,
 assignments, and speaker names; empty <code>@choice</code>; missing or circular
-<code>@style</code> parents; duplicate <code>@theme</code>/<code>@style</code> names (parser.rs:1728-1905).</li>
+<code>@style</code> parents; duplicate <code>@theme</code>/<code>@style</code> names (parser/validate.rs:159-249).</li>
 </ul>
 <p>Artifacts written by the build-time compiler
 (<code>compiler/pipeline_resolve.rs</code>, <code>emit_compiled_scene_output</code>):</p>
@@ -6045,13 +6047,13 @@ declaration (js_variables.rs:21-46).</li>
 <code>@storyline("name")</code> block, in declaration order (<code>compiler/disk.rs</code>, <code>emit_scene_js</code>).
 The legacy unnamed <code>@storylines { ... }</code> block becomes
 <code>storyline_main()</code> and carries no trigger bindings
-(parser.rs:684-692, js_storyline.rs:494-502).</li>
+(parser/expr_scene.rs:753-761, js_storyline.rs:494-502).</li>
 <li><code>export async function &lt;SceneName&gt;OnLoad() { ... }</code> when a <code>@load</code> block
 exists (js_storyline.rs:504-511).</li>
 </ol>
 <h2 id="storyline-statements"><a class="header" href="#storyline-statements">Storyline statements</a></h2>
 <p>Statement forms valid in <code>@storyline</code>/<code>@storylines</code>/<code>@load</code> bodies and inside
-<code>@if</code>, <code>@choice</code>, and <code>@each</code> branches (parser.rs:1011-1034).</p>
+<code>@if</code>, <code>@choice</code>, and <code>@each</code> branches (parser/ui_stmt.rs:307-338).</p>
 <h3 id="speaker--say"><a class="header" href="#speaker--say"><code>@speaker</code> / <code>@say</code></a></h3>
 <pre><code class="language-dsl">@speaker("Prof") {
     "Hello! Welcome to the world of monsters!"
@@ -6125,11 +6127,11 @@ also uses strict equality (interpreter.rs:111-119).</li>
 <code>test_condition_calls_are_game_namespaced</code>, tests/codegen_tests.rs:954-978).</li>
 <li>Undefined variable names are NOT resolved through <code>game.getFlag()</code>. They
 fail semantic validation at compile time with <code>UndefinedVariable</code>
-(parser.rs:1791-1798). The legacy claim that “undefined names that match
+(parser/validate.rs:76-158). The legacy claim that “undefined names that match
 known flags compile to <code>game.getFlag()</code>” does not exist in the code.</li>
 <li>Else-if chains are written <code>@else @if (...) { ... }</code>. The parser
 desugars them to a nested <code>If</code> inside the else branch
-(parser.rs:1134-1173), so the JS is nested, not a flat <code>else if</code> chain:</li>
+(parser/ui_stmt.rs:468-547), so the JS is nested, not a flat <code>else if</code> chain:</li>
 </ul>
 <pre><code class="language-dsl">@if (gold &gt; 100) {
     @speaker("") { "rich" }
@@ -6163,7 +6165,7 @@ queries only; an async command in a condition is an error
 </code></pre>
 <p>compiles to <code>for (const item of inventory) { ... }</code>
 (js_storyline.rs:366-396). The <code>in</code> keyword is optional
-(parser.rs:1189-1197).</p>
+(parser/ui_stmt.rs:549-575).</p>
 <h3 id="assignment-statements"><a class="header" href="#assignment-statements">Assignment statements</a></h3>
 <ul>
 <li><code>gold = 500</code> compiles to a bare <code>gold = 500;</code>. The <code>let gold = 500;</code>
@@ -6189,11 +6191,11 @@ await game["fadeScreen"]("out");
 <ul>
 <li><code>@command("heal")</code> and <code>@command("giveItem", "Potion", 1)</code> compile
 identically; the first argument must be a string literal
-(parser.rs:1252-1304).</li>
+(parser/ui_stmt.rs:634-689).</li>
 <li>A bare identifier without parentheses is also a command: <code>heal</code> →
-<code>await game["heal"]();</code> (parser.rs:1218-1245).</li>
+<code>await game["heal"]();</code> (parser/ui_stmt.rs:589-627).</li>
 <li>A bare identifier followed by <code>=</code> is an assignment; otherwise it is a
-command (parser.rs:1020-1023).</li>
+command (parser/ui_stmt.rs:321-327).</li>
 </ul>
 <h3 id="run-----raw-javascript-settled"><a class="header" href="#run-----raw-javascript-settled"><code>@run { ... }</code> — raw JavaScript (settled)</a></h3>
 <p>The two legacy docs disagree: <code>DSL_MAPPING.md</code> entry 14 calls <code>@run</code> a
@@ -6202,17 +6204,17 @@ blocks were removed from the pokered corpus as an anti-pattern. The
 compiler code says:</p>
 <ul>
 <li><code>@run { ... }</code> lexes the block as raw text with brace-nesting awareness
-(lexer.rs:491-543) into <code>StoryStmt::Run</code> (parser.rs:988-1009).</li>
+(lexer.rs:491-543) into <code>StoryStmt::Run</code> (parser/ui_stmt.rs:284-305).</li>
 <li>Codegen emits each non-empty line verbatim, prefixed with the compiler’s
 indentation pad; the author’s inner indentation is preserved; blank lines
 are kept; no sourcemap entries are produced (js_storyline.rs:55-74).</li>
 <li><code>@run</code> is valid anywhere <code>parse_story_stmt</code> runs: storyline bodies,
 <code>@load</code>, <code>@if</code>/<code>@else</code> branches, and <code>@choice</code> option bodies
-(parser.rs:1011-1034). It is NOT valid at <code>game_scene</code> top level
-(parser.rs:679-720).</li>
+(parser/ui_stmt.rs:307-338). It is NOT valid at <code>game_scene</code> top level
+(parser/expr_scene.rs:747-790).</li>
 <li>The semantic validator skips <code>@run</code> content entirely: no
 undefined-variable errors for JS identifiers inside it
-(parser.rs:1774, 1826, 1845).</li>
+(parser/validate.rs:70, 154, 180).</li>
 <li>The native AST interpreter REJECTS <code>@run</code> with an error
 (“unsupported statement: @run raw-JS blocks cannot run in the native
 interpreter”, interpreter.rs:524-528).</li>
@@ -6234,7 +6236,7 @@ let inventory = ["sword", "shield"];
 </code></pre>
 <ul>
 <li>Object literals use <code>key: value</code> (colon). <code>{ name = "RED" }</code> is a parse
-error: <code>expected one of [Colon], found Equals</code> (parser.rs:424-451).</li>
+error: <code>expected one of [Colon], found Equals</code> (parser/expr_scene.rs:451-482).</li>
 <li>There is no <code>const</code> form; every declaration is <code>let</code>.</li>
 <li>Call initializers are NOT namespaced to <code>game.</code>:
 <code>flag = getFlag("EVENT_X")</code> compiles to
@@ -6284,7 +6286,7 @@ interpreter use strict equality.</li>
 <li><code>.gui</code> <code>screen &lt;Name&gt; { ... }</code> compiles to
 <code>{"schema_version": 2, "screen": "&lt;Name&gt;", "elements": [...]}</code>
 (json_ui.rs:40-49).</li>
-<li><code>screen &lt;Name&gt; : &lt;theme&gt;</code> parses the theme name (parser.rs:735-738) but
+<li><code>screen &lt;Name&gt; : &lt;theme&gt;</code> parses the theme name (parser/ui_stmt.rs:6-10) but
 the emitted JSON does not include it (json_ui.rs:40-49).</li>
 <li>A <code>.scene</code> <code>ui { ... }</code> block compiles to
 <code>{"type": "group", "children": [...]}</code> (json_ui.rs:28-35).</li>
@@ -6315,14 +6317,14 @@ the emitted JSON does not include it (json_ui.rs:40-49).</li>
 <li>Every component requires a <code>{ ... }</code> block, even when empty
 (<code>text("Hi") {}</code>). <code>text("Hi")</code> without the block is a parse error.</li>
 <li>A named child <code>title = text("Shop") {}</code> carries <code>"id": "title"</code>
-(parser.rs:1324-1353, json_ui.rs:246-249).</li>
+(parser/ui_stmt.rs:713-720, json_ui.rs:246-249).</li>
 <li>Prop name mapping: <code>on_click</code> → <code>onClick</code>, <code>flex_grow</code> → <code>flexGrow</code>
 (json_ui.rs:246-267).</li>
 <li>A single numeric <code>padding = 24</code> expands to <code>[24, 24, 24, 24]</code>; a single
-non-numeric value is kept as a scalar (parser.rs:1464-1470,
+non-numeric value is kept as a scalar (parser/ui_stmt.rs:960-965,
 json_ui.rs:351-359).</li>
 <li>Non-string positional arguments to <code>text()</code>/<code>button()</code> produce an empty
-string (parser.rs:1928-1934).</li>
+string (parser/validate.rs:274-280).</li>
 <li>Legacy <code>DSL_MAPPING.md</code> entries 7/8 show <code>{"type": "panel"}</code> and
 <code>{"type": "button", "label": ...}</code> — the emitted types are <code>border</code> and
 <code>text</code> (with <code>interactive</code>), as above.</li>
@@ -6338,7 +6340,7 @@ string (parser.rs:1928-1934).</li>
 <p>compiles to
 <code>{"name": "dark", "tokens": {"primary": "#c9a03d", "background": "#1a1a2e"}}</code>.</p>
 <ul>
-<li>Tokens are strings only (parser.rs:1579-1582).</li>
+<li>Tokens are strings only (parser/theme_style.rs:10-16).</li>
 <li>Each <code>@theme</code> writes its own <code>&lt;ThemeName&gt;.json</code> file; a <code>.theme</code> file
 with several blocks produces several files, not one map (contradicts
 legacy <code>DSL_MAPPING.md</code> entry 9).</li>
@@ -6354,8 +6356,8 @@ than one member.</li>
 <li>Property values: literals become JSON primitives; a variable becomes
 <code>{"$var": "&lt;name&gt;"}</code> (json_theme.rs:132-141).</li>
 <li>Circular inheritance is a compile-time error
-(<code>CircularStyleInheritance</code>, parser.rs:1862-1868); a missing parent is
-<code>MissingStyleParent</code> (parser.rs:1853-1861).</li>
+(<code>CircularStyleInheritance</code>, parser/validate.rs:201-205); a missing parent is
+<code>MissingStyleParent</code> (parser/validate.rs:191-195).</li>
 <li>The legacy <code>__extends</code> field does not exist; the field is <code>extends</code>
 (contradicts legacy <code>DSL_MAPPING.md</code> entry 10).</li>
 </ul>
@@ -6384,7 +6386,7 @@ than one member.</li>
 <li>Region keys are <code>w</code>/<code>h</code>, not <code>width</code>/<code>height</code> (contradicts legacy
 <code>DSL_MAPPING.md</code> entry 11).</li>
 <li><code>slice=8</code> expands to four equal edges; <code>slice=[top, right, bottom, left]</code>
-maps each edge (parser.rs:1702-1718). Regions without <code>slice</code> omit
+maps each edge (parser/theme_style.rs:162-182). Regions without <code>slice</code> omit
 <code>nineSlice</code> (json_atlas.rs:56-63).</li>
 </ul>
 <h2 id="trigger-bindings--script_configjson"><a class="header" href="#trigger-bindings--script_configjson">Trigger bindings → <code>script_config.json</code></a></h2>
@@ -6397,7 +6399,7 @@ documented in <a href="#game-project-spec--zero-rust-dotzuki-engine-projects">pr
 <code>defaultHidden</code> when <code>toggle</code>/<code>script</code>/<code>hidden</code> are given;
 <code>no_talk = true</code> omits <code>talk</code> (config_gen.rs:28-43). A non-numeric string
 fills the legacy advisory <code>npc</code> name field, used for route and conflict
-grouping only (parser.rs:893-900).</li>
+grouping only (parser/ui_stmt.rs:192-198).</li>
 <li><code>sign = N</code> → a <code>signs[]</code> entry <code>{ "id": N, "talk": "&lt;storyline&gt;" }</code>
 (config_gen.rs:45-47).</li>
 <li><code>coord = [x, y]</code> / <code>coords = [[x, y], ...]</code> → <code>coordEvents[]</code> entries
@@ -6410,7 +6412,7 @@ several coords the trailing digit is stripped and renumbered
 <li>Any <code>@load</code> block sets <code>onLoad</code> to <code>&lt;SceneName&gt;OnLoad</code>
 (config_gen.rs:81-83).</li>
 <li>One <code>@trigger</code> line per binding; a storyline may carry several
-<code>@trigger</code> lines (parser.rs:807-840).</li>
+<code>@trigger</code> lines (parser/ui_stmt.rs:107-115).</li>
 <li><code>after</code> links storylines for conflict detection: two storylines on the
 same <code>(map, npc)</code> without an <code>after</code> chain produce a <code>CONFLICT</code> warning
 in the compile diagnostics (conflict.rs:16-96). <code>onEnter</code>-only routes do
@@ -6422,7 +6424,7 @@ not participate (conflict.rs:38-44).</li>
 <h2 id="ten-中文-i18n"><a class="header" href="#ten-中文-i18n"><code>@t("en", "中文")</code> i18n</a></h2>
 <ul>
 <li>Locale codes are positional: the first argument is <code>en</code>, the second is
-<code>zh</code>; extra arguments get <code>und</code> (parser.rs:492-526).</li>
+<code>zh</code>; extra arguments get <code>und</code> (parser/expr_scene.rs:541-577).</li>
 <li>Scene JS: <code>@t(...)</code> compiles to <code>game.t("en", "zh")</code> (i18n.rs:10-30,
 js_storyline.rs:79).</li>
 <li>GUI JSON: <code>@t(...)</code> compiles to <code>{"en": "...", "zh": "..."}</code>, resolved
@@ -6451,7 +6453,7 @@ design decision the code does not state.</li>
 <li><code>@variables</code> initializer calls are emitted without the <code>game.</code> namespace
 (<code>let flag = getFlag("EVENT_X");</code>, js_variables.rs:93-96), unlike story
 expressions (<code>game.getFlag(...)</code>, js_storyline.rs:99-108). The semantic
-validator permits call initializers (parser.rs:1741-1751). Whether
+validator permits call initializers (parser/validate.rs:282-310). Whether
 <code>@variables</code> initializers may contain calls at all is unsettled.</li>
 <li>Corpus-state claims: the archived design’s verification numbers (248
 maps, zero <code>@run</code> blocks, 10 maps with un-inlined constants in
@@ -6463,8 +6465,8 @@ checked from this repo.</li>
 conflict detector operates on
 in-memory routes without reading it (conflict.rs:16-96).
 <code>DSL_MAPPING.md</code> entry 13 says the JSON powers a build-time conflict
-detector; no caller of <code>generate_routing_table</code> exists in this crate, so
-the consumer is unsettled.</li>
+detector; <code>build.rs:92</code> calls <code>generate_routing_table</code>, while the in-crate
+conflict detector reads in-memory routes instead of the JSON file.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="dsl-runtime-loading-reference"><a class="header" href="#dsl-runtime-loading-reference">DSL Runtime Loading Reference</a></h1>
@@ -10337,7 +10339,7 @@ while <code>dotzuki new</code> emits the minimal skeleton.</li>
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -10349,6 +10351,57 @@ with a migration guide under <code>migration/</code> (created per release).</p>
 guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
+</ul>
+<h2 id="v0150"><a class="header" href="#v0150">v0.15.0</a></h2>
+<h3 id="breaking-rust-api-and-wasm-contract-changes"><a class="header" href="#breaking-rust-api-and-wasm-contract-changes">Breaking Rust API and WASM contract changes</a></h3>
+<ul>
+<li><strong><code>dotzuki-engine</code></strong>: <code>BattleCtx&lt;'a, P&gt;</code> adds public fields <code>host</code>, <code>observer</code>,
+and <code>pending_boosts</code>; construct it with <code>BattleCtx::new(...)</code> and the
+<code>with_host</code> / <code>with_observer</code> / <code>with_pending_boosts</code> builders. <code>EffectProvider</code>
+adds a defaulted <code>apply_queued_boost</code> method bounded by <code>Self: Sized</code>.</li>
+<li><strong><code>dotzuki-rules</code></strong>: removes global <code>enable_trace</code>, <code>take_trace</code>,
+<code>queue_pending_boost</code>, and <code>drain_pending_boosts</code>; changes
+<code>RulesProvider::{compiled, bindings}</code> to return <code>Option&lt;...&gt;</code> with default
+implementations (<code>where Self: Sized</code>); aliases <code>PendingBoost</code> to
+<code>dotzuki_engine::battle::stack::QueuedBoost</code>; and enables unconditional
+<code>#![forbid(unsafe_code)]</code>.</li>
+<li><strong><code>dotzuki-runner</code></strong>: removes <code>battle::hooks::install_compiled</code> (use
+<code>BattleRules::compile</code> + <code>HookState::new</code> + <code>Battle::with_hooks</code>); adds fields
+to <code>SpeciesData</code> and <code>HookState</code>; makes <code>GenericBindings</code> fields private
+(use <code>GenericBindings::from_compiled</code>).</li>
+<li><strong><code>dotzuki-web</code></strong>: <code>parse_rules_ron</code> now returns a partial non-null <code>parsed</code>
+object with <code>unparsed_type_entries</code> / <code>unparsed_type_chart_entries</code> counts on
+schema errors when the top-level struct recovers (check <code>ok === true</code>, not
+<code>parsed !== null</code>). <code>update_type_chart_ron</code> rejects <code>den == 0</code> and values
+above <code>u32::MAX</code>.</li>
+</ul>
+<p>See the <a href="#migrating-to-v0150">migration guide</a> for update steps.</p>
+<h3 id="architecture-cleanup-ssot-and-editor-tooling"><a class="header" href="#architecture-cleanup-ssot-and-editor-tooling">Architecture cleanup, SSOT, and editor tooling</a></h3>
+<ul>
+<li>Removes <code>#![feature(prelude_import)]</code> from six core crates (<code>dotzuki-engine</code>,
+<code>dotzuki-rules</code>, <code>dotzuki-engine-dsl</code>, <code>dotzuki-engine-script</code>,
+<code>dotzuki-renderer</code>, <code>dotzuki-ui</code>) and expands bare-metal <code>thumbv4t-none-eabi</code>
+CI checks across five <code>no_std</code> crates (<code>dotzuki-rules</code> stays excluded while
+<code>ron 0.8.1</code> pulls <code>serde/std</code>).</li>
+<li>Drops <code>scoped-tls</code> from <code>dotzuki-runner</code> by routing rule hosts, trace sinks,
+and deferred <code>TryBoost</code> cascades through <code>BattleCtx</code>, and adds <code>HookScope::Direct</code>
+<code>TryBoost</code> cascade draining plus delta-based <code>u32</code> HP/MP write-back in the runner.</li>
+<li>Adds <code>CompiledRuleset::collect_handlers_for_record</code> for zero-<code>Box::leak</code> rule
+hook collection alongside <code>build_effects</code>.</li>
+<li>Consolidates RON chart patching (<code>dotzuki-rules::patch</code>), project scaffolding
+(<code>dotzuki-runner::scaffold</code>), VFS queries (<code>dotzuki-runner::project_query</code>),
+and UI panel palette resolution (<code>dotzuki-renderer::layout_engine::theme_tokens</code>
+<ul>
+<li><code>dotzuki-web::preview_ui_theme_json</code>) into shared Rust/WASM sources of truth.</li>
+</ul>
+</li>
+<li>Adds visual system <code>.gui</code> slot templates, a <code>.theme</code> palette editor with
+comment/string/escape-safe lexing, inline <code>.scene</code> <code>@theme</code> discovery and
+preview, <code>GET /api/gui/themes</code>, hardened <code>POST /api/project/game-theme</code>, and
+a Vite startup warning when <code>dotzuki-web/pkg-node</code> is missing.</li>
+<li>Splits monolithic modules (<code>compiler</code>, <code>parser</code>, <code>game/runtime</code>, <code>game/menu</code>,
+<code>battle</code>, <code>battle/runtime</code>, <code>sim</code>, <code>check</code>, <code>mcp</code>) into focused fragment
+manifests with updated DSL docs and <code>doc-standard</code> references.</li>
 </ul>
 <h2 id="v0140"><a class="header" href="#v0140">v0.14.0</a></h2>
 <h3 id="breaking-rust-api-and-mobile-abi-changes"><a class="header" href="#breaking-rust-api-and-mobile-abi-changes">Breaking Rust API and mobile ABI changes</a></h3>
@@ -11312,6 +11365,87 @@ exists in <code>.theme</code> files or inline <code>.scene</code> blocks (see <a
 <li>Standard <code>.gui</code> files under <code>guiRoot</code> (<code>Title</code>, <code>DialogBox</code>, <code>ChoiceBox</code>, <code>PauseMenu</code>,
 <code>PartyMenu</code>, <code>BagMenu</code>, <code>ShopMenu</code>, <code>BattleHud</code>) automatically override the runner’s
 built-in visual layouts on gamepad and keyboard views (see <a href="#ui-layouts">UI Layouts</a>).</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="migrating-to-v0150"><a class="header" href="#migrating-to-v0150">Migrating to v0.15.0</a></h1>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: rust developers, game authors</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
+</ul>
+</blockquote>
+<p>Update custom Rust <code>BattleCtx</code> / <code>RulesProvider</code> / <code>battle::hooks</code> integrations
+to the per-battle context API (no thread-local host, trace, or boost globals),
+and check <code>ok === true</code> when reading <code>dotzuki-web</code>’s <code>parse_rules_ron</code> output.
+Before upgrading, review the <a href="#changelog">changelog</a>. For upgrades from
+versions earlier than v0.14.0, read the <a href="#migrating-to-v0140">v0.14.0 migration guide</a>
+first.</p>
+<h2 id="update-rust-dependencies-1"><a class="header" href="#update-rust-dependencies-1">Update Rust dependencies</a></h2>
+<p>Bump every <code>dotzuki-*</code> dependency together to <code>0.15.0</code> (or git tag <code>v0.15.0</code>)
+and refresh your lockfile. Mobile C ABI v1 exports are unchanged from v0.14.0.</p>
+<h2 id="dotzuki-engine"><a class="header" href="#dotzuki-engine"><code>dotzuki-engine</code></a></h2>
+<ul>
+<li><strong><code>BattleCtx&lt;'a, P&gt;</code> fields</strong>: <code>host</code>, <code>observer</code>, and <code>pending_boosts</code> are
+new public fields. Replace struct-literal construction
+<code>BattleCtx { state, effects, mv, rng }</code> with <code>BattleCtx::new(state, effects, mv, rng)</code>
+and chain <code>.with_host(...)</code>, <code>.with_observer(...)</code>, or
+<code>.with_pending_boosts(...)</code> as needed.</li>
+<li><strong><code>EffectProvider::apply_queued_boost</code></strong>: adds a defaulted method bounded by
+<code>where Self: Sized</code> (default returns <code>false</code>). Existing impls compile
+unchanged; generic <code>?Sized</code> callers must add a <code>Sized</code> bound.</li>
+<li><strong>New APIs</strong>: <code>StackDriver::{execute_turn_with, execute_turn_logged_with, drain_pending_boosts}</code>
+and <code>dotzuki_engine::battle::stack::QueuedBoost</code>.</li>
+</ul>
+<h2 id="dotzuki-rules"><a class="header" href="#dotzuki-rules"><code>dotzuki-rules</code></a></h2>
+<ul>
+<li><strong><code>RulesProvider::{compiled, bindings}</code></strong>: signatures change to
+<code>Option&lt;&amp;CompiledRuleset&gt;</code> / <code>Option&lt;&amp;Self::Bindings&gt;</code> with default impls
+returning <code>Self::rules_host().map(...)</code> (<code>where Self: Sized</code>). Remove
+panicking stubs or update overrides to return <code>Option&lt;...&gt;</code>, and handle
+<code>Option</code> at call sites.</li>
+<li><strong>Removed global trace and boost-queue functions</strong>: the crate root and
+<code>trace::</code> no longer export <code>enable_trace()</code>, <code>take_trace()</code>,
+<code>queue_pending_boost(...)</code>, or <code>drain_pending_boosts()</code>. Attach a <code>TraceSink</code>
+via <code>BattleCtx::with_observer(&amp;mut sink)</code>, attach a <code>Vec&lt;QueuedBoost&gt;</code> via
+<code>BattleCtx::with_pending_boosts(&amp;mut queue)</code>, and drain with
+<code>StackDriver::drain_pending_boosts</code>.</li>
+<li><strong><code>PendingBoost</code> alias</strong>: <code>dotzuki_rules::PendingBoost</code> is now a type alias
+for <code>dotzuki_engine::battle::stack::QueuedBoost</code>.</li>
+<li><strong><code>#![forbid(unsafe_code)]</code></strong>: enabled unconditionally across hosted and
+bare-metal builds.</li>
+<li><strong>New zero-leak helper</strong>: <code>CompiledRuleset::collect_handlers_for_record</code>
+collects matching hooks for one record without <code>Box::leak</code>.</li>
+</ul>
+<h2 id="dotzuki-runner"><a class="header" href="#dotzuki-runner"><code>dotzuki-runner</code></a></h2>
+<ul>
+<li><strong>Removed <code>battle::hooks::install_compiled</code></strong>: compile rules with
+<code>BattleRules::compile(&amp;ruleset, resource)</code>, build per-battle state via
+<code>HookState::new(rules, player, enemy)</code>, and pass it to <code>Battle::with_hooks</code>.
+Use <code>Battle::enable_trace()</code> / <code>Battle::take_trace()</code> for per-battle traces.</li>
+<li><strong><code>SpeciesData</code> and <code>HookState</code> fields</strong>: <code>SpeciesData</code> adds <code>stats_len</code>,
+<code>attack_stat</code>, <code>defense_stat</code>, and <code>speed_stat</code>; <code>HookState</code> adds <code>trace</code> and
+<code>pending_boosts</code>. Prefer <code>HookState::new(...)</code> and <code>..Default::default()</code>
+for <code>SpeciesData</code>.</li>
+<li><strong><code>GenericBindings</code></strong>: fields are now private; construct with
+<code>GenericBindings::from_compiled(&amp;compiled)</code> instead of unit-struct syntax.</li>
+<li><strong>New modules and helpers</strong>: <code>dotzuki_runner::project_query</code>,
+<code>dotzuki_runner::scaffold</code>, <code>hooks::PoolBaseline</code>, and
+<code>hooks::sync_from_mirror_delta</code>.</li>
+</ul>
+<h2 id="dotzuki-web-wasm"><a class="header" href="#dotzuki-web-wasm"><code>dotzuki-web</code> (WASM)</a></h2>
+<ul>
+<li><strong><code>parse_rules_ron</code> error contract</strong>: when RON or effect-schema parsing fails
+but the top-level struct recovers, <code>parsed</code> now returns a partial object with
+non-zero <code>unparsed_type_entries</code> / <code>unparsed_type_chart_entries</code> counts
+instead of <code>null</code>. Always gate success on <code>ok === true</code>.</li>
+<li><strong><code>update_type_chart_ron</code> validation</strong>: zero denominators (<code>den == 0</code>) and
+multipliers exceeding <code>u32::MAX</code> now return <code>{ ok: false, error }</code> instead of
+silently dropping or clamping edges.</li>
+<li><strong>New exports</strong>: <code>preview_ui_theme_json</code> (default build), plus
+<code>update_type_chart_ron</code>, <code>scaffold_skeleton_json</code>, and <code>query_project_json</code>
+behind <code>project-tools</code>.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="migrating-to-v091"><a class="header" href="#migrating-to-v091">Migrating to v0.9.1</a></h1>
@@ -15037,8 +15171,8 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="dotzuki-引擎--文档索引"><a class="header" href="#dotzuki-引擎--文档索引">dotzuki 引擎 — 文档索引</a></h1>
 <blockquote>
-<p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.14.0
-（源文档 commit fb377c2047c1d07bde83c690b5a5500a84cf291b）。
+<p>本文是 <code>index.md</code> 的中文翻译，同步至引擎版本 v0.15.0
+（源文档 commit 9ed6effe0182b58a4a53b0b4ec917a70bd56acf8）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本目录是 <strong>dotzuki 开发者文档的入口</strong>。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -15150,7 +15284,7 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 </div>
 <h2 id="发布说明"><a class="header" href="#发布说明">发布说明</a></h2>
 <ul>
-<li><a href="#变更日志">变更日志</a>和 <a href="#迁移至-v0140">v0.14.0 迁移指南</a>。
+<li><a href="#变更日志">变更日志</a>和 <a href="#迁移至-v0150">v0.15.0 迁移指南</a>。
 早期迁移指南包括 <a href="#迁移指南--v05x预发布-v010">v0.1.0</a>、
 <a href="#迁移指南--v01x--v054">v0.5.4</a>、
 <a href="#迁移到-v070">v0.7.0</a>、
@@ -15163,8 +15297,9 @@ DSL_MAPPING.md），已从下表中移除；<code>@t</code> 内联双语已实�
 <a href="#迁移至-v0100">v0.10.0</a>、
 <a href="#迁移至-v0101">v0.10.1</a>、
 <a href="#迁移至-v0110">v0.11.0</a>、
-<a href="#迁移至-v0120">v0.12.0</a> 和
-<a href="#迁移至-v0130">v0.13.0</a>。</li>
+<a href="#迁移至-v0120">v0.12.0</a>、
+<a href="#迁移至-v0130">v0.13.0</a> 和
+<a href="#迁移至-v0140">v0.14.0</a>。</li>
 </ul>
 <h2 id="归档"><a class="header" href="#归档">归档</a></h2>
 <p>历史文档，保留作为背景参考。其中的链接不再维护；请改读上面的现行页面。</p>
@@ -16561,7 +16696,7 @@ screen CustomHud {
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="在效果栈上编写战斗"><a class="header" href="#在效果栈上编写战斗">在效果栈上编写战斗</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/battles.md</code> 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+<p>本文是 <code>how-to/battles.md</code> 的中文翻译，同步至引擎版本 v0.15.0（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本页教战斗作者如何在 <code>dotzuki_engine::battle::stack</code> 上构建一套战斗系统：声明事件、效果和
@@ -16571,7 +16706,7 @@ screen CustomHud {
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>开始前，请先阅读 <a href="#the-effect-stack-battle-engine"><code>explanation/effect-stack.md</code></a>，了解
@@ -17036,8 +17171,9 @@ Effect(id: "ability.clearbody", kind: Ability,
 </code></pre>
 <h3 id="33-方案-a以-effectid-为键的-interpret"><a class="header" href="#33-方案-a以-effectid-为键的-interpret">3.3 方案 A——以 <code>EffectId</code> 为键的 <code>interpret()</code></a></h3>
 <p>加载器为<strong>每个 <code>(effect, event)</code> 钩子铸造一个独立的 <code>EffectId</code></strong>，并把每个钩子注册为它
-自己的迷你 <code>Effect</code>，其 <code>call</code> 是 <code>interpret::&lt;P&gt;</code>（<code>registry.rs:286-308</code>，
-<code>build_effects</code>，泄漏为 <code>&amp;'static</code>）。<code>interpret</code> 与 <code>HandlerFn&lt;P&gt;</code> 完全匹配
+自己的迷你 <code>Effect</code>，其 <code>call</code> 是 <code>interpret::&lt;P&gt;</code>（<code>registry.rs:453</code>，
+<code>build_effects</code>，泄漏为 <code>&amp;'static</code>；也可使用零泄漏的
+<code>collect_handlers_for_record</code>）。<code>interpret</code> 与 <code>HandlerFn&lt;P&gt;</code> 完全匹配
 （<code>interp.rs:30-56</code>）：</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
@@ -17052,7 +17188,7 @@ Effect(id: "ability.clearbody", kind: Ability,
 <p>它按 <code>source_effect</code> 查找编译好的钩子（<code>host.hook(source_effect)</code>），应用 <code>chance</code> 门槛
 （<strong>唯一</strong>的 rng，<code>ctx.rng.chance(num, den)</code>，<strong>无条件</strong>抽取，于是抽取顺序是 op 列表的纯
 函数），然后 <code>run_ops</code>。不需要任何引擎改动。</p>
-<p>公开 API（从 <code>lib.rs:62-70</code> 再导出）：<code>Ruleset</code>、<code>RuleSource</code>、<code>interpret</code>、<code>run_ops</code>、
+<p>公开 API（从 <code>lib.rs:71-84</code> 再导出）：<code>Ruleset</code>、<code>RuleSource</code>、<code>interpret</code>、<code>run_ops</code>、
 <code>CompiledRuleset</code>、<code>CompiledHook</code>、<code>ResolverKind</code>、<code>RulesHost</code>、<code>RulesProvider</code>、
 <code>RuleBindings</code>，加上模型类型（<code>Op</code>、<code>Predicate</code>、<code>Selector</code>、<code>EffectKind</code>、
 <code>EffectRecord</code>、<code>HookRecord</code>、<code>ResourceCost</code>、<code>TypeChartEntry</code>、<code>Rational</code>、
@@ -20967,8 +21103,8 @@ cargo doc --workspace --no-deps --open
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="scene-dsl-参考scene"><a class="header" href="#scene-dsl-参考scene">Scene DSL 参考（<code>.scene</code>）</a></h1>
 <blockquote>
-<p>本文是 <code>reference/dsl/scene.md</code> 的中文翻译，同步至引擎版本 v0.14.0
-（源文档 commit b5b54538f756c9ddadc370c1a3aa2809296640d0）。
+<p>本文是 <code>reference/dsl/scene.md</code> 的中文翻译，同步至引擎版本 v0.15.0
+（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p><code>.scene</code> 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -20978,7 +21114,7 @@ cargo doc --workspace --no-deps --open
 <li><strong>Audience</strong>: DSL authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>本页按代码实现来描述<a href="#glossary">游戏 DSL</a> 的 <code>.scene</code> 文件；当代码与旧文档不一致时，
@@ -20988,7 +21124,7 @@ cargo doc --workspace --no-deps --open
 <a href="#gui-dsl-reference">GUI DSL 参考</a>；<code>@theme</code> / <code>@style</code> / <code>@atlas</code> 见
 <a href="#theme--style-dsl-reference-theme--style">主题与样式参考</a>。分步上手见<a href="#quickstart--your-first-zero-rust-game-in-5-minutes">快速入门</a>。</p>
 <h2 id="文件结构"><a class="header" href="#文件结构">文件结构</a></h2>
-<p>一个 <code>.scene</code> 文件包含一个 <code>game_scene &lt;Name&gt; { ... }</code> 文档（parser.rs:665-729）：</p>
+<p>一个 <code>.scene</code> 文件包含一个 <code>game_scene &lt;Name&gt; { ... }</code> 文档（parser/expr_scene.rs:734-812）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @speaker("Guide") { "Welcome to StartTown!" }
@@ -21008,7 +21144,7 @@ cargo doc --workspace --no-deps --open
 （<code>compiler/pipeline_compile.rs</code>，<code>strip_scene_imports</code>）；见下文 <a href="#import-1"><code>@import</code></a>。
 编译器在项目配置的 DSL 目录中按扩展名发现文件（<code>compiler/discover.rs</code>，
 <code>DSL_EXTENSIONS</code> / <code>discover_dsl_files</code>）。顶层的 <code>screen</code> 与 <code>component</code> 形式属于
-<code>.gui</code> 文件而非场景（parser.rs:568-596）；见 <a href="#gui-dsl-参考">GUI DSL 参考</a>。</p>
+<code>.gui</code> 文件而非场景（parser/ui_stmt.rs:2-37）；见 <a href="#gui-dsl-参考">GUI DSL 参考</a>。</p>
 <h3 id="import-1"><a class="header" href="#import-1"><code>@import</code></a></h3>
 <p><code>@import "&lt;relative-path&gt;.scene"</code> 将另一场景的 <code>@variables</code> 与可调用 <code>@storyline</code>
 定义引入当前场景（<code>compiler/pipeline_resolve.rs</code>，<code>resolve_scene_recursive</code>）：</p>
@@ -21055,7 +21191,7 @@ game_scene StartTown {
 <li><strong>注释</strong>——<code>//</code> 到行尾，<code>/* ... */</code> 跨行（lexer.rs:348-374）。</li>
 <li><strong>块与缩进</strong>——花括号界定每个块。词法器仍会强制缩进规范：每层 2 或 4 个空格，单位
 必须贯穿整个文件保持一致，tab 会被拒绝（lexer.rs:168-178、328-346）。缩进 token
-从不改变花括号块的含义；解析器会跳过它们（parser.rs:172-179）。</li>
+从不改变花括号块的含义；解析器会跳过它们（parser/expr_scene.rs:102-112）。</li>
 <li><strong>字符串</strong>——<code>"..."</code> 或 <code>'...'</code>，支持转义 <code>\n</code>、<code>\t</code>、<code>\r</code>、<code>\\</code>、<code>\"</code>、<code>\'</code>
 （lexer.rs:376-400）。</li>
 <li><strong>数字</strong>——十进制（可选小数部分）与 <code>0x</code> 十六进制；前导 <code>-</code> 会并入字面量
@@ -21068,25 +21204,25 @@ game_scene StartTown {
 <code>say</code>、<code>choice</code>、<code>option</code>、<code>run</code>、<code>if</code>、
 <code>else</code>、<code>each</code>、<code>command</code>、<code>trigger</code> 与 <code>t</code>。任何其他 <code>@name</code> 会词法化为文本为 <code>@name</code>
 的标识符 token，从而解析为以该字面量为名字的裸命令
-（lexer.rs:487；parser.rs:1218-1245）——见<a href="#裸命令与剧情线调用">裸命令与剧情线调用</a>。</li>
+（lexer.rs:487；parser/ui_stmt.rs:589-627）——见<a href="#裸命令与剧情线调用">裸命令与剧情线调用</a>。</li>
 </ul>
 <h2 id="表达式"><a class="header" href="#表达式">表达式</a></h2>
 <p>表达式出现在 <code>@variables</code> 初始化器、<code>@if</code> 条件、赋值、命令实参、<code>@speaker</code> / <code>@say</code>
 名字、<code>@each</code> 来源与 <code>@trigger</code> 值中。</p>
 <ul>
-<li><strong>字面量</strong>——字符串、数字、<code>true</code>、<code>false</code>（parser.rs:377-384）。</li>
-<li><strong>数组</strong>——<code>[a, b, c]</code>（parser.rs:399-423）。</li>
-<li><strong>对象</strong>——<code>{ key: value, ... }</code> 解析为对象字面量（parser.rs:424-451）。JS codegen
+<li><strong>字面量</strong>——字符串、数字、<code>true</code>、<code>false</code>（parser/expr_scene.rs:377-397）。</li>
+<li><strong>数组</strong>——<code>[a, b, c]</code>（parser/expr_scene.rs:416-449）。</li>
+<li><strong>对象</strong>——<code>{ key: value, ... }</code> 解析为对象字面量（parser/expr_scene.rs:451-486）。JS codegen
 原样输出它们（js_storyline.rs:132-138）；原生解释器会报错拒绝它们，所以在解释器
 路径上不要使用（interpreter.rs:670-674）。</li>
-<li><strong>变量与调用</strong>——<code>name</code> 与 <code>name(arg, ...)</code>（parser.rs:385-393、464-488）。表达式中的
+<li><strong>变量与调用</strong>——<code>name</code> 与 <code>name(arg, ...)</code>（parser/expr_scene.rs:398-409、500-539）。表达式中的
 调用面向同步查询编译并冠以 <code>game.</code> 前缀；DSL 没有成员访问，所以要写 <code>getFlag("X")</code>
 而不是 <code>game.getFlag("X")</code>（codegen/js_storyline.rs:99-109）。由于剧情线以异步方式
 执行，在表达式内部调用同场景或经 <code>@import</code> 引入的 <code>@storyline</code>（如
 <code>@if (greetVisitor())</code>、<code>@variables</code> 初始化器或另一调用的实参）会使编译失败
 （<code>compiler/pipeline_compile.rs</code>，<code>validate_scene_storyline_calls</code> /
 <code>validate_merged_scene_semantics</code>）。</li>
-<li><strong>圆括号</strong>用于分组子表达式（parser.rs:394-398）。</li>
+<li><strong>圆括号</strong>用于分组子表达式（parser/expr_scene.rs:410-415）。</li>
 </ul>
 <p>运算符优先级，从最高到最低：</p>
 <div class="table-wrapper">
@@ -21095,16 +21231,16 @@ game_scene StartTown {
 <tr><th>优先级</th><th>运算符</th><th>Parser</th></tr>
 </thead>
 <tbody>
-<tr><td>一元</td><td><code>!</code> <code>-</code></td><td>parser.rs:357-375</td></tr>
-<tr><td>乘法</td><td><code>*</code> <code>/</code></td><td>parser.rs:329-347</td></tr>
-<tr><td>加法</td><td><code>+</code> <code>-</code></td><td>parser.rs:309-327</td></tr>
-<tr><td>比较</td><td><code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>parser.rs:279-307</td></tr>
-<tr><td>相等</td><td><code>==</code> <code>!=</code></td><td>parser.rs:259-277</td></tr>
-<tr><td>按位与</td><td><code>&amp;</code></td><td>parser.rs:249-257</td></tr>
-<tr><td>逻辑与</td><td><code>&amp;&amp;</code></td><td>parser.rs:239-247</td></tr>
-<tr><td>按位或</td><td><code>|</code></td><td>parser.rs:229-237</td></tr>
-<tr><td>逻辑或</td><td><code>||</code></td><td>parser.rs:219-227</td></tr>
-<tr><td>三元</td><td><code>cond ? a : b</code></td><td>parser.rs:203-217</td></tr>
+<tr><td>一元</td><td><code>!</code> <code>-</code></td><td>parser/expr_scene.rs:349-375</td></tr>
+<tr><td>乘法</td><td><code>*</code> <code>/</code></td><td>parser/expr_scene.rs:321-348</td></tr>
+<tr><td>加法</td><td><code>+</code> <code>-</code></td><td>parser/expr_scene.rs:293-320</td></tr>
+<tr><td>比较</td><td><code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>parser/expr_scene.rs:247-292</td></tr>
+<tr><td>相等</td><td><code>==</code> <code>!=</code></td><td>parser/expr_scene.rs:219-246</td></tr>
+<tr><td>按位与</td><td><code>&amp;</code></td><td>parser/expr_scene.rs:205-218</td></tr>
+<tr><td>逻辑与</td><td><code>&amp;&amp;</code></td><td>parser/expr_scene.rs:191-204</td></tr>
+<tr><td>按位或</td><td><code>|</code></td><td>parser/expr_scene.rs:177-190</td></tr>
+<tr><td>逻辑或</td><td><code>||</code></td><td>parser/expr_scene.rs:163-176</td></tr>
+<tr><td>三元</td><td><code>cond ? a : b</code></td><td>parser/expr_scene.rs:147-162</td></tr>
 </tbody>
 </table>
 </div>
@@ -21121,7 +21257,7 @@ game_scene StartTown {
 <h2 id="顶层块"><a class="header" href="#顶层块">顶层块</a></h2>
 <h3 id="variables-2"><a class="header" href="#variables-2"><code>@variables</code></a></h3>
 <p><code>@variables { name = expr }</code> 声明场景变量。初始化器可以是任意表达式——数字、字符串、
-布尔值、数组、基于其他已声明变量的算术（parser.rs:757-778）：</p>
+布尔值、数组、基于其他已声明变量的算术（parser/ui_stmt.rs:39-67）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables {
         gold = 500
@@ -21138,14 +21274,14 @@ game_scene StartTown {
 调用形式的初始化器会编译为不带 <code>game.</code> 前缀的裸调用（js_variables.rs:93-96），所以
 初始化器请限于字面量、数组与基于已声明变量的表达式。剧情线中对 <code>@variables</code> 名字的
 赋值会修改模块作用域的绑定，而不是遮蔽它（js_storyline.rs:543-548）。引用未定义变量
-的初始化器是语义错误（parser.rs:1741-1751）。</p>
+的初始化器是语义错误（parser/validate.rs:282-310）。</p>
 <h3 id="storylines--未命名剧情线"><a class="header" href="#storylines--未命名剧情线"><code>@storylines</code> —— 未命名剧情线</a></h3>
-<p><code>@storylines { ... }</code> 容纳语句；编译器把这条剧情线命名为 <code>main</code>（parser.rs:684-692），
+<p><code>@storylines { ... }</code> 容纳语句；编译器把这条剧情线命名为 <code>main</code>（parser/expr_scene.rs:753-761），
 并输出 <code>export async function storyline_main()</code>（<code>compiler/disk.rs</code>，<code>emit_scene_js</code>；
 js_storyline.rs:483-513）。</p>
 <h3 id="storylinename--具名剧情线"><a class="header" href="#storylinename--具名剧情线"><code>@storyline("name")</code> —— 具名剧情线</a></h3>
 <p>具名剧情线先声明 <code>@trigger</code> 绑定，再写语句。名字必须是带引号的字符串
-（parser.rs:807-840）：</p>
+（parser/ui_stmt.rs:99-132）：</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @storyline("talkProf") {
         @trigger(map = "ProfLab", npc = 1)
@@ -21153,12 +21289,12 @@ js_storyline.rs:483-513）。</p>
     }
 }
 </code></pre>
-<p><code>@trigger</code> 声明必须出现在语句之前（parser.rs:815-833）。一条剧情线可以携带多个
+<p><code>@trigger</code> 声明必须出现在语句之前（parser/ui_stmt.rs:107-115）。一条剧情线可以携带多个
 <code>@trigger</code>，让多个地图对象路由到同一个处理器（ast.rs:203-207）。每条具名剧情线编译
 为 <code>export async function storyline_&lt;name&gt;()</code>（js_storyline.rs:494-513）。</p>
 <h3 id="load--场景入口"><a class="header" href="#load--场景入口"><code>@load</code> —— 场景入口</a></h3>
 <p><code>@load { ... }</code> 在场景加载时运行。一个场景只允许一个 <code>@load</code> 块；出现第二个是解析错误
-（parser.rs:697-707）：</p>
+（parser/expr_scene.rs:766-776）：</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @load {
         setFlag("LAB_ENTERED")
@@ -21169,27 +21305,27 @@ js_storyline.rs:483-513）。</p>
 生成的地图配置的 <code>onLoad</code> 字段（config_gen.rs:81-83）。</p>
 <h3 id="ui--themestyleatlas"><a class="header" href="#ui--themestyleatlas"><code>ui { }</code>、<code>@theme</code>、<code>@style</code>、<code>@atlas</code></a></h3>
 <ul>
-<li><code>ui { ... }</code>——内联 UI 布局（parser.rs:711、1306-1320），编译为 <code>&lt;SceneName&gt;_ui.json</code>
+<li><code>ui { ... }</code>——内联 UI 布局（parser/expr_scene.rs:780；parser/ui_stmt.rs:692-709），编译为 <code>&lt;SceneName&gt;_ui.json</code>
 （<code>compiler/pipeline_resolve.rs</code>，<code>emit_compiled_scene_output</code>）。组件语法见 <a href="#gui-dsl-reference">GUI DSL 参考</a>。</li>
-<li><code>@theme</code> / <code>@style</code> / <code>@atlas</code>——颜色主题、可复用样式与纹理 atlas（parser.rs:708-710）。
+<li><code>@theme</code> / <code>@style</code> / <code>@atlas</code>——颜色主题、可复用样式与纹理 atlas（parser/expr_scene.rs:777-779）。
 语法与输出见<a href="#theme--style-dsl-reference-theme--style">主题与样式参考</a>。</li>
 </ul>
 <h2 id="剧情语句"><a class="header" href="#剧情语句">剧情语句</a></h2>
 <p>剧情线是一串按顺序执行的语句，每条异步效果都会 await。语句可嵌套在 <code>@choice</code> 选项体、
-<code>@if</code> 分支与 <code>@each</code> 体内（parser.rs:1011-1034）。</p>
+<code>@if</code> 分支与 <code>@each</code> 体内（parser/ui_stmt.rs:307-338）。</p>
 <h3 id="t--双语文本"><a class="header" href="#t--双语文本"><code>@t</code> —— 双语文本</a></h3>
 <p><a href="#glossary"><code>@t("en", "中文")</code></a>（双语文本语法）是本地化字符串字面量。实参按位置
-排列：第一个是 <code>en</code>，第二个是 <code>zh</code>（parser.rs:492-495、501-526）。在所有编写文本的
-位置使用它——<code>@speaker</code> / <code>@say</code> 行（parser.rs:1066-1069）与 <code>@option</code> 标签
-（parser.rs:1096-1101）——也可用于任意表达式位置，此时它解析为本地化字面量并编译为
-<code>game.t("en", "zh")</code>（parser.rs:381-383；js_storyline.rs:79）。多余的实参可以解析，但
-codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言在运行时选择变体，
+排列：第一个是 <code>en</code>，第二个是 <code>zh</code>（parser/expr_scene.rs:541-577）。在所有编写文本的
+位置使用它——<code>@speaker</code> / <code>@say</code> 行（parser/ui_stmt.rs:408-415）与 <code>@option</code> 标签
+（parser/ui_stmt.rs:445-451）——也可用于任意表达式位置，此时它解析为本地化字面量并编译为
+<code>game.t("en", "zh")</code>（parser/expr_scene.rs:387-390；js_storyline.rs:79）。多余的实参可以解析，但
+codegen 会忽略（parser/expr_scene.rs:541-577；i18n.rs:10-18）。宿主的当前语言在运行时选择变体，
 回退顺序为 <code>en</code>，然后是第一对（i18n.rs:10-18；interpreter.rs:613-625）。见
 <a href="#i18n-guide">i18n 指南</a>。</p>
 <h3 id="speaker--玩家发起的对话"><a class="header" href="#speaker--玩家发起的对话"><code>@speaker</code> —— 玩家发起的对话</a></h3>
 <p><code>@speaker(name) { "line" ... }</code> 标记玩家与 NPC 交谈时发起的对话（ast.rs:221-225）。
 名字可以是任意表达式；行内容是一个或多个普通字符串或 <code>@t</code> 字面量
-（parser.rs:1036-1077）：</p>
+（parser/ui_stmt.rs:340-423）：</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @storylines {
         @speaker("Prof") {
@@ -21222,7 +21358,7 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 <p>玩家发起的交谈用 <code>@speaker</code>，过场对白用 <code>@say</code>。</p>
 <h3 id="choice--option-2"><a class="header" href="#choice--option-2"><code>@choice</code> / <code>@option</code></a></h3>
 <p><code>@choice { @option(label) { ... } ... }</code> 弹出一个菜单。标签是普通字符串或 <code>@t</code> 字面量；
-每个选项体容纳语句（parser.rs:1079-1113）：</p>
+每个选项体容纳语句（parser/ui_stmt.rs:425-466）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @choice {
@@ -21239,10 +21375,10 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 <p>一个 choice 编译为 <code>const choice = await game.showChoice([...]);</code> 加一条 if/else 链；
 最后一个选项是 <code>else</code> 分支（js_storyline.rs:266-319）。结果索引越界时执行最后一个
 选项（interpreter.rs:364-370）。没有任何 <code>@option</code> 的 <code>@choice</code> 是语义错误
-（parser.rs:1831-1849）。</p>
+（parser/validate.rs:159-184）。</p>
 <h3 id="if--else-1"><a class="header" href="#if--else-1"><code>@if</code> / <code>@else</code></a></h3>
 <p><code>@if (cond) { ... } @else { ... }</code> 基于表达式分支。<code>@else @if (cond) { ... }</code> 链式
-写法可用（parser.rs:1115-1187）：</p>
+写法可用（parser/ui_stmt.rs:468-547）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { gold = 500 }
     @storylines {
@@ -21260,7 +21396,7 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 错误（interpreter.rs:464-483）。</p>
 <h3 id="each-2"><a class="header" href="#each-2"><code>@each</code></a></h3>
 <p><code>@each item in expr { ... }</code> 对数组的每个元素执行一次循环体。<code>in</code> 关键字可选
-（parser.rs:1189-1208）：</p>
+（parser/ui_stmt.rs:549-575）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { items = ["POTION", "ETHER"] }
     @storylines {
@@ -21274,7 +21410,7 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 <code>for (const item of ...)</code>（js_storyline.rs:366-396）。旧式的双变量形式
 <code>@each (item, index)</code> 不存在。</p>
 <h3 id="赋值"><a class="header" href="#赋值">赋值</a></h3>
-<p><code>name = expr</code> 给局部或模块变量赋值（parser.rs:1210-1216）：</p>
+<p><code>name = expr</code> 给局部或模块变量赋值（parser/ui_stmt.rs:577-587）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { gold = 500 }
     @storylines {
@@ -21292,7 +21428,7 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 <h3 id="裸命令与剧情线调用"><a class="header" href="#裸命令与剧情线调用">裸命令与剧情线调用</a></h3>
 <p><code>name(args)</code>——或无实参的 <code>name</code>——在当前场景定义了同名 <code>@storyline("name")</code> 时调用该
 同场景或导入的剧情线，否则调用 <code>game</code> API 函数。任何不是 <code>name = ...</code> 的标识符语句都
-解析为命令语句（parser.rs:1011-1034、1218-1245）。</p>
+解析为命令语句（parser/ui_stmt.rs:321-327、589-627）。</p>
 <p>当 <code>name</code> 匹配当前场景中的 <code>@storyline("name")</code>（本地声明或经 <a href="#import-1"><code>@import</code></a>
 继承）时，该调用会以异步子程序方式执行目标剧情线（JS 侧生成 <code>await storyline_name(...)</code>，
 见 codegen/js_storyline.rs:675-745；原生解释器推入嵌套调用帧，见
@@ -21336,7 +21472,7 @@ interpreter.rs:754-821）：</p>
 名字包含 <code>@</code> 的命令（lexer.rs:487），而 game API 并没有注册这些名字。</p>
 <h3 id="command-1"><a class="header" href="#command-1"><code>@command</code></a></h3>
 <p><code>@command("name", args...)</code> 是指令形式的逃生通道：第一个实参必须是给出命令名或剧情线名的
-字符串字面量，其余实参原样传递（parser.rs:1252-1304）：</p>
+字符串字面量，其余实参原样传递（parser/ui_stmt.rs:634-689）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @command("giveItem", "POTION", 3)
@@ -21386,9 +21522,9 @@ interpreter.rs:754-821）：</p>
 的程序继续执行。如果编译出错，运行器会保留上一次编译成功的场景。</p>
 <h2 id="trigger-绑定"><a class="header" href="#trigger-绑定"><code>@trigger</code> 绑定</a></h2>
 <p><code>@trigger</code> 声明具名剧情线如何绑定到地图对象。它必须出现在 <code>@storyline</code> 块的语句之前
-（parser.rs:815-833）。语法：<code>@trigger(key = value, ...)</code>；键值对之间的逗号可选
-（parser.rs:961-964）。值是表达式。类型不对的键值会被忽略，未知键也会被忽略
-（parser.rs:882-959）。</p>
+（parser/ui_stmt.rs:107-115）。语法：<code>@trigger(key = value, ...)</code>；键值对之间的逗号可选
+（parser/ui_stmt.rs:255-260）。值是表达式。类型不对的键值会被忽略，未知键也会被忽略
+（parser/ui_stmt.rs:173-254）。</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -21454,7 +21590,7 @@ interpreter.rs:754-821）：</p>
 <li><code>@characters</code>、<code>@keyframes</code>、<code>@audio</code>、<code>@resources</code>、<code>map_layout</code> 与 <code>i18n { }</code> 块。</li>
 <li>Speaker 附加项 <code>@mood</code>、<code>@avatar</code>、<code>@pause</code>、<code>@play_sound</code>。</li>
 <li><code>@each (item, index) in ...</code>——只存在 <code>@each item in ...</code>。</li>
-<li>旧式双参数形式 <code>@speaker(name, mode)</code>——被拒绝（parser.rs:2181-2197 的 parser 测试）。</li>
+<li>旧式双参数形式 <code>@speaker(name, mode)</code>——被拒绝（<code>parser_tests.rs:133-160</code> 的 parser 测试）。</li>
 <li>指令风格的游戏命令，如 <code>@add_item</code>、<code>@give_item</code>、<code>@change_scene</code>、<code>@show_menu</code>、
 <code>@goto</code>、<code>@play_bgm</code>。未知的 <code>@name</code> token 会解析为名字里带 <code>@</code> 的裸命令
 （lexer.rs:487），而 game API 并没有注册这些名字；请写 <code>giveItem(...)</code> 或
@@ -22132,8 +22268,8 @@ Rust 宿主可通过 <code>RunnerGame::next_gesture</code> 读取中间采样。
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="dsl-codegen-约定"><a class="header" href="#dsl-codegen-约定">DSL codegen 约定</a></h1>
 <blockquote>
-<p>本文是 <code>reference/dsl/codegen.md</code> 的中文翻译，同步至引擎版本 v0.14.0
-（源文档 commit e2d0b46f11ce3768ef5db504f60d5d65a4ced5f7）。
+<p>本文是 <code>reference/dsl/codegen.md</code> 的中文翻译，同步至引擎版本 v0.15.0
+（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本页记录 <code>dotzuki-engine-dsl</code> 编译器为每种游戏 DSL 构造输出的编译产物——<code>.scene</code> 剧情
@@ -22144,7 +22280,7 @@ Rust 宿主可通过 <code>RunnerGame::next_gesture</code> 读取中间采样。
 <li><strong>Audience</strong>: DSL authors, compiler maintainers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <h2 id="如何阅读本页"><a class="header" href="#如何阅读本页">如何阅读本页</a></h2>
@@ -22169,7 +22305,7 @@ codegen 34、snapshots 8、integration 18，以及其余测试套件），差异
 的块按场景指令解析（<code>compiler/discover.rs</code>，<code>compile_dsl_file_opt_with_components</code>）。</li>
 <li>管线：lex → parse → 语义校验 → codegen（<code>compiler/disk.rs</code>，<code>parse_scene_document</code> / <code>emit_scene_js</code>）。</li>
 <li>语义校验拒绝：条件、赋值与 speaker 名字中的未定义变量；空的 <code>@choice</code>；缺失或循环
-的 <code>@style</code> 父样式；重复的 <code>@theme</code>/<code>@style</code> 名字（parser.rs:1728-1905）。</li>
+的 <code>@style</code> 父样式；重复的 <code>@theme</code>/<code>@style</code> 名字（parser/validate.rs:159-249）。</li>
 </ul>
 <p>构建期编译器写出的产物（<code>compiler/pipeline_resolve.rs</code>，<code>emit_compiled_scene_output</code>）：</p>
 <div class="table-wrapper">
@@ -22221,13 +22357,13 @@ AST：</p>
 <li>每个 <code>@storyline("name")</code> 块按声明顺序输出一个
 <code>export async function storyline_&lt;name&gt;() { ... }</code>（<code>compiler/disk.rs</code>，<code>emit_scene_js</code>）。旧式
 未命名 <code>@storylines { ... }</code> 块变成 <code>storyline_main()</code>，不带 trigger 绑定
-（parser.rs:684-692、js_storyline.rs:494-502）。</li>
+（parser/expr_scene.rs:753-761、js_storyline.rs:494-502）。</li>
 <li>存在 <code>@load</code> 块时输出 <code>export async function &lt;SceneName&gt;OnLoad() { ... }</code>
 （js_storyline.rs:504-511）。</li>
 </ol>
 <h2 id="剧情线语句"><a class="header" href="#剧情线语句">剧情线语句</a></h2>
 <p>在 <code>@storyline</code>/<code>@storylines</code>/<code>@load</code> 体以及 <code>@if</code>、<code>@choice</code>、<code>@each</code> 分支内合法的
-语句形式（parser.rs:1011-1034）。</p>
+语句形式（parser/ui_stmt.rs:307-338）。</p>
 <h3 id="speaker--say-1"><a class="header" href="#speaker--say-1"><code>@speaker</code> / <code>@say</code></a></h3>
 <pre><code class="language-dsl">@speaker("Prof") {
     "Hello! Welcome to the world of monsters!"
@@ -22290,10 +22426,10 @@ if (choice === 0) {
 <code>if (game.getFlag("EVENT_X"))</code>（js_storyline.rs:99-108；回归测试
 <code>test_condition_calls_are_game_namespaced</code>，tests/codegen_tests.rs:954-978）。</li>
 <li>未定义的变量名不会经由 <code>game.getFlag()</code> 解析。它们在编译期以 <code>UndefinedVariable</code>
-语义校验失败（parser.rs:1791-1798）。旧文档声称“匹配已知 flag 的未定义名字会编译为
+语义校验失败（parser/validate.rs:76-158）。旧文档声称“匹配已知 flag 的未定义名字会编译为
 <code>game.getFlag()</code>“，代码中不存在这种行为。</li>
 <li>else-if 链写作 <code>@else @if (...) { ... }</code>。解析器把它脱糖为 else 分支内嵌套的 <code>If</code>
-（parser.rs:1134-1173），所以 JS 是嵌套结构，而非扁平的 <code>else if</code> 链：</li>
+（parser/ui_stmt.rs:468-547），所以 JS 是嵌套结构，而非扁平的 <code>else if</code> 链：</li>
 </ul>
 <pre><code class="language-dsl">@if (gold &gt; 100) {
     @speaker("") { "rich" }
@@ -22325,7 +22461,7 @@ if (choice === 0) {
 }
 </code></pre>
 <p>编译为 <code>for (const item of inventory) { ... }</code>（js_storyline.rs:366-396）。<code>in</code> 关键字
-可选（parser.rs:1189-1197）。</p>
+可选（parser/ui_stmt.rs:549-575）。</p>
 <h3 id="赋值语句"><a class="header" href="#赋值语句">赋值语句</a></h3>
 <ul>
 <li><code>gold = 500</code> 编译为裸的 <code>gold = 500;</code>。<code>let gold = 500;</code> 声明提升到剧情线函数顶部
@@ -22348,24 +22484,24 @@ await game["fadeScreen"]("out");
 </code></pre>
 <ul>
 <li><code>@command("heal")</code> 与 <code>@command("giveItem", "Potion", 1)</code> 编译结果相同；第一个实参
-必须是字符串字面量（parser.rs:1252-1304）。</li>
+必须是字符串字面量（parser/ui_stmt.rs:634-689）。</li>
 <li>不带圆括号的裸标识符同样是命令：<code>heal</code> → <code>await game["heal"]();</code>
-（parser.rs:1218-1245）。</li>
-<li>裸标识符后跟 <code>=</code> 是赋值；否则是命令（parser.rs:1020-1023）。</li>
+（parser/ui_stmt.rs:589-627）。</li>
+<li>裸标识符后跟 <code>=</code> 是赋值；否则是命令（parser/ui_stmt.rs:321-327）。</li>
 </ul>
 <h3 id="run-----原生-javascript已定论"><a class="header" href="#run-----原生-javascript已定论"><code>@run { ... }</code> —— 原生 JavaScript（已定论）</a></h3>
 <p>两份旧文档说法不一：<code>DSL_MAPPING.md</code> 条目 14 称 <code>@run</code> 是当前一等公民的逃生通道；
 归档设计报告称所有 <code>@run</code> 块都作为反模式从 pokered 语料中移除。编译器代码的说法是：</p>
 <ul>
 <li><code>@run { ... }</code> 把块按原始文本词法化，并跟踪花括号嵌套（lexer.rs:491-543），得到
-<code>StoryStmt::Run</code>（parser.rs:988-1009）。</li>
+<code>StoryStmt::Run</code>（parser/ui_stmt.rs:284-305）。</li>
 <li>codegen 原样输出每个非空行，前缀补上编译器的缩进；作者的内层缩进保留；空行保留；
 不生成 sourcemap 条目（js_storyline.rs:55-74）。</li>
 <li><code>@run</code> 在 <code>parse_story_stmt</code> 运行的所有位置都合法：剧情线体、<code>@load</code>、<code>@if</code>/<code>@else</code>
-分支与 <code>@choice</code> 选项体（parser.rs:1011-1034）。在 <code>game_scene</code> 顶层不合法
-（parser.rs:679-720）。</li>
+分支与 <code>@choice</code> 选项体（parser/ui_stmt.rs:307-338）。在 <code>game_scene</code> 顶层不合法
+（parser/expr_scene.rs:747-790）。</li>
 <li>语义校验器完全跳过 <code>@run</code> 内容：其中的 JS 标识符不会产生未定义变量错误
-（parser.rs:1774、1826、1845）。</li>
+（parser/validate.rs:70、154、180）。</li>
 <li>原生 AST 解释器报错拒绝 <code>@run</code>（“unsupported statement: @run raw-JS blocks cannot
 run in the native interpreter”，interpreter.rs:524-528）。</li>
 </ul>
@@ -22385,7 +22521,7 @@ let inventory = ["sword", "shield"];
 </code></pre>
 <ul>
 <li>对象字面量使用 <code>key: value</code>（冒号）。<code>{ name = "RED" }</code> 是解析错误：
-<code>expected one of [Colon], found Equals</code>（parser.rs:424-451）。</li>
+<code>expected one of [Colon], found Equals</code>（parser/expr_scene.rs:451-482）。</li>
 <li>没有 <code>const</code> 形式；每条声明都是 <code>let</code>。</li>
 <li>调用形式的初始化器不会加 <code>game.</code> 命名空间：<code>flag = getFlag("EVENT_X")</code> 编译为
 <code>let flag = getFlag("EVENT_X");</code>（js_variables.rs:93-96）——与剧情表达式不同，后者
@@ -22429,7 +22565,7 @@ let inventory = ["sword", "shield"];
 <ul>
 <li><code>.gui</code> 的 <code>screen &lt;Name&gt; { ... }</code> 编译为
 <code>{"schema_version": 2, "screen": "&lt;Name&gt;", "elements": [...]}</code>（json_ui.rs:40-49）。</li>
-<li><code>screen &lt;Name&gt; : &lt;theme&gt;</code> 能解析出主题名（parser.rs:735-738），但输出的 JSON 不
+<li><code>screen &lt;Name&gt; : &lt;theme&gt;</code> 能解析出主题名（parser/ui_stmt.rs:6-10），但输出的 JSON 不
 包含它（json_ui.rs:40-49）。</li>
 <li><code>.scene</code> 的 <code>ui { ... }</code> 块编译为 <code>{"type": "group", "children": [...]}</code>
 （json_ui.rs:28-35）。</li>
@@ -22460,11 +22596,11 @@ let inventory = ["sword", "shield"];
 <li>每个组件都必须带 <code>{ ... }</code> 块，即使为空（<code>text("Hi") {}</code>）。不带块的 <code>text("Hi")</code>
 是解析错误。</li>
 <li>带名字的子组件 <code>title = text("Shop") {}</code> 会携带 <code>"id": "title"</code>
-（parser.rs:1324-1353、json_ui.rs:246-249）。</li>
+（parser/ui_stmt.rs:713-720、json_ui.rs:246-249）。</li>
 <li>prop 名映射：<code>on_click</code> → <code>onClick</code>、<code>flex_grow</code> → <code>flexGrow</code>（json_ui.rs:246-267）。</li>
 <li>单个数值 <code>padding = 24</code> 会展开为 <code>[24, 24, 24, 24]</code>；单个非数值保持为标量
-（parser.rs:1464-1470、json_ui.rs:351-359）。</li>
-<li><code>text()</code>/<code>button()</code> 的非字符串位置实参会产出空字符串（parser.rs:1928-1934）。</li>
+（parser/ui_stmt.rs:960-965、json_ui.rs:351-359）。</li>
+<li><code>text()</code>/<code>button()</code> 的非字符串位置实参会产出空字符串（parser/validate.rs:274-280）。</li>
 <li>旧版 <code>DSL_MAPPING.md</code> 条目 7/8 展示的是 <code>{"type": "panel"}</code> 与
 <code>{"type": "button", "label": ...}</code>——真正输出的类型是 <code>border</code> 与 <code>text</code>（带
 <code>interactive</code>），如上所示。</li>
@@ -22479,7 +22615,7 @@ let inventory = ["sword", "shield"];
 </code></pre>
 <p>编译为 <code>{"name": "dark", "tokens": {"primary": "#c9a03d", "background": "#1a1a2e"}}</code>。</p>
 <ul>
-<li>token 只接受字符串（parser.rs:1579-1582）。</li>
+<li>token 只接受字符串（parser/theme_style.rs:10-16）。</li>
 <li>每个 <code>@theme</code> 写出自己的 <code>&lt;ThemeName&gt;.json</code> 文件；含多个块的 <code>.theme</code> 文件产出多个
 文件，而非单个 map（与旧版 <code>DSL_MAPPING.md</code> 条目 9 相矛盾）。</li>
 </ul>
@@ -22491,8 +22627,8 @@ let inventory = ["sword", "shield"];
 <code>inheritance_chain</code>。</li>
 <li>属性值：字面量成为 JSON 原始值；变量成为 <code>{"$var": "&lt;name&gt;"}</code>
 （json_theme.rs:132-141）。</li>
-<li>循环继承是编译期错误（<code>CircularStyleInheritance</code>，parser.rs:1862-1868）；父样式
-缺失是 <code>MissingStyleParent</code>（parser.rs:1853-1861）。</li>
+<li>循环继承是编译期错误（<code>CircularStyleInheritance</code>，parser/validate.rs:201-205）；父样式
+缺失是 <code>MissingStyleParent</code>（parser/validate.rs:191-195）。</li>
 <li>旧版的 <code>__extends</code> 字段不存在；字段名是 <code>extends</code>（与旧版 <code>DSL_MAPPING.md</code> 条目 10
 相矛盾）。</li>
 </ul>
@@ -22521,7 +22657,7 @@ let inventory = ["sword", "shield"];
 <li>region 的键是 <code>w</code>/<code>h</code>，不是 <code>width</code>/<code>height</code>（与旧版 <code>DSL_MAPPING.md</code> 条目 11 相
 矛盾）。</li>
 <li><code>slice=8</code> 展开为四条相等的边；<code>slice=[top, right, bottom, left]</code> 逐边映射
-（parser.rs:1702-1718）。没有 <code>slice</code> 的 region 省略 <code>nineSlice</code>（json_atlas.rs:56-63）。</li>
+（parser/theme_style.rs:162-182）。没有 <code>slice</code> 的 region 省略 <code>nineSlice</code>（json_atlas.rs:56-63）。</li>
 </ul>
 <h2 id="trigger-绑定--script_configjson"><a class="header" href="#trigger-绑定--script_configjson">Trigger 绑定 → <code>script_config.json</code></a></h2>
 <p><code>@storyline</code> 中的 <code>@trigger</code> 字段会重新生成地图的 <code>script_config.json</code>
@@ -22531,7 +22667,7 @@ let inventory = ["sword", "shield"];
 <code>{ "id": N, "talk": "&lt;storyline&gt;" }</code>，给定 <code>toggle</code>/<code>script</code>/<code>hidden</code> 时附加
 <code>toggleId</code>/<code>scriptId</code>/<code>defaultHidden</code>；<code>no_talk = true</code> 省略 <code>talk</code>
 （config_gen.rs:28-43）。非数字字符串填入旧式的建议性 <code>npc</code> 名字字段，仅用于路由
-与冲突分组（parser.rs:893-900）。</li>
+与冲突分组（parser/ui_stmt.rs:192-198）。</li>
 <li><code>sign = N</code> → 一个 <code>signs[]</code> 条目 <code>{ "id": N, "talk": "&lt;storyline&gt;" }</code>
 （config_gen.rs:45-47）。</li>
 <li><code>coord = [x, y]</code> / <code>coords = [[x, y], ...]</code> → <code>coordEvents[]</code> 条目
@@ -22541,7 +22677,7 @@ let inventory = ["sword", "shield"];
 编号（<code>northExit1</code> → <code>northExit1</code>、<code>northExit2</code>、……）；未命名的 coord 得到
 <code>&lt;storyline&gt;_&lt;x&gt;_&lt;y&gt;</code>（config_gen.rs:50-70）。</li>
 <li>任何 <code>@load</code> 块都会把 <code>onLoad</code> 设为 <code>&lt;SceneName&gt;OnLoad</code>（config_gen.rs:81-83）。</li>
-<li>每个绑定一行 <code>@trigger</code>；一条剧情线可以携带多行 <code>@trigger</code>（parser.rs:807-840）。</li>
+<li>每个绑定一行 <code>@trigger</code>；一条剧情线可以携带多行 <code>@trigger</code>（parser/ui_stmt.rs:107-115）。</li>
 <li><code>after</code> 把剧情线关联起来用于冲突检测：同一 <code>(map, npc)</code> 上的两条剧情线如果没有
 <code>after</code> 链，会在编译诊断中产生 <code>CONFLICT</code> 警告（conflict.rs:16-96）。仅 <code>onEnter</code>
 的路由不参与（conflict.rs:38-44）。</li>
@@ -22552,7 +22688,7 @@ let inventory = ["sword", "shield"];
 <h2 id="ten-中文-i18n-1"><a class="header" href="#ten-中文-i18n-1"><code>@t("en", "中文")</code> i18n</a></h2>
 <ul>
 <li>语言代码按位置排列：第一个实参是 <code>en</code>，第二个是 <code>zh</code>；多余的实参归入 <code>und</code>
-（parser.rs:492-526）。</li>
+（parser/expr_scene.rs:541-577）。</li>
 <li>场景 JS：<code>@t(...)</code> 编译为 <code>game.t("en", "zh")</code>（i18n.rs:10-30、js_storyline.rs:79）。</li>
 <li>GUI JSON：<code>@t(...)</code> 编译为 <code>{"en": "...", "zh": "..."}</code>，由渲染器在绘制时解析
 （json_ui.rs:12-23）。</li>
@@ -22575,14 +22711,14 @@ let inventory = ["sword", "shield"];
 <li><code>@variables</code> 的调用形式初始化器输出时不带 <code>game.</code> 命名空间
 （<code>let flag = getFlag("EVENT_X");</code>，js_variables.rs:93-96），与剧情表达式
 （<code>game.getFlag(...)</code>，js_storyline.rs:99-108）不同。语义校验器允许调用形式的
-初始化器（parser.rs:1741-1751）。<code>@variables</code> 初始化器是否允许包含调用尚无定论。</li>
+初始化器（parser/validate.rs:282-310）。<code>@variables</code> 初始化器是否允许包含调用尚无定论。</li>
 <li>语料状态声明：归档设计的核验数字（248 张地图、零个 <code>@run</code> 块、10 张地图的条件中
 含未内联常量）与 <code>DSL_MAPPING.md</code> 的配置往返声明描述的是 pokered 游戏语料，位于本
 仓库之外。无法在本仓库核验。</li>
 <li><code>storyline_routes.json</code> 的消费方：编译器可以写出该文件（<code>compiler/codegen_emit.rs</code>，<code>generate_routing_table</code>），
 crate 内的冲突检测器在内存中的路由上工作，不读取它（conflict.rs:16-96）。
-<code>DSL_MAPPING.md</code> 条目 13 称该 JSON 驱动一个构建期冲突检测器；本 crate 中不存在
-<code>generate_routing_table</code> 的调用方，因此消费方尚无定论。</li>
+<code>DSL_MAPPING.md</code> 条目 13 称该 JSON 驱动一个构建期冲突检测器；<code>build.rs:92</code> 调用了
+<code>generate_routing_table</code>，但 crate 内冲突检测器仍直接读取内存中的路由而非该文件。</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="dsl-运行时加载参考"><a class="header" href="#dsl-运行时加载参考">DSL 运行时加载参考</a></h1>
@@ -23984,8 +24120,8 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="变更日志"><a class="header" href="#变更日志">变更日志</a></h1>
 <blockquote>
-<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.14.0
-（源文档 commit 9f21b608fc92eac52d1888c42b9aa696fe683646）。
+<p>本文是 <code>release-notes/changelog.md</code> 的中文翻译，同步至引擎版本 v0.15.0
+（源文档 commit 9ed6effe0182b58a4a53b0b4ec917a70bd56acf8）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <blockquote>
@@ -23993,7 +24129,7 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>引擎版本历史。版本号跟随 workspace 版本（<code>workspace/Cargo.toml</code>，所有
@@ -24004,6 +24140,52 @@ EXP，因此存档版本保持为 3，旧存档仍能加载）。菜单的 Party
 <li>每个版本先列出 <strong>breaking changes</strong>（附其迁移指南的链接），然后是值得注意
 的新增与修复。</li>
 <li>文档正文不提及 “since vX.Y”——本页是版本历史的唯一所在（doc-standard §10）。</li>
+</ul>
+<h2 id="v0150-1"><a class="header" href="#v0150-1">v0.15.0</a></h2>
+<h3 id="rust-api-与-wasm-契约不兼容变更"><a class="header" href="#rust-api-与-wasm-契约不兼容变更">Rust API 与 WASM 契约不兼容变更</a></h3>
+<ul>
+<li><strong><code>dotzuki-engine</code></strong>：<code>BattleCtx&lt;'a, P&gt;</code> 新增公开字段 <code>host</code>、<code>observer</code> 和
+<code>pending_boosts</code>；改用 <code>BattleCtx::new(...)</code> 搭配 <code>with_host</code> / <code>with_observer</code> /
+<code>with_pending_boosts</code> 构造。<code>EffectProvider</code> 新增带默认实现的
+<code>apply_queued_boost</code> 方法，受 <code>Self: Sized</code> 约束。</li>
+<li><strong><code>dotzuki-rules</code></strong>：移除全局函数 <code>enable_trace</code>、<code>take_trace</code>、
+<code>queue_pending_boost</code> 与 <code>drain_pending_boosts</code>；
+<code>RulesProvider::{compiled, bindings}</code> 改为返回 <code>Option&lt;...&gt;</code> 并附带默认实现
+（<code>where Self: Sized</code>）；<code>PendingBoost</code> 改为
+<code>dotzuki_engine::battle::stack::QueuedBoost</code> 的类型别名；并无条件启用
+<code>#![forbid(unsafe_code)]</code>。</li>
+<li><strong><code>dotzuki-runner</code></strong>：移除 <code>battle::hooks::install_compiled</code>（改用
+<code>BattleRules::compile</code> + <code>HookState::new</code> + <code>Battle::with_hooks</code>）；
+<code>SpeciesData</code> 与 <code>HookState</code> 新增字段；<code>GenericBindings</code> 字段改为私有
+（改用 <code>GenericBindings::from_compiled</code>）。</li>
+<li><strong><code>dotzuki-web</code></strong>：顶层结构体可恢复时，<code>parse_rules_ron</code> 在模式错误下返回非空
+部分对象，并携带 <code>unparsed_type_entries</code> / <code>unparsed_type_chart_entries</code> 计数
+（请以 <code>ok === true</code> 判定成功，而非 <code>parsed !== null</code>）。<code>update_type_chart_ron</code>
+会拒绝 <code>den == 0</code> 和超过 <code>u32::MAX</code> 的倍率。</li>
+</ul>
+<p>升级步骤见<a href="#迁移至-v0150">迁移指南</a>。</p>
+<h3 id="架构清理单一事实源与编辑器工具"><a class="header" href="#架构清理单一事实源与编辑器工具">架构清理、单一事实源与编辑器工具</a></h3>
+<ul>
+<li>移除六个核心 crate（<code>dotzuki-engine</code>、<code>dotzuki-rules</code>、<code>dotzuki-engine-dsl</code>、
+<code>dotzuki-engine-script</code>、<code>dotzuki-renderer</code>、<code>dotzuki-ui</code>）中的
+<code>#![feature(prelude_import)]</code>，并将裸机 <code>thumbv4t-none-eabi</code> CI 检查扩展至五个
+<code>no_std</code> crate（因 <code>ron 0.8.1</code> 引入 <code>serde/std</code>，<code>dotzuki-rules</code> 暂不纳入）。</li>
+<li>通过 <code>BattleCtx</code> 传递规则宿主、追踪接收器与延迟 <code>TryBoost</code> 级联，从
+<code>dotzuki-runner</code> 移除 <code>scoped-tls</code>；新增 <code>HookScope::Direct</code> 的 <code>TryBoost</code> 级联
+排空，并在运行器中改为基于增量的 <code>u32</code> HP/MP 回写。</li>
+<li>新增 <code>CompiledRuleset::collect_handlers_for_record</code>，与 <code>build_effects</code> 并列
+提供零 <code>Box::leak</code> 的规则钩子收集。</li>
+<li>将 RON 克制表补丁（<code>dotzuki-rules::patch</code>）、项目脚手架
+（<code>dotzuki-runner::scaffold</code>）、VFS 查询（<code>dotzuki-runner::project_query</code>）和
+UI 面板调色板解析（<code>dotzuki-renderer::layout_engine::theme_tokens</code> 与
+<code>dotzuki-web::preview_ui_theme_json</code>）收拢为共享的 Rust/WASM 单一事实源。</li>
+<li>新增内置系统 <code>.gui</code> 槽位模板、带注释/字符串/转义安全词法分析的 <code>.theme</code> 调色板
+编辑器、内联 <code>.scene</code> <code>@theme</code> 发现与预览、<code>GET /api/gui/themes</code>、加固后的
+<code>POST /api/project/game-theme</code>，以及缺失 <code>dotzuki-web/pkg-node</code> 时的 Vite
+启动告警。</li>
+<li>将单体模块（<code>compiler</code>、<code>parser</code>、<code>game/runtime</code>、<code>game/menu</code>、<code>battle</code>、
+<code>battle/runtime</code>、<code>sim</code>、<code>check</code>、<code>mcp</code>）拆分为职责清晰的片段清单，并同步更新
+DSL 文档与 <code>doc-standard</code> 引用。</li>
 </ul>
 <h2 id="v0140-1"><a class="header" href="#v0140-1">v0.14.0</a></h2>
 <h3 id="rust-api-与移动-abi-不兼容变更"><a class="header" href="#rust-api-与移动-abi-不兼容变更">Rust API 与移动 ABI 不兼容变更</a></h3>
@@ -24925,6 +25107,88 @@ iOS、Android 与鸿蒙原生运行库：</p>
 <code>.scene</code> 中是否存在同名 <code>@theme</code>（见<a href="#主题与样式指南">主题与样式指南</a>）。</li>
 <li><code>guiRoot</code> 下的 8 个标准 <code>.gui</code> 文件（<code>Title</code>、<code>DialogBox</code>、<code>ChoiceBox</code>、<code>PauseMenu</code>、
 <code>PartyMenu</code>、<code>BagMenu</code>、<code>ShopMenu</code>、<code>BattleHud</code>）会在手柄与键盘视图下自动接管运行器内置视觉布局（见 <a href="#ui-布局">UI 布局</a>）。</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="迁移至-v0150"><a class="header" href="#迁移至-v0150">迁移至 v0.15.0</a></h1>
+<blockquote>
+<p>本文是 <code>release-notes/migration/v0.15.0.md</code> 的中文翻译，同步至引擎版本 v0.15.0
+（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
+内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
+</blockquote>
+<blockquote>
+<ul>
+<li><strong>Audience</strong>: rust developers, game authors</li>
+<li><strong>Type</strong>: how-to</li>
+<li><strong>Status</strong>: active</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
+</ul>
+</blockquote>
+<p>将自定义 Rust <code>BattleCtx</code> / <code>RulesProvider</code> / <code>battle::hooks</code> 集成迁移到按战斗
+隔离的上下文 API（不再使用 thread-local 宿主、追踪或增益队列全局状态），并在读取
+<code>dotzuki-web</code> 的 <code>parse_rules_ron</code> 返回值时检查 <code>ok === true</code>。升级前请先阅读
+<a href="#变更日志">变更日志</a>。若从早于 v0.14.0 的版本升级，请先阅读
+<a href="#迁移至-v0140">v0.14.0 迁移指南</a>。</p>
+<h2 id="更新-rust-依赖-1"><a class="header" href="#更新-rust-依赖-1">更新 Rust 依赖</a></h2>
+<p>将所有 <code>dotzuki-*</code> 依赖一并升级至 <code>0.15.0</code>（或 git 标签 <code>v0.15.0</code>）并刷新锁文件。
+移动 C ABI v1 导出符号较 v0.14.0 保持不变。</p>
+<h2 id="dotzuki-engine-1"><a class="header" href="#dotzuki-engine-1"><code>dotzuki-engine</code></a></h2>
+<ul>
+<li><strong><code>BattleCtx&lt;'a, P&gt;</code> 字段</strong>：新增公开字段 <code>host</code>、<code>observer</code> 与
+<code>pending_boosts</code>。请将结构体字面量
+<code>BattleCtx { state, effects, mv, rng }</code> 替换为
+<code>BattleCtx::new(state, effects, mv, rng)</code>，并按需链式调用 <code>.with_host(...)</code>、
+<code>.with_observer(...)</code> 或 <code>.with_pending_boosts(...)</code>。</li>
+<li><strong><code>EffectProvider::apply_queued_boost</code></strong>：新增受 <code>where Self: Sized</code> 约束的
+默认方法（默认返回 <code>false</code>）。现有实现无需修改即可编译；泛型 <code>?Sized</code> 调用方需
+补上 <code>Sized</code> 约束。</li>
+<li><strong>新增 API</strong>：<code>StackDriver::{execute_turn_with, execute_turn_logged_with, drain_pending_boosts}</code>
+以及 <code>dotzuki_engine::battle::stack::QueuedBoost</code>。</li>
+</ul>
+<h2 id="dotzuki-rules-1"><a class="header" href="#dotzuki-rules-1"><code>dotzuki-rules</code></a></h2>
+<ul>
+<li><strong><code>RulesProvider::{compiled, bindings}</code></strong>：签名改为返回
+<code>Option&lt;&amp;CompiledRuleset&gt;</code> / <code>Option&lt;&amp;Self::Bindings&gt;</code>，默认实现返回
+<code>Self::rules_host().map(...)</code>（<code>where Self: Sized</code>）。移除会 panic 的占位实现
+或改为返回 <code>Option&lt;...&gt;</code>，并在调用处处理 <code>Option</code>。</li>
+<li><strong>移除全局追踪与增益队列函数</strong>：crate 根与 <code>trace::</code> 不再导出
+<code>enable_trace()</code>、<code>take_trace()</code>、<code>queue_pending_boost(...)</code> 与
+<code>drain_pending_boosts()</code>。改用 <code>BattleCtx::with_observer(&amp;mut sink)</code>
+附加 <code>TraceSink</code>，用 <code>BattleCtx::with_pending_boosts(&amp;mut queue)</code> 附加
+<code>Vec&lt;QueuedBoost&gt;</code>，并通过 <code>StackDriver::drain_pending_boosts</code> 排空。</li>
+<li><strong><code>PendingBoost</code> 别名</strong>：<code>dotzuki_rules::PendingBoost</code> 现为
+<code>dotzuki_engine::battle::stack::QueuedBoost</code> 的类型别名。</li>
+<li><strong><code>#![forbid(unsafe_code)]</code></strong>：在宿主与裸机构建下均无条件启用。</li>
+<li><strong>新增零泄漏辅助函数</strong>：<code>CompiledRuleset::collect_handlers_for_record</code> 可在
+不使用 <code>Box::leak</code> 的情况下收集单条记录匹配的钩子。</li>
+</ul>
+<h2 id="dotzuki-runner-1"><a class="header" href="#dotzuki-runner-1"><code>dotzuki-runner</code></a></h2>
+<ul>
+<li><strong>移除 <code>battle::hooks::install_compiled</code></strong>：改用
+<code>BattleRules::compile(&amp;ruleset, resource)</code> 编译规则，通过
+<code>HookState::new(rules, player, enemy)</code> 构造每场战斗的状态，并传给
+<code>Battle::with_hooks</code>。使用 <code>Battle::enable_trace()</code> /
+<code>Battle::take_trace()</code> 获取每场战斗的追踪日志。</li>
+<li><strong><code>SpeciesData</code> 与 <code>HookState</code> 字段</strong>：<code>SpeciesData</code> 新增 <code>stats_len</code>、
+<code>attack_stat</code>、<code>defense_stat</code> 与 <code>speed_stat</code>；<code>HookState</code> 新增 <code>trace</code> 与
+<code>pending_boosts</code>。建议优先使用 <code>HookState::new(...)</code> 与 <code>SpeciesData</code> 的
+<code>..Default::default()</code>。</li>
+<li><strong><code>GenericBindings</code></strong>：字段已改为私有；改用
+<code>GenericBindings::from_compiled(&amp;compiled)</code> 构造，不再使用单元结构体语法。</li>
+<li><strong>新增模块与辅助函数</strong>：<code>dotzuki_runner::project_query</code>、
+<code>dotzuki_runner::scaffold</code>、<code>hooks::PoolBaseline</code> 以及
+<code>hooks::sync_from_mirror_delta</code>。</li>
+</ul>
+<h2 id="dotzuki-webwasm"><a class="header" href="#dotzuki-webwasm"><code>dotzuki-web</code>（WASM）</a></h2>
+<ul>
+<li><strong><code>parse_rules_ron</code> 错误契约</strong>：当 RON 或效果模式解析失败但顶层结构体可恢复时，
+<code>parsed</code> 现返回包含非零 <code>unparsed_type_entries</code> /
+<code>unparsed_type_chart_entries</code> 计数的部分对象，而非 <code>null</code>。请始终以
+<code>ok === true</code> 判定成功。</li>
+<li><strong><code>update_type_chart_ron</code> 校验</strong>：分母为零（<code>den == 0</code>）或倍率超过 <code>u32::MAX</code>
+时，现返回 <code>{ ok: false, error }</code>，不再静默丢弃或钳位克制边。</li>
+<li><strong>新增导出</strong>：<code>preview_ui_theme_json</code>（默认构建），以及 <code>project-tools</code>
+特性下的 <code>update_type_chart_ron</code>、<code>scaffold_skeleton_json</code> 与
+<code>query_project_json</code>。</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="迁移至-v091"><a class="header" href="#迁移至-v091">迁移至 v0.9.1</a></h1>

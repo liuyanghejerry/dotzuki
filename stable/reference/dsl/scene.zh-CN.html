@@ -35,10 +35,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-a3c24599.js";
+            window.path_to_searchindex_js = "../../searchindex-957f6a1e.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-584903ad.js"></script>
+        <script src="../../toc-6845b839.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="scene-dsl-参考scene"><a class="header" href="#scene-dsl-参考scene">Scene DSL 参考（<code>.scene</code>）</a></h1>
 <blockquote>
-<p>本文是 <code>reference/dsl/scene.md</code> 的中文翻译，同步至引擎版本 v0.14.0
-（源文档 commit b5b54538f756c9ddadc370c1a3aa2809296640d0）。
+<p>本文是 <code>reference/dsl/scene.md</code> 的中文翻译，同步至引擎版本 v0.15.0
+（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p><code>.scene</code> 剧情文件的权威语法——场景结构、变量、剧情线、对话、选项、控制流与 trigger
@@ -193,7 +193,7 @@
 <li><strong>Audience</strong>: DSL authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>本页按代码实现来描述<a href="../glossary.html">游戏 DSL</a> 的 <code>.scene</code> 文件；当代码与旧文档不一致时，
@@ -203,7 +203,7 @@
 <a href="./gui.html">GUI DSL 参考</a>；<code>@theme</code> / <code>@style</code> / <code>@atlas</code> 见
 <a href="./theme-style.html">主题与样式参考</a>。分步上手见<a href="../../tutorials/quickstart.html">快速入门</a>。</p>
 <h2 id="文件结构"><a class="header" href="#文件结构">文件结构</a></h2>
-<p>一个 <code>.scene</code> 文件包含一个 <code>game_scene &lt;Name&gt; { ... }</code> 文档（parser.rs:665-729）：</p>
+<p>一个 <code>.scene</code> 文件包含一个 <code>game_scene &lt;Name&gt; { ... }</code> 文档（parser/expr_scene.rs:734-812）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @speaker("Guide") { "Welcome to StartTown!" }
@@ -223,7 +223,7 @@
 （<code>compiler/pipeline_compile.rs</code>，<code>strip_scene_imports</code>）；见下文 <a href="#import"><code>@import</code></a>。
 编译器在项目配置的 DSL 目录中按扩展名发现文件（<code>compiler/discover.rs</code>，
 <code>DSL_EXTENSIONS</code> / <code>discover_dsl_files</code>）。顶层的 <code>screen</code> 与 <code>component</code> 形式属于
-<code>.gui</code> 文件而非场景（parser.rs:568-596）；见 <a href="./gui.zh-CN.html">GUI DSL 参考</a>。</p>
+<code>.gui</code> 文件而非场景（parser/ui_stmt.rs:2-37）；见 <a href="./gui.zh-CN.html">GUI DSL 参考</a>。</p>
 <h3 id="import"><a class="header" href="#import"><code>@import</code></a></h3>
 <p><code>@import "&lt;relative-path&gt;.scene"</code> 将另一场景的 <code>@variables</code> 与可调用 <code>@storyline</code>
 定义引入当前场景（<code>compiler/pipeline_resolve.rs</code>，<code>resolve_scene_recursive</code>）：</p>
@@ -270,7 +270,7 @@ game_scene StartTown {
 <li><strong>注释</strong>——<code>//</code> 到行尾，<code>/* ... */</code> 跨行（lexer.rs:348-374）。</li>
 <li><strong>块与缩进</strong>——花括号界定每个块。词法器仍会强制缩进规范：每层 2 或 4 个空格，单位
 必须贯穿整个文件保持一致，tab 会被拒绝（lexer.rs:168-178、328-346）。缩进 token
-从不改变花括号块的含义；解析器会跳过它们（parser.rs:172-179）。</li>
+从不改变花括号块的含义；解析器会跳过它们（parser/expr_scene.rs:102-112）。</li>
 <li><strong>字符串</strong>——<code>"..."</code> 或 <code>'...'</code>，支持转义 <code>\n</code>、<code>\t</code>、<code>\r</code>、<code>\\</code>、<code>\"</code>、<code>\'</code>
 （lexer.rs:376-400）。</li>
 <li><strong>数字</strong>——十进制（可选小数部分）与 <code>0x</code> 十六进制；前导 <code>-</code> 会并入字面量
@@ -283,25 +283,25 @@ game_scene StartTown {
 <code>say</code>、<code>choice</code>、<code>option</code>、<code>run</code>、<code>if</code>、
 <code>else</code>、<code>each</code>、<code>command</code>、<code>trigger</code> 与 <code>t</code>。任何其他 <code>@name</code> 会词法化为文本为 <code>@name</code>
 的标识符 token，从而解析为以该字面量为名字的裸命令
-（lexer.rs:487；parser.rs:1218-1245）——见<a href="#裸命令与剧情线调用">裸命令与剧情线调用</a>。</li>
+（lexer.rs:487；parser/ui_stmt.rs:589-627）——见<a href="#裸命令与剧情线调用">裸命令与剧情线调用</a>。</li>
 </ul>
 <h2 id="表达式"><a class="header" href="#表达式">表达式</a></h2>
 <p>表达式出现在 <code>@variables</code> 初始化器、<code>@if</code> 条件、赋值、命令实参、<code>@speaker</code> / <code>@say</code>
 名字、<code>@each</code> 来源与 <code>@trigger</code> 值中。</p>
 <ul>
-<li><strong>字面量</strong>——字符串、数字、<code>true</code>、<code>false</code>（parser.rs:377-384）。</li>
-<li><strong>数组</strong>——<code>[a, b, c]</code>（parser.rs:399-423）。</li>
-<li><strong>对象</strong>——<code>{ key: value, ... }</code> 解析为对象字面量（parser.rs:424-451）。JS codegen
+<li><strong>字面量</strong>——字符串、数字、<code>true</code>、<code>false</code>（parser/expr_scene.rs:377-397）。</li>
+<li><strong>数组</strong>——<code>[a, b, c]</code>（parser/expr_scene.rs:416-449）。</li>
+<li><strong>对象</strong>——<code>{ key: value, ... }</code> 解析为对象字面量（parser/expr_scene.rs:451-486）。JS codegen
 原样输出它们（js_storyline.rs:132-138）；原生解释器会报错拒绝它们，所以在解释器
 路径上不要使用（interpreter.rs:670-674）。</li>
-<li><strong>变量与调用</strong>——<code>name</code> 与 <code>name(arg, ...)</code>（parser.rs:385-393、464-488）。表达式中的
+<li><strong>变量与调用</strong>——<code>name</code> 与 <code>name(arg, ...)</code>（parser/expr_scene.rs:398-409、500-539）。表达式中的
 调用面向同步查询编译并冠以 <code>game.</code> 前缀；DSL 没有成员访问，所以要写 <code>getFlag("X")</code>
 而不是 <code>game.getFlag("X")</code>（codegen/js_storyline.rs:99-109）。由于剧情线以异步方式
 执行，在表达式内部调用同场景或经 <code>@import</code> 引入的 <code>@storyline</code>（如
 <code>@if (greetVisitor())</code>、<code>@variables</code> 初始化器或另一调用的实参）会使编译失败
 （<code>compiler/pipeline_compile.rs</code>，<code>validate_scene_storyline_calls</code> /
 <code>validate_merged_scene_semantics</code>）。</li>
-<li><strong>圆括号</strong>用于分组子表达式（parser.rs:394-398）。</li>
+<li><strong>圆括号</strong>用于分组子表达式（parser/expr_scene.rs:410-415）。</li>
 </ul>
 <p>运算符优先级，从最高到最低：</p>
 <div class="table-wrapper">
@@ -310,16 +310,16 @@ game_scene StartTown {
 <tr><th>优先级</th><th>运算符</th><th>Parser</th></tr>
 </thead>
 <tbody>
-<tr><td>一元</td><td><code>!</code> <code>-</code></td><td>parser.rs:357-375</td></tr>
-<tr><td>乘法</td><td><code>*</code> <code>/</code></td><td>parser.rs:329-347</td></tr>
-<tr><td>加法</td><td><code>+</code> <code>-</code></td><td>parser.rs:309-327</td></tr>
-<tr><td>比较</td><td><code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>parser.rs:279-307</td></tr>
-<tr><td>相等</td><td><code>==</code> <code>!=</code></td><td>parser.rs:259-277</td></tr>
-<tr><td>按位与</td><td><code>&amp;</code></td><td>parser.rs:249-257</td></tr>
-<tr><td>逻辑与</td><td><code>&amp;&amp;</code></td><td>parser.rs:239-247</td></tr>
-<tr><td>按位或</td><td><code>|</code></td><td>parser.rs:229-237</td></tr>
-<tr><td>逻辑或</td><td><code>||</code></td><td>parser.rs:219-227</td></tr>
-<tr><td>三元</td><td><code>cond ? a : b</code></td><td>parser.rs:203-217</td></tr>
+<tr><td>一元</td><td><code>!</code> <code>-</code></td><td>parser/expr_scene.rs:349-375</td></tr>
+<tr><td>乘法</td><td><code>*</code> <code>/</code></td><td>parser/expr_scene.rs:321-348</td></tr>
+<tr><td>加法</td><td><code>+</code> <code>-</code></td><td>parser/expr_scene.rs:293-320</td></tr>
+<tr><td>比较</td><td><code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td><td>parser/expr_scene.rs:247-292</td></tr>
+<tr><td>相等</td><td><code>==</code> <code>!=</code></td><td>parser/expr_scene.rs:219-246</td></tr>
+<tr><td>按位与</td><td><code>&amp;</code></td><td>parser/expr_scene.rs:205-218</td></tr>
+<tr><td>逻辑与</td><td><code>&amp;&amp;</code></td><td>parser/expr_scene.rs:191-204</td></tr>
+<tr><td>按位或</td><td><code>|</code></td><td>parser/expr_scene.rs:177-190</td></tr>
+<tr><td>逻辑或</td><td><code>||</code></td><td>parser/expr_scene.rs:163-176</td></tr>
+<tr><td>三元</td><td><code>cond ? a : b</code></td><td>parser/expr_scene.rs:147-162</td></tr>
 </tbody>
 </table>
 </div>
@@ -336,7 +336,7 @@ game_scene StartTown {
 <h2 id="顶层块"><a class="header" href="#顶层块">顶层块</a></h2>
 <h3 id="variables"><a class="header" href="#variables"><code>@variables</code></a></h3>
 <p><code>@variables { name = expr }</code> 声明场景变量。初始化器可以是任意表达式——数字、字符串、
-布尔值、数组、基于其他已声明变量的算术（parser.rs:757-778）：</p>
+布尔值、数组、基于其他已声明变量的算术（parser/ui_stmt.rs:39-67）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables {
         gold = 500
@@ -353,14 +353,14 @@ game_scene StartTown {
 调用形式的初始化器会编译为不带 <code>game.</code> 前缀的裸调用（js_variables.rs:93-96），所以
 初始化器请限于字面量、数组与基于已声明变量的表达式。剧情线中对 <code>@variables</code> 名字的
 赋值会修改模块作用域的绑定，而不是遮蔽它（js_storyline.rs:543-548）。引用未定义变量
-的初始化器是语义错误（parser.rs:1741-1751）。</p>
+的初始化器是语义错误（parser/validate.rs:282-310）。</p>
 <h3 id="storylines--未命名剧情线"><a class="header" href="#storylines--未命名剧情线"><code>@storylines</code> —— 未命名剧情线</a></h3>
-<p><code>@storylines { ... }</code> 容纳语句；编译器把这条剧情线命名为 <code>main</code>（parser.rs:684-692），
+<p><code>@storylines { ... }</code> 容纳语句；编译器把这条剧情线命名为 <code>main</code>（parser/expr_scene.rs:753-761），
 并输出 <code>export async function storyline_main()</code>（<code>compiler/disk.rs</code>，<code>emit_scene_js</code>；
 js_storyline.rs:483-513）。</p>
 <h3 id="storylinename--具名剧情线"><a class="header" href="#storylinename--具名剧情线"><code>@storyline("name")</code> —— 具名剧情线</a></h3>
 <p>具名剧情线先声明 <code>@trigger</code> 绑定，再写语句。名字必须是带引号的字符串
-（parser.rs:807-840）：</p>
+（parser/ui_stmt.rs:99-132）：</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @storyline("talkProf") {
         @trigger(map = "ProfLab", npc = 1)
@@ -368,12 +368,12 @@ js_storyline.rs:483-513）。</p>
     }
 }
 </code></pre>
-<p><code>@trigger</code> 声明必须出现在语句之前（parser.rs:815-833）。一条剧情线可以携带多个
+<p><code>@trigger</code> 声明必须出现在语句之前（parser/ui_stmt.rs:107-115）。一条剧情线可以携带多个
 <code>@trigger</code>，让多个地图对象路由到同一个处理器（ast.rs:203-207）。每条具名剧情线编译
 为 <code>export async function storyline_&lt;name&gt;()</code>（js_storyline.rs:494-513）。</p>
 <h3 id="load--场景入口"><a class="header" href="#load--场景入口"><code>@load</code> —— 场景入口</a></h3>
 <p><code>@load { ... }</code> 在场景加载时运行。一个场景只允许一个 <code>@load</code> 块；出现第二个是解析错误
-（parser.rs:697-707）：</p>
+（parser/expr_scene.rs:766-776）：</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @load {
         setFlag("LAB_ENTERED")
@@ -384,27 +384,27 @@ js_storyline.rs:483-513）。</p>
 生成的地图配置的 <code>onLoad</code> 字段（config_gen.rs:81-83）。</p>
 <h3 id="ui--themestyleatlas"><a class="header" href="#ui--themestyleatlas"><code>ui { }</code>、<code>@theme</code>、<code>@style</code>、<code>@atlas</code></a></h3>
 <ul>
-<li><code>ui { ... }</code>——内联 UI 布局（parser.rs:711、1306-1320），编译为 <code>&lt;SceneName&gt;_ui.json</code>
+<li><code>ui { ... }</code>——内联 UI 布局（parser/expr_scene.rs:780；parser/ui_stmt.rs:692-709），编译为 <code>&lt;SceneName&gt;_ui.json</code>
 （<code>compiler/pipeline_resolve.rs</code>，<code>emit_compiled_scene_output</code>）。组件语法见 <a href="./gui.html">GUI DSL 参考</a>。</li>
-<li><code>@theme</code> / <code>@style</code> / <code>@atlas</code>——颜色主题、可复用样式与纹理 atlas（parser.rs:708-710）。
+<li><code>@theme</code> / <code>@style</code> / <code>@atlas</code>——颜色主题、可复用样式与纹理 atlas（parser/expr_scene.rs:777-779）。
 语法与输出见<a href="./theme-style.html">主题与样式参考</a>。</li>
 </ul>
 <h2 id="剧情语句"><a class="header" href="#剧情语句">剧情语句</a></h2>
 <p>剧情线是一串按顺序执行的语句，每条异步效果都会 await。语句可嵌套在 <code>@choice</code> 选项体、
-<code>@if</code> 分支与 <code>@each</code> 体内（parser.rs:1011-1034）。</p>
+<code>@if</code> 分支与 <code>@each</code> 体内（parser/ui_stmt.rs:307-338）。</p>
 <h3 id="t--双语文本"><a class="header" href="#t--双语文本"><code>@t</code> —— 双语文本</a></h3>
 <p><a href="../glossary.html"><code>@t("en", "中文")</code></a>（双语文本语法）是本地化字符串字面量。实参按位置
-排列：第一个是 <code>en</code>，第二个是 <code>zh</code>（parser.rs:492-495、501-526）。在所有编写文本的
-位置使用它——<code>@speaker</code> / <code>@say</code> 行（parser.rs:1066-1069）与 <code>@option</code> 标签
-（parser.rs:1096-1101）——也可用于任意表达式位置，此时它解析为本地化字面量并编译为
-<code>game.t("en", "zh")</code>（parser.rs:381-383；js_storyline.rs:79）。多余的实参可以解析，但
-codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言在运行时选择变体，
+排列：第一个是 <code>en</code>，第二个是 <code>zh</code>（parser/expr_scene.rs:541-577）。在所有编写文本的
+位置使用它——<code>@speaker</code> / <code>@say</code> 行（parser/ui_stmt.rs:408-415）与 <code>@option</code> 标签
+（parser/ui_stmt.rs:445-451）——也可用于任意表达式位置，此时它解析为本地化字面量并编译为
+<code>game.t("en", "zh")</code>（parser/expr_scene.rs:387-390；js_storyline.rs:79）。多余的实参可以解析，但
+codegen 会忽略（parser/expr_scene.rs:541-577；i18n.rs:10-18）。宿主的当前语言在运行时选择变体，
 回退顺序为 <code>en</code>，然后是第一对（i18n.rs:10-18；interpreter.rs:613-625）。见
 <a href="../../how-to/i18n.html">i18n 指南</a>。</p>
 <h3 id="speaker--玩家发起的对话"><a class="header" href="#speaker--玩家发起的对话"><code>@speaker</code> —— 玩家发起的对话</a></h3>
 <p><code>@speaker(name) { "line" ... }</code> 标记玩家与 NPC 交谈时发起的对话（ast.rs:221-225）。
 名字可以是任意表达式；行内容是一个或多个普通字符串或 <code>@t</code> 字面量
-（parser.rs:1036-1077）：</p>
+（parser/ui_stmt.rs:340-423）：</p>
 <pre><code class="language-dsl">game_scene ProfLab {
     @storylines {
         @speaker("Prof") {
@@ -437,7 +437,7 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 <p>玩家发起的交谈用 <code>@speaker</code>，过场对白用 <code>@say</code>。</p>
 <h3 id="choice--option"><a class="header" href="#choice--option"><code>@choice</code> / <code>@option</code></a></h3>
 <p><code>@choice { @option(label) { ... } ... }</code> 弹出一个菜单。标签是普通字符串或 <code>@t</code> 字面量；
-每个选项体容纳语句（parser.rs:1079-1113）：</p>
+每个选项体容纳语句（parser/ui_stmt.rs:425-466）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @choice {
@@ -454,10 +454,10 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 <p>一个 choice 编译为 <code>const choice = await game.showChoice([...]);</code> 加一条 if/else 链；
 最后一个选项是 <code>else</code> 分支（js_storyline.rs:266-319）。结果索引越界时执行最后一个
 选项（interpreter.rs:364-370）。没有任何 <code>@option</code> 的 <code>@choice</code> 是语义错误
-（parser.rs:1831-1849）。</p>
+（parser/validate.rs:159-184）。</p>
 <h3 id="if--else"><a class="header" href="#if--else"><code>@if</code> / <code>@else</code></a></h3>
 <p><code>@if (cond) { ... } @else { ... }</code> 基于表达式分支。<code>@else @if (cond) { ... }</code> 链式
-写法可用（parser.rs:1115-1187）：</p>
+写法可用（parser/ui_stmt.rs:468-547）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { gold = 500 }
     @storylines {
@@ -475,7 +475,7 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 错误（interpreter.rs:464-483）。</p>
 <h3 id="each"><a class="header" href="#each"><code>@each</code></a></h3>
 <p><code>@each item in expr { ... }</code> 对数组的每个元素执行一次循环体。<code>in</code> 关键字可选
-（parser.rs:1189-1208）：</p>
+（parser/ui_stmt.rs:549-575）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { items = ["POTION", "ETHER"] }
     @storylines {
@@ -489,7 +489,7 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 <code>for (const item of ...)</code>（js_storyline.rs:366-396）。旧式的双变量形式
 <code>@each (item, index)</code> 不存在。</p>
 <h3 id="赋值"><a class="header" href="#赋值">赋值</a></h3>
-<p><code>name = expr</code> 给局部或模块变量赋值（parser.rs:1210-1216）：</p>
+<p><code>name = expr</code> 给局部或模块变量赋值（parser/ui_stmt.rs:577-587）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @variables { gold = 500 }
     @storylines {
@@ -507,7 +507,7 @@ codegen 会忽略（parser.rs:492-495；i18n.rs:10-18）。宿主的当前语言
 <h3 id="裸命令与剧情线调用"><a class="header" href="#裸命令与剧情线调用">裸命令与剧情线调用</a></h3>
 <p><code>name(args)</code>——或无实参的 <code>name</code>——在当前场景定义了同名 <code>@storyline("name")</code> 时调用该
 同场景或导入的剧情线，否则调用 <code>game</code> API 函数。任何不是 <code>name = ...</code> 的标识符语句都
-解析为命令语句（parser.rs:1011-1034、1218-1245）。</p>
+解析为命令语句（parser/ui_stmt.rs:321-327、589-627）。</p>
 <p>当 <code>name</code> 匹配当前场景中的 <code>@storyline("name")</code>（本地声明或经 <a href="#import"><code>@import</code></a>
 继承）时，该调用会以异步子程序方式执行目标剧情线（JS 侧生成 <code>await storyline_name(...)</code>，
 见 codegen/js_storyline.rs:675-745；原生解释器推入嵌套调用帧，见
@@ -551,7 +551,7 @@ interpreter.rs:754-821）：</p>
 名字包含 <code>@</code> 的命令（lexer.rs:487），而 game API 并没有注册这些名字。</p>
 <h3 id="command"><a class="header" href="#command"><code>@command</code></a></h3>
 <p><code>@command("name", args...)</code> 是指令形式的逃生通道：第一个实参必须是给出命令名或剧情线名的
-字符串字面量，其余实参原样传递（parser.rs:1252-1304）：</p>
+字符串字面量，其余实参原样传递（parser/ui_stmt.rs:634-689）：</p>
 <pre><code class="language-dsl">game_scene StartTown {
     @storylines {
         @command("giveItem", "POTION", 3)
@@ -601,9 +601,9 @@ interpreter.rs:754-821）：</p>
 的程序继续执行。如果编译出错，运行器会保留上一次编译成功的场景。</p>
 <h2 id="trigger-绑定"><a class="header" href="#trigger-绑定"><code>@trigger</code> 绑定</a></h2>
 <p><code>@trigger</code> 声明具名剧情线如何绑定到地图对象。它必须出现在 <code>@storyline</code> 块的语句之前
-（parser.rs:815-833）。语法：<code>@trigger(key = value, ...)</code>；键值对之间的逗号可选
-（parser.rs:961-964）。值是表达式。类型不对的键值会被忽略，未知键也会被忽略
-（parser.rs:882-959）。</p>
+（parser/ui_stmt.rs:107-115）。语法：<code>@trigger(key = value, ...)</code>；键值对之间的逗号可选
+（parser/ui_stmt.rs:255-260）。值是表达式。类型不对的键值会被忽略，未知键也会被忽略
+（parser/ui_stmt.rs:173-254）。</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -669,7 +669,7 @@ interpreter.rs:754-821）：</p>
 <li><code>@characters</code>、<code>@keyframes</code>、<code>@audio</code>、<code>@resources</code>、<code>map_layout</code> 与 <code>i18n { }</code> 块。</li>
 <li>Speaker 附加项 <code>@mood</code>、<code>@avatar</code>、<code>@pause</code>、<code>@play_sound</code>。</li>
 <li><code>@each (item, index) in ...</code>——只存在 <code>@each item in ...</code>。</li>
-<li>旧式双参数形式 <code>@speaker(name, mode)</code>——被拒绝（parser.rs:2181-2197 的 parser 测试）。</li>
+<li>旧式双参数形式 <code>@speaker(name, mode)</code>——被拒绝（<code>parser_tests.rs:133-160</code> 的 parser 测试）。</li>
 <li>指令风格的游戏命令，如 <code>@add_item</code>、<code>@give_item</code>、<code>@change_scene</code>、<code>@show_menu</code>、
 <code>@goto</code>、<code>@play_bgm</code>。未知的 <code>@name</code> token 会解析为名字里带 <code>@</code> 的裸命令
 （lexer.rs:487），而 game API 并没有注册这些名字；请写 <code>giveItem(...)</code> 或

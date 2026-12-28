@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a3c24599.js";
+            window.path_to_searchindex_js = "../searchindex-957f6a1e.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-584903ad.js"></script>
+        <script src="../toc-6845b839.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -182,7 +182,7 @@
                     <main>
                         <h1 id="在效果栈上编写战斗"><a class="header" href="#在效果栈上编写战斗">在效果栈上编写战斗</a></h1>
 <blockquote>
-<p>本文是 <code>how-to/battles.md</code> 的中文翻译，同步至引擎版本 v0.1.0（源文档 commit 3133fb419ae3bc6e5c08bbbcd43ac7fa0289e44f）。
+<p>本文是 <code>how-to/battles.md</code> 的中文翻译，同步至引擎版本 v0.15.0（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本页教战斗作者如何在 <code>dotzuki_engine::battle::stack</code> 上构建一套战斗系统：声明事件、效果和
@@ -192,7 +192,7 @@
 <li><strong>Audience</strong>: game authors, rust developers</li>
 <li><strong>Type</strong>: how-to</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.1.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>开始前，请先阅读 <a href="../explanation/effect-stack.html"><code>explanation/effect-stack.md</code></a>，了解
@@ -657,8 +657,9 @@ Effect(id: "ability.clearbody", kind: Ability,
 </code></pre>
 <h3 id="33-方案-a以-effectid-为键的-interpret"><a class="header" href="#33-方案-a以-effectid-为键的-interpret">3.3 方案 A——以 <code>EffectId</code> 为键的 <code>interpret()</code></a></h3>
 <p>加载器为<strong>每个 <code>(effect, event)</code> 钩子铸造一个独立的 <code>EffectId</code></strong>，并把每个钩子注册为它
-自己的迷你 <code>Effect</code>，其 <code>call</code> 是 <code>interpret::&lt;P&gt;</code>（<code>registry.rs:286-308</code>，
-<code>build_effects</code>，泄漏为 <code>&amp;'static</code>）。<code>interpret</code> 与 <code>HandlerFn&lt;P&gt;</code> 完全匹配
+自己的迷你 <code>Effect</code>，其 <code>call</code> 是 <code>interpret::&lt;P&gt;</code>（<code>registry.rs:453</code>，
+<code>build_effects</code>，泄漏为 <code>&amp;'static</code>；也可使用零泄漏的
+<code>collect_handlers_for_record</code>）。<code>interpret</code> 与 <code>HandlerFn&lt;P&gt;</code> 完全匹配
 （<code>interp.rs:30-56</code>）：</p>
 <pre class="playground"><code class="language-rust edition2021"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
@@ -673,7 +674,7 @@ Effect(id: "ability.clearbody", kind: Ability,
 <p>它按 <code>source_effect</code> 查找编译好的钩子（<code>host.hook(source_effect)</code>），应用 <code>chance</code> 门槛
 （<strong>唯一</strong>的 rng，<code>ctx.rng.chance(num, den)</code>，<strong>无条件</strong>抽取，于是抽取顺序是 op 列表的纯
 函数），然后 <code>run_ops</code>。不需要任何引擎改动。</p>
-<p>公开 API（从 <code>lib.rs:62-70</code> 再导出）：<code>Ruleset</code>、<code>RuleSource</code>、<code>interpret</code>、<code>run_ops</code>、
+<p>公开 API（从 <code>lib.rs:71-84</code> 再导出）：<code>Ruleset</code>、<code>RuleSource</code>、<code>interpret</code>、<code>run_ops</code>、
 <code>CompiledRuleset</code>、<code>CompiledHook</code>、<code>ResolverKind</code>、<code>RulesHost</code>、<code>RulesProvider</code>、
 <code>RuleBindings</code>，加上模型类型（<code>Op</code>、<code>Predicate</code>、<code>Selector</code>、<code>EffectKind</code>、
 <code>EffectRecord</code>、<code>HookRecord</code>、<code>ResourceCost</code>、<code>TypeChartEntry</code>、<code>Rational</code>、

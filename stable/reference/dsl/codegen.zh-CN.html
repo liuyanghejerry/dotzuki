@@ -35,10 +35,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-a3c24599.js";
+            window.path_to_searchindex_js = "../../searchindex-957f6a1e.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-584903ad.js"></script>
+        <script src="../../toc-6845b839.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -182,8 +182,8 @@
                     <main>
                         <h1 id="dsl-codegen-约定"><a class="header" href="#dsl-codegen-约定">DSL codegen 约定</a></h1>
 <blockquote>
-<p>本文是 <code>reference/dsl/codegen.md</code> 的中文翻译，同步至引擎版本 v0.14.0
-（源文档 commit e2d0b46f11ce3768ef5db504f60d5d65a4ced5f7）。
+<p>本文是 <code>reference/dsl/codegen.md</code> 的中文翻译，同步至引擎版本 v0.15.0
+（源文档 commit 8617f7e7a0206229d4f7b1c1c1d6248190854871）。
 内容以英文源为准；发现不一致请更新英文源再同步翻译。</p>
 </blockquote>
 <p>本页记录 <code>dotzuki-engine-dsl</code> 编译器为每种游戏 DSL 构造输出的编译产物——<code>.scene</code> 剧情
@@ -194,7 +194,7 @@
 <li><strong>Audience</strong>: DSL authors, compiler maintainers</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <h2 id="如何阅读本页"><a class="header" href="#如何阅读本页">如何阅读本页</a></h2>
@@ -219,7 +219,7 @@ codegen 34、snapshots 8、integration 18，以及其余测试套件），差异
 的块按场景指令解析（<code>compiler/discover.rs</code>，<code>compile_dsl_file_opt_with_components</code>）。</li>
 <li>管线：lex → parse → 语义校验 → codegen（<code>compiler/disk.rs</code>，<code>parse_scene_document</code> / <code>emit_scene_js</code>）。</li>
 <li>语义校验拒绝：条件、赋值与 speaker 名字中的未定义变量；空的 <code>@choice</code>；缺失或循环
-的 <code>@style</code> 父样式；重复的 <code>@theme</code>/<code>@style</code> 名字（parser.rs:1728-1905）。</li>
+的 <code>@style</code> 父样式；重复的 <code>@theme</code>/<code>@style</code> 名字（parser/validate.rs:159-249）。</li>
 </ul>
 <p>构建期编译器写出的产物（<code>compiler/pipeline_resolve.rs</code>，<code>emit_compiled_scene_output</code>）：</p>
 <div class="table-wrapper">
@@ -271,13 +271,13 @@ AST：</p>
 <li>每个 <code>@storyline("name")</code> 块按声明顺序输出一个
 <code>export async function storyline_&lt;name&gt;() { ... }</code>（<code>compiler/disk.rs</code>，<code>emit_scene_js</code>）。旧式
 未命名 <code>@storylines { ... }</code> 块变成 <code>storyline_main()</code>，不带 trigger 绑定
-（parser.rs:684-692、js_storyline.rs:494-502）。</li>
+（parser/expr_scene.rs:753-761、js_storyline.rs:494-502）。</li>
 <li>存在 <code>@load</code> 块时输出 <code>export async function &lt;SceneName&gt;OnLoad() { ... }</code>
 （js_storyline.rs:504-511）。</li>
 </ol>
 <h2 id="剧情线语句"><a class="header" href="#剧情线语句">剧情线语句</a></h2>
 <p>在 <code>@storyline</code>/<code>@storylines</code>/<code>@load</code> 体以及 <code>@if</code>、<code>@choice</code>、<code>@each</code> 分支内合法的
-语句形式（parser.rs:1011-1034）。</p>
+语句形式（parser/ui_stmt.rs:307-338）。</p>
 <h3 id="speaker--say"><a class="header" href="#speaker--say"><code>@speaker</code> / <code>@say</code></a></h3>
 <pre><code class="language-dsl">@speaker("Prof") {
     "Hello! Welcome to the world of monsters!"
@@ -340,10 +340,10 @@ if (choice === 0) {
 <code>if (game.getFlag("EVENT_X"))</code>（js_storyline.rs:99-108；回归测试
 <code>test_condition_calls_are_game_namespaced</code>，tests/codegen_tests.rs:954-978）。</li>
 <li>未定义的变量名不会经由 <code>game.getFlag()</code> 解析。它们在编译期以 <code>UndefinedVariable</code>
-语义校验失败（parser.rs:1791-1798）。旧文档声称“匹配已知 flag 的未定义名字会编译为
+语义校验失败（parser/validate.rs:76-158）。旧文档声称“匹配已知 flag 的未定义名字会编译为
 <code>game.getFlag()</code>“，代码中不存在这种行为。</li>
 <li>else-if 链写作 <code>@else @if (...) { ... }</code>。解析器把它脱糖为 else 分支内嵌套的 <code>If</code>
-（parser.rs:1134-1173），所以 JS 是嵌套结构，而非扁平的 <code>else if</code> 链：</li>
+（parser/ui_stmt.rs:468-547），所以 JS 是嵌套结构，而非扁平的 <code>else if</code> 链：</li>
 </ul>
 <pre><code class="language-dsl">@if (gold &gt; 100) {
     @speaker("") { "rich" }
@@ -375,7 +375,7 @@ if (choice === 0) {
 }
 </code></pre>
 <p>编译为 <code>for (const item of inventory) { ... }</code>（js_storyline.rs:366-396）。<code>in</code> 关键字
-可选（parser.rs:1189-1197）。</p>
+可选（parser/ui_stmt.rs:549-575）。</p>
 <h3 id="赋值语句"><a class="header" href="#赋值语句">赋值语句</a></h3>
 <ul>
 <li><code>gold = 500</code> 编译为裸的 <code>gold = 500;</code>。<code>let gold = 500;</code> 声明提升到剧情线函数顶部
@@ -398,24 +398,24 @@ await game["fadeScreen"]("out");
 </code></pre>
 <ul>
 <li><code>@command("heal")</code> 与 <code>@command("giveItem", "Potion", 1)</code> 编译结果相同；第一个实参
-必须是字符串字面量（parser.rs:1252-1304）。</li>
+必须是字符串字面量（parser/ui_stmt.rs:634-689）。</li>
 <li>不带圆括号的裸标识符同样是命令：<code>heal</code> → <code>await game["heal"]();</code>
-（parser.rs:1218-1245）。</li>
-<li>裸标识符后跟 <code>=</code> 是赋值；否则是命令（parser.rs:1020-1023）。</li>
+（parser/ui_stmt.rs:589-627）。</li>
+<li>裸标识符后跟 <code>=</code> 是赋值；否则是命令（parser/ui_stmt.rs:321-327）。</li>
 </ul>
 <h3 id="run-----原生-javascript已定论"><a class="header" href="#run-----原生-javascript已定论"><code>@run { ... }</code> —— 原生 JavaScript（已定论）</a></h3>
 <p>两份旧文档说法不一：<code>DSL_MAPPING.md</code> 条目 14 称 <code>@run</code> 是当前一等公民的逃生通道；
 归档设计报告称所有 <code>@run</code> 块都作为反模式从 pokered 语料中移除。编译器代码的说法是：</p>
 <ul>
 <li><code>@run { ... }</code> 把块按原始文本词法化，并跟踪花括号嵌套（lexer.rs:491-543），得到
-<code>StoryStmt::Run</code>（parser.rs:988-1009）。</li>
+<code>StoryStmt::Run</code>（parser/ui_stmt.rs:284-305）。</li>
 <li>codegen 原样输出每个非空行，前缀补上编译器的缩进；作者的内层缩进保留；空行保留；
 不生成 sourcemap 条目（js_storyline.rs:55-74）。</li>
 <li><code>@run</code> 在 <code>parse_story_stmt</code> 运行的所有位置都合法：剧情线体、<code>@load</code>、<code>@if</code>/<code>@else</code>
-分支与 <code>@choice</code> 选项体（parser.rs:1011-1034）。在 <code>game_scene</code> 顶层不合法
-（parser.rs:679-720）。</li>
+分支与 <code>@choice</code> 选项体（parser/ui_stmt.rs:307-338）。在 <code>game_scene</code> 顶层不合法
+（parser/expr_scene.rs:747-790）。</li>
 <li>语义校验器完全跳过 <code>@run</code> 内容：其中的 JS 标识符不会产生未定义变量错误
-（parser.rs:1774、1826、1845）。</li>
+（parser/validate.rs:70、154、180）。</li>
 <li>原生 AST 解释器报错拒绝 <code>@run</code>（“unsupported statement: @run raw-JS blocks cannot
 run in the native interpreter”，interpreter.rs:524-528）。</li>
 </ul>
@@ -435,7 +435,7 @@ let inventory = ["sword", "shield"];
 </code></pre>
 <ul>
 <li>对象字面量使用 <code>key: value</code>（冒号）。<code>{ name = "RED" }</code> 是解析错误：
-<code>expected one of [Colon], found Equals</code>（parser.rs:424-451）。</li>
+<code>expected one of [Colon], found Equals</code>（parser/expr_scene.rs:451-482）。</li>
 <li>没有 <code>const</code> 形式；每条声明都是 <code>let</code>。</li>
 <li>调用形式的初始化器不会加 <code>game.</code> 命名空间：<code>flag = getFlag("EVENT_X")</code> 编译为
 <code>let flag = getFlag("EVENT_X");</code>（js_variables.rs:93-96）——与剧情表达式不同，后者
@@ -479,7 +479,7 @@ let inventory = ["sword", "shield"];
 <ul>
 <li><code>.gui</code> 的 <code>screen &lt;Name&gt; { ... }</code> 编译为
 <code>{"schema_version": 2, "screen": "&lt;Name&gt;", "elements": [...]}</code>（json_ui.rs:40-49）。</li>
-<li><code>screen &lt;Name&gt; : &lt;theme&gt;</code> 能解析出主题名（parser.rs:735-738），但输出的 JSON 不
+<li><code>screen &lt;Name&gt; : &lt;theme&gt;</code> 能解析出主题名（parser/ui_stmt.rs:6-10），但输出的 JSON 不
 包含它（json_ui.rs:40-49）。</li>
 <li><code>.scene</code> 的 <code>ui { ... }</code> 块编译为 <code>{"type": "group", "children": [...]}</code>
 （json_ui.rs:28-35）。</li>
@@ -510,11 +510,11 @@ let inventory = ["sword", "shield"];
 <li>每个组件都必须带 <code>{ ... }</code> 块，即使为空（<code>text("Hi") {}</code>）。不带块的 <code>text("Hi")</code>
 是解析错误。</li>
 <li>带名字的子组件 <code>title = text("Shop") {}</code> 会携带 <code>"id": "title"</code>
-（parser.rs:1324-1353、json_ui.rs:246-249）。</li>
+（parser/ui_stmt.rs:713-720、json_ui.rs:246-249）。</li>
 <li>prop 名映射：<code>on_click</code> → <code>onClick</code>、<code>flex_grow</code> → <code>flexGrow</code>（json_ui.rs:246-267）。</li>
 <li>单个数值 <code>padding = 24</code> 会展开为 <code>[24, 24, 24, 24]</code>；单个非数值保持为标量
-（parser.rs:1464-1470、json_ui.rs:351-359）。</li>
-<li><code>text()</code>/<code>button()</code> 的非字符串位置实参会产出空字符串（parser.rs:1928-1934）。</li>
+（parser/ui_stmt.rs:960-965、json_ui.rs:351-359）。</li>
+<li><code>text()</code>/<code>button()</code> 的非字符串位置实参会产出空字符串（parser/validate.rs:274-280）。</li>
 <li>旧版 <code>DSL_MAPPING.md</code> 条目 7/8 展示的是 <code>{"type": "panel"}</code> 与
 <code>{"type": "button", "label": ...}</code>——真正输出的类型是 <code>border</code> 与 <code>text</code>（带
 <code>interactive</code>），如上所示。</li>
@@ -529,7 +529,7 @@ let inventory = ["sword", "shield"];
 </code></pre>
 <p>编译为 <code>{"name": "dark", "tokens": {"primary": "#c9a03d", "background": "#1a1a2e"}}</code>。</p>
 <ul>
-<li>token 只接受字符串（parser.rs:1579-1582）。</li>
+<li>token 只接受字符串（parser/theme_style.rs:10-16）。</li>
 <li>每个 <code>@theme</code> 写出自己的 <code>&lt;ThemeName&gt;.json</code> 文件；含多个块的 <code>.theme</code> 文件产出多个
 文件，而非单个 map（与旧版 <code>DSL_MAPPING.md</code> 条目 9 相矛盾）。</li>
 </ul>
@@ -541,8 +541,8 @@ let inventory = ["sword", "shield"];
 <code>inheritance_chain</code>。</li>
 <li>属性值：字面量成为 JSON 原始值；变量成为 <code>{"$var": "&lt;name&gt;"}</code>
 （json_theme.rs:132-141）。</li>
-<li>循环继承是编译期错误（<code>CircularStyleInheritance</code>，parser.rs:1862-1868）；父样式
-缺失是 <code>MissingStyleParent</code>（parser.rs:1853-1861）。</li>
+<li>循环继承是编译期错误（<code>CircularStyleInheritance</code>，parser/validate.rs:201-205）；父样式
+缺失是 <code>MissingStyleParent</code>（parser/validate.rs:191-195）。</li>
 <li>旧版的 <code>__extends</code> 字段不存在；字段名是 <code>extends</code>（与旧版 <code>DSL_MAPPING.md</code> 条目 10
 相矛盾）。</li>
 </ul>
@@ -571,7 +571,7 @@ let inventory = ["sword", "shield"];
 <li>region 的键是 <code>w</code>/<code>h</code>，不是 <code>width</code>/<code>height</code>（与旧版 <code>DSL_MAPPING.md</code> 条目 11 相
 矛盾）。</li>
 <li><code>slice=8</code> 展开为四条相等的边；<code>slice=[top, right, bottom, left]</code> 逐边映射
-（parser.rs:1702-1718）。没有 <code>slice</code> 的 region 省略 <code>nineSlice</code>（json_atlas.rs:56-63）。</li>
+（parser/theme_style.rs:162-182）。没有 <code>slice</code> 的 region 省略 <code>nineSlice</code>（json_atlas.rs:56-63）。</li>
 </ul>
 <h2 id="trigger-绑定--script_configjson"><a class="header" href="#trigger-绑定--script_configjson">Trigger 绑定 → <code>script_config.json</code></a></h2>
 <p><code>@storyline</code> 中的 <code>@trigger</code> 字段会重新生成地图的 <code>script_config.json</code>
@@ -581,7 +581,7 @@ let inventory = ["sword", "shield"];
 <code>{ "id": N, "talk": "&lt;storyline&gt;" }</code>，给定 <code>toggle</code>/<code>script</code>/<code>hidden</code> 时附加
 <code>toggleId</code>/<code>scriptId</code>/<code>defaultHidden</code>；<code>no_talk = true</code> 省略 <code>talk</code>
 （config_gen.rs:28-43）。非数字字符串填入旧式的建议性 <code>npc</code> 名字字段，仅用于路由
-与冲突分组（parser.rs:893-900）。</li>
+与冲突分组（parser/ui_stmt.rs:192-198）。</li>
 <li><code>sign = N</code> → 一个 <code>signs[]</code> 条目 <code>{ "id": N, "talk": "&lt;storyline&gt;" }</code>
 （config_gen.rs:45-47）。</li>
 <li><code>coord = [x, y]</code> / <code>coords = [[x, y], ...]</code> → <code>coordEvents[]</code> 条目
@@ -591,7 +591,7 @@ let inventory = ["sword", "shield"];
 编号（<code>northExit1</code> → <code>northExit1</code>、<code>northExit2</code>、……）；未命名的 coord 得到
 <code>&lt;storyline&gt;_&lt;x&gt;_&lt;y&gt;</code>（config_gen.rs:50-70）。</li>
 <li>任何 <code>@load</code> 块都会把 <code>onLoad</code> 设为 <code>&lt;SceneName&gt;OnLoad</code>（config_gen.rs:81-83）。</li>
-<li>每个绑定一行 <code>@trigger</code>；一条剧情线可以携带多行 <code>@trigger</code>（parser.rs:807-840）。</li>
+<li>每个绑定一行 <code>@trigger</code>；一条剧情线可以携带多行 <code>@trigger</code>（parser/ui_stmt.rs:107-115）。</li>
 <li><code>after</code> 把剧情线关联起来用于冲突检测：同一 <code>(map, npc)</code> 上的两条剧情线如果没有
 <code>after</code> 链，会在编译诊断中产生 <code>CONFLICT</code> 警告（conflict.rs:16-96）。仅 <code>onEnter</code>
 的路由不参与（conflict.rs:38-44）。</li>
@@ -602,7 +602,7 @@ let inventory = ["sword", "shield"];
 <h2 id="ten-中文-i18n"><a class="header" href="#ten-中文-i18n"><code>@t("en", "中文")</code> i18n</a></h2>
 <ul>
 <li>语言代码按位置排列：第一个实参是 <code>en</code>，第二个是 <code>zh</code>；多余的实参归入 <code>und</code>
-（parser.rs:492-526）。</li>
+（parser/expr_scene.rs:541-577）。</li>
 <li>场景 JS：<code>@t(...)</code> 编译为 <code>game.t("en", "zh")</code>（i18n.rs:10-30、js_storyline.rs:79）。</li>
 <li>GUI JSON：<code>@t(...)</code> 编译为 <code>{"en": "...", "zh": "..."}</code>，由渲染器在绘制时解析
 （json_ui.rs:12-23）。</li>
@@ -625,14 +625,14 @@ let inventory = ["sword", "shield"];
 <li><code>@variables</code> 的调用形式初始化器输出时不带 <code>game.</code> 命名空间
 （<code>let flag = getFlag("EVENT_X");</code>，js_variables.rs:93-96），与剧情表达式
 （<code>game.getFlag(...)</code>，js_storyline.rs:99-108）不同。语义校验器允许调用形式的
-初始化器（parser.rs:1741-1751）。<code>@variables</code> 初始化器是否允许包含调用尚无定论。</li>
+初始化器（parser/validate.rs:282-310）。<code>@variables</code> 初始化器是否允许包含调用尚无定论。</li>
 <li>语料状态声明：归档设计的核验数字（248 张地图、零个 <code>@run</code> 块、10 张地图的条件中
 含未内联常量）与 <code>DSL_MAPPING.md</code> 的配置往返声明描述的是 pokered 游戏语料，位于本
 仓库之外。无法在本仓库核验。</li>
 <li><code>storyline_routes.json</code> 的消费方：编译器可以写出该文件（<code>compiler/codegen_emit.rs</code>，<code>generate_routing_table</code>），
 crate 内的冲突检测器在内存中的路由上工作，不读取它（conflict.rs:16-96）。
-<code>DSL_MAPPING.md</code> 条目 13 称该 JSON 驱动一个构建期冲突检测器；本 crate 中不存在
-<code>generate_routing_table</code> 的调用方，因此消费方尚无定论。</li>
+<code>DSL_MAPPING.md</code> 条目 13 称该 JSON 驱动一个构建期冲突检测器；<code>build.rs:92</code> 调用了
+<code>generate_routing_table</code>，但 crate 内冲突检测器仍直接读取内存中的路由而非该文件。</li>
 </ul>
 
                     </main>

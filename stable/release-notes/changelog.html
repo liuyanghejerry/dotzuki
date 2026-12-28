@@ -35,10 +35,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a3c24599.js";
+            window.path_to_searchindex_js = "../searchindex-957f6a1e.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-584903ad.js"></script>
+        <script src="../toc-6845b839.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -186,7 +186,7 @@
 <li><strong>Audience</strong>: rust developers, game authors</li>
 <li><strong>Type</strong>: reference</li>
 <li><strong>Status</strong>: active</li>
-<li><strong>Last verified</strong>: v0.14.0</li>
+<li><strong>Last verified</strong>: v0.15.0</li>
 </ul>
 </blockquote>
 <p>Engine version history. Version numbers follow the workspace version
@@ -198,6 +198,57 @@ with a migration guide under <code>migration/</code> (created per release).</p>
 guide), then notable additions and fixes.</li>
 <li>Doc bodies do not mention “since vX.Y” — this page is the single place for
 version history (doc-standard §10).</li>
+</ul>
+<h2 id="v0150"><a class="header" href="#v0150">v0.15.0</a></h2>
+<h3 id="breaking-rust-api-and-wasm-contract-changes"><a class="header" href="#breaking-rust-api-and-wasm-contract-changes">Breaking Rust API and WASM contract changes</a></h3>
+<ul>
+<li><strong><code>dotzuki-engine</code></strong>: <code>BattleCtx&lt;'a, P&gt;</code> adds public fields <code>host</code>, <code>observer</code>,
+and <code>pending_boosts</code>; construct it with <code>BattleCtx::new(...)</code> and the
+<code>with_host</code> / <code>with_observer</code> / <code>with_pending_boosts</code> builders. <code>EffectProvider</code>
+adds a defaulted <code>apply_queued_boost</code> method bounded by <code>Self: Sized</code>.</li>
+<li><strong><code>dotzuki-rules</code></strong>: removes global <code>enable_trace</code>, <code>take_trace</code>,
+<code>queue_pending_boost</code>, and <code>drain_pending_boosts</code>; changes
+<code>RulesProvider::{compiled, bindings}</code> to return <code>Option&lt;...&gt;</code> with default
+implementations (<code>where Self: Sized</code>); aliases <code>PendingBoost</code> to
+<code>dotzuki_engine::battle::stack::QueuedBoost</code>; and enables unconditional
+<code>#![forbid(unsafe_code)]</code>.</li>
+<li><strong><code>dotzuki-runner</code></strong>: removes <code>battle::hooks::install_compiled</code> (use
+<code>BattleRules::compile</code> + <code>HookState::new</code> + <code>Battle::with_hooks</code>); adds fields
+to <code>SpeciesData</code> and <code>HookState</code>; makes <code>GenericBindings</code> fields private
+(use <code>GenericBindings::from_compiled</code>).</li>
+<li><strong><code>dotzuki-web</code></strong>: <code>parse_rules_ron</code> now returns a partial non-null <code>parsed</code>
+object with <code>unparsed_type_entries</code> / <code>unparsed_type_chart_entries</code> counts on
+schema errors when the top-level struct recovers (check <code>ok === true</code>, not
+<code>parsed !== null</code>). <code>update_type_chart_ron</code> rejects <code>den == 0</code> and values
+above <code>u32::MAX</code>.</li>
+</ul>
+<p>See the <a href="migration/v0.15.0.html">migration guide</a> for update steps.</p>
+<h3 id="architecture-cleanup-ssot-and-editor-tooling"><a class="header" href="#architecture-cleanup-ssot-and-editor-tooling">Architecture cleanup, SSOT, and editor tooling</a></h3>
+<ul>
+<li>Removes <code>#![feature(prelude_import)]</code> from six core crates (<code>dotzuki-engine</code>,
+<code>dotzuki-rules</code>, <code>dotzuki-engine-dsl</code>, <code>dotzuki-engine-script</code>,
+<code>dotzuki-renderer</code>, <code>dotzuki-ui</code>) and expands bare-metal <code>thumbv4t-none-eabi</code>
+CI checks across five <code>no_std</code> crates (<code>dotzuki-rules</code> stays excluded while
+<code>ron 0.8.1</code> pulls <code>serde/std</code>).</li>
+<li>Drops <code>scoped-tls</code> from <code>dotzuki-runner</code> by routing rule hosts, trace sinks,
+and deferred <code>TryBoost</code> cascades through <code>BattleCtx</code>, and adds <code>HookScope::Direct</code>
+<code>TryBoost</code> cascade draining plus delta-based <code>u32</code> HP/MP write-back in the runner.</li>
+<li>Adds <code>CompiledRuleset::collect_handlers_for_record</code> for zero-<code>Box::leak</code> rule
+hook collection alongside <code>build_effects</code>.</li>
+<li>Consolidates RON chart patching (<code>dotzuki-rules::patch</code>), project scaffolding
+(<code>dotzuki-runner::scaffold</code>), VFS queries (<code>dotzuki-runner::project_query</code>),
+and UI panel palette resolution (<code>dotzuki-renderer::layout_engine::theme_tokens</code>
+<ul>
+<li><code>dotzuki-web::preview_ui_theme_json</code>) into shared Rust/WASM sources of truth.</li>
+</ul>
+</li>
+<li>Adds visual system <code>.gui</code> slot templates, a <code>.theme</code> palette editor with
+comment/string/escape-safe lexing, inline <code>.scene</code> <code>@theme</code> discovery and
+preview, <code>GET /api/gui/themes</code>, hardened <code>POST /api/project/game-theme</code>, and
+a Vite startup warning when <code>dotzuki-web/pkg-node</code> is missing.</li>
+<li>Splits monolithic modules (<code>compiler</code>, <code>parser</code>, <code>game/runtime</code>, <code>game/menu</code>,
+<code>battle</code>, <code>battle/runtime</code>, <code>sim</code>, <code>check</code>, <code>mcp</code>) into focused fragment
+manifests with updated DSL docs and <code>doc-standard</code> references.</li>
 </ul>
 <h2 id="v0140"><a class="header" href="#v0140">v0.14.0</a></h2>
 <h3 id="breaking-rust-api-and-mobile-abi-changes"><a class="header" href="#breaking-rust-api-and-mobile-abi-changes">Breaking Rust API and mobile ABI changes</a></h3>
