@@ -2406,3 +2406,128 @@ fn ron_scale_relay_preserves_u32_boss_max_hp_and_exact_hp() {
         b.enemy().hp
     );
 }
+
+#[test]
+fn ron_u32_boss_supports_exact_set_hp_and_non_lethal_65535_damage() {
+    let rules_ron = r#"Ruleset(
+        stats: ["hp", "attack", "defense", "speed"],
+        types: ["None"],
+        resources: ["mp"],
+        type_chart: [],
+        effects: [
+            Effect(
+                id: "fixed-65535",
+                kind: Move,
+                power: 10,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "ModifyDamage", do: [SetDamage(value: Const(65535), of: Source)]),
+                ],
+            ),
+            Effect(
+                id: "set-partial",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "DamagingHit", do: [SetHp(target: Target, value: 12345)]),
+                ],
+            ),
+            Effect(
+                id: "ohko",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "DamagingHit", do: [SetHp(target: Target, value: 0)]),
+                ],
+            ),
+            Effect(
+                id: "high-cost",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                cost: [Cost(resource: "mp", amount: 70000)],
+                hooks: [
+                    Hook(on: "DamagingHit", do: [SetHp(target: Target, value: 5000)]),
+                ],
+            ),
+            Effect(
+                id: "big-heal",
+                kind: Move,
+                power: 0,
+                accuracy: 100,
+                hooks: [
+                    Hook(on: "DamagingHit", do: [HealFraction(num: 9, den: 10, of: MaxHp, target: Source)]),
+                ],
+            ),
+        ],
+    )"#;
+
+    let mut fixed = skill("fixed-65535", 10, 100, SkillCategory::Damage, 0);
+    fixed.ron = true;
+    let mut partial = skill("set-partial", 0, 100, SkillCategory::Damage, 0);
+    partial.ron = true;
+    let mut ohko = skill("ohko", 0, 100, SkillCategory::Damage, 0);
+    ohko.ron = true;
+    let mut high_cost = skill("high-cost", 0, 100, SkillCategory::Damage, 70_000);
+    high_cost.ron = true;
+    let mut big_heal = skill("big-heal", 0, 100, SkillCategory::Damage, 0);
+    big_heal.ron = true;
+
+    let hero = combatant(
+        "Hero",
+        100_000,
+        20,
+        10,
+        20,
+        80_000,
+        vec![fixed, partial, ohko, high_cost, big_heal],
+    );
+    let boss = combatant(
+        "Colossus",
+        80_000,
+        10,
+        10,
+        5,
+        0,
+        vec![skill("Wait", 0, 100, SkillCategory::Buff, 0)],
+    );
+    let mut b = ron_battle(hero, boss, rules_ron, &[0]);
+
+    // 1. Exact 65,535 non-lethal damage on an 80,000 HP boss leaves 14,465 HP.
+    fight(&mut b, 0);
+    assert_eq!(b.enemy().hp, 14_465);
+
+    // Advance narration back to Root.
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 2. Partial SetHp sets exact value (12,345).
+    fight(&mut b, 1);
+    assert_eq!(b.enemy().hp, 12_345);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 3. >65,535 MP cost deducts cleanly (80,000 -> 10,000) and sets HP to 5,000.
+    fight(&mut b, 3);
+    assert_eq!(b.player().mp, 10_000);
+    assert_eq!(b.enemy().hp, 5_000);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 4. HealFraction across 65,535 clamps cleanly to 100,000.
+    b.party[0].hp = 10_000;
+    fight(&mut b, 4);
+    assert_eq!(b.player().hp, 100_000);
+    while !b.in_menu() && b.outcome().is_none() {
+        confirm(&mut b);
+    }
+
+    // 5. SetHp(0) OHKOs the boss cleanly without delta heuristics.
+    fight(&mut b, 2);
+    assert_eq!(b.enemy().hp, 0);
+}

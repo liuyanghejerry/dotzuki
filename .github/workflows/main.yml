@@ -74,6 +74,10 @@ jobs:
         working-directory: workspace
         run: cargo test --workspace
 
+      - name: Test engine, rules, and minimon in default u16 mode
+        working-directory: workspace
+        run: cargo test -p dotzuki-engine -p dotzuki-rules -p minimon
+
       - name: Test the native-interpreter-only runner
         working-directory: workspace
         run: cargo test --locked -p dotzuki-runner -p dotzuki-runner-web --no-default-features

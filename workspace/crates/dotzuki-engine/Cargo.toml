@@ -29,3 +29,6 @@ image = { version = "0.25", default-features = false, features = ["png"], option
 [features]
 default = []
 image = ["dep:image"]
+# Use 32-bit integers for battle HP, stats, damage, and resource pools.
+# Defaults off so GBA / bare-metal and existing consumers stay compact at u16.
+battle-u32 = []

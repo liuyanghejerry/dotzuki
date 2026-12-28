@@ -13,7 +13,7 @@
 
 use dotzuki_engine::battle::rng::BattleRng;
 use dotzuki_engine::battle::stack::{BattleCtx, EffectId, HandlerResult, RelayVar};
-use dotzuki_engine::battle::BattlerRef;
+use dotzuki_engine::battle::{BattleValue, BattlerRef};
 
 use crate::bindings::RuleBindings;
 use crate::model::{AmountSpec, DamageValue, FractionOf, Op, Predicate, Selector};
@@ -400,7 +400,11 @@ fn apply_op<P: RulesProvider>(
             // Substitute regardless of its HP vs the mon's — so pass a break-guaranteeing
             // amount; a partial set (unused in Gen-1) passes its real loss.
             if cur > *value {
-                let sink_amount = if *value == 0 { u16::MAX } else { cur - *value };
+                let sink_amount = if *value == 0 {
+                    BattleValue::MAX
+                } else {
+                    cur - *value
+                };
                 if bindings.redirect_hp_loss(ctx, who, source, sink_amount) {
                     return OpOutcome::Unchanged; // the sink took it; skip the absolute set
                 }
@@ -417,13 +421,15 @@ fn apply_op<P: RulesProvider>(
             let who = resolve(*of, target, source);
             let dmg = match *value {
                 DamageValue::Const(c) => c,
-                DamageValue::UserLevel => bindings.battler_level(ctx.battler(who)),
+                DamageValue::UserLevel => {
+                    BattleValue::from(bindings.battler_level(ctx.battler(who)))
+                }
                 DamageValue::RngScaledLevel { num, den } => {
-                    let byte = ctx.rng.next_u8() as u32;
-                    let level = bindings.battler_level(ctx.battler(who)) as u32;
-                    let den = den.max(1);
-                    let raw = (byte * num / den * level) / 256;
-                    raw.min(u16::MAX as u32) as u16
+                    let byte = ctx.rng.next_u8() as u64;
+                    let level = bindings.battler_level(ctx.battler(who)) as u64;
+                    let den = den.max(1) as u64;
+                    let raw = (byte * num as u64 / den * level) / 256;
+                    raw.min(BattleValue::MAX as u64) as BattleValue
                 }
             };
             ctx.mv.damage = dmg;
@@ -441,7 +447,7 @@ fn apply_op<P: RulesProvider>(
             let who = resolve(*sel, target, source);
             let cur = ctx.battler(who).hp as u64;
             let den = (*den).max(1) as u64;
-            let amt = ((cur * *num as u64) / den).min(u16::MAX as u64) as u16;
+            let amt = ((cur * *num as u64) / den).min(BattleValue::MAX as u64) as BattleValue;
             let amt = if cur > 0 { amt.max(1) } else { 0 };
             // Super Fang deals a fraction of the MON's current HP (the oracle reads the
             // mon, not the doll), but a Substitute swallows the resulting number.
@@ -622,20 +628,20 @@ fn fraction_amount<P: RulesProvider>(
     of: FractionOf,
     num: u32,
     den: u32,
-) -> u16 {
+) -> BattleValue {
     let den = den.max(1) as u64;
     match of {
         FractionOf::MaxHp => {
             let base = ctx.battler(who).max_hp as u64;
-            ((base * num as u64) / den).min(u16::MAX as u64) as u16
+            ((base * num as u64) / den).min(BattleValue::MAX as u64) as BattleValue
         }
         FractionOf::CurHp => {
             let base = ctx.battler(who).hp as u64;
-            ((base * num as u64) / den).min(u16::MAX as u64) as u16
+            ((base * num as u64) / den).min(BattleValue::MAX as u64) as BattleValue
         }
         FractionOf::LastDamage => {
             let base = ctx.mv.last_damage as u64;
-            let amt = ((base * num as u64) / den).min(u16::MAX as u64) as u16;
+            let amt = ((base * num as u64) / den).min(BattleValue::MAX as u64) as BattleValue;
             // Legacy `.max(1)` floor: a non-zero damage event always moves ≥1 HP.
             if base > 0 {
                 amt.max(1)

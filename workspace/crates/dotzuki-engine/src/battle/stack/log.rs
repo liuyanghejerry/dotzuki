@@ -65,7 +65,7 @@ pub enum TurnEvent<P: EffectProvider + ?Sized> {
         /// The battler that lost HP.
         target: BattlerRef,
         /// HP lost (> 0).
-        amount: u16,
+        amount: crate::battle::BattleValue,
         /// Why the HP was lost — `None` for move damage; `Some(..)` for a residual
         /// tick (burn/poison/toxic/leech). See [`HpChangeCause`].
         cause: Option<HpChangeCause<P>>,
@@ -75,7 +75,7 @@ pub enum TurnEvent<P: EffectProvider + ?Sized> {
         /// The battler that gained HP.
         target: BattlerRef,
         /// HP gained (> 0).
-        amount: u16,
+        amount: crate::battle::BattleValue,
         /// Why the HP was gained — `None` for a move heal (drain/Recover); `Some(..)`
         /// for a residual drain-to-source (Leech Seed's seeder gain).
         cause: Option<HpChangeCause<P>>,

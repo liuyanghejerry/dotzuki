@@ -25,10 +25,9 @@ impl Battle {
 
     /// Single canonical boundary for executing RON effect hooks against
     /// `Combatant`: returns immediately when no hook subscribes to `event`,
-    /// otherwise syncs live `Combatant` state into the engine mirror, runs
+    /// otherwise syncs live `Combatant` state into the `u32` engine state, runs
     /// `run_event` plus bounded `TryBoost` cascades, narrates state diffs, and
-    /// applies mirror pool deltas back to `Combatant` (preserving full `u32`
-    /// HP/MP pools above `u16::MAX`).
+    /// copies the exact `u32` pools back to `Combatant`.
     #[allow(clippy::too_many_arguments)]
     fn fire_synced(
         &mut self,
@@ -44,19 +43,13 @@ impl Battle {
             return relay;
         }
         self.sync_to_mirrors();
-        let (before, baselines) = {
+        let before = {
             let hooks = self.hooks.as_ref().expect("fire requires hook state");
-            (
-                snap_mirrors(hooks),
-                [
-                    hooks::PoolBaseline::from_mirror(&hooks.state.player_battlers[0]),
-                    hooks::PoolBaseline::from_mirror(&hooks.state.opponent_battlers[0]),
-                ],
-            )
+            snap_mirrors(hooks)
         };
         let out = self.fire(event, effects, target, source, relay);
         self.narrate_diffs(&before, lines, residual);
-        self.sync_from_mirrors_delta(baselines);
+        self.sync_from_mirrors();
         out
     }
 
@@ -297,27 +290,24 @@ impl Battle {
         );
     }
 
-    /// Copy the pools back from the engine mirrors after a fire using signed
-    /// deltas so `Combatant` pools above `u16::MAX` are preserved.
-    fn sync_from_mirrors_delta(&mut self, baselines: [hooks::PoolBaseline; 2]) {
+    /// Copy the pools back from the `u32` engine state after a fire.
+    fn sync_from_mirrors(&mut self) {
         let Some(hooks) = &mut self.hooks else { return };
         let (stat_names, status_names, has_resource) = (
             &hooks.rules.compiled().stats,
             &hooks.rules.status_names,
             hooks.rules.has_resource,
         );
-        hooks::sync_from_mirror_delta(
+        hooks::sync_from_mirror(
             &hooks.state.player_battlers[0],
             &mut self.party[self.active],
-            baselines[0],
             stat_names,
             status_names,
             has_resource,
         );
-        hooks::sync_from_mirror_delta(
+        hooks::sync_from_mirror(
             &hooks.state.opponent_battlers[0],
             &mut self.enemy,
-            baselines[1],
             stat_names,
             status_names,
             has_resource,
@@ -416,7 +406,7 @@ impl Battle {
             } else {
                 0
             };
-            self.hooks.as_mut().unwrap().mv.damage = roll.damage.min(u32::from(u16::MAX)) as u16;
+            self.hooks.as_mut().unwrap().mv.damage = roll.damage;
             if roll.crit {
                 narrate(&mut self.log, lines, "Critical hit!".to_string());
             }
@@ -440,7 +430,10 @@ impl Battle {
                 false,
             );
             match out {
-                RelayVar::Damage(d) => self.hooks.as_mut().unwrap().mv.damage = d,
+                RelayVar::Damage(d) if d != in_damage => {
+                    self.hooks.as_mut().unwrap().mv.damage = d;
+                }
+                RelayVar::Damage(_) => {}
                 RelayVar::Bool(false) => {
                     narrate(&mut self.log, lines, "But it failed!".to_string());
                     return;
@@ -516,10 +509,10 @@ impl Battle {
             match target_side {
                 Side::Player => {
                     let c = &mut self.party[self.active];
-                    c.hp = c.hp.saturating_sub(u32::from(final_damage));
+                    c.hp = c.hp.saturating_sub(final_damage);
                 }
                 Side::Enemy => {
-                    self.enemy.hp = self.enemy.hp.saturating_sub(u32::from(final_damage));
+                    self.enemy.hp = self.enemy.hp.saturating_sub(final_damage);
                 }
             }
             self.hooks.as_mut().unwrap().mv.last_damage = final_damage;
@@ -528,7 +521,7 @@ impl Battle {
                 side,
                 target_side,
                 VfxKind::for_skill(skill),
-                Some(u32::from(final_damage)),
+                Some(final_damage),
                 was_crit,
                 eff_sign,
             );

@@ -27,6 +27,7 @@ use dotzuki_engine::hash::HashMap;
 use dotzuki_engine::battle::stack::{
     Effect, EffectId, EffectProvider, EffectType, Event, EventHook, HookScope,
 };
+use dotzuki_engine::battle::BattleValue;
 
 use crate::bindings::RuleBindings;
 use crate::interp::interpret;
@@ -155,7 +156,7 @@ pub struct CompiledRuleset {
     /// `(resource_index, amount)` it costs (doc 13 §4). The game reads this to
     /// implement [`BattleProvider::move_cost`](dotzuki_engine::battle::BattleProvider::move_cost)
     /// so the engine's cost gate fires. Empty for a move with no `cost:`.
-    pub move_costs: HashMap<String, Vec<(usize, u16)>>,
+    pub move_costs: HashMap<String, Vec<(usize, BattleValue)>>,
     /// Status-name → the GAME's status index (resolved at compile via the
     /// game-supplied `status_index_of`). The RON `stats:` list does NOT carry
     /// statuses; this map is the closed status vocabulary the interpreter reads.
@@ -226,7 +227,7 @@ impl CompiledRuleset {
     ) -> Result<Self, LoadError> {
         let mut hooks = HashMap::default();
         let mut statuses: HashMap<String, usize> = HashMap::default();
-        let mut move_costs: HashMap<String, Vec<(usize, u16)>> = HashMap::default();
+        let mut move_costs: HashMap<String, Vec<(usize, BattleValue)>> = HashMap::default();
         let mut next_id = id_base;
 
         // Intern the type chart NOW (doc 12 §2): every edge's atk/def names must
@@ -357,7 +358,7 @@ impl CompiledRuleset {
     /// `(resource_index, amount)` pairs (doc 13 §4). Empty for a move with no
     /// `cost:`. The game maps each `resource_index` to its engine resource id (via
     /// the binding) to build [`BattleProvider::move_cost`](dotzuki_engine::battle::BattleProvider::move_cost).
-    pub fn move_cost(&self, source_id: &str) -> &[(usize, u16)] {
+    pub fn move_cost(&self, source_id: &str) -> &[(usize, BattleValue)] {
         self.move_costs
             .get(source_id)
             .map(|v| v.as_slice())

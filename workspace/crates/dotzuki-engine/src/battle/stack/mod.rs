@@ -105,7 +105,7 @@ mod tests {
             _c: bool,
         ) -> DamageResult {
             DamageResult {
-                damage: move_.power as u16,
+                damage: move_.power as crate::battle::BattleValue,
                 effectiveness: 1.0,
                 is_miss: false,
             }
@@ -144,7 +144,7 @@ mod tests {
         }
     }
 
-    fn mon(hp: u16) -> BattlerState<TProvider> {
+    fn mon(hp: crate::battle::BattleValue) -> BattlerState<TProvider> {
         let mut stats = EnumMap::new();
         stats.set(TStat::Hp, hp);
         BattlerState::new(TSpecies::Mon, hp, hp, stats, vec![TMove { power: 10 }])
@@ -198,8 +198,8 @@ mod tests {
     }
 
     fn make_ctx_parts(
-        hp_a: u16,
-        hp_b: u16,
+        hp_a: crate::battle::BattleValue,
+        hp_b: crate::battle::BattleValue,
     ) -> (
         BattleState<TProvider>,
         Vec<EffectState<TProvider>>,
@@ -473,7 +473,7 @@ mod tests {
         }
     }
 
-    fn force_mon(hp: u16) -> BattlerState<TForce> {
+    fn force_mon(hp: crate::battle::BattleValue) -> BattlerState<TForce> {
         let mut stats = EnumMap::new();
         stats.set(TStat::Hp, hp);
         BattlerState::new(TSpecies::Mon, hp, hp, stats, vec![TMove { power: 10 }])
@@ -1014,7 +1014,7 @@ mod tests {
             BattlerState::new(s, 100, 100, EnumMap::new(), vec![])
         }
         /// The whole point: every move costs 4 MP. Defaulted-hook OVERRIDE.
-        fn move_cost(&self, _move_: &Self::Move) -> &[(u16, u16)] {
+        fn move_cost(&self, _move_: &Self::Move) -> &[(u16, crate::battle::BattleValue)] {
             &[(MP, 4)]
         }
     }
@@ -1043,7 +1043,10 @@ mod tests {
     }
 
     /// A `TCost` battler with `mp` MP (resource id 0) and `mp` max.
-    fn cost_mon(hp: u16, mp: u16) -> BattlerState<TCost> {
+    fn cost_mon(
+        hp: crate::battle::BattleValue,
+        mp: crate::battle::BattleValue,
+    ) -> BattlerState<TCost> {
         let mut stats = EnumMap::new();
         stats.set(TStat::Hp, hp);
         BattlerState::new(TSpecies::Mon, hp, hp, stats, vec![TMove { power: 10 }])
@@ -1956,7 +1959,7 @@ mod effectiveness_fold_tests {
     }
 
     /// Run one player turn and return the damage the opponent took (200 - hp).
-    fn run_player_turn(attacker: ESpecies) -> u16 {
+    fn run_player_turn(attacker: ESpecies) -> crate::battle::BattleValue {
         let mut state = BattleState::new(vec![mon_eff(attacker)], vec![mon_eff(ESpecies::NoSub)]);
         let mut effects: Vec<EffectState<EProvider>> = Vec::new();
         let actions = [
@@ -2110,7 +2113,10 @@ mod doubles_multitarget_tests {
         }
     }
 
-    fn make_battler(hp: u16, spd: u16) -> BattlerState<DProvider> {
+    fn make_battler(
+        hp: crate::battle::BattleValue,
+        spd: crate::battle::BattleValue,
+    ) -> BattlerState<DProvider> {
         let mut stats = EnumMap::new();
         stats.set(DStat::Hp, hp);
         stats.set(DStat::Spd, spd);
@@ -2451,7 +2457,9 @@ mod doubles_multitarget_tests {
 
     #[test]
     fn stack_driver_on_miss_fires_move_and_passive_hooks_ordered_by_holder_speed() {
-        let run_case = |player_spd: u16, opp_spd: u16, opp_ability: u8| {
+        let run_case = |player_spd: crate::battle::BattleValue,
+                        opp_spd: crate::battle::BattleValue,
+                        opp_ability: u8| {
             let mut p_stats = EnumMap::new();
             p_stats.set(MissStat::Hp, 100);
             p_stats.set(MissStat::Spd, player_spd);

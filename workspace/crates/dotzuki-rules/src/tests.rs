@@ -14,8 +14,8 @@ use dotzuki_engine::battle::stack::{
     MoveContext, RelayVar,
 };
 use dotzuki_engine::battle::{
-    BattleProvider, BattleState, BattlerRef, BattlerState, DamageResult, EffectResult, EnumMap,
-    MoveEffect,
+    BattleProvider, BattleState, BattleValue, BattlerRef, BattlerState, DamageResult, EffectResult,
+    EnumMap, MoveEffect,
 };
 
 use crate::bindings::RuleBindings;
@@ -89,7 +89,7 @@ impl BattleProvider for TestProvider {
         _c: bool,
     ) -> DamageResult {
         DamageResult {
-            damage: m.power as u16,
+            damage: m.power as BattleValue,
             effectiveness: 1.0,
             is_miss: false,
         }
@@ -134,7 +134,7 @@ struct TestBindings;
 
 #[derive(Default)]
 struct HpLossTrace {
-    hp_before_hits: Vec<u16>,
+    hp_before_hits: Vec<BattleValue>,
     redirects_left: usize,
 }
 
@@ -148,7 +148,7 @@ impl RuleBindings<TestProvider> for TestBindings {
         ctx: &mut BattleCtx<'_, TestProvider>,
         who: BattlerRef,
         _source: BattlerRef,
-        _amount: u16,
+        _amount: BattleValue,
     ) -> bool {
         HP_LOSS_TRACE.with(|trace| {
             let mut trace = trace.borrow_mut();
@@ -390,7 +390,7 @@ impl Harness {
     }
 
     /// Set the in-flight move's `last_damage` (the `FractionOf::LastDamage` base).
-    fn set_last_damage(&mut self, dmg: u16) {
+    fn set_last_damage(&mut self, dmg: BattleValue) {
         self.mv.last_damage = dmg;
     }
     /// Give `who` a live Substitute volatile (exercises `HasVolatile`).
@@ -403,10 +403,10 @@ impl Harness {
         });
         self.effects.sort_by(|a, b| a.id.cmp(&b.id));
     }
-    fn opp_hp(&self) -> u16 {
+    fn opp_hp(&self) -> BattleValue {
         self.state.opponent_battlers[0].hp
     }
-    fn player_hp(&self) -> u16 {
+    fn player_hp(&self) -> BattleValue {
         self.state.player_battlers[0].hp
     }
     fn opp_status(&self) -> Option<Status> {
@@ -426,12 +426,12 @@ impl Harness {
         self.state.opponent_battlers[0].species.level = opp;
     }
     /// Set the opponent (target) current HP (P3 `SetHp` / `DamageCurrentHpFraction`).
-    fn set_opp_hp(&mut self, hp: u16) {
+    fn set_opp_hp(&mut self, hp: BattleValue) {
         self.state.opponent_battlers[0].hp = hp;
     }
     /// The in-flight move's computed damage (`ctx.mv.damage`) — the `SetDamage` /
     /// `DamageCurrentHpFraction` write target.
-    fn mv_damage(&self) -> u16 {
+    fn mv_damage(&self) -> BattleValue {
         self.mv.damage
     }
 }
@@ -1024,7 +1024,7 @@ fn move_cost_field_interns_resource_index_and_amount() {
     let host = TestProvider::rules_host().unwrap();
     assert_eq!(
         host.compiled.move_cost("move.fireball"),
-        &[(0usize, 4u16)],
+        &[(0usize, 4 as BattleValue)],
         "MP interned to resource index 0, amount 4"
     );
     assert_eq!(
@@ -1544,7 +1544,7 @@ fn two_to_five_repeat_hits_preserves_low_bit_rerolls_and_the_next_draw() {
             assert_eq!(h.opp_hp(), 100 - 7 * count, "bytes {first}/{second}");
             assert_eq!(rng.consumed(), draws[row], "bytes {first}/{second}");
             assert_eq!(rng.next_u8(), [second, second, 89, 89][row]);
-            histogram[usize::from(count - 2)] += 1;
+            histogram[(count - 2) as usize] += 1;
         }
     }
     assert_eq!(histogram, [768, 768, 256, 256]);
@@ -1585,7 +1585,7 @@ fn repeat_hits_stop_at_knockout_before_more_hits_or_random_draws() {
         compile_and_install(&ron).unwrap();
         // HP here is AFTER the first hit. Cover first-hit, intermediate-hit,
         // exact final-hit knockouts and a survivor on either side of each boundary.
-        for hp in [0u16, 1, 7, 8, 14, 15, 21, 22, 28, 29, 93] {
+        for hp in [0 as BattleValue, 1, 7, 8, 14, 15, 21, 22, 28, 29, 93] {
             let mut h = Harness::new(MType::Normal, MType::Normal);
             h.mv.damage = 7;
             h.set_opp_hp(hp);

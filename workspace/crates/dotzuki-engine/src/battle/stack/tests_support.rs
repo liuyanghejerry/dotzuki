@@ -103,7 +103,7 @@ impl BattleProvider for TProvider {
         _c: bool,
     ) -> DamageResult {
         DamageResult {
-            damage: move_.power as u16,
+            damage: move_.power as crate::battle::BattleValue,
             effectiveness: 1.0,
             is_miss: false,
         }
@@ -326,7 +326,7 @@ pub static MOCK_FIELD_LIST: [&Effect<TProvider>; 1] = [&MOCK_FIELD];
 // ── Builders ─────────────────────────────────────────────────────────────────
 
 /// A battler with the given hp and species marker.
-pub fn mon(hp: u16, species: TSpecies) -> BattlerState<TProvider> {
+pub fn mon(hp: crate::battle::BattleValue, species: TSpecies) -> BattlerState<TProvider> {
     let mut stats = EnumMap::new();
     stats.set(TStat::Hp, hp);
     BattlerState::new(species, hp, hp, stats, vec![TMove { power: 10 }])

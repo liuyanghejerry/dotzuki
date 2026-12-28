@@ -441,7 +441,7 @@ fn prettify_id(id: &str) -> String {
 /// stack fire).
 #[derive(Clone)]
 struct MirrorSnap {
-    hp: u16,
+    hp: u32,
     status: Option<hooks::StatusId>,
     stages: Vec<i8>,
 }

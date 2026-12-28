@@ -159,6 +159,8 @@ pub enum Event {
     Custom(u16),
 }
 
+use crate::battle::BattleValue;
+
 /// The typed value threaded through a dispatch fold (design §1.2). Mirrors
 /// Showdown's relay variable.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -168,7 +170,7 @@ pub enum RelayVar {
     /// A signed integer fold value.
     Int(i64),
     /// Accumulated/last damage.
-    Damage(u16),
+    Damage(BattleValue),
     /// An accuracy threshold in `0..=255`.
     Accuracy(u8),
     /// A boolean verdict (e.g. "did the gate allow the move?").
@@ -187,7 +189,7 @@ impl RelayVar {
     }
 
     /// Read the relay as a damage value (design §4.1). Non-`Damage` ⇒ `0`.
-    pub fn as_damage(self) -> u16 {
+    pub fn as_damage(self) -> BattleValue {
         if let RelayVar::Damage(v) = self {
             v
         } else {
@@ -224,7 +226,7 @@ impl RelayVar {
             }
             RelayVar::Damage(v) => {
                 let scaled = (v as u64) * (num as u64) / (den as u64);
-                RelayVar::Damage(scaled.min(u16::MAX as u64) as u16)
+                RelayVar::Damage(scaled.min(BattleValue::MAX as u64) as BattleValue)
             }
             RelayVar::Accuracy(v) => {
                 let scaled = (v as u32) * num / den;

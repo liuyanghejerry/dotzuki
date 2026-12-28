@@ -267,13 +267,19 @@ impl<P: MonsterProvider> MonsterInstance<P> {
         FM: FnMut(P::MoveId) -> B::Move,
         FST: FnMut(P::Stat) -> B::Stat,
     {
-        let mut stats: EnumMap<B::Stat, u16> = EnumMap::new();
+        let mut stats: EnumMap<B::Stat, crate::battle::BattleValue> = EnumMap::new();
         for (stat, value) in self.stats.iter() {
-            stats.set(map_stat(stat), value);
+            stats.set(map_stat(stat), crate::battle::BattleValue::from(value));
         }
         let moves: Vec<B::Move> = self.moves.iter().map(|m| map_move(m.move_id)).collect();
         let species = map_species(self.species);
         let max_hp = self.max_hp(provider);
-        BattlerState::new(species, self.current_hp, max_hp, stats, moves)
+        BattlerState::new(
+            species,
+            crate::battle::BattleValue::from(self.current_hp),
+            crate::battle::BattleValue::from(max_hp),
+            stats,
+            moves,
+        )
     }
 }
