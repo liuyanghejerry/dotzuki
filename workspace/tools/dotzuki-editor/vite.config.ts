@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
+import fs from 'node:fs'
 import { registerBuiltinActions } from './server/actions'
 import { registerSession } from './server/api/sessionState'
 import { registerProject } from './server/api/routes/project'
@@ -38,6 +39,20 @@ function apiPlugin(): Plugin {
   return {
     name: 'dotzuki-editor-api',
     configureServer(server) {
+      // Warn loudly at startup if the Node WASM bridge (`pkg-node`) is missing
+      // so devs don't hit surprising 500s on `/api/rules` or `/api/project/create`.
+      const pkgNodePath = path.resolve(import.meta.dirname, '../../crates/dotzuki-web/pkg-node/dotzuki_web.js')
+      if (!fs.existsSync(pkgNodePath)) {
+        console.warn(
+          '\n[dotzuki-editor] WARNING: Node WASM bridge not found at\n' +
+          `  ${pkgNodePath}\n` +
+          '  Rules validation, chart patching, and project scaffolding require it.\n' +
+          '  Build it from workspace/ with:\n' +
+          '    cargo build -p dotzuki-web --target wasm32-unknown-unknown --features modern-audio,project-tools\n' +
+          '    wasm-bindgen --target nodejs --out-dir crates/dotzuki-web/pkg-node target/wasm32-unknown-unknown/debug/dotzuki_web.wasm\n',
+        )
+      }
+
       // Register the built-in AI actions (refine-character, generate-scene, …) so
       // /api/ai/run + the legacy shims can resolve them.
       registerBuiltinActions()

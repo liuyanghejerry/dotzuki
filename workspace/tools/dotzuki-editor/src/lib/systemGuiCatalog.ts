@@ -845,9 +845,11 @@ export function computeSwatchMuted(block: ParsedThemeBlock): string {
   const ink = parseHexToRgba(pickThemePreviewColor(block, ['ink', 'text'], ''))
   const bg = parseHexToRgba(pickThemePreviewColor(block, ['panel_bg', 'surface', 'background', 'bg_color'], ''))
   if (ink && bg) {
-    const r = Math.round((ink[0] * 96 + bg[0] * 159) / 255)
-    const g = Math.round((ink[1] * 96 + bg[1] * 159) / 255)
-    const b = Math.round((ink[2] * 96 + bg[2] * 159) / 255)
+    // Matches `dotzuki_renderer::layout_engine::theme_tokens::mix_rgba(ink, bg, 96)`:
+    // weight_b = 96 applies to `bg`, weight_a = 159 applies to `ink`.
+    const r = Math.floor((ink[0] * 159 + bg[0] * 96) / 255)
+    const g = Math.floor((ink[1] * 159 + bg[1] * 96) / 255)
+    const b = Math.floor((ink[2] * 159 + bg[2] * 96) / 255)
     const toHex = (n: number) => n.toString(16).padStart(2, '0')
     return `#${toHex(r)}${toHex(g)}${toHex(b)}`
   }

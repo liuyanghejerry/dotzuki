@@ -365,12 +365,57 @@ impl CompiledRuleset {
             .unwrap_or(&[])
     }
 
+    /// Collect matching compiled hooks for `event` directly as
+    /// [`CollectedHandler`](dotzuki_engine::battle::stack::CollectedHandler)s
+    /// with **zero `Box::leak`**, using `host_for(hook)` to assign each hook's
+    /// [`EffectHost`](dotzuki_engine::battle::stack::EffectHost).
+    ///
+    /// Prefer this over [`build_effects`](Self::build_effects) whenever driving
+    /// `run_event` directly (as `dotzuki-runner` does).
+    #[allow(clippy::too_many_arguments)]
+    pub fn collect_handlers_for_event<P>(
+        &self,
+        ctx: &dotzuki_engine::battle::stack::BattleCtx<'_, P>,
+        source_id: Option<&str>,
+        event: Event,
+        target: dotzuki_engine::battle::BattlerRef,
+        source: dotzuki_engine::battle::BattlerRef,
+        mut host_for: impl FnMut(&CompiledHook) -> dotzuki_engine::battle::stack::EffectHost,
+        out: &mut Vec<dotzuki_engine::battle::stack::CollectedHandler<P>>,
+    ) where
+        P: RulesProvider,
+    {
+        for h in self.hooks.values() {
+            if h.event != event {
+                continue;
+            }
+            if let Some(id) = source_id {
+                if h.source_id != id {
+                    continue;
+                }
+            }
+            let hook = h.event_hook::<P>();
+            out.push(dotzuki_engine::battle::stack::CollectedHandler::from_hook(
+                ctx,
+                h.id,
+                h.effect_type,
+                &hook,
+                host_for(h),
+                target,
+                source,
+            ));
+        }
+    }
+
     /// Build the `&'static`-shaped per-hook [`Effect`] registry that the game's
     /// defaulted resolvers hand back to the engine. Because the engine requires
     /// `&'static [EventHook]`, the caller leaks these once at load (a deliberate
     /// one-time leak — the registry lives for the whole battle; doc 11 §4.2 notes
     /// a reload swaps the map, not in-flight state). Each `Effect` has ONE hook
     /// whose `call` is `interpret::<P>` and whose id keys the op-list.
+    ///
+    /// Prefer [`collect_handlers_for_event`](Self::collect_handlers_for_event)
+    /// when calling `run_event` directly without `&'static Effect` trait stubs.
     pub fn build_effects<P>(&self) -> Vec<&'static Effect<P>>
     where
         P: RulesProvider,

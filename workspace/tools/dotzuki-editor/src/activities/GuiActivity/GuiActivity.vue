@@ -213,7 +213,7 @@ import { basicSetup } from 'codemirror'
 import { useProjectStore } from '@/stores/project'
 import { useEditorStore } from '@/stores/editor'
 import { useGuiActivity } from '@/composables/useGuiActivity'
-import { useWasmPreview } from '@/composables/useWasmPreview'
+import { useWasmPreview, type UiThemePreview } from '@/composables/useWasmPreview'
 import { useAiGenerate } from '@/composables/useAiGenerate'
 import { guiLanguage, guiFold } from '@/composables/useGuiMode'
 import {
@@ -264,20 +264,42 @@ const activeSystemSlot = computed(() =>
 const themeBlocks = computed(() => (isThemeFile.value ? parseThemeBlocks(content.value) : []))
 const activeGameTheme = computed(() => project.config?.game?.theme ?? '')
 
+const wasmSwatches = ref<Record<string, UiThemePreview>>({})
+let swatchGen = 0
+async function refreshWasmSwatches() {
+  if (!isThemeFile.value) {
+    wasmSwatches.value = {}
+    return
+  }
+  const gen = ++swatchGen
+  const blocks = themeBlocks.value
+  const src = content.value
+  const next: Record<string, UiThemePreview> = {}
+  await Promise.all(blocks.map(async (b) => {
+    const resolved = await wasm.previewUiTheme([src], b.name)
+    if (resolved) next[b.name] = resolved
+  }))
+  if (gen === swatchGen) wasmSwatches.value = next
+}
+
 function swatchBg(block: ParsedThemeBlock): string {
-  return pickThemePreviewColor(block, ['panel_bg', 'surface', 'background', 'bg_color'], '#282838')
+  return wasmSwatches.value[block.name]?.panelBg
+    ?? pickThemePreviewColor(block, ['panel_bg', 'surface', 'background', 'bg_color'], '#282838')
 }
 function swatchBorder(block: ParsedThemeBlock): string {
-  return pickThemePreviewColor(block, ['panel_border', 'border', 'primary', 'ink', 'text'], '#c8c8d0')
+  return wasmSwatches.value[block.name]?.panelBorder
+    ?? pickThemePreviewColor(block, ['panel_border', 'border', 'primary', 'ink', 'text'], '#c8c8d0')
 }
 function swatchInk(block: ParsedThemeBlock): string {
-  return pickThemePreviewColor(block, ['ink', 'text'], '#f0f0f0')
+  return wasmSwatches.value[block.name]?.panelInk
+    ?? pickThemePreviewColor(block, ['ink', 'text'], '#f0f0f0')
 }
 function swatchMuted(block: ParsedThemeBlock): string {
-  return computeSwatchMuted(block)
+  return wasmSwatches.value[block.name]?.panelMuted ?? computeSwatchMuted(block)
 }
 function swatchAccent(block: ParsedThemeBlock): string {
-  return pickThemePreviewColor(block, ['cursor_color', 'cursor', 'accent', 'primary'], '#ffe680')
+  return wasmSwatches.value[block.name]?.panelAccent
+    ?? pickThemePreviewColor(block, ['cursor_color', 'cursor', 'accent', 'primary'], '#ffe680')
 }
 function previewSwatchStyle(block: ParsedThemeBlock): Record<string, string> {
   return {
@@ -391,6 +413,7 @@ async function renderPreview() {
       if (depth < 0) break
     }
     compileError.value = depth === 0 ? null : 'Unbalanced { } braces in stylesheet'
+    if (isThemeFile.value && depth === 0) void refreshWasmSwatches()
     return
   }
 

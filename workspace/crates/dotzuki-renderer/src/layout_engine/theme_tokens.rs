@@ -8,10 +8,112 @@ use alloc::vec::Vec;
 use dotzuki_engine::hash::HashMap;
 use serde_json::Value;
 
+use crate::layout_engine::elements::text::parse_color;
+use crate::layout_engine::renderer::parse_bg_color;
 use crate::layout_engine::types::{TextMode, Theme};
+use dotzuki_engine::render::Rgba;
 
 /// Flat `@theme` key → string value map.
 pub type TokenMap = HashMap<String, String>;
+
+/// Resolved widget & panel palette derived from `@theme` tokens, shared
+/// between `dotzuki-runner`'s [`UiTheme`](https://docs.rs/dotzuki-runner) and
+/// `dotzuki-web`'s editor swatch preview (`no_std` + `alloc` clean).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedUiPalette {
+    pub box_bg: Rgba,
+    pub box_border: Rgba,
+    pub box_ink: Rgba,
+    pub box_cursor: Rgba,
+    pub panel_bg: Rgba,
+    pub panel_border: Rgba,
+    pub panel_ink: Rgba,
+    pub panel_muted: Rgba,
+    pub panel_accent: Rgba,
+}
+
+impl ResolvedUiPalette {
+    /// Classic unthemed palette matching all legacy runner widget constants.
+    pub const fn classic() -> Self {
+        Self {
+            box_bg: Rgba::INK_WHITE,
+            box_border: Rgba::INK_BLACK,
+            box_ink: Rgba::INK_BLACK,
+            box_cursor: Rgba::INK_BLACK,
+            panel_bg: Rgba::rgb(0x28, 0x28, 0x38),
+            panel_border: Rgba::rgb(0xC8, 0xC8, 0xD0),
+            panel_ink: Rgba::rgb(0xF0, 0xF0, 0xF0),
+            panel_muted: Rgba::rgb(0xB8, 0xC2, 0xCC),
+            panel_accent: Rgba::rgb(0xFF, 0xE6, 0x80),
+        }
+    }
+}
+
+/// Linearly blend RGB channels of `a` and `b` (`weight_b` in `0..=255`), preserving `a.a`.
+pub fn mix_rgba(a: Rgba, b: Rgba, weight_b: u16) -> Rgba {
+    let wb = weight_b.min(255);
+    let wa = 255 - wb;
+    Rgba::new(
+        ((u16::from(a.r) * wa + u16::from(b.r) * wb) / 255) as u8,
+        ((u16::from(a.g) * wa + u16::from(b.g) * wb) / 255) as u8,
+        ((u16::from(a.b) * wa + u16::from(b.b) * wb) / 255) as u8,
+        a.a,
+    )
+}
+
+/// Resolve built-in widget and panel colours from a `@theme` token map.
+pub fn resolve_ui_panel_palette(tokens: &TokenMap) -> ResolvedUiPalette {
+    let bg_str = pick_token(tokens, &["panel_bg", "surface", "background", "bg_color"]);
+    let border_str = pick_token(
+        tokens,
+        &["panel_border", "border", "primary", "ink", "text"],
+    );
+    let ink_str = pick_token(tokens, &["ink", "text"]);
+    let muted_str = pick_token(tokens, &["text_muted", "muted"]);
+    let accent_str = pick_token(tokens, &["cursor_color", "cursor", "accent", "primary"]);
+
+    let classic = ResolvedUiPalette::classic();
+    let box_bg = bg_str.map(parse_bg_color).unwrap_or(classic.box_bg);
+    let box_border = border_str.map(parse_color).unwrap_or(classic.box_border);
+    let box_ink = ink_str.map(parse_color).unwrap_or(classic.box_ink);
+    let box_cursor = accent_str
+        .or(ink_str)
+        .map(parse_color)
+        .unwrap_or(classic.box_cursor);
+
+    let panel_bg = bg_str.map(parse_bg_color).unwrap_or(classic.panel_bg);
+    let panel_border = border_str.map(parse_color).unwrap_or(classic.panel_border);
+    let panel_ink = ink_str.map(parse_color).unwrap_or(classic.panel_ink);
+    let panel_muted = muted_str.map(parse_color).unwrap_or_else(|| {
+        if ink_str.is_some() || bg_str.is_some() {
+            mix_rgba(panel_ink, panel_bg, 96)
+        } else {
+            classic.panel_muted
+        }
+    });
+    let panel_accent = accent_str.map(parse_color).unwrap_or(classic.panel_accent);
+
+    ResolvedUiPalette {
+        box_bg,
+        box_border,
+        box_ink,
+        box_cursor,
+        panel_bg,
+        panel_border,
+        panel_ink,
+        panel_muted,
+        panel_accent,
+    }
+}
+
+/// Format an [`Rgba`] colour as `#rrggbb` (or `#rrggbbaa` when `a < 255`).
+pub fn rgba_to_css_hex(c: Rgba) -> String {
+    if c.a == 255 {
+        alloc::format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+    } else {
+        alloc::format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
+    }
+}
 
 /// Look up the first non-empty token matching any key in `keys` (exact match
 /// first, then ASCII case-insensitive match).
