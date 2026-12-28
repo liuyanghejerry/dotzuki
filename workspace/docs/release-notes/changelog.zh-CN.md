@@ -1,13 +1,13 @@
 # 变更日志
 
-> 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.15.0
->（源文档 commit 9ed6effe0182b58a4a53b0b4ec917a70bd56acf8）。
+> 本文是 `release-notes/changelog.md` 的中文翻译，同步至引擎版本 v0.16.0
+>（源文档 commit 9587f83586afd19020c6221355e6221fe5dfe0d8）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 > - **Audience**: rust developers, game authors
 > - **Type**: reference
 > - **Status**: active
-> - **Last verified**: v0.15.0
+> - **Last verified**: v0.16.0
 
 引擎版本历史。版本号跟随 workspace 版本（`workspace/Cargo.toml`，所有
 `dotzuki-*` crate 共享）；每个 release 都附带一份 `migration/` 目录下的迁移指
@@ -18,6 +18,43 @@
 - 每个版本先列出 **breaking changes**（附其迁移指南的链接），然后是值得注意
   的新增与修复。
 - 文档正文不提及 "since vX.Y"——本页是版本历史的唯一所在（doc-standard §10）。
+
+## v0.16.0
+
+### Rust API 不兼容变更
+
+- **`dotzuki-runner`**：移除 `battle::hooks::PoolBaseline` 与
+  `battle::hooks::sync_from_mirror_delta`，改用无损 1:1 `u32` 的
+  `sync_to_mirror` / `sync_from_mirror`。`dotzuki-runner` 无条件启用
+  `dotzuki-engine/battle-u32`（包括 `--no-default-features`）。
+- **Cargo 特性统一说明（`dotzuki-engine` / `dotzuki-rules`）**：两个 crate 默认
+  保持 `BattleValue = u16`，独立构建的 GBA、`pokered` 和 `wuxia` 结构体布局与二进
+  制存档不变。若与 `dotzuki-runner` 处于同一 Cargo 构建图中，特性统一会将全图
+  `BattleValue` 变为 `u32`；同时编入的自定义 `BattleProvider` / `RuleBindings`
+  实现请改用 `BattleValue`，不要写死 `u16`。
+
+升级步骤见[迁移指南](migration/v0.16.0.zh-CN.md)。
+
+### 可选 32 位战斗数值与规则宏对齐
+
+- `dotzuki-engine` 新增默认关闭的 `battle-u32` 特性（`dotzuki-rules/battle-u32`
+  负责转发），在 `BattlerState`、`ResourcePool`、`DamageResult`、`EffectResult`、
+  `BattleProvider::move_cost`、`TurnEvent`、`RelayVar::Damage`、`MoveContext`
+  及 `dotzuki-rules` 模型与绑定中统一使用 `dotzuki_engine::battle::BattleValue`。
+  资源 ID、持续回合、等级及 `party::monster` 存储仍为 `u16`。
+- 移除 `dotzuki-runner` 中全部 `u16::MAX` 战斗钳制，`ron_moves` 对费用求和做饱和
+  运算，`sync_from_mirror` 保留 HP/MP 的 `max` 上限钳制，`stage_multiplier` 改用
+  `u64` 计算，`turn_order_rank` 将取负前的速度钳制至 `i32::MAX`。
+- 修复 `ModifyDamage` 组合：`Op::SetDamage` 同步返回
+  `Set(RelayVar::Damage(dmg))`，`dotzuki-runner` 恢复无条件 `mv.damage = d` 回写，
+  使 `SetDamage` 与 `ScaleRelay` 按处理器顺序组合。
+- 更新 `dotzuki-rules-macro`（`rules_ron!`）：解析 `u32` 字段并输出无后缀整数字
+  面量以兼容 `u16` 和 `u32`，补齐 `#[serde(rename = "Cost")]`、
+  `#[serde(rename = "TypeChartEntry")]` 与 `deny_unknown_fields`，将省略时的
+  `SetDamage.of` 默认值改为 `Source`，并新增 `SetCounter`、`AddCounter`、
+  `QueueTryBoost`、`CounterGE` 和 `CounterEQ`。
+- 扩展 CI，分别覆盖默认 `u16`、`u16 + compile-time`、显式 `battle-u32` 引擎/规
+  则/宏，以及 workspace `u32` 模式。
 
 ## v0.15.0
 

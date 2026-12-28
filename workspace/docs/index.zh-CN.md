@@ -1,7 +1,7 @@
 # dotzuki 引擎 — 文档索引
 
-> 本文是 `index.md` 的中文翻译，同步至引擎版本 v0.15.0
->（源文档 commit 9ed6effe0182b58a4a53b0b4ec917a70bd56acf8）。
+> 本文是 `index.md` 的中文翻译，同步至引擎版本 v0.16.0
+>（源文档 commit 9587f83586afd19020c6221355e6221fe5dfe0d8）。
 > 内容以英文源为准；发现不一致请更新英文源再同步翻译。
 
 本目录是 **dotzuki 开发者文档的入口**。引擎不绑定任何具体游戏，游戏仓库以 Cargo git
@@ -90,7 +90,7 @@
 
 ## 发布说明
 
-- [变更日志](./release-notes/changelog.zh-CN.md)和 [v0.15.0 迁移指南](./release-notes/migration/v0.15.0.zh-CN.md)。
+- [变更日志](./release-notes/changelog.zh-CN.md)和 [v0.16.0 迁移指南](./release-notes/migration/v0.16.0.zh-CN.md)。
   早期迁移指南包括 [v0.1.0](./release-notes/migration/v0.1.0.zh-CN.md)、
   [v0.5.4](./release-notes/migration/v0.5.4.zh-CN.md)、
   [v0.7.0](./release-notes/migration/v0.7.0.zh-CN.md)、
@@ -104,8 +104,9 @@
   [v0.10.1](./release-notes/migration/v0.10.1.zh-CN.md)、
   [v0.11.0](./release-notes/migration/v0.11.0.zh-CN.md)、
   [v0.12.0](./release-notes/migration/v0.12.0.zh-CN.md)、
-  [v0.13.0](./release-notes/migration/v0.13.0.zh-CN.md) 和
-  [v0.14.0](./release-notes/migration/v0.14.0.zh-CN.md)。
+  [v0.13.0](./release-notes/migration/v0.13.0.zh-CN.md)、
+  [v0.14.0](./release-notes/migration/v0.14.0.zh-CN.md) 和
+  [v0.15.0](./release-notes/migration/v0.15.0.zh-CN.md)。
 
 ## 归档
 
