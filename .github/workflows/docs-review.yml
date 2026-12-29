@@ -143,10 +143,12 @@ jobs:
           head -c 51200 .clausura/context/review-diff.txt > .clausura/context/review-diff.tmp
           mv .clausura/context/review-diff.tmp .clausura/context/review-diff.txt
           echo "file=${{ matrix.files }} diff bytes: $(wc -c < .clausura/context/review-diff.txt)"
+          SLUG="$(printf '%s' "${{ matrix.files }}" | sha256sum | cut -c1-12)"
+          echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
 
       - name: Install Clausura
         run: |
-          curl -fsSL https://raw.githubusercontent.com/liuyanghejerry/Clausura/v2.0.1/install.sh | bash -s -- 2.0.1
+          curl -fsSL https://raw.githubusercontent.com/liuyanghejerry/Clausura/v2.2.0/install.sh | bash -s -- 2.2.0
           # install.sh prefers /usr/local/bin and falls back to ~/.local/bin;
           # make sure the fallback location is on PATH.
           export PATH="$HOME/.local/bin:$PATH"
@@ -171,6 +173,17 @@ jobs:
         run: |
           cat clausura-review.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Upload per-file review artifacts for PR publication
+        if: always() && github.event_name == 'pull_request' && (hashFiles('clausura-output.sarif') != '' || hashFiles('clausura-summary.json') != '')
+        uses: actions/upload-artifact@v4
+        with:
+          name: clausura-docs-leg-${{ steps.prepare.outputs.slug }}
+          path: |
+            clausura-output.sarif
+            clausura-summary.json
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: Upload SARIF findings
         # always(): keep the audit trail even when the gate fails.
         # continue-on-error: code scanning may be disabled on the repo.
@@ -179,3 +192,175 @@ jobs:
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: clausura-output.sarif
+
+  publish-review:
+    needs: [prepare, review]
+    if: ${{ always() && github.event_name == 'pull_request' && needs.prepare.outputs.has_key == 'true' && needs.prepare.outputs.count != '0' }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: docs-ai-review-publish-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Download matrix review artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: clausura-docs-leg-*
+          path: .clausura-legs
+
+      - name: Merge matrix SARIF and summary artifacts
+        env:
+          EXPECTED_LEGS: ${{ needs.prepare.outputs.count }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          legs_dir = Path('.clausura-legs')
+          sarif_files = sorted(legs_dir.glob('*/clausura-output.sarif'))
+          summary_files = sorted(legs_dir.glob('*/clausura-summary.json'))
+
+          merged_results = []
+          merged_rules = {}
+          template_run = None
+          version = '2.1.0'
+          schema = None
+
+          for sf in sarif_files:
+              try:
+                  doc = json.loads(sf.read_text(encoding='utf-8'))
+              except (OSError, ValueError):
+                  continue
+              version = doc.get('version', version)
+              if schema is None and '$schema' in doc:
+                  schema = doc['$schema']
+              for run in doc.get('runs') or []:
+                  if not isinstance(run, dict):
+                      continue
+                  if template_run is None:
+                      template_run = {'tool': {'driver': {'name': 'Clausura', 'rules': []}}, 'results': []}
+                  driver = (run.get('tool') or {}).get('driver') or {}
+                  for rule in driver.get('rules') or []:
+                      if isinstance(rule, dict) and 'id' in rule:
+                          merged_rules.setdefault(rule['id'], rule)
+                  for res in run.get('results') or []:
+                      merged_results.append(res)
+
+          if template_run is None and not summary_files:
+              raise SystemExit(0)
+
+          if template_run is None:
+              template_run = {'tool': {'driver': {'name': 'Clausura', 'rules': []}}, 'results': []}
+          template_run['tool']['driver']['rules'] = list(merged_rules.values())
+          template_run['results'] = merged_results
+          merged_sarif = {'version': version, 'runs': [template_run]}
+          if schema is not None:
+              merged_sarif['$schema'] = schema
+          Path('clausura-merged.sarif').write_text(
+              json.dumps(merged_sarif, indent=2, ensure_ascii=False) + '\n',
+              encoding='utf-8',
+          )
+
+          expected_legs = int(os.environ.get('EXPECTED_LEGS') or '0')
+          statuses = []
+          max_exit = 0
+          duration_ms = 0
+          cost_usd = 0.0
+          has_cost = False
+          in_tok = out_tok = tot_tok = 0
+          violations_by_key = {}
+          reasons = []
+
+          for smf in summary_files:
+              try:
+                  s = json.loads(smf.read_text(encoding='utf-8'))
+              except (OSError, ValueError):
+                  statuses.append('error')
+                  max_exit = max(max_exit, 2)
+                  continue
+              st = s.get('status') or 'complete'
+              statuses.append(st)
+              ec = int(s.get('exit_code') or 0)
+              if ec > max_exit:
+                  max_exit = ec
+              if s.get('reason') and s['reason'] not in reasons:
+                  reasons.append(s['reason'])
+              duration_ms += int(s.get('duration_ms') or 0)
+              if s.get('cost_usd') is not None:
+                  cost_usd += float(s['cost_usd'])
+                  has_cost = True
+              u = s.get('token_usage') or {}
+              in_tok += int(u.get('input_tokens') or 0)
+              out_tok += int(u.get('output_tokens') or 0)
+              tot_tok += int(u.get('total_tokens') or 0)
+              for v in s.get('violations') or []:
+                  if not isinstance(v, dict):
+                      continue
+                  key = (v.get('rule_id'), v.get('action'), v.get('max_allowed'), v.get('description'))
+                  if key not in violations_by_key:
+                      violations_by_key[key] = dict(v)
+                  else:
+                      violations_by_key[key]['actual_count'] = (
+                          int(violations_by_key[key].get('actual_count') or 0)
+                          + int(v.get('actual_count') or 0)
+                      )
+
+          if len(summary_files) < expected_legs:
+              overall_status = 'incomplete'
+              max_exit = max(max_exit, 2)
+          elif 'error' in statuses:
+              overall_status = 'error'
+              max_exit = max(max_exit, 2)
+          elif 'incomplete' in statuses:
+              overall_status = 'incomplete'
+              max_exit = max(max_exit, 2)
+          else:
+              overall_status = 'complete'
+
+          merged_summary = {
+              'task_id': 'docs-review',
+              'status': overall_status,
+              'exit_code': max_exit,
+              'reason': reasons[0] if reasons else None,
+              'violations': list(violations_by_key.values()),
+              'duration_ms': duration_ms,
+              'cost_usd': cost_usd if has_cost else None,
+              'token_usage': {
+                  'input_tokens': in_tok,
+                  'output_tokens': out_tok,
+                  'total_tokens': tot_tok,
+              },
+          }
+          Path('clausura-merged-summary.json').write_text(
+              json.dumps(merged_summary, indent=2, ensure_ascii=False) + '\n',
+              encoding='utf-8',
+          )
+          PY
+
+      - name: Install Clausura
+        if: hashFiles('clausura-merged.sarif') != ''
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/liuyanghejerry/Clausura/v2.2.0/install.sh | bash -s -- 2.2.0
+          export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          clausura --version
+
+      - name: Publish PR review comments
+        if: hashFiles('clausura-merged.sarif') != ''
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          clausura publish \
+            --sarif clausura-merged.sarif \
+            --summary clausura-merged-summary.json \
+            --task-name docs-review
