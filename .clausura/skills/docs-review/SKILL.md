@@ -41,6 +41,7 @@ description: 依据 workspace/docs/doc-standard.md 审查文档变更，输出 d
 - `location`：可选，**必须是对象**（Clausura 的 Location 结构），格式：
   `{"file": "<路径>", "line_start": N, "line_end": N, "column_start": 1, "column_end": 1}`；
   **不能是字符串**。拿不准行号时整个字段省略，不要编造
+- `suggestion`：可选，针对 `location` 所在行范围（`line_start..=line_end`）的可直接替换修正文本（用于生成 GitHub PR 一键采纳建议）；仅在能给出精确、自包含的原地替换（如禁词改写、术语规范化）时填写，否则省略或设为 `null`
 
 没有确凿证据时不得报告。
 
